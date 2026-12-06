@@ -36,10 +36,36 @@ export interface SourceAnchor {
   quote: string;
 }
 
+export const SOURCE_ORIGINS = ["personal", "external", "mixed", "unknown"] as const;
+/** Whose thinking a source document represents; defaults to "unknown" rather than guessing "personal". */
+export type SourceOrigin = (typeof SOURCE_ORIGINS)[number];
+
+export const CLAIM_ORIGINS = ["personal", "external", "ai", "mixed", "unknown"] as const;
+/** Whose perspective or claim an individual node expresses, orthogonal to graph authorship and human approval. */
+export type ClaimOrigin = (typeof CLAIM_ORIGINS)[number];
+
+export interface ClaimAttribution {
+  origin: ClaimOrigin;
+  speaker: string | null;
+  evidence: string | null;
+}
+
+export const UNKNOWN_CLAIM_ATTRIBUTION: ClaimAttribution = { origin: "unknown", speaker: null, evidence: null };
+
+export function normalizeSourceOrigin(value: unknown): SourceOrigin {
+  return typeof value === "string" && (SOURCE_ORIGINS as readonly string[]).includes(value) ? (value as SourceOrigin) : "unknown";
+}
+
+export function normalizeClaimOrigin(value: unknown): ClaimOrigin {
+  return typeof value === "string" && (CLAIM_ORIGINS as readonly string[]).includes(value) ? (value as ClaimOrigin) : "unknown";
+}
+
 export interface Provenance {
   generationType: GenerationType;
   sourceId?: string;
   anchor?: SourceAnchor;
+  /** Number of other nodes folded into this node via mergeNodes (persisted even for same-source merges). */
+  mergedCount?: number;
   capabilityId?: string;
   capabilityVersion?: string;
   model?: string;
@@ -83,6 +109,8 @@ export interface ExplorationNode extends Attribution {
   /** Domain / project grouping (metadata, not a node). */
   domain: string;
   sourceRefs: string[];
+  /** Whose claim/perspective this node represents, independent of graph authorship and human approval. */
+  claimAttribution: ClaimAttribution;
   /** Persisted spatial coordinates on the canvas; null until placed or dragged. */
   x: number | null;
   y: number | null;
@@ -113,6 +141,7 @@ export type SourceKind = (typeof SOURCE_KINDS)[number];
 export interface Source {
   id: string;
   kind: SourceKind;
+  origin: SourceOrigin;
   name: string;
   content: string;
   createdAt: string;
@@ -139,6 +168,7 @@ export interface Proposal {
   id: string;
   sourceId: string;
   sourceName: string;
+  sourceOrigin: SourceOrigin;
   status: ProposalStatus;
   domain: string;
   extractor: ExtractorInfo;
@@ -205,6 +235,7 @@ export interface NewNode {
   title: string;
   body?: string;
   domain?: string;
+  claimAttribution?: Partial<ClaimAttribution>;
   x?: number | null;
   y?: number | null;
   pinned?: boolean;
@@ -235,6 +266,7 @@ export interface ExtractedNode {
   generationType: GenerationType;
   confidence: number | null;
   anchor: SourceAnchor | null;
+  claimAttribution?: ClaimAttribution;
   frontier: { nextAction: string | null; potential: Level | null; uncertainty: Level | null } | null;
 }
 

@@ -14,6 +14,7 @@ import type {
   ProposalView,
   Source,
   SourceKind,
+  SourceOrigin,
 } from "../src/domain/types";
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -43,7 +44,7 @@ export const api = {
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
   capabilities: () => request<{ aiExtraction: boolean }>("GET", "/capabilities"),
-  importSource: (input: { kind: SourceKind; name: string; content: string; domain?: string; extractor?: "ai" | "structural" }) =>
+  importSource: (input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" }) =>
     request<Proposal>("POST", "/imports", input),
   proposals: () => request<Proposal[]>("GET", "/proposals"),
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),

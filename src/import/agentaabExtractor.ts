@@ -1,6 +1,12 @@
-import type { Extraction, ExtractorInfo } from "../domain/types";
+import { normalizeSourceOrigin, type Extraction, type ExtractorInfo } from "../domain/types";
 import { numberLines, type ExtractionInput, type GraphExtractor } from "./extraction";
-import { CAPABILITY_ID, ExtractionOutputSchema, toExtraction, type ExtractionCapabilityInput } from "./extractionContract";
+import {
+  CAPABILITY_ID,
+  RuntimeExtractionOutputSchema,
+  toExtraction,
+  type ExtractionCapabilityInput,
+  type LegacyExtractionCapabilityInput,
+} from "./extractionContract";
 
 const MAX_EXISTING_CONTEXT = 400;
 const TIMEOUT_MS = 180_000;
@@ -84,9 +90,15 @@ export class AgentaabGraphExtractor implements GraphExtractor {
   }
 
   async extract(input: ExtractionInput): Promise<Extraction> {
-    const published = await this.request<{ type?: string; interaction_mode?: string; runtime?: { completion_endpoint?: unknown } }>(
-      new URL("runtime-config", this.root),
-    );
+    const published = await this.request<{
+      type?: string;
+      interaction_mode?: string;
+      input_schema?: { properties?: Record<string, unknown> };
+      runtime?: {
+        completion_endpoint?: unknown;
+        input_schema?: { properties?: Record<string, unknown> };
+      };
+    }>(new URL("runtime-config", this.root));
     if (published.type === "workflow" || published.interaction_mode === "chat") {
       throw new AgentaabError("Publish extract-exploration-graph as a completion Single Agent.", 422, "completion_required");
     }
@@ -95,7 +107,7 @@ export class AgentaabGraphExtractor implements GraphExtractor {
     }
     const endpoint = this.businessUrl(published.runtime.completion_endpoint);
 
-    const inputs: ExtractionCapabilityInput = {
+    const legacyInputs: LegacyExtractionCapabilityInput = {
       document: numberLines(input.source.content),
       source_name: input.source.name,
       source_kind: input.source.kind,
@@ -106,13 +118,17 @@ export class AgentaabGraphExtractor implements GraphExtractor {
           .join("\n") || "(empty)",
       domain_hint: input.domainHint,
     };
+    const acceptsSourceOrigin = supportsSourceOriginInput(published);
+    const inputs: ExtractionCapabilityInput | LegacyExtractionCapabilityInput = acceptsSourceOrigin
+      ? { ...legacyInputs, source_origin: normalizeSourceOrigin(input.source.origin) }
+      : legacyInputs;
     const payload = await this.request<Record<string, unknown>>(endpoint, {
       inputs,
       response_mode: "blocking",
       ...(this.config.runtimeToken.startsWith("pk_app_") ? { user: this.config.guestId } : {}),
     });
 
-    const parsed = ExtractionOutputSchema.safeParse(structuredOutput(payload));
+    const parsed = RuntimeExtractionOutputSchema.safeParse(structuredOutput(payload));
     if (!parsed.success) {
       throw new AgentaabError("The capability returned a graph that does not match the extraction contract.", 422, "report_contract_mismatch");
     }
@@ -159,6 +175,15 @@ export class AgentaabGraphExtractor implements GraphExtractor {
     if (!payload || typeof payload !== "object") throw new AgentaabError("agentaab returned an invalid response.", 502, "invalid_runtime_response");
     return payload;
   }
+}
+
+/** Only send `source_origin` when the published capability's runtime-config explicitly advertises it. */
+function supportsSourceOriginInput(published: {
+  input_schema?: { properties?: Record<string, unknown> };
+  runtime?: { input_schema?: { properties?: Record<string, unknown> } };
+}): boolean {
+  const props = published.input_schema?.properties ?? published.runtime?.input_schema?.properties;
+  return Boolean(props && typeof props === "object" && Object.prototype.hasOwnProperty.call(props, "source_origin"));
 }
 
 /** Structured outputs, or a JSON answer (optionally fenced) from a completion capability. */

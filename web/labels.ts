@@ -1,4 +1,5 @@
 import type { Authorship, EdgeType, GenerationType, Level, NodeStatus, NodeType, SourceKind } from "../src/domain/types";
+export { CLAIM_ORIGIN_LABEL, SOURCE_ORIGIN_LABEL, formatClaimAttribution } from "../src/domain/attribution";
 
 export const NODE_TYPE_LABEL: Record<NodeType, string> = {
   question: "Question",
@@ -49,10 +50,10 @@ export function isEditingText(target: EventTarget | null): boolean {
 
 export const GENERATION_LABEL: Record<GenerationType, string> = {
   human: "Written by you",
-  ai_extracted: "Your idea · AI extracted",
+  ai_extracted: "AI extracted",
   ai_generated: "AI generated",
   ai_transformed: "AI summarized",
-  import: "Imported from your notes",
+  import: "Structural import",
   external_source: "External source",
 };
 

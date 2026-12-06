@@ -17,10 +17,11 @@ import type {
   ProposalView,
   Source,
   SourceKind,
+  SourceOrigin,
 } from "./types";
 
 export interface NewProposal {
-  source: { kind: SourceKind; name: string; content: string };
+  source: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string };
   domain: string;
   extraction: Extraction;
   /** Merge candidates keyed by extracted node key (resolved to ids on insert). */
