@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CLAIM_ORIGINS, EDGE_TYPES, LEVELS, NODE_TYPES, SOURCE_ORIGINS, type Extraction, type ExtractorInfo } from "../domain/types";
+import { CLAIM_ORIGINS, EDGE_TYPES, LEVELS, NODE_TYPES, SOURCE_ORIGINS, normalizeClaimOrigin, type Extraction, type ExtractorInfo } from "../domain/types";
 
 /**
  * The `extract-exploration-graph` capability contract. The capability itself runs in agentaab;
@@ -9,48 +9,73 @@ export const CAPABILITY_ID = "extract-exploration-graph";
 
 const AI_GENERATION = ["ai_extracted", "ai_generated", "ai_transformed"] as const;
 
-export const ExtractionOutputSchema = z.object({
-  domain: z.string(),
-  nodes: z.array(
-    z.object({
-      key: z.string(),
-      type: z.enum(NODE_TYPES),
-      title: z.string(),
-      body: z.string(),
-      generationType: z.enum(AI_GENERATION),
-      confidence: z.number(),
-      lineStart: z.number().int().nullable(),
-      lineEnd: z.number().int().nullable(),
-      claimOrigin: z.enum(CLAIM_ORIGINS).optional(),
-      claimSpeaker: z.string().nullable().optional(),
-      claimEvidence: z.string().nullable().optional(),
-      frontier: z
-        .object({
-          nextAction: z.string().nullable(),
-          potential: z.enum(LEVELS).nullable(),
-          uncertainty: z.enum(LEVELS).nullable(),
-        })
-        .nullable(),
-    }),
-  ),
-  edges: z.array(
-    z.object({
-      source: z.string(),
-      target: z.string(),
-      type: z.enum(EDGE_TYPES),
-      generationType: z.enum(AI_GENERATION),
-    }),
-  ),
-  mergeCandidates: z.array(
-    z.object({
-      key: z.string(),
-      existingNodeId: z.string(),
-      likelihood: z.number(),
-      reason: z.string(),
-    }),
-  ),
+const ExtractionFrontierSchema = z
+  .object({
+    nextAction: z.string().nullable(),
+    potential: z.enum(LEVELS).nullable(),
+    uncertainty: z.enum(LEVELS).nullable(),
+  })
+  .nullable();
+
+const ExtractionEdgesSchema = z.array(
+  z.object({
+    source: z.string(),
+    target: z.string(),
+    type: z.enum(EDGE_TYPES),
+    generationType: z.enum(AI_GENERATION),
+  }),
+);
+
+const ExtractionMergeCandidatesSchema = z.array(
+  z.object({
+    key: z.string(),
+    existingNodeId: z.string(),
+    likelihood: z.number(),
+    reason: z.string(),
+  }),
+);
+
+function extractionOutputSchema<T extends z.ZodRawShape>(claimFields: T) {
+  return z.object({
+    domain: z.string(),
+    nodes: z.array(
+      z.object({
+        key: z.string(),
+        type: z.enum(NODE_TYPES),
+        title: z.string(),
+        body: z.string(),
+        generationType: z.enum(AI_GENERATION),
+        confidence: z.number(),
+        lineStart: z.number().int().nullable(),
+        lineEnd: z.number().int().nullable(),
+        ...claimFields,
+        frontier: ExtractionFrontierSchema,
+      }),
+    ),
+    edges: ExtractionEdgesSchema,
+    mergeCandidates: ExtractionMergeCandidatesSchema,
+  });
+}
+
+/** Published capability output schema (retains strict CLAIM_ORIGINS enum for capability authoring). */
+export const ExtractionOutputSchema = extractionOutputSchema({
+  claimOrigin: z.enum(CLAIM_ORIGINS).optional(),
+  claimSpeaker: z.string().nullable().optional(),
+  claimEvidence: z.string().nullable().optional(),
 });
 export type ExtractionOutput = z.infer<typeof ExtractionOutputSchema>;
+
+/**
+ * Runtime response parser: validates core graph structure strictly, while tolerating unrecognized
+ * optional claim attribution values so `toExtraction` + `sanitizeExtraction` can degrade them to
+ * `"unknown"` (or `"ai"` for `ai_generated`) without failing the entire import.
+ */
+export const RuntimeExtractionOutputSchema = extractionOutputSchema({
+  claimOrigin: z.unknown().optional(),
+  claimSpeaker: z.unknown().optional(),
+  claimEvidence: z.unknown().optional(),
+});
+export type RuntimeExtractionOutput = z.infer<typeof RuntimeExtractionOutputSchema>;
 
 export const ExtractionInputSchema = z.object({
   document: z.string().describe("The source, one line per row prefixed with its 1-based number (L12: …)."),
@@ -109,25 +134,28 @@ The user's existing exploration graph is listed with ids. When an extracted node
 Set "domain" to a short project/domain label (reuse an existing one when it fits).`;
 
 /** Maps validated capability output onto the extractor port's shape. */
-export function toExtraction(out: ExtractionOutput, extractor: ExtractorInfo): Extraction {
+export function toExtraction(out: ExtractionOutput | RuntimeExtractionOutput, extractor: ExtractorInfo): Extraction {
   return {
     domain: out.domain,
-    nodes: out.nodes.map((n) => ({
-      key: n.key,
-      type: n.type,
-      title: n.title,
-      body: n.body,
-      generationType: n.generationType,
-      confidence: n.confidence,
-      // Quotes are rebuilt from the source by sanitizeExtraction; only the line range is trusted.
-      anchor: n.lineStart == null ? null : { lineStart: n.lineStart, lineEnd: n.lineEnd ?? n.lineStart, quote: "" },
-      claimAttribution: {
-        origin: n.claimOrigin ?? (n.generationType === "ai_generated" ? "ai" : "unknown"),
-        speaker: n.claimSpeaker ?? null,
-        evidence: n.claimEvidence ?? null,
-      },
-      frontier: n.frontier,
-    })),
+    nodes: out.nodes.map((n) => {
+      const normalizedOrigin = normalizeClaimOrigin(n.claimOrigin);
+      return {
+        key: n.key,
+        type: n.type,
+        title: n.title,
+        body: n.body,
+        generationType: n.generationType,
+        confidence: n.confidence,
+        // Quotes are rebuilt from the source by sanitizeExtraction; only the line range is trusted.
+        anchor: n.lineStart == null ? null : { lineStart: n.lineStart, lineEnd: n.lineEnd ?? n.lineStart, quote: "" },
+        claimAttribution: {
+          origin: n.generationType === "ai_generated" && (normalizedOrigin === "unknown" || normalizedOrigin === "personal") ? "ai" : normalizedOrigin,
+          speaker: typeof n.claimSpeaker === "string" ? n.claimSpeaker : null,
+          evidence: typeof n.claimEvidence === "string" ? n.claimEvidence : null,
+        },
+        frontier: n.frontier,
+      };
+    }),
     edges: out.edges.map((e) => ({ sourceKey: e.source, targetKey: e.target, type: e.type, generationType: e.generationType })),
     mergeCandidates: out.mergeCandidates,
     extractor,

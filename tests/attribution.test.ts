@@ -484,6 +484,67 @@ describe("A2: canonical mixed sample — Agentaab updated & strict legacy contra
       claimAttribution: { origin: "ai", speaker: null, evidence: null },
     });
   });
+
+  it("preserves node and rebuilt anchor while degrading unrecognized claimOrigin (e.g. third_party) to unknown end-to-end", async () => {
+    const unrecognizedResponse = {
+      domain: "Semiconductors",
+      nodes: [
+        {
+          key: "e1",
+          type: "evidence",
+          title: "CoWoS and HBM wafer starts are sold out through Q4 2027",
+          body: "",
+          generationType: "ai_extracted",
+          confidence: 0.92,
+          lineStart: 3,
+          lineEnd: 3,
+          claimOrigin: "third_party",
+          claimSpeaker: "Analyst (SemiAnalysis)",
+          claimEvidence: "Model returned non-enum origin",
+          frontier: null,
+        },
+      ],
+      edges: [],
+      mergeCandidates: [],
+    };
+
+    const fetchImpl = (async (url: URL) => {
+      if (String(url).endsWith("/runtime-config")) {
+        return Response.json({
+          type: "prompt",
+          interaction_mode: "completion",
+          input_schema: z.toJSONSchema(ExtractionInputSchema),
+          runtime: { completion_endpoint: "/api/app/exploration-graph/completion-messages" },
+        });
+      }
+      return Response.json({ id: "inv_unrecognized", metadata: { model: "fixture-v2" }, data: { outputs: unrecognizedResponse } });
+    }) as typeof fetch;
+
+    const proposal = await importSource(repo, new AgentaabGraphExtractor(AGENTAAB_CONFIG, fetchImpl), {
+      kind: "markdown",
+      origin: "mixed",
+      name: "hbm-mixed.md",
+      content: CANONICAL_MIXED_SAMPLE,
+      domain: "Semiconductors",
+    });
+
+    await repo.acceptProposal(proposal.id);
+    const accepted = await repo.getGraph();
+    expect(accepted.nodes).toHaveLength(1);
+    expect(accepted.nodes[0]).toMatchObject({
+      authorship: "ai",
+      approvedByHuman: true,
+      claimAttribution: { origin: "unknown", speaker: "Analyst (SemiAnalysis)", evidence: "Model returned non-enum origin" },
+      provenance: {
+        generationType: "ai_extracted",
+        anchor: {
+          lineStart: 3,
+          lineEnd: 3,
+          quote: "> Analyst (SemiAnalysis): Evidence: CoWoS and HBM wafer starts are sold out through Q4 2027",
+        },
+      },
+    });
+  });
 });
 
 describe("A3: legacy migration 0001+0002 -> 0003, explicit/unspecified origins, and export", () => {

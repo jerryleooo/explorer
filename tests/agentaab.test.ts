@@ -103,6 +103,58 @@ describe("AgentaabGraphExtractor", () => {
     expect(extraction.nodes[1]?.claimAttribution).toEqual({ origin: "ai", speaker: null, evidence: null });
   });
 
+  it("degrades unrecognized optional claimOrigin values to unknown (or ai for ai_generated) without failing import", async () => {
+    const unknownClaimOutput = {
+      domain: "Arbitrage",
+      nodes: [
+        {
+          key: "e1",
+          type: "evidence",
+          title: "Spread widens during maintenance",
+          body: "",
+          generationType: "ai_extracted",
+          confidence: 0.9,
+          lineStart: 1,
+          lineEnd: 1,
+          claimOrigin: "third_party",
+          claimSpeaker: "Desk note",
+          claimEvidence: "Unrecognized enum from model",
+          frontier: null,
+        },
+        {
+          key: "g1",
+          type: "hypothesis",
+          title: "AI follow-up",
+          body: "",
+          generationType: "ai_generated",
+          confidence: 0.5,
+          lineStart: null,
+          lineEnd: null,
+          claimOrigin: "third_party",
+          claimSpeaker: 123,
+          claimEvidence: null,
+          frontier: null,
+        },
+      ],
+      edges: [],
+      mergeCandidates: [],
+    };
+    const { fetchImpl } = fakeRuntime({ body: { data: { outputs: unknownClaimOutput } } }, undefined, {
+      input_schema: z.toJSONSchema(ExtractionInputSchema),
+    });
+    const extraction = await new AgentaabGraphExtractor(CONFIG, fetchImpl).extract(INPUT);
+
+    expect(extraction.nodes[0]).toMatchObject({
+      key: "e1",
+      anchor: { lineStart: 1, lineEnd: 1 },
+      claimAttribution: { origin: "unknown", speaker: "Desk note", evidence: "Unrecognized enum from model" },
+    });
+    expect(extraction.nodes[1]).toMatchObject({
+      key: "g1",
+      claimAttribution: { origin: "ai", speaker: null, evidence: null },
+    });
+  });
+
   it("sends the guest id with a public token and accepts structured outputs", async () => {
     const { calls, fetchImpl } = fakeRuntime({ body: { data: { outputs: OUTPUT } } });
     await new AgentaabGraphExtractor({ ...CONFIG, runtimeToken: "pk_app_x", guestId: "anon:explorer" }, fetchImpl).extract(INPUT);

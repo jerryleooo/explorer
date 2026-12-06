@@ -2,7 +2,7 @@ import { normalizeSourceOrigin, type Extraction, type ExtractorInfo } from "../d
 import { numberLines, type ExtractionInput, type GraphExtractor } from "./extraction";
 import {
   CAPABILITY_ID,
-  ExtractionOutputSchema,
+  RuntimeExtractionOutputSchema,
   toExtraction,
   type ExtractionCapabilityInput,
   type LegacyExtractionCapabilityInput,
@@ -128,7 +128,7 @@ export class AgentaabGraphExtractor implements GraphExtractor {
       ...(this.config.runtimeToken.startsWith("pk_app_") ? { user: this.config.guestId } : {}),
     });
 
-    const parsed = ExtractionOutputSchema.safeParse(structuredOutput(payload));
+    const parsed = RuntimeExtractionOutputSchema.safeParse(structuredOutput(payload));
     if (!parsed.success) {
       throw new AgentaabError("The capability returned a graph that does not match the extraction contract.", 422, "report_contract_mismatch");
     }
