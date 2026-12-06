@@ -1,8 +1,8 @@
 import { useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
-import type { Proposal } from "../../src/domain/types";
+import { SOURCE_ORIGINS, type Proposal, type SourceOrigin } from "../../src/domain/types";
 import { api } from "../api";
-import { guessSourceKind } from "../labels";
+import { SOURCE_ORIGIN_LABEL, guessSourceKind } from "../labels";
 import { useStore } from "../store";
 
 const ACCEPTED = ".md,.markdown,.txt,.text";
@@ -17,6 +17,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
   const [pasted, setPasted] = useState("");
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
+  const [origin, setOrigin] = useState<SourceOrigin>("unknown");
   const [useAi, setUseAi] = useState(true);
   const extractor = aiExtraction && useAi ? "ai" : "structural";
 
@@ -25,7 +26,14 @@ export function ImportPanel({ domains }: { domains: string[] }) {
     try {
       for (const [i, s] of sources.entries()) {
         setBusy(`${extractor === "ai" ? "Reading" : "Structuring"} ${s.name}${sources.length > 1 ? ` (${i + 1}/${sources.length})` : ""}…`);
-        last = await api.importSource({ kind: guessSourceKind(s.name, s.content), name: s.name, content: s.content, domain: domain || undefined, extractor });
+        last = await api.importSource({
+          kind: guessSourceKind(s.name, s.content),
+          origin,
+          name: s.name,
+          content: s.content,
+          domain: domain || undefined,
+          extractor,
+        });
       }
     } catch (e) {
       setNotice(`Import failed: ${(e as Error).message}`);
@@ -92,6 +100,17 @@ export function ImportPanel({ domains }: { domains: string[] }) {
         <button className="btn ghost small" onClick={() => setPasting((p) => !p)} disabled={Boolean(busy)}>
           {pasting ? "Hide paste box" : "Paste text instead"}
         </button>
+        <select
+          value={origin}
+          onChange={(e) => setOrigin(e.target.value as SourceOrigin)}
+          aria-label="Source origin"
+          className="small-input"
+          title="Whose perspective this source represents"
+        >
+          {(["unknown", ...SOURCE_ORIGINS.filter((o) => o !== "unknown")] as const).map((o) => (
+            <option key={o} value={o}>{SOURCE_ORIGIN_LABEL[o]}</option>
+          ))}
+        </select>
         <input list="domain-options" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="Domain (optional)" className="small-input" />
         <datalist id="domain-options">
           {domains.map((d) => (

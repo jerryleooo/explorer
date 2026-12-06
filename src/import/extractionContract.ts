@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EDGE_TYPES, LEVELS, NODE_TYPES, type Extraction, type ExtractorInfo } from "../domain/types";
+import { CLAIM_ORIGINS, EDGE_TYPES, LEVELS, NODE_TYPES, SOURCE_ORIGINS, type Extraction, type ExtractorInfo } from "../domain/types";
 
 /**
  * The `extract-exploration-graph` capability contract. The capability itself runs in agentaab;
@@ -21,6 +21,9 @@ export const ExtractionOutputSchema = z.object({
       confidence: z.number(),
       lineStart: z.number().int().nullable(),
       lineEnd: z.number().int().nullable(),
+      claimOrigin: z.enum(CLAIM_ORIGINS).optional(),
+      claimSpeaker: z.string().nullable().optional(),
+      claimEvidence: z.string().nullable().optional(),
       frontier: z
         .object({
           nextAction: z.string().nullable(),
@@ -53,10 +56,12 @@ export const ExtractionInputSchema = z.object({
   document: z.string().describe("The source, one line per row prefixed with its 1-based number (L12: …)."),
   source_name: z.string(),
   source_kind: z.enum(["markdown", "text", "conversation"]),
+  source_origin: z.enum(SOURCE_ORIGINS).describe("Document-level origin hint: personal, external, mixed, or unknown."),
   existing_graph: z.string().describe("Existing long-term nodes, one per line: id<TAB>type<TAB>domain<TAB>title."),
   domain_hint: z.string(),
 });
 export type ExtractionCapabilityInput = z.infer<typeof ExtractionInputSchema>;
+export type LegacyExtractionCapabilityInput = Omit<ExtractionCapabilityInput, "source_origin">;
 
 export const USER_TEMPLATE = `<existing_graph>
 {{existing_graph}}
@@ -64,7 +69,7 @@ export const USER_TEMPLATE = `<existing_graph>
 
 <domain_hint>{{domain_hint}}</domain_hint>
 
-<document name="{{source_name}}" kind="{{source_kind}}">
+<document name="{{source_name}}" kind="{{source_kind}}" origin="{{source_origin}}">
 {{document}}
 </document>`;
 
@@ -93,6 +98,13 @@ Provenance is mandatory and must be honest:
 - Edges: "ai_extracted" when the relation is stated in the source, otherwise "ai_generated".
 - confidence (0..1) is how sure you are that the node faithfully reflects the source.
 
+Claim attribution is separate from generationType and must not guess:
+- The document's origin attribute ("personal", "external", "mixed", "unknown") is only a document-level hint, not proof of who expressed every claim.
+- For each node, set claimOrigin ("personal" | "external" | "ai" | "mixed" | "unknown"), optional claimSpeaker (external author/analyst or AI assistant label when known, else null), and optional claimEvidence (brief cue explaining why).
+- In mixed documents or conversations, distinguish the user's own commentary ("personal"), attributed external quotes/reports ("external"), and AI/assistant suggestions ("ai" — even when quoted with ">").
+- When attribution cannot be reliably determined (for example an unattributed blockquote or an unlabelled line in a mixed/unknown document), set claimOrigin to "unknown". Never default uncertain claims to "personal".
+- Any "ai_generated" node you introduce must have claimOrigin "ai" (never "personal").
+
 The user's existing exploration graph is listed with ids. When an extracted node is the same concept as an existing node, still emit the node but add a mergeCandidates entry (key = your node key, existingNodeId = the existing id, likelihood 0..1, reason). Never invent ids.
 Set "domain" to a short project/domain label (reuse an existing one when it fits).`;
 
@@ -109,6 +121,11 @@ export function toExtraction(out: ExtractionOutput, extractor: ExtractorInfo): E
       confidence: n.confidence,
       // Quotes are rebuilt from the source by sanitizeExtraction; only the line range is trusted.
       anchor: n.lineStart == null ? null : { lineStart: n.lineStart, lineEnd: n.lineEnd ?? n.lineStart, quote: "" },
+      claimAttribution: {
+        origin: n.claimOrigin ?? (n.generationType === "ai_generated" ? "ai" : "unknown"),
+        speaker: n.claimSpeaker ?? null,
+        evidence: n.claimEvidence ?? null,
+      },
       frontier: n.frontier,
     })),
     edges: out.edges.map((e) => ({ sourceKey: e.source, targetKey: e.target, type: e.type, generationType: e.generationType })),

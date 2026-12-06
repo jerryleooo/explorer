@@ -18,6 +18,7 @@ function node(id: string, extra: Partial<ExplorationNode> = {}): ExplorationNode
     confidence: null,
     domain: "",
     sourceRefs: [],
+    claimAttribution: { origin: "personal", speaker: null, evidence: null },
     x: null,
     y: null,
     pinned: false,

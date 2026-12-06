@@ -1,11 +1,14 @@
 import { ValidationError } from "../src/domain/repository";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
 import {
+  CLAIM_ORIGINS,
   EDGE_TYPES,
   LEVELS,
   NODE_STATUSES,
   NODE_TYPES,
   SOURCE_KINDS,
+  SOURCE_ORIGINS,
+  type ClaimAttribution,
   type EdgeType,
   type FrontierInput,
   type NewEdge,
@@ -42,6 +45,15 @@ function nullableNum(value: unknown, field: string): number | null {
   return value;
 }
 
+function parseClaimAttribution(value: unknown): Partial<ClaimAttribution> {
+  const o = object(value);
+  const result: Partial<ClaimAttribution> = {};
+  if (o.origin !== undefined) result.origin = oneOf(CLAIM_ORIGINS, o.origin, "claimAttribution.origin");
+  if (o.speaker !== undefined) result.speaker = nullableStr(o.speaker, "claimAttribution.speaker");
+  if (o.evidence !== undefined) result.evidence = nullableStr(o.evidence, "claimAttribution.evidence");
+  return result;
+}
+
 export function parseNewNode(body: unknown): NewNode {
   const o = object(body);
   const parent = o.parent === undefined ? undefined : object(o.parent);
@@ -50,6 +62,7 @@ export function parseNewNode(body: unknown): NewNode {
     title: str(o.title, "title"),
     body: o.body === undefined ? undefined : str(o.body, "body"),
     domain: o.domain === undefined ? undefined : str(o.domain, "domain"),
+    claimAttribution: o.claimAttribution === undefined ? undefined : parseClaimAttribution(o.claimAttribution),
     x: o.x === undefined ? undefined : nullableNum(o.x, "x"),
     y: o.y === undefined ? undefined : nullableNum(o.y, "y"),
     pinned: o.pinned === undefined ? undefined : o.pinned === true,
@@ -117,6 +130,7 @@ export function parseImport(body: unknown): ImportRequest & { extractor?: "ai" |
   if (content.length > MAX_SOURCE_CHARS) throw new ValidationError(`source is too large (max ${MAX_SOURCE_CHARS} characters)`);
   return {
     kind: oneOf(SOURCE_KINDS, o.kind ?? "text", "kind"),
+    origin: o.origin === undefined ? "unknown" : oneOf(SOURCE_ORIGINS, o.origin, "origin"),
     name: o.name === undefined ? "Pasted text" : str(o.name, "name"),
     content,
     domain: o.domain === undefined ? undefined : str(o.domain, "domain"),

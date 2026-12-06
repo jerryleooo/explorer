@@ -3,16 +3,19 @@ import {
   GENERATION_TYPES,
   LEVELS,
   NODE_TYPES,
+  normalizeClaimOrigin,
+  type ClaimAttribution,
   type ExplorationNode,
   type Extraction,
   type ExtractorInfo,
   type GenerationType,
   type SourceAnchor,
   type SourceKind,
+  type SourceOrigin,
 } from "../domain/types";
 
 export interface ExtractionInput {
-  source: { kind: SourceKind; name: string; content: string };
+  source: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string };
   /** Long-term graph context, so the extractor can propose merges instead of duplicates. */
   existing: Array<Pick<ExplorationNode, "id" | "type" | "title" | "domain">>;
   domainHint: string;
@@ -37,11 +40,13 @@ export function numberLines(content: string): string {
 
 const MAX_TITLE = 280;
 const MAX_QUOTE = 600;
+const MAX_SPEAKER = 120;
+const MAX_EVIDENCE = 240;
 
 /**
  * Makes untrusted extractor output safe to persist: drops unknown types, dangling edges and
- * duplicate keys, and rebuilds every anchor quote from the actual source lines so an anchor
- * can never cite text that is not in the document.
+ * duplicate keys, sanitizes claim attribution, and rebuilds every anchor quote from the actual
+ * source lines so an anchor can never cite text that is not in the document.
  */
 export function sanitizeExtraction(raw: Extraction, content: string, existingIds: ReadonlySet<string>): Extraction {
   const lines = sourceLines(content);
@@ -50,14 +55,16 @@ export function sanitizeExtraction(raw: Extraction, content: string, existingIds
     const title = n.title.trim().slice(0, MAX_TITLE);
     if (!title || seen.has(n.key) || !NODE_TYPES.includes(n.type)) return [];
     seen.add(n.key);
+    const generationType = (GENERATION_TYPES.includes(n.generationType) ? n.generationType : "ai_generated") as GenerationType;
     return [
       {
         ...n,
         title,
         body: n.body.trim(),
-        generationType: (GENERATION_TYPES.includes(n.generationType) ? n.generationType : "ai_generated") as GenerationType,
+        generationType,
         confidence: n.confidence == null ? null : clamp(n.confidence, 0, 1),
         anchor: n.anchor ? resolveAnchor(n.anchor, lines) : null,
+        claimAttribution: sanitizeClaimAttribution(n.claimAttribution, generationType),
         frontier: n.frontier && {
           nextAction: n.frontier.nextAction?.trim() || null,
           potential: n.frontier.potential && LEVELS.includes(n.frontier.potential) ? n.frontier.potential : null,
@@ -90,6 +97,20 @@ function resolveAnchor(anchor: SourceAnchor, lines: string[]): SourceAnchor | nu
   end = clamp(Number.isFinite(end) && end >= start ? end : start, start, lines.length);
   const quote = lines.slice(start - 1, end).join("\n").trim().slice(0, MAX_QUOTE);
   return { lineStart: start, lineEnd: end, quote };
+}
+
+export function sanitizeClaimAttribution(
+  raw: Partial<ClaimAttribution> | null | undefined,
+  generationType: GenerationType,
+): ClaimAttribution {
+  let origin = normalizeClaimOrigin(raw?.origin);
+  // Newly generated AI hypotheses must never be represented as the user's own thinking.
+  if (generationType === "ai_generated" && (origin === "personal" || origin === "unknown")) {
+    origin = "ai";
+  }
+  const speaker = typeof raw?.speaker === "string" ? raw.speaker.trim().slice(0, MAX_SPEAKER) || null : null;
+  const evidence = typeof raw?.evidence === "string" ? raw.evidence.trim().slice(0, MAX_EVIDENCE) || null : null;
+  return { origin, speaker, evidence };
 }
 
 function clamp(n: number, min: number, max: number): number {

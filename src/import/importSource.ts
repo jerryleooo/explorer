@@ -1,10 +1,11 @@
 import type { GraphRepository } from "../domain/repository";
-import type { Proposal, SourceKind } from "../domain/types";
+import { normalizeSourceOrigin, type Proposal, type SourceKind, type SourceOrigin } from "../domain/types";
 import { sanitizeExtraction, type GraphExtractor } from "./extraction";
 import { lexicalMergeCandidates } from "./similarity";
 
 export interface ImportRequest {
   kind: SourceKind;
+  origin?: SourceOrigin;
   name: string;
   content: string;
   domain?: string;
@@ -16,8 +17,9 @@ export const MAX_SOURCE_CHARS = 400_000;
 export async function importSource(repo: GraphRepository, extractor: GraphExtractor, request: ImportRequest): Promise<Proposal> {
   const graph = await repo.getGraph();
   const existingIds = new Set(graph.nodes.map((n) => n.id));
+  const origin = normalizeSourceOrigin(request.origin);
   const raw = await extractor.extract({
-    source: { kind: request.kind, name: request.name, content: request.content },
+    source: { kind: request.kind, origin, name: request.name, content: request.content },
     existing: graph.nodes.map(({ id, type, title, domain }) => ({ id, type, title, domain })),
     domainHint: request.domain?.trim() ?? "",
   });
@@ -29,7 +31,7 @@ export async function importSource(repo: GraphRepository, extractor: GraphExtrac
   }
 
   return repo.createProposal({
-    source: { kind: request.kind, name: request.name.trim() || "Untitled source", content: request.content },
+    source: { kind: request.kind, origin, name: request.name.trim() || "Untitled source", content: request.content },
     domain: request.domain?.trim() || extraction.domain,
     extraction,
     mergeCandidates: [...byKey.values()],

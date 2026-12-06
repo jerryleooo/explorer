@@ -13,7 +13,9 @@ import {
   type NodeRevision,
   type NodeStatus,
   type NodeType,
+  type SourceOrigin,
 } from "../../src/domain/types";
+import { describeMergedAnchor } from "../../src/domain/attribution";
 import { api } from "../api";
 import {
   AUTHORSHIP_LABEL,
@@ -21,10 +23,13 @@ import {
   GENERATION_LABEL,
   LEVEL_LABEL,
   NODE_TYPE_LABEL,
+  SOURCE_ORIGIN_LABEL,
   STATUS_LABEL,
   authorshipMark,
+  formatClaimAttribution,
   relativeTime,
 } from "../labels";
+import { useStore } from "../store";
 
 export type Mutate = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 
@@ -40,9 +45,11 @@ interface NodeInspectorProps {
 }
 
 export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onDeleted }: NodeInspectorProps) {
+  const { sources } = useStore();
   const [form, setForm] = useState(() => formOf(node));
   useEffect(() => setForm(formOf(node)), [node]);
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(node));
+  const sourceOrigin = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId)?.origin : undefined;
 
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -123,7 +130,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
       <SpatialSection node={node} mutate={mutate} />
       <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
       <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
-      <ProvenanceSection node={node} />
+      <ProvenanceSection node={node} sourceOrigin={sourceOrigin} />
       <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
       <Revisions node={node} />
 
@@ -375,16 +382,29 @@ function Connections({
   );
 }
 
-function ProvenanceSection({ node }: { node: ExplorationNode }) {
+export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNode; sourceOrigin?: SourceOrigin }) {
   const p = node.provenance;
   const anchor = p.anchor;
+  const mergedAnchor = describeMergedAnchor(node);
+
   return (
     <section className="section">
       <h3>Provenance</h3>
       <dl className="facts">
+        <dt>Perspective</dt>
+        <dd>
+          {formatClaimAttribution(node.claimAttribution)}
+          {node.claimAttribution.evidence && <div className="muted small">{node.claimAttribution.evidence}</div>}
+        </dd>
+        {sourceOrigin && (
+          <>
+            <dt>Source origin</dt>
+            <dd>{SOURCE_ORIGIN_LABEL[sourceOrigin]}</dd>
+          </>
+        )}
         <dt>Created by</dt>
         <dd>{AUTHORSHIP_LABEL[node.authorship]} {authorshipMark(node.authorship)}</dd>
-        <dt>Origin</dt>
+        <dt>Generation</dt>
         <dd>{GENERATION_LABEL[p.generationType]}</dd>
         {p.capabilityId && (
           <>
@@ -403,6 +423,12 @@ function ProvenanceSection({ node }: { node: ExplorationNode }) {
       </dl>
       {p.sourceId && (
         <div className="anchor">
+          {mergedAnchor && (
+            <>
+              <div className="small"><strong>{mergedAnchor.heading}</strong></div>
+              <p className="muted small" style={{ margin: "2px 0 6px" }}>{mergedAnchor.note}</p>
+            </>
+          )}
           {anchor && <blockquote>{anchor.quote}</blockquote>}
           <Link to={`/sources/${p.sourceId}${anchor ? `?lines=${anchor.lineStart}-${anchor.lineEnd}` : ""}`}>
             Open source{anchor ? ` · lines ${anchor.lineStart}${anchor.lineEnd !== anchor.lineStart ? `–${anchor.lineEnd}` : ""}` : ""} →

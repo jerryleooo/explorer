@@ -2,8 +2,11 @@ import { positionNear } from "../domain/graph";
 import { NotFoundError, ValidationError, type GraphRepository, type NewProposal } from "../domain/repository";
 import {
   authorshipOf,
+  normalizeClaimOrigin,
+  normalizeSourceOrigin,
   type ActorType,
   type Authorship,
+  type ClaimAttribution,
   type EdgeType,
   type EntityType,
   type EventType,
@@ -33,6 +36,7 @@ import {
   type Source,
   type SourceKind,
 } from "../domain/types";
+import { sanitizeClaimAttribution } from "../import/extraction";
 import type { SqlDatabase, SqlStatement } from "./sql";
 
 interface AttributionRow {
@@ -54,6 +58,9 @@ interface NodeRow extends AttributionRow {
   confidence: number | null;
   domain: string;
   source_refs: string;
+  claim_origin: string | null;
+  claim_speaker: string | null;
+  claim_evidence: string | null;
   x: number | null;
   y: number | null;
   pinned: number;
@@ -84,6 +91,7 @@ interface ProposalRow {
   id: string;
   source_id: string;
   source_name: string;
+  source_origin: string | null;
   status: string;
   domain: string;
   extractor: string;
@@ -95,6 +103,7 @@ interface ProposalRow {
 interface SourceRow {
   id: string;
   kind: string;
+  origin: string | null;
   name: string;
   content: string;
   created_at: string;
@@ -138,7 +147,7 @@ const NODE_SELECT = `
          f.generation_type AS f_generation_type, f.approved_by_human AS f_approved
   FROM nodes n LEFT JOIN frontiers f ON f.node_id = n.id`;
 
-const PROPOSAL_SELECT = `SELECT p.*, s.name AS source_name FROM proposals p JOIN sources s ON s.id = p.source_id`;
+const PROPOSAL_SELECT = `SELECT p.*, s.name AS source_name, s.origin AS source_origin FROM proposals p JOIN sources s ON s.id = p.source_id`;
 
 export interface RepositoryOptions {
   workspaceId?: string;
@@ -203,6 +212,9 @@ export class SqlGraphRepository implements GraphRepository {
       confidence: null,
       domain: input.domain?.trim() || parent?.domain || "",
       sourceRefs: [],
+      claimAttribution: input.claimAttribution
+        ? sanitizeClaimAttribution(input.claimAttribution, "human")
+        : { origin: "personal", speaker: null, evidence: null },
       x,
       y,
       pinned: input.pinned ?? false,
@@ -317,12 +329,43 @@ export class SqlGraphRepository implements GraphRepository {
       statements.push({ sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [fromId] });
     }
 
-    const sourceRefs = [...new Set([...into.sourceRefs, ...from.sourceRefs, ...(from.provenance.sourceId ? [from.provenance.sourceId] : [])])];
-    const merged: ExplorationNode = { ...into, sourceRefs, frontier: into.frontier ?? from.frontier, updatedAt: ts };
+    const sourceRefs = [
+      ...new Set([
+        ...into.sourceRefs,
+        ...from.sourceRefs,
+        ...(into.provenance.sourceId ? [into.provenance.sourceId] : []),
+        ...(from.provenance.sourceId ? [from.provenance.sourceId] : []),
+      ]),
+    ];
+    const mergedCount = (into.provenance.mergedCount ?? 0) + 1 + (from.provenance.mergedCount ?? 0);
+    const provenance: Provenance = { ...into.provenance, mergedCount };
+    const claimAttribution = mergeClaimAttribution(into, from);
+    const merged: ExplorationNode = {
+      ...into,
+      sourceRefs,
+      claimAttribution,
+      provenance,
+      frontier: into.frontier ?? from.frontier,
+      updatedAt: ts,
+    };
     statements.push(
-      { sql: `UPDATE nodes SET source_refs = ?, updated_at = ? WHERE id = ?`, params: [JSON.stringify(sourceRefs), ts, intoId] },
+      {
+        sql: `UPDATE nodes SET source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, provenance = ?, updated_at = ?
+              WHERE id = ? AND workspace_id = ?`,
+        params: [
+          JSON.stringify(sourceRefs),
+          claimAttribution.origin,
+          claimAttribution.speaker,
+          claimAttribution.evidence,
+          JSON.stringify(provenance),
+          ts,
+          intoId,
+          this.ws,
+        ],
+      },
       { sql: `DELETE FROM nodes WHERE id = ? AND workspace_id = ?`, params: [fromId, this.ws] },
       this.event(session, "human", "merged", "node", fromId, from, { mergedInto: intoId }, ts),
+      this.event(session, "human", "updated", "node", intoId, into, merged, ts),
     );
     await this.db.batch(statements);
     return merged;
@@ -451,10 +494,12 @@ export class SqlGraphRepository implements GraphRepository {
       const proposedNodeId = ids.get(c.key);
       return proposedNodeId ? [{ proposedNodeId, existingNodeId: c.existingNodeId, likelihood: c.likelihood, reason: c.reason }] : [];
     });
+    const sourceOrigin = normalizeSourceOrigin(input.source.origin);
     const proposal: Proposal = {
       id: proposalId,
       sourceId,
       sourceName: input.source.name,
+      sourceOrigin,
       status: "open",
       domain: input.domain,
       extractor: extraction.extractor,
@@ -465,8 +510,8 @@ export class SqlGraphRepository implements GraphRepository {
 
     const statements: SqlStatement[] = [
       {
-        sql: `INSERT INTO sources (id, workspace_id, kind, name, content, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-        params: [sourceId, this.ws, input.source.kind, input.source.name, input.source.content, ts],
+        sql: `INSERT INTO sources (id, workspace_id, kind, origin, name, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        params: [sourceId, this.ws, input.source.kind, sourceOrigin, input.source.name, input.source.content, ts],
       },
       {
         sql: `INSERT INTO proposals (id, workspace_id, source_id, status, domain, extractor, merge_candidates, created_at)
@@ -506,6 +551,7 @@ export class SqlGraphRepository implements GraphRepository {
         confidence: extracted.confidence,
         domain: input.domain,
         sourceRefs: [sourceId],
+        claimAttribution: sanitizeClaimAttribution(extracted.claimAttribution, extracted.generationType),
         x,
         y,
         pinned: false,
@@ -845,8 +891,9 @@ export class SqlGraphRepository implements GraphRepository {
     return [
       {
         sql: `INSERT INTO nodes (id, workspace_id, proposal_id, type, title, body, status, stop_note, confidence, domain, source_refs,
+                claim_origin, claim_speaker, claim_evidence,
                 x, y, pinned, authorship, generation_type, provenance, approved_by_human, approved_at, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         params: [
           node.id,
           this.ws,
@@ -859,6 +906,9 @@ export class SqlGraphRepository implements GraphRepository {
           node.confidence,
           node.domain,
           JSON.stringify(node.sourceRefs),
+          node.claimAttribution.origin,
+          node.claimAttribution.speaker,
+          node.claimAttribution.evidence,
           node.x,
           node.y,
           node.pinned ? 1 : 0,
@@ -1028,6 +1078,82 @@ function attribution(row: AttributionRow) {
   };
 }
 
+function hasAnchorOrSource(node: ExplorationNode): boolean {
+  return Boolean(node.provenance.sourceId || node.provenance.anchor);
+}
+
+function hasDistinctSourceOrAnchor(a: ExplorationNode, b: ExplorationNode): boolean {
+  if (a.provenance.sourceId !== b.provenance.sourceId) return true;
+  const aa = a.provenance.anchor;
+  const bb = b.provenance.anchor;
+  if (!aa && !bb) return false;
+  if (!aa || !bb) return true;
+  return aa.lineStart !== bb.lineStart || aa.lineEnd !== bb.lineEnd || aa.quote !== bb.quote;
+}
+
+function combineSpeakers(a: string | null, b: string | null): string | null {
+  const parts = [a, b]
+    .flatMap((s) => (s ? s.split(";").map((p) => p.trim()) : []))
+    .filter(Boolean);
+  const unique = [...new Set(parts)];
+  return unique.length > 0 ? unique.join("; ") : null;
+}
+
+function mergeClaimAttribution(into: ExplorationNode, from: ExplorationNode): ClaimAttribution {
+  const intoAttr = into.claimAttribution;
+  const fromAttr = from.claimAttribution;
+
+  if (intoAttr.origin === "unknown" && fromAttr.origin === "unknown") return intoAttr;
+
+  if (intoAttr.origin === "unknown" && fromAttr.origin !== "unknown") {
+    if (!hasAnchorOrSource(into)) {
+      return { origin: fromAttr.origin, speaker: fromAttr.speaker, evidence: fromAttr.evidence };
+    }
+    return {
+      origin: "mixed",
+      speaker: fromAttr.speaker,
+      evidence: "Merged attributed claim into unattributed anchor; original anchors preserved in event history",
+    };
+  }
+
+  if (fromAttr.origin === "unknown") {
+    if (intoAttr.origin === "personal" && hasAnchorOrSource(from) && hasDistinctSourceOrAnchor(into, from)) {
+      return {
+        origin: "mixed",
+        speaker: intoAttr.speaker,
+        evidence: "Merged with unattributed anchor; original anchors preserved in event history",
+      };
+    }
+    return intoAttr;
+  }
+
+  if (intoAttr.origin !== fromAttr.origin) {
+    return {
+      origin: "mixed",
+      speaker: combineSpeakers(intoAttr.speaker, fromAttr.speaker),
+      evidence: "Merged distinct attributions; original anchors preserved in event history",
+    };
+  }
+
+  const mergedSpeaker = combineSpeakers(intoAttr.speaker, fromAttr.speaker);
+  if (intoAttr.speaker !== fromAttr.speaker && fromAttr.speaker) {
+    if (!intoAttr.speaker && hasAnchorOrSource(into) && hasDistinctSourceOrAnchor(into, from)) {
+      return {
+        origin: "mixed",
+        speaker: mergedSpeaker,
+        evidence: "Merged attributed speaker into unattributed anchor; original anchors preserved in event history",
+      };
+    }
+    return {
+      origin: intoAttr.origin,
+      speaker: mergedSpeaker,
+      evidence: "Merged multiple speakers; original anchors preserved in event history",
+    };
+  }
+
+  return intoAttr;
+}
+
 function toNode(row: NodeRow): ExplorationNode {
   return {
     id: row.id,
@@ -1040,6 +1166,11 @@ function toNode(row: NodeRow): ExplorationNode {
     confidence: row.confidence,
     domain: row.domain,
     sourceRefs: JSON.parse(row.source_refs) as string[],
+    claimAttribution: {
+      origin: normalizeClaimOrigin(row.claim_origin),
+      speaker: row.claim_speaker ?? null,
+      evidence: row.claim_evidence ?? null,
+    },
     x: row.x,
     y: row.y,
     pinned: row.pinned === 1,
@@ -1079,6 +1210,7 @@ function toProposal(row: ProposalRow): Proposal {
     id: row.id,
     sourceId: row.source_id,
     sourceName: row.source_name,
+    sourceOrigin: normalizeSourceOrigin(row.source_origin),
     status: row.status as ProposalStatus,
     domain: row.domain,
     extractor: JSON.parse(row.extractor) as ExtractorInfo,
@@ -1089,7 +1221,14 @@ function toProposal(row: ProposalRow): Proposal {
 }
 
 function toSource(row: SourceRow): Source {
-  return { id: row.id, kind: row.kind as SourceKind, name: row.name, content: row.content, createdAt: row.created_at };
+  return {
+    id: row.id,
+    kind: row.kind as SourceKind,
+    origin: normalizeSourceOrigin(row.origin),
+    name: row.name,
+    content: row.content,
+    createdAt: row.created_at,
+  };
 }
 
 function toRevision(row: RevisionRow): NodeRevision {

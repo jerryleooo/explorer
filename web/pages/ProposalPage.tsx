@@ -6,7 +6,7 @@ import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
 import { ShortcutHelp, Workspace } from "../components/Workspace";
-import { AUTHORSHIP_LABEL, NODE_TYPE_LABEL } from "../labels";
+import { AUTHORSHIP_LABEL, NODE_TYPE_LABEL, SOURCE_ORIGIN_LABEL, formatClaimAttribution } from "../labels";
 import { useStore } from "../store";
 
 export function ProposalPage() {
@@ -138,6 +138,7 @@ export function ProposalPage() {
             <div className="diff">
               <span className="draft-badge">Proposed graph</span>
               <Link to={`/sources/${proposal.sourceId}`} className="muted">{proposal.sourceName}</Link>
+              <span className="muted small">· {SOURCE_ORIGIN_LABEL[proposal.sourceOrigin]}</span>
               {counts.map(([t, n]) => (
                 <span key={t} className={`diff-chip type-${t}`}>+ {NODE_TYPE_LABEL[t]} {n}</span>
               ))}
@@ -199,7 +200,7 @@ export function ProposalPage() {
                   <span className="grow">
                     <strong>{n.title}</strong>
                     <div className="muted small">
-                      {NODE_TYPE_LABEL[n.type]} · {AUTHORSHIP_LABEL[n.authorship]}
+                      {NODE_TYPE_LABEL[n.type]} · {formatClaimAttribution(n.claimAttribution)} · {AUTHORSHIP_LABEL[n.authorship]}
                       {n.frontier ? " · ◎ Frontier" : ""}
                     </div>
                   </span>

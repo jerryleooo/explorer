@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import type { Source } from "../../src/domain/types";
 import { api } from "../api";
-import { relativeTime } from "../labels";
+import { SOURCE_ORIGIN_LABEL, relativeTime } from "../labels";
 
 export function SourcePage() {
   const { sourceId = "" } = useParams();
@@ -29,7 +29,9 @@ export function SourcePage() {
     <main className="page source-page">
       <button className="btn ghost small" onClick={() => navigate(-1)}>← Back</button>
       <h2>{source.name}</h2>
-      <p className="muted small">{source.kind} · imported {relativeTime(source.createdAt)} · {lines.length} lines</p>
+      <p className="muted small">
+        {source.kind} · {SOURCE_ORIGIN_LABEL[source.origin]} · imported {relativeTime(source.createdAt)} · {lines.length} lines
+      </p>
       <div className="source-text">
         {lines.map((line, i) => (
           <div key={i} ref={i + 1 === start ? highlight : undefined} className={inRange(i + 1) ? "line hl" : "line"}>
