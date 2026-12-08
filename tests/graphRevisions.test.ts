@@ -622,6 +622,92 @@ for (const driver of DRIVERS) {
       });
     });
 
+    describe("AC5: review interleavings (PR #14 review 6240166550)", () => {
+      const NOW = () => new Date("2026-12-08T10:00:00.000Z");
+
+      /** Runs `during` after the first request has planned, right before its batch. */
+      async function twoOps(during: (other: SqlGraphRepository, proposalId: string, seedId: string) => Promise<void>) {
+        const ctx = driver.create();
+        let armed = false;
+        let proposalId = "";
+        let hId = "";
+        const repo = new SqlGraphRepository(ctx.db, {
+          now: NOW,
+          beforeDecisionCommit: async () => {
+            if (!armed) return;
+            armed = false;
+            await during(new SqlGraphRepository(ctx.db, { now: NOW }), proposalId, hId);
+          },
+        });
+        const seed = await seedGraphA(repo);
+        hId = seed.h.id;
+        const created = await repo.createPatchProposal({
+          operations: [
+            { opId: "op-a", kind: "update_node", nodeId: seed.h.id, set: { title: "After" } },
+            { opId: "op-b", kind: "update_node", nodeId: seed.q.id, set: { body: "B" } },
+          ],
+        });
+        proposalId = created.proposal.id;
+        armed = true;
+        const state = async () => ({
+          ops: await ctx.queryAll<{ id: string; status: string }>(`SELECT id, status FROM proposal_operations WHERE proposal_id = ? ORDER BY ord`, [proposalId]),
+          proposal: (await ctx.queryAll<{ status: string }>(`SELECT status FROM proposals WHERE id = ?`, [proposalId]))[0]!.status,
+          logs: (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [proposalId]))[0]!.c,
+          head: (await ctx.queryAll<{ seq: number }>(`SELECT MAX(seq) AS seq FROM graph_revisions`))[0]!.seq,
+        });
+        return { ctx, repo, seed, proposalId, state };
+      }
+
+      it("a reject of a different op that commits first makes the planned accept a REVIEW_CONFLICT; the retry closes the proposal", async () => {
+        const run = await twoOps(async (other, proposalId) => {
+          await other.decideOperations(proposalId, { reject: ["op-b"], idempotencyKey: "diff-reject" });
+        });
+        const headBefore = run.seed.headSeq;
+        await expect(run.repo.decideOperations(run.proposalId, { accept: ["op-a"], idempotencyKey: "diff-accept" })).rejects.toMatchObject({
+          code: "REVIEW_CONFLICT",
+        });
+        expect(await run.state()).toEqual({
+          ops: [{ id: "op-a", status: "pending" }, { id: "op-b", status: "rejected" }],
+          proposal: "open",
+          logs: 1,
+          head: headBefore,
+        });
+
+        await run.repo.decideOperations(run.proposalId, { accept: ["op-a"], idempotencyKey: "diff-accept" });
+        expect(await run.state()).toEqual({
+          ops: [{ id: "op-a", status: "accepted" }, { id: "op-b", status: "rejected" }],
+          proposal: "accepted",
+          logs: 2,
+          head: headBefore + 1,
+        });
+      });
+
+      it.each(["accept", "reject"] as const)("a duplicate %s with the same key and body replays when the twin commits first", async (action) => {
+        const input = { [action]: ["op-a"], idempotencyKey: `twin-${action}` };
+        let twin: unknown;
+        const run = await twoOps(async (other, proposalId) => {
+          twin = await other.decideOperations(proposalId, input);
+        });
+        const result = await run.repo.decideOperations(run.proposalId, input);
+        expect(twin).toMatchObject({ replayed: false });
+        expect(result.replayed).toBe(true);
+        expect(result.revision?.seq ?? null).toBe(action === "accept" ? run.seed.headSeq + 1 : null);
+        const after = await run.state();
+        expect(after.logs).toBe(1);
+        expect(after.head).toBe(run.seed.headSeq + (action === "accept" ? 1 : 0));
+      });
+
+      it("the same key with a different body is not replayed", async () => {
+        const run = await twoOps(async (other, proposalId) => {
+          await other.decideOperations(proposalId, { reject: ["op-b"], idempotencyKey: "shared" });
+        });
+        await expect(run.repo.decideOperations(run.proposalId, { reject: ["op-a"], idempotencyKey: "shared" })).rejects.toMatchObject({
+          code: "IDEMPOTENCY_KEY_REUSED",
+        });
+        expect((await run.state()).logs).toBe(1);
+      });
+    });
+
     describe("AC6: per-input comparisons, persisted last-seen cursor across reloads", () => {
       it("AC6: tracks separate bases for partial-accept B1, draft B2, no-op B3, and never advances last-seen until explicit forward-only ack", async () => {
         const ctx = driver.create();
