@@ -1,78 +1,84 @@
 import { describe, expect, it } from "vitest";
+import { D1SqlDatabase } from "../src/storage/d1";
+import type { SqlDatabase } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
+import { D1Shim } from "./d1Shim";
+import { LARGE_DOMAINS, LARGE_SUMMARY, buildLargeGraph } from "./fixtures/largeGraph";
 import { NodeSqliteDatabase } from "./nodeSqlite";
 
-describe("AC9: 1200-node persisted diff identity", () => {
-  it("pages, filters and ignores layout-only moves without moving the cursor", async () => {
-    const db = new NodeSqliteDatabase();
-    const repo = new SqlGraphRepository(db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
-    const domains = ["Arbitrage", "AI", "Energy", "Macro", "Bio", "Climate"];
-    const seedOps = [];
-    for (let i = 0; i < 1200; i++) {
-      seedOps.push({
-        opId: `n-${i}`,
-        kind: "add_node" as const,
-        node: { id: `n-${i}`, type: "question" as const, title: `Node ${i}`, domain: domains[i % domains.length]!, x: i, y: i % 12 },
-      });
-      if (i >= 12) {
-        seedOps.push({
-          opId: `e-${i}`,
-          kind: "add_edge" as const,
-          edge: { id: `e-${i}`, sourceId: `n-${i - 12}`, targetId: `n-${i}`, type: "led_to" as const },
-          dependsOn: [`n-${i - 12}`, `n-${i}`],
-        });
-      }
-    }
-    const seeded = await repo.createPatchProposal({ operations: seedOps, idempotencyKey: "scale-seed" });
-    const base = await repo.decideOperations(seeded.proposal.id, { accept: "all", includeDependencies: true, idempotencyKey: "scale-seed-accept" });
-    expect((await repo.getGraph()).nodes).toHaveLength(1200);
-    await repo.ackCursor(base.revision!.seq);
+const DRIVERS: Array<[string, () => { db: SqlDatabase; reload: () => SqlDatabase }]> = [
+  [
+    "NodeSqliteDatabase",
+    () => {
+      const db = new NodeSqliteDatabase();
+      return { db, reload: () => db };
+    },
+  ],
+  [
+    "D1SqlDatabase(d1Shim)",
+    () => {
+      const shim = new D1Shim();
+      return {
+        db: new D1SqlDatabase(shim.asD1Database()),
+        reload: () => new D1SqlDatabase(new D1Shim({ sqlite: shim.sqlite, skipMigrations: true }).asD1Database()),
+      };
+    },
+  ],
+];
 
-    const expected = new Set<string>();
-    for (let rev = 0; rev < 16; rev++) {
-      const ops = [];
-      for (let j = 0; j < 5; j++) {
-        const id = rev * 5 + j;
-        if (id < 40) {
-          ops.push({ opId: `chg-${id}`, kind: "update_node" as const, nodeId: `n-${id * 20}`, set: { body: `change ${id}` } });
-          expected.add(`node:n-${id * 20}`);
-        } else if (id < 60) {
-          const edgeId = `x-${id}`;
-          ops.push({ opId: `edge-${id}`, kind: "add_edge" as const, edge: { id: edgeId, sourceId: `n-${id}`, targetId: `n-${id + 30}`, type: "supports" as const } });
-          expected.add(`edge:${edgeId}`);
-        } else if (id < 70) {
-          ops.push({ opId: `move-${id}`, kind: "update_node" as const, nodeId: `n-${100 + id}`, set: { domain: "Moved" } });
-          expected.add(`node:n-${100 + id}`);
-        } else {
-          ops.push({ opId: `title-${id}`, kind: "update_node" as const, nodeId: `n-${200 + id}`, set: { title: `Retitled ${id}` } });
-          expected.add(`node:n-${200 + id}`);
-        }
-      }
-      const created = await repo.createPatchProposal({ operations: ops, idempotencyKey: `scale-d-${rev}` });
-      await repo.decideOperations(created.proposal.id, { accept: "all", idempotencyKey: `scale-d-${rev}-accept` });
-    }
+describe.each(DRIVERS)("[%s] AC9: 1,200-node persisted diff", (name, makeDriver) => {
+  it("is complete and identical across reload, paging, filters and layout-only moves", { timeout: 60_000 }, async () => {
+    const driver = makeDriver();
+    const repo = new SqlGraphRepository(driver.db);
+    const { base, head, expectedIds } = await buildLargeGraph(repo);
+    expect((await repo.getGraph()).nodes).toHaveLength(1204);
+    await repo.ackCursor(base);
 
-    const head = await repo.getHead();
-    const full = await repo.diffRevisions(base.revision!.seq, head.seq);
-    expect(new Set(full.entries.map((e) => e.entityKey))).toEqual(expected);
-    const pages = [];
+    const started = performance.now();
+    const full = await repo.diffRevisions(base, head);
+    const elapsed = performance.now() - started;
+    console.info(`AC9 ${name}: full diff of ${full.entries.length} entries in ${elapsed.toFixed(0)} ms`);
+    expect(elapsed).toBeLessThan(5_000);
+
+    const ids = (diff: { entries: Array<{ changeId: string }> }) => diff.entries.map((e) => e.changeId);
+    expect([...ids(full)].sort()).toEqual(expectedIds);
+    expect(full.totalSummary).toMatchObject(LARGE_SUMMARY);
+    expect(ids(await repo.diffRevisions(base, head))).toEqual(ids(full));
+    expect(ids(await new SqlGraphRepository(driver.reload()).diffRevisions(base, head))).toEqual(ids(full));
+
+    const paged: string[] = [];
     let cursor: string | undefined;
     do {
-      const page = await repo.diffRevisions(base.revision!.seq, head.seq, { limit: 25, cursor });
-      pages.push(...page.entries.map((e) => e.changeId));
+      const page = await repo.diffRevisions(base, "head", { limit: 25, cursor });
+      paged.push(...ids(page));
       cursor = page.page.nextCursor ?? undefined;
     } while (cursor);
-    expect(pages).toEqual(full.entries.map((e) => e.changeId));
+    expect(paged).toEqual(ids(full));
 
-    const filtered = await repo.diffRevisions(base.revision!.seq, head.seq, { domain: "Moved" });
-    expect(filtered.totalSummary).toEqual(full.totalSummary);
-    expect(filtered.entries.every((e) => full.entries.some((fullEntry) => fullEntry.changeId === e.changeId))).toBe(true);
+    const seen = new Set<string>();
+    for (const domain of LARGE_DOMAINS) {
+      const filtered = await repo.diffRevisions(base, head, { domain });
+      expect(filtered.totalSummary).toEqual(full.totalSummary);
+      expect(ids(full)).toEqual(expect.arrayContaining(ids(filtered)));
+      ids(filtered).forEach((id) => seen.add(id));
+    }
+    expect([...seen].sort()).toEqual(expectedIds);
 
-    const cursorBefore = await repo.getCursor("last_seen");
-    const revBefore = (await repo.getHead()).seq;
-    for (let i = 0; i < 500; i++) await repo.updateNode(`n-${i}`, { x: 100000 + i, y: -100000, pinned: true });
-    expect((await repo.getHead()).seq).toBe(revBefore);
-    expect(await repo.getCursor("last_seen")).toEqual(cursorBefore);
-    expect((await repo.diffRevisions(base.revision!.seq, head.seq)).entries.map((e) => e.changeId)).toEqual(full.entries.map((e) => e.changeId));
+    const cursorBefore = await repo.getCursor();
+    for (let i = 0; i < 500; i++) await repo.updateNode(`lg-${i % 20}-${Math.floor(i / 20)}`, { x: 900_000 + i, y: -900_000, pinned: true });
+    expect((await repo.getHead()).seq).toBe(head);
+    expect(await repo.getCursor()).toEqual(cursorBefore);
+    expect(ids(await repo.diffRevisions(base, "head"))).toEqual(ids(full));
+  });
+
+  it("keeps a page sequence pinned while new revisions arrive", { timeout: 60_000 }, async () => {
+    const repo = new SqlGraphRepository(makeDriver().db);
+    const { base, head, expectedIds } = await buildLargeGraph(repo);
+    const first = await repo.diffRevisions(base, "head", { limit: 50 });
+    await repo.createNode({ type: "question", title: "arrived between pages" });
+    const second = await repo.diffRevisions(base, "head", { limit: 50, cursor: first.page.nextCursor! });
+    expect(second.to).toMatchObject({ seq: head });
+    expect([...first.entries, ...second.entries].map((e) => e.changeId).sort()).toEqual(expectedIds);
+    await expect(repo.diffRevisions(base, "head", { cursor: "nonsense" })).rejects.toMatchObject({ code: "INVALID_CURSOR" });
   });
 });

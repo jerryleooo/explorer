@@ -4,6 +4,8 @@ import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { app } from "../worker/index";
 import { D1Shim } from "./d1Shim";
 import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
+import { LARGE_SUMMARY, buildLargeGraph } from "./fixtures/largeGraph";
+import { buildTimeline } from "./fixtures/timeline";
 
 function makeApiHarness() {
   const shim = new D1Shim();
@@ -176,5 +178,44 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
     const detailRes = await req("GET", `/revisions/${seed.headSeq}`);
     expect(detailRes.status).toBe(200);
     expect((detailRes.body.revision as { seq: number }).seq).toBe(seed.headSeq);
+  });
+
+  it("AC8: serves non-adjacent, historical and time-range comparisons over HTTP", async () => {
+    const { repo, req } = makeApiHarness();
+    const tl = await buildTimeline(repo);
+
+    const diff = await req("GET", `/diff?from=${tl.r1}&to=${tl.r14}`);
+    expect(diff.status).toBe(200);
+    expect(diff.body.totalSummary).toMatchObject({ nodesMerged: 3, nodesRemoved: 2 });
+    const at13 = await req("GET", `/graph?revision=${tl.r13}`);
+    expect((at13.body.nodes as Array<{ id: string }>).some((n) => n.id === tl.ids.s)).toBe(true);
+    expect((at13.body.anchors as Array<{ id: string }>).some((a) => a.id === tl.anchors.p)).toBe(true);
+
+    const range = await req("GET", "/diff?fromTime=2020-01-01T00:00:00Z&toTime=2099-01-01T00:00:00Z");
+    expect(range.body).toMatchObject({ available: true, fromSeq: 0, toSeq: tl.r14, rule: "half-open", empty: false });
+    const quiet = await req("GET", "/diff?fromTime=2098-01-01T00:00:00Z&toTime=2099-01-01T00:00:00Z");
+    expect(quiet.body).toMatchObject({ empty: true, entries: [] });
+    expect((await req("GET", "/revisions/at?time=yesterday")).status).toBe(422);
+  });
+
+  it("AC9: pages and filters a 1,200-node comparison over HTTP without losing changes", { timeout: 60_000 }, async () => {
+    const { repo, req } = makeApiHarness();
+    const { base, head, expectedIds } = await buildLargeGraph(repo);
+
+    const paged: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const query: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      const page = await req("GET", `/diff?from=${base}&to=${head}&limit=25${query}`);
+      expect(page.body.totalSummary).toMatchObject(LARGE_SUMMARY);
+      paged.push(...(page.body.entries as Array<{ changeId: string }>).map((e) => e.changeId));
+      cursor = (page.body.page as { nextCursor: string | null }).nextCursor;
+    } while (cursor);
+    expect([...paged].sort()).toEqual(expectedIds);
+
+    const filtered = await req("GET", `/diff?from=${base}&to=${head}&domain=AI&kinds=changed&entityTypes=node`);
+    const subset = (filtered.body.entries as Array<{ changeId: string }>).map((e) => e.changeId);
+    expect(subset.length).toBeGreaterThan(0);
+    expect(expectedIds).toEqual(expect.arrayContaining(subset));
   });
 });
