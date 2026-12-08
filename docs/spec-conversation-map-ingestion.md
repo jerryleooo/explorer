@@ -670,7 +670,7 @@ The headless checks in the E2E assert the backend state behind each screenshot (
 | 1 | **#6 versioned graph diff** ([spec](./spec-versioned-graph-diff.md), implementation PR #14) | Spec merged. Implementation open | **Hard prerequisite for all #9 code.** #9 needs `0004_graph_revisions.sql`, `graph_revisions`, typed patches, `proposal_review_log` and its CAS, the `decisions` / `refresh` / `operations` / `diff` endpoints, the `stale` flag, duplicate normalization and `tests/d1Shim.ts`. The #9 implementation branch starts from `main` only after PR #14 is merged. It does not branch from PR #14 or copy its code |
 | 2 | **#7 graph diff workspace** ([spec](./spec-graph-diff-workspace.md), implementation PR #19 and later #7 slices) | Spec merged. PR #19 open as a first slice: read-only comparison view API, change list, `/proposals/:id` → `/map?view=diff&compare=input:<id>` redirect. By its own description it lacks the Before/Diff/After canvas encodings, the review bar actions, E2E and screenshots | **Gated by #7 capabilities, not by PR #19 alone.** #9 does not build #7's review UI (§14). (a) The composer, thread and tray (§13.2 step 3a) need nothing from #7. (b) The in-place review handoff and every browser acceptance that reviews on the canvas (§13.2 step 3b; AC1/AC2/AC3/AC6 E2E, screenshots S2–S8) need #7 on `main` with: the Before/Diff/After canvas encodings for a proposal comparison, the review bar with op-level accept/reject wired to #6 `decisions`, and a stable entry point that opens a given proposal in Diff mode on the map. #7's own acceptance for those parts must pass. The #9 backend slices (§13.2 steps 1–2) depend only on #6 |
 | 3 | **#20 graph-aware context retrieval** | Issue only | **Hard prerequisite for every retrieval-backed slice:** AI organize turns, AI Q&A and no-AI Q&A (§4.2, §5). #9 builds no replacement retrieval. Structural organize turns do not use retrieval and are not blocked |
-| 3b | **#21 graph tool API & MCP server**, with agentaab #1472 (structured results and repair), #1473 (run-scoped read-only tools) and #1476 (Explorer dogfood) | Issues only | **Hard prerequisite for the tool-using path and its acceptance (§6.1).** It is not needed for the single-completion path. #21 needs real authentication and workspace authorization (§13.4) |
+| 3b | **#21 graph tool API & MCP server**, with agentaab #1472 (structured results and repair), #1473 (run-scoped read-only tools) and #1476 (Explorer dogfood) | Issues only | **Hard prerequisite for the tool-using path and its acceptance (§6.1).** It is not needed for the single-completion path. Its inbound authentication behind Access is pending Jerry's decision (§13.4) |
 | 4 | #8 natural exploration map (design PR #13) | Design in review. No implementation | **Soft coordination, not a prerequisite.** "Focus on the proposal's changed neighborhood" uses whatever map focus or `fitView` behaviour is on `main` at implementation time. If #8 has shipped, #9 calls its focus command. #9 never implements placement, camera or projection APIs. #8 also plans a presentation migration (§13.3 covers numbering) |
 | 5 | #16 open graph format | Issue only | **Downstream of #9, not a prerequisite.** #9 extends the current `GraphExport` v1 additively (§3.3). #16 later maps those conversation rows into its Workspace Archive ("sessions/conversations"). To keep that lossless, #9 keeps stable IDs, one source row per occurrence with exact bytes and origin, and keeps secrets out of `producer` / `error`. Trace IDs are diagnostic metadata that #16 may exclude |
 
@@ -679,7 +679,7 @@ The headless checks in the E2E assert the backend state behind each screenshot (
 The implementation may use one PR or several stacked PRs, in this order. Each slice runs the §12.1 gates that apply to it.
 
 1. **Schema and repository** (needs #6): migration (§13.3), repository methods, `completeTurnWithProposal`, and the migration, concurrency and fault-injection tests.
-2. **Turn service and API with the structural producer** (needs #6): admission, idempotency, lock, outcome guard, retry/cancel, refinement CAS, the §8 endpoints, and AC2/AC3/AC4/AC8 in structural mode and fake-agentaab mode.
+2. **Turn service and API with the structural producer** (needs #6). This slice adds the shared `/api/*` Access-assertion middleware of §13.4, unless another issue has already put it on `main`: admission, idempotency, lock, outcome guard, retry/cancel, refinement CAS, the §8 endpoints, and AC2/AC3/AC4/AC8 in structural mode and fake-agentaab mode.
 3. **Conversation panel UI, in two parts.**
    - **3a. Composer, thread and tray** (needs only steps 1–2): §9's panel, composer (intent, mode, origins, focus, IndexedDB retention), thread rendering, turn states, retry/cancel and the pending-draft tray. A draft's "Review" action links to whatever proposal review entry point is on `main` (the existing proposal page or #7's Diff route) and does not add review controls. E2E for 3a covers submit, statuses, errors, retention and reload, with decisions made through the #6 API. It does not claim in-place review. Screenshots S1, S5 (the thread part), S11, S12 and S13.
    - **3b. In-place review handoff** (needs the #7 capabilities listed in §13.1 row 2 on `main`): open a turn's proposal in Diff mode on the same canvas, op decisions from the turn card through #7's review bar, refinement comparison and stale re-review views. This part carries the AC1/AC2/AC3/AC6 browser acceptance and screenshots S2–S8. Until #7 delivers these parts, 3b is reported as blocked and those acceptance items are not claimed.
@@ -700,26 +700,49 @@ The structural, no-AI organize flow (slices 1–3a) is useful on its own and can
 
   Locally, a schema rollback can also be done by resetting local D1 state (`.wrangler/state`) and re-running `pnpm db:migrate:local`. The implementation PR includes the reverse script as documentation only and does not run it against any remote database.
 
-### 13.4 Release prerequisites (not part of #9 and not assumed to exist)
+### 13.4 Production target, access and release prerequisites
 
-Checked on 2026-12-08:
+**State on 2026-12-08:**
 
-- The current Cloudflare account has **no `explorer` Worker and no `explorer` D1 database**.
+- The current Cloudflare account has no `explorer` Worker and no `explorer` D1 database.
 - `wrangler.jsonc` has a placeholder `database_id` (`00000000-…`).
-- **`/api/*` has no authentication.** The repository is scoped to one fixed workspace.
-- The repository has no `.github/workflows`, so no CI and no automatic deploy. The §12.1 gates are run locally and their output is pasted in the PR.
+- `/api/*` has no authentication, and the repository is scoped to one fixed workspace.
+- The repository has no `.github/workflows`, so there is no CI and no automatic deploy. The §12.1 gates are run locally and their output is pasted in the PR.
 
-The production target has been asked of the owner separately. Until it is decided, **"production environment and authentication" is a release blocker** for #9:
+**Production target (decided by Jerry, 2026-12-08; a design premise):**
 
-1. Decide the production target. The owner then creates the Worker and D1 database and sets the real `database_id`.
-2. Add authentication and workspace authorization for `/api/*`. #9 adds endpoints that store user material and trigger billable agentaab calls, so they must not be deployed unauthenticated.
-3. The owner publishes `propose-graph-patch` and `answer-from-graph` and sets agentaab credentials as Worker secrets.
-4. The owner runs `pnpm db:migrate:remote`, which applies every migration in `migrations/` of the release commit in order. That list is recorded in the release notes and includes #6's migration, any other merged migration and #9's. No production database exists today, so the first run starts from an empty database.
+- Production is a new `explorer` Worker plus a new `explorer` D1 database in the current Cloudflare account.
+- **Cloudflare Access** protects the whole Worker hostname (the SPA, assets and `/api/*`). Its policy allows only Jerry's own identity.
+- Deployment happens only after all Explorer issues pass acceptance. No resource is created now: no Worker, D1 database or Access application. The implementer creates none of them (§14).
 
-**How #9 handles authorization before step 2.** The "workspace/thread authorization" in §4.0, §7.2 and §8 is implemented as a request-context seam. It resolves the workspace from the request context (the existing fixed workspace locally) and checks that every turn, proposal and source ID belongs to it. Tests cover a foreign workspace ID through the repository. #9 does not build login or user accounts. The implementer creates no Cloudflare resources, deploys nothing, runs no remote migration and does not write to any production data (§14).
+**Release steps (owner-run, after acceptance):**
+
+1. Create the Worker and D1 database and set the real `database_id`.
+2. Create the Access application and its "only Jerry" policy for the Worker hostname. Configure the Worker's Access verification values (team domain and application audience tag) as Worker configuration.
+3. Publish `propose-graph-patch` and `answer-from-graph`, and set the agentaab runtime credentials as Worker secrets.
+4. Run `pnpm db:migrate:remote`, which applies every migration in `migrations/` of the release commit in order. The release notes record that list (#6's migration, any other merged migration and #9's). The first run starts from an empty database.
+5. Deploy.
+
+**Callers of #9 and how each authenticates.** #9 is used only behind Access.
+
+| Caller | Path | Authentication |
+| --- | --- | --- |
+| Jerry's browser (composer, thread, review, Q&A) | Inbound through Access to `/api/conversation/*` and the #6 review endpoints | The Access login session. As defence in depth, the Worker also verifies the `Cf-Access-Jwt-Assertion` JWT on every `/api/*` request: signature against the team's keys, audience tag, expiry, and an identity equal to the single allowed one. It fails closed with `401` when the assertion is missing or invalid. The verified identity maps to the single workspace, which is the trusted scope for §4.0, §4.2, §7.2 and §8. There is no login, user table or new credential in Explorer |
+| Explorer Worker → agentaab runtime (both capabilities, single-completion path) | Outbound from the Worker. Access is not involved | The existing agentaab runtime token and guest ID, held as Worker secrets (§6). This is not a new kind of credential and opens no inbound surface |
+| agentaab runtime → Explorer #21 read tools (tool path, §6.1) | **Inbound, non-browser**. It cannot use Jerry's Access session | **Pending Jerry's decision** (below). Until decided, the tool path is not available in production and stays verified only locally. The single-completion path is unaffected |
+| Agents or external services pushing conversations or material into #9 | None. #9 has no such endpoint, and turns are created only from the browser composer | Out of scope. Adding one would be a new open surface and needs Jerry's decision first |
+| Smoke scripts, Playwright E2E | Local `pnpm dev` only | No Access. Running them against production is not authorized (§14) |
+
+**Local development.** `pnpm dev` runs without Access. Verification is skipped only when the Access configuration values are absent **and** `EXPLORER_LOCAL_DEV=1` is set in the git-ignored `.dev.vars`. A Worker with neither refuses `/api/*` (fail closed). The release checklist confirms that the deployed configuration has the Access values and not the local-dev flag. Tests cover a valid assertion, a missing assertion, a wrong audience, an expired assertion and a different identity, using a locally generated test key.
+
+**Pending Jerry's decision (anything beyond "Jerry only" or needing a new credential):**
+
+1. **Inbound authentication for agentaab → #21 tools behind Access.** One option is a Cloudflare Access service token issued to the agentaab runtime, allowed by a policy limited to the #21 tool paths and combined with #21's run-scoped grant (§6.1). This adds a new credential and a non-human caller. The other option is a separate Access bypass for the tool paths that relies on #21's grant alone, which widens the open surface. Either one widens "Jerry only". The choice belongs to #21's design, and #9 consumes it.
+2. **Any non-browser push API for conversations** (for example, an agent sending a transcript into the thread). It is not planned. If wanted, it needs its own caller identity and credential.
 
 ## 14. Authorization Limits
 
+- **No Cloudflare resources:** no Worker, D1 database, Access application, Access policy or service token is created.
 - **No production deployment and no remote D1 migration** (`pnpm deploy` and `pnpm db:migrate:remote` are not authorized). Verification is local only.
 - **No publishing of agentaab capabilities by the implementer.** The owner publishes `propose-graph-patch` and `answer-from-graph` from the generated definitions. The real-runtime smoke uses only credentials the owner places in the git-ignored `.dev.vars`. Tokens, slugs bound to tokens and raw agentaab payloads containing secrets are never printed, committed or included in the PR.
 - **No provider SDKs or keys** in Explorer, and **no changes to `.github/workflows`**.
