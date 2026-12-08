@@ -3,8 +3,8 @@
 - **Issue:** [jerryleooo/explorer#9](https://github.com/jerryleooo/explorer/issues/9)
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) (Graph First, Chat as Input, Diff as Feedback; Workflow D/E)
 - **Foundation:** [#6 Versioned Graph Diff](https://github.com/jerryleooo/explorer/issues/6), [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (merged via PR #10). This spec builds on its revisions, typed patches, decisions, refresh, strict proposition-equivalence normalization (§4.1) and per-input diffs, and does not redefine them. #9 consumes #6's **observable contract**: a proposal's immutable input base and mutable review base, its `stale` flag, op statuses (`pending | conflict | accepted | rejected`), the `decisions`, `refresh`, `operations` edit and `merge-candidates` endpoints, and the per-input `proposed` / `pending` (preview) / `committed` diffs.
-- **Depends on:** [#7 Graph Diff Workspace](./spec-graph-diff-workspace.md) (merged via PR #11) for in-place Before/Diff/After review, the change navigator and op-level decisions
-- **Coordinates with:** #8 (incremental placement, camera, Focus on Changes), #3 / [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) (attribution principles stay in force)
+- **Depends on:** #6 implementation (PR #14) for all code, and [#7 Graph Diff Workspace](./spec-graph-diff-workspace.md) (spec merged via PR #11; implementation PR #19) for in-place Before/Diff/After review, the change navigator and op-level decisions. The order, D1 migration and release prerequisites are in §13
+- **Coordinates with:** #8 (incremental placement, camera, Focus on Changes), #16 (open graph format), #20 (context retrieval), #3 / [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) (attribution principles stay in force)
 - **Status:** Design Review (Stage 1)
 
 ## 1. Product Boundary & Goal
@@ -606,7 +606,54 @@ Tests are named with their AC prefix, so `-t "ACn"` selects them.
 
 The headless checks in the E2E assert the backend state behind each screenshot (S1–S13) so the screenshots are not the only evidence. The PR reports browser, OS and viewport.
 
-## 13. Authorization Limits
+## 13. Implementation Order, D1 Migration & Release Prerequisites
+
+### 13.1 Dependency order (checked against live GitHub on 2026-12-08)
+
+| Order | Item | State on 2026-12-08 | Relation to #9 |
+| --- | --- | --- | --- |
+| 0 | #3 source origin and claim attribution | Implemented on `main` (`1645637`, migration `0003`) | Done. #9 applies its rules unchanged |
+| 1 | **#6 versioned graph diff** ([spec](./spec-versioned-graph-diff.md), implementation PR #14) | Spec merged. Implementation open | **Hard prerequisite for all #9 code.** #9 needs `0004_graph_revisions.sql`, `graph_revisions`, typed patches, `proposal_review_log` and its CAS, the `decisions` / `refresh` / `operations` / `diff` endpoints, the `stale` flag, duplicate normalization and `tests/d1Shim.ts`. The #9 implementation branch starts from `main` only after PR #14 is merged. It does not branch from PR #14 or copy its code |
+| 2 | **#7 graph diff workspace** ([spec](./spec-graph-diff-workspace.md), implementation PR #19) | Spec merged. Implementation open | **Hard prerequisite for the #9 UI slice and browser evidence** (in-place Before/Diff/After, change navigator, op-level decisions invoked from turn cards; AC1/AC2/AC3/AC6 E2E and screenshots S2–S8). The #9 backend slices (§13.2 steps 1–3) depend only on #6 and may proceed while #19 is open. If #19 does not add the Playwright harness, #9 adds it (§12.1) |
+| 3 | #20 graph-aware context retrieval | Issue only | **Not a prerequisite.** If #20's Graph Query Service is on `main` before #9's context slice starts, `context.ts` (§4.2) is a thin adapter over it with the same manifest contract. Otherwise #9 ships `context.ts` as specified, and #20 later replaces its internals without changing the manifest, budget or determinism tests |
+| 4 | #8 natural exploration map (design PR #13) | Design in review. No implementation | **Soft coordination, not a prerequisite.** "Focus on the proposal's changed neighborhood" uses whatever map focus or `fitView` behaviour is on `main` at implementation time. If #8 has shipped, #9 calls its focus command. #9 never implements placement, camera or projection APIs. #8 also plans a presentation migration (§13.3 covers numbering) |
+| 5 | #16 open graph format | Issue only | **Downstream of #9, not a prerequisite.** #9 extends the current `GraphExport` v1 additively (§3.3). #16 later maps those conversation rows into its Workspace Archive ("sessions/conversations"). To keep that lossless, #9 keeps stable IDs, one source row per occurrence with exact bytes and origin, and keeps secrets out of `producer` / `error`. Trace IDs are diagnostic metadata that #16 may exclude |
+
+### 13.2 Slices within the #9 implementation
+
+The implementation may use one PR or several stacked PRs, in this order. Each slice runs the §12.1 gates that apply to it.
+
+1. **Schema and repository** (after #6): migration (§13.3), repository methods, `completeTurnWithProposal`, and the migration, concurrency and fault-injection tests.
+2. **Turn service and API with the structural producer**: admission, idempotency, lock, outcome guard, retry/cancel, refinement CAS, the §8 endpoints, and AC2/AC3/AC4/AC8 in structural mode and fake-agentaab mode.
+3. **AI producers and Q&A**: `patchContract.ts`, `answerContract.ts`, generated capability JSON, the context retrieval (§4.2), §5, AC1/AC5/AC7 against the stub. The real-runtime run follows §12.1, or the blocker is recorded.
+4. **Conversation panel UI** (after #7 / PR #19 is merged): §9, the bilingual E2E, screenshots and AC6.
+
+### 13.3 D1 migration
+
+- **Required: yes.** There is one new file, `migrations/0005_conversation_ingestion.sql`, with the DDL in §3.1. `0005` is provisional. At implementation time it takes the next free number after the newest migration on `main` (after #6's `0004` and any already merged #8 presentation migration). If another migration merges first, it is renumbered before merge. A migration that has been applied anywhere is never edited.
+- **Additive only.** It creates seven tables (`conversation_threads`, `conversation_turns`, `conversation_turn_attempts`, `conversation_thread_locks`, `conversation_turn_outcomes`, `conversation_messages`, `proposal_sources`) and two indexes. It adds two nullable columns, `proposals.turn_id` and `proposals.supersedes_proposal_id`. It does not drop, rename or rewrite anything, and it does not backfill. The new enum values (`input_kind = 'conversation'`, `status = 'superseded'`) live in existing `TEXT` columns.
+- **Verification:** `pnpm db:migrate:local` on a fresh state and on a seeded state already at the previous migration, plus `tests/conversationMigration.test.ts`. That test also checks that the existing #6 repository reads (proposals list, proposal diff, export) still work on the migrated schema with and without conversation rows.
+- **Rollback.** Wrangler D1 has no down migrations, so no down file is added to `migrations/`. Code rollback works because the schema is additive: older code ignores the new tables and nullable columns. One limit applies: after conversation turns exist, older code would list `superseded` / `conversation` proposals in `GET /api/proposals` with unfamiliar values. This is acceptable for local data. A local schema rollback means resetting local D1 state (`.wrangler/state`) and re-running `pnpm db:migrate:local`. The implementation PR documents, without running it, a manual reverse script for an environment that has the migration applied: drop the seven tables in reverse dependency order and the two columns (`ALTER TABLE proposals DROP COLUMN`). No production database exists today (§13.4), so the first production deploy would apply 0001–0005 in order on an empty database.
+
+### 13.4 Release prerequisites (not part of #9 and not assumed to exist)
+
+Checked on 2026-12-08:
+
+- The current Cloudflare account has **no `explorer` Worker and no `explorer` D1 database**.
+- `wrangler.jsonc` has a placeholder `database_id` (`00000000-…`).
+- **`/api/*` has no authentication.** The repository is scoped to one fixed workspace.
+- The repository has no `.github/workflows`, so no CI and no automatic deploy. The §12.1 gates are run locally and their output is pasted in the PR.
+
+The production target has been asked of the owner separately. Until it is decided, **"production environment and authentication" is a release blocker** for #9:
+
+1. Decide the production target. The owner then creates the Worker and D1 database and sets the real `database_id`.
+2. Add authentication and workspace authorization for `/api/*`. #9 adds endpoints that store user material and trigger billable agentaab calls, so they must not be deployed unauthenticated.
+3. The owner publishes `propose-graph-patch` and `answer-from-graph` and sets agentaab credentials as Worker secrets.
+4. Apply remote migrations 0001–0005 (owner-run `pnpm db:migrate:remote`).
+
+**How #9 handles authorization before step 2.** The "workspace/thread authorization" in §4.0, §7.2 and §8 is implemented as a request-context seam. It resolves the workspace from the request context (the existing fixed workspace locally) and checks that every turn, proposal and source ID belongs to it. Tests cover a foreign workspace ID through the repository. #9 does not build login or user accounts. The implementer creates no Cloudflare resources, deploys nothing, runs no remote migration and does not write to any production data (§14).
+
+## 14. Authorization Limits
 
 - **No production deployment and no remote D1 migration** (`pnpm deploy` and `pnpm db:migrate:remote` are not authorized). Verification is local only.
 - **No publishing of agentaab capabilities by the implementer.** The owner publishes `propose-graph-patch` and `answer-from-graph` from the generated definitions. The real-runtime smoke uses only credentials the owner places in the git-ignored `.dev.vars`. Tokens, slugs bound to tokens and raw agentaab payloads containing secrets are never printed, committed or included in the PR.
