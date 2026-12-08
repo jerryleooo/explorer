@@ -1,5 +1,5 @@
 import { useStore as useFlowStore } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { useLocation } from "react-router";
 import { changesById, changeOrder, countsByDomain, stepChange, stepRegion, type DiffRegion } from "../../src/domain/diffRegions";
 import { modeGraph, targetOf, viewChanges } from "../../src/domain/diffView";
@@ -37,7 +37,7 @@ import { OffscreenIndicators } from "./OffscreenIndicators";
 import { ReviewBar } from "./ReviewBar";
 import { useComparison, useDiffModel, useVisited } from "./useComparison";
 import { useReview } from "./useReview";
-import { readCamera, writeCamera, type Runs } from "./useRuns";
+import { readCamera, writeCamera, type Runs, type RunSources } from "./useRuns";
 import { parseSelection, type UpdateViewState } from "./useViewState";
 
 export interface DiffWorkspaceProps {
@@ -52,9 +52,12 @@ export interface DiffWorkspaceProps {
   revealed: Set<string>;
   setRevealed: Dispatch<SetStateAction<Set<string>>>;
   onToggleBranch: (id: string) => void;
+  onCollapse: (id: string) => void;
+  /** Focus a node, keeping the comparison. */
+  onOpen: (id: string) => void;
   runs: Runs;
-  /** The page keeps the current selection details for Back to Context. */
-  selectionInfo: MutableRefObject<{ title?: string; ancestors?: string[] }>;
+  /** What Back to Context records; the selection details come from the comparison here. */
+  runSources: MutableRefObject<RunSources>;
 }
 
 const selectionParam = (selection: Selection) => (selection ? `${selection.kind}:${selection.id}` : undefined);
@@ -204,7 +207,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   );
 
   // Back to Context needs the current selection's name and ancestors.
-  props.selectionInfo.current = useMemo(() => {
+  const selectionDetails = useMemo(() => {
     if (!model || selection?.kind !== "node") return {};
     const index = indexGraph(model.union);
     const ancestors: string[] = [];
@@ -217,6 +220,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     // `state.sel` stands for `selection`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, state.sel, nameOf]);
+  Object.assign(props.runSources.current, { selectionTitle: selectionDetails.title, selectionAncestors: selectionDetails.ancestors });
 
   const focusBounds = useCallback(
     (ids: string[], duration: number) => {
@@ -254,6 +258,11 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
 
   const byId = useMemo(() => (model ? changesById(model) : new Map()), [model]);
   const order = useMemo(() => changeOrder(regions), [regions]);
+  // Where previous/next starts from. Kept ahead of the URL so quick key presses do not repeat a step.
+  const cursor = useRef(state.change);
+  useEffect(() => {
+    cursor.current = state.change;
+  }, [state.change]);
 
   /** A programmatic jump: remembers where the reader was, reveals what is needed, then moves. */
   const jump = useCallback(
@@ -263,6 +272,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
       const target = targetOf(item.change);
       const patch: Partial<DiffViewState> = { change: changeId, op: undefined, sel: selectionParam(target) };
       visit(changeId);
+      cursor.current = changeId;
       const where = visibility.get(changeId);
       if (where?.state === "filtered" && where.by === "mode") {
         setHint(`Not drawn in ${mode === "before" ? "Before" : "After"} — switch to Diff to locate it.`);
@@ -287,17 +297,17 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   );
   const step = useCallback(
     (delta: 1 | -1) => {
-      const next = stepChange(order, state.change, delta);
+      const next = stepChange(order, cursor.current, delta);
       if (next) goToChange(next);
     },
-    [order, state.change, goToChange],
+    [order, goToChange],
   );
   const stepToRegion = useCallback(
     (delta: 1 | -1) => {
-      const region = stepRegion(regions, state.change, delta);
+      const region = stepRegion(regions, cursor.current, delta);
       if (region) goToRegion(region);
     },
-    [regions, state.change, goToRegion],
+    [regions, goToRegion],
   );
   const focusChanges = () => {
     const region = regions.find((r) => state.change && r.changeIds.includes(state.change)) ?? regions[0];
@@ -347,11 +357,13 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
         remove: () => {
           if (selectedLive && confirm(`Delete "${selectedLive.title}"?`)) void mutate(() => api.deleteNode(selectedLive.id)).then(() => select(null));
         },
+        open: () => selection?.kind === "node" && props.onOpen(selection.id),
         escape: () => (historyOpen ? setHistoryOpen(false) : select(null)),
         deeper: () => nodeId && setDepth((d) => Math.min(d + 1, 8)),
         shallower: () => nodeId && setDepth((d) => Math.max(d - 1, 1)),
       }),
-      [selectedLive, mutate, select, historyOpen, nodeId, setDepth],
+      // `state.sel` stands for `selection`.
+      [selectedLive, mutate, select, historyOpen, nodeId, setDepth, state.sel, props.onOpen],
     ),
   );
 
@@ -466,7 +478,26 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
         emptyInspector={null}
         inspector={inspector}
         aside={
-          data.proposal?.proposal.status === "open" && (
+          <>
+          {(nodeId || selection?.kind === "node") && (
+            <div className="row wrap view-actions">
+              {selection?.kind === "node" && selection.id !== nodeId && (
+                <button type="button" className="btn small ghost" onClick={() => props.onOpen(selection.id)}>Focus</button>
+              )}
+              {nodeId && selection?.kind === "node" && (
+                <button type="button" className="btn small ghost" onClick={() => props.onCollapse(selection.id)}>Collapse</button>
+              )}
+              {nodeId && (
+                <>
+                  <span className="muted small">Depth</span>
+                  <button type="button" className="btn small ghost" aria-label="Less depth" onClick={() => setDepth((d) => Math.max(d - 1, 1))}>−</button>
+                  <span>{depth}</span>
+                  <button type="button" className="btn small ghost" aria-label="More depth" onClick={() => setDepth((d) => Math.min(d + 1, 8))}>+</button>
+                </>
+              )}
+            </div>
+          )}
+          {data.proposal?.proposal.status === "open" && (
             <MergeCandidates
               candidates={data.proposal.proposal.mergeCandidates}
               nameOf={(id) => data.proposal?.mergeTargets.find((n) => n.id === id)?.title ?? data.proposal?.graph.nodes.find((n) => n.id === id)?.title ?? nameOf(id)}
@@ -477,7 +508,8 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                   .then(() => onDecided(""), (e: Error) => setNotice(e.message))
               }
             />
-          )
+          )}
+          </>
         }
         toolbar={
           <>
@@ -576,6 +608,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                 if (cameraId) writeCamera(cameraId, viewport);
               }}
               onSelect={select}
+              onOpen={props.onOpen}
               onConnect={(sourceId, targetId) => {
                 if (editable.has(sourceId) && editable.has(targetId)) void mutate(() => api.createEdge({ sourceId, targetId, type: "led_to" }));
               }}

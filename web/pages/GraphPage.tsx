@@ -72,7 +72,6 @@ export function GraphPage() {
     [applyContext],
   );
   const runSources = useRef<RunSources>({ selection: null, focusId: null, collapsed, expanded, revealed });
-  const selectionInfo = useRef<{ title?: string; ancestors?: string[] }>({});
   const runs = useRuns(runSources, onRestore);
 
   useEffect(() => {
@@ -141,18 +140,15 @@ export function GraphPage() {
     [runs, navigate],
   );
 
+  // In Diff, the workspace below overwrites the selection details from the comparison.
   runSources.current = {
     selection,
     focusId: nodeId ?? null,
     collapsed,
     expanded,
     revealed,
-    selectionTitle: isDiff ? selectionInfo.current.title : selectedNode?.title,
-    selectionAncestors: isDiff
-      ? selectionInfo.current.ancestors
-      : graph && selectedNode
-        ? ancestorPath(graph, selectedNode.id).filter((id) => id !== selectedNode.id).reverse()
-        : undefined,
+    selectionTitle: selectedNode?.title,
+    selectionAncestors: graph && selectedNode ? ancestorPath(graph, selectedNode.id).filter((id) => id !== selectedNode.id).reverse() : undefined,
   };
 
   const toggleBranch = useCallback((id: string) => {
@@ -165,14 +161,16 @@ export function GraphPage() {
     setExpanded((e) => new Set(e).add(id));
   }, []);
 
-  const collapseSelected = () => {
-    if (!selectedNode) return;
+  const collapseNode = useCallback((id: string) => {
     setExpanded((e) => {
       const next = new Set(e);
-      next.delete(selectedNode.id);
+      next.delete(id);
       return next;
     });
-    setCollapsed((c) => new Set(c).add(selectedNode.id));
+    setCollapsed((c) => new Set(c).add(id));
+  }, []);
+  const collapseSelected = () => {
+    if (selectedNode) collapseNode(selectedNode.id);
   };
 
   const handleExploreNext = useCallback(
@@ -250,8 +248,10 @@ export function GraphPage() {
         revealed={revealed}
         setRevealed={setRevealed}
         onToggleBranch={toggleBranch}
+        onCollapse={collapseNode}
+        onOpen={openNode}
         runs={runs}
-        selectionInfo={selectionInfo}
+        runSources={runSources}
       />
     );
   }

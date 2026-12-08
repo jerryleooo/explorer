@@ -27,11 +27,12 @@ export function OffscreenIndicators(props: {
             className="offscreen-indicator nopan nodrag"
             data-region-id={indicator.regionId}
             style={{ left: indicator.left, top: indicator.top }}
-            aria-label={`${indicator.count} offscreen ${indicator.count === 1 ? "change" : "changes"} in ${region.anchorTitle}`}
             onClick={() => props.onJump(region)}
           >
-            <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${indicator.angle}rad)` }}>➤</span> {indicator.count}
+            <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${indicator.angle}rad)` }}>➤</span>{" "}
+            {indicator.count}{" "}
             <span className="offscreen-name">{region.anchorTitle}</span>
+            <span className="sr-only"> — offscreen {indicator.count === 1 ? "change" : "changes"}</span>
           </button>
         );
       })}

@@ -124,7 +124,8 @@ export function ComparisonBar(props: {
         )}
       </div>
 
-      <div className="comparison-row small">
+      {/* Focusable so a keyboard can scroll the totals when they overflow. */}
+      <div className="comparison-row small" tabIndex={0} role="group" aria-label="Comparison totals">
         {isInput && !state.part && !state.segment && (
           <span data-testid="layer-totals">
             Accepted changes {accepted} · Effective pending changes {pending} · Blocked operations {basis.blockedReviewOps.length}

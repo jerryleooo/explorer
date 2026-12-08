@@ -1237,6 +1237,9 @@ ol.plain {
 .block {
   display: block;
 }
+.view-actions {
+  padding: 10px 16px 0;
+}
 .change-inspector h3 {
   margin: 0;
 }
@@ -1419,6 +1422,14 @@ ol.plain {
   border: 1px solid var(--accent);
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
 .offscreen-name {
