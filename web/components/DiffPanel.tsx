@@ -20,7 +20,7 @@ export function DiffPanel() {
     let cancelled = false;
     api.comparisonView(query.toString()).then(
       (next) => {
-        if (!cancelled) setView(next);
+        if (!cancelled) setView("available" in next ? null : next);
       },
       (err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "comparison failed");
