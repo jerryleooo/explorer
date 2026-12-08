@@ -2,7 +2,7 @@
 
 - **Issue:** [jerryleooo/explorer#16](https://github.com/jerryleooo/explorer/issues/16) (body confirmed 2026-12-08)
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) (portable SQLite/D1, recoverable knowledge)
-- **Builds on (merged designs):** [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (#6: revisions, change rows, typed patch, review/commit), [`docs/spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md) (#7: Diff Workspace review), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) (#3: source origin, claim attribution, anchors)
+- **Builds on (merged designs):** [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (#6: revisions, change rows, typed patch, review/commit), [`docs/spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md) (#7: Diff Workspace review), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) (#3: source origin, claim attribution, anchors), [`docs/spec-natural-exploration-map.md`](./spec-natural-exploration-map.md) (#8: `map_placements` layout store), [`docs/spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md) (#9: conversation threads/turns/messages, `proposal_sources`; it names #16 as the owner of archiving them)
 - **In-flight implementation it depends on:** PR #14 (#6 implementation, draft at the time of writing) and PR #19 (#7 implementation, draft). This design follows the **merged #6/#7 designs**; §11 lists what must hold in #14 before #16 implementation starts.
 - **Built on by (extension points only, not designed here):** #17 Graph DSL & Patch DSL, #18 Git interoperability, #21 Graph Tool API (read-only `validate_patch`, pinned revisions)
 - **Working name:** Explorer Graph Format (**EGF**). Names and file extensions are provisional (issue non-goal).
@@ -160,6 +160,8 @@ proposals/proposals.jsonl    proposals/operations.jsonl proposals/review-log.jso
 sources/sources.jsonl        sources/contents.jsonl
 audit/node-revisions.jsonl   audit/events.jsonl         audit/sessions.jsonl
 state/cursors.jsonl
+conversations/threads.jsonl  conversations/turns.jsonl  conversations/attempts.jsonl  conversations/outcomes.jsonl  conversations/messages.jsonl  proposals/proposal-sources.jsonl   (when #9 is on main)
+view/placements.jsonl        view/layout-versions.jsonl                                                                           (when #8 8B is on main)
 ```
 
 - `graph/*` hold **every** row of the workspace, accepted *and* draft (`proposalId` is a field), so open proposals restore exactly.
@@ -168,6 +170,8 @@ state/cursors.jsonl
 - `sources/sources.jsonl` holds one record **per source row** with its full metadata (`id`, `kind`, `origin`, `name`, `contentHash`, `createdAt`). Two sources with identical text but different `origin`/`name`/`kind` stay two records. `sources/contents.jsonl` holds the text once per distinct hash (`{ contentHash, content }`, sorted by hash): byte-level deduplication only, never a merge of source identity. The archive therefore always has the fixed set of ≤ 20 entries in the layout above, however many sources it carries. "Original source bytes" today means the UTF-8 text Explorer stored; binary attachments are not implemented and are listed under `unavailable` (§5.4).
 - `audit/*` carry legacy `node_revisions`, `session_events` (with `revisionId`) and `exploration_sessions` unchanged.
 - `state/cursors.jsonl` carries `graph_cursors` (`last_seen`).
+- **Feature-gated entries.** `conversations/*` and `proposals/proposal-sources.jsonl` carry the #9 tables (and `proposals.turn_id` / `supersedes_proposal_id` as proposal fields); `view/*` carries the #8 `map_placements` (per `view_id`, including rows for removed/draft nodes, which have no FK by #8 design) and `map_layout_versions`. Each set is written, and listed in `features` (`conversations`, `map-placements`), exactly when the owning migration is on the exporting database; an archive from a database without them lists the feature under `unavailable`. A reader that does not know a feature an archive *uses* refuses restore (§4.5 rule 5).
+- **No in-flight work is archived.** If the read snapshot contains a #9 `conversation_thread_locks` row (a turn still `processing`), archive export returns `409 TURN_IN_PROGRESS` instead of exporting a turn that could never complete after restore. Transient guard/lock tables are excluded (§5.4).
 
 `manifest.json` adds to the envelope:
 
@@ -178,7 +182,7 @@ state/cursors.jsonl
   "entries": [ { "path": "graph/nodes.jsonl", "record": "node", "count": 1234, "bytes": 456789, "sha256": "…" } ],
   "counts": { "nodes": 1234, "draftNodes": 12, "edges": 3456, "revisions": 43, "proposals": 7, "sources": 20 },
   "exclusions": [ { "data": "proposal_creation_requests", "reason": "idempotency cache; derived" } ],
-  "unavailable": [ { "feature": "conversations", "reason": "not implemented (#9)" }, { "feature": "binary-attachments", "reason": "not implemented" } ],
+  "unavailable": [ { "feature": "binary-attachments", "reason": "not implemented" } ],   // plus conversations / map-placements when their migrations are absent
   "contentDigest": "sha256:…",          // record files only
   "manifestDigest": "sha256:…"          // whole manifest incl. namespace/head/features (§4.3 rules)
 }
@@ -282,7 +286,11 @@ Export UI shows, before download: *"This file contains the full text of every im
 | `proposal_creation_requests` (#6) | **excluded** | — | idempotency cache holding serialized responses; not knowledge. Restored workspaces start with empty receipts; replays of pre-restore keys become fresh requests |
 | `interchange_jobs`, `interchange_publications`, `interchange_job_steps` (§8) | **excluded** | — | operational log of this database |
 | Secrets, env bindings, agentaab tokens | never stored in DB; never exported | — | |
-| Conversations / Q&A (#9), view state (#7 URL/`sessionStorage`), binary attachments | `unavailable` | — | extend the format (MINOR + feature) when the owning feature ships |
+| #9 `conversation_threads`, `conversation_turns`, `conversation_turn_attempts`, `conversation_turn_outcomes`, `conversation_messages`, `proposal_sources`, `proposals.turn_id/supersedes_proposal_id` | yes, feature `conversations` | — | trace IDs in `producer` are kept as diagnostic metadata (#9 keeps secrets out of `producer`/`error`) |
+| #9 `conversation_thread_locks` | **excluded**; export refuses while one exists | — | transient lock |
+| #8 `map_placements`, `map_layout_versions` | yes, feature `map-placements` | `layout` block from the Hybrid Map placement when present | view state, never knowledge |
+| #8 `map_layout_guards` | **excluded** | — | transient CAS rows, empty outside a batch |
+| Browser-only view state (#7 URL/`sessionStorage`, #8 camera), binary attachments | `unavailable` | — | extend the format (MINOR + feature) when stored server-side |
 
 The conformance test (§12, `interchangeCoverage.test.ts`) reads `PRAGMA table_info` for every table after all migrations and fails if a column is neither mapped by the archive codec nor listed in this table's exclusions. A future migration therefore cannot silently make archives lossy.
 
@@ -431,7 +439,7 @@ Attribution: declared `authorship`, `generationType`, `claimAttribution` and `pr
 
 ## 8. Data Model & Migration
 
-**Migration `migrations/0005_interchange.sql`** (number = next free after #6's `0004`; renumber at implementation time if another migration lands first). Additive only; portable SQLite/D1 subset (no triggers, no enum `CHECK`s, no JSON1).
+**Migration `migrations/00NN_interchange.sql`** (`0005_interchange.sql` is a placeholder; #9's `0005_conversation_ingestion.sql` and #8's map-presentation migration may land first, so it takes the next free number on `main` at implementation time and is renumbered before merge if another migration merges first; an applied migration is never edited). Additive only; portable SQLite/D1 subset (no triggers, no enum `CHECK`s, no JSON1).
 
 ```sql
 -- Stable lineage namespace per workspace (minted lazily as a UUID on first export/import/restore).
@@ -589,7 +597,7 @@ Each phase may be its own PR in the order above; all of them are CodingAda's imp
 | `tests/interchangeSecurity.test.ts` | AC3 |
 | `tests/interchangeApi.test.ts` | Hono routes via `app.request` |
 
-**Fixture Graph F** (`tests/fixtures/graphF.ts`, built through real repository calls, no direct SQL): Chinese and English titles/bodies with quotes, newlines and emoji; ≥2 domains with cross-domain edges; a cycle (A→B→C→A) and a node with two parents; parallel edges of different types between the same pair; conflicting claims (personal vs external `contradicts`); evidence anchors from two sources; frontier states open/parked/reopened; a merge and a deletion in history; manual edits across ≥6 revisions; one proposal partially accepted and one still open with a conflict op; layout on some nodes; an ended session.
+**Fixture Graph F** (`tests/fixtures/graphF.ts`, built through real repository calls, no direct SQL; it also includes a #9 conversation thread with a completed, a `no_change` and a superseded turn, and #8 Hybrid Map placements, **for each of those features that is on `main` when #16 is implemented**): Chinese and English titles/bodies with quotes, newlines and emoji; ≥2 domains with cross-domain edges; a cycle (A→B→C→A) and a node with two parents; parallel edges of different types between the same pair; conflicting claims (personal vs external `contradicts`); evidence anchors from two sources; frontier states open/parked/reopened; a merge and a deletion in history; manual edits across ≥6 revisions; one proposal partially accepted and one still open with a conflict op; layout on some nodes; an ended session.
 
 ### 12.2 Mapping to issue #16 acceptance criteria
 
