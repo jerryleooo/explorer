@@ -102,8 +102,8 @@ test("AC2 a stale operation shows a conflict and applies nothing until re-review
   // Someone else changes R's status after this review was loaded.
   expect((await app.api("PATCH", `/nodes/${app.seed.ids.r}`, { status: "blocked" })).status).toBe(200);
   const head = (await app.get("/revisions/head")).seq;
-  // The preview gives this status change no entry of its own, so it is selected by operation.
-  await page.locator(`[data-op-id="${app.seed.run}-b1-r-status"] input`).check();
+  // R's status and frontier operations make one change, so its checkbox selects both.
+  await row(page, "frontier-reopened", SMALL.titles.r).locator(".check").click();
   await review(page).getByRole("button", { name: "Accept selected" }).click();
   const banner = review(page).getByRole("alert");
   await expect(banner).toContainText("Conflict");

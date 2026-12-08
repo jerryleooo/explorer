@@ -21,7 +21,7 @@ async function fit(page: Page) {
 const review = (page: Page) => page.getByRole("region", { name: "Review" });
 
 test("AC11 screenshots of every comparison state", async ({ page }) => {
-  const { ids, proposals, run, baseSeq } = app.seed;
+  const { ids, proposals, baseSeq } = app.seed;
 
   await openInput(page, app.url, proposals.b1, "&lens=full");
   await fit(page);
@@ -67,7 +67,7 @@ test("AC11 screenshots of every comparison state", async ({ page }) => {
 
   // Someone else changes R while this review is open.
   expect((await app.api("PATCH", `/nodes/${ids.r}`, { status: "blocked" })).status).toBe(200);
-  await page.locator(`[data-op-id="${run}-b1-r-status"] input`).check();
+  await page.locator('[data-change-type="frontier-reopened"] .check').click();
   await review(page).getByRole("button", { name: "Accept selected" }).click();
   await expect(review(page).getByRole("alert")).toContainText("Conflict");
   await shot(page, "conflict-banner");
