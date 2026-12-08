@@ -329,8 +329,14 @@ This design relies on that premise and adds no auth of its own:
 - Applying the S3 migration to the future production D1 is part of the deployment after all issues pass acceptance, not of this work.
 - No publishing of `capability/extract-exploration-graph.json` to hosted agentaab and no paid or live LLM calls.
 
-**Waiting on the production environment** (to be verified after deployment, behind Access):
-- (a) The hosted AI extraction path for #3 criteria 2–3 is so far verified only against local contract fixtures. It needs the updated capability published to agentaab.
-- (b) Remote D1 migrations `0003` → `0005` applied, with C3–C5 re-checked against the production D1.
-- (c) C2, C5 and C7 UI checks behind Access.
-- No change to canvas layout, sidebar architecture or visual theme beyond the controls listed above.
+**Waiting on the production environment.** This checklist runs after the Access-protected deployment, which happens only once all issues pass acceptance. Each step that writes data needs Jerry's explicit authorization and uses only test data he approves.
+- **(a) Hosted AI extraction.** Publish the updated capability to agentaab, then re-run the #3 criteria 2–3 scenarios (mixed sample, personal vs external after accept) against the hosted path. So far this path is verified only against local contract fixtures.
+- **(b) Migrations and schema.**
+  - The new production D1 is created empty and receives the repository's migrations in order from `0001`, through the release commit's actual last file. S3's file name is provisional: it is whatever number follows #6's `0004` at merge time.
+  - Check that `d1_migrations` lists every file in order, and that the schema has the S3 columns and `source_metadata_changes`.
+  - The backfill scenario (C3) is **not** re-run in production. It applies to legacy databases and stays verified on an isolated database.
+- **(c) Access.**
+  - Jerry's identity can load the UI and call `/api/*`.
+  - A request without Access credentials, and one from any other identity, is refused on both the UI and `/api/*`.
+  - No alternative entry point bypasses Access: `*.workers.dev` and preview URLs are disabled or also behind Access.
+- **(d) Write smoke tests** (C4, C5, C7 on approved test data; C2 is read-only): run them behind Access through the UI and API, then delete the test sources and nodes, or leave them only if Jerry approves.
