@@ -250,3 +250,22 @@ describe("no-op reimport", () => {
     expect((await repo.getHead()).seq).toBe(headAfterAi.seq);
   });
 });
+
+describe("no-op reimport", () => {
+  it.each([
+    ["structural", () => new HeuristicExtractor()],
+    ["AI fixture", () => new FakeAiExtractor()],
+  ])("no-op reimport with the %s extractor adds no operations, revision or source", async (_label, extractor) => {
+    const request = { kind: "markdown" as const, name: "notes.md", content: NOTES };
+    const first = await importSource(repo, extractor(), request);
+    await repo.acceptProposal(first.id);
+    const head = (await repo.getHead()).seq;
+    const sources = (await repo.listSources()).length;
+
+    const again = await importSource(repo, extractor(), request);
+    expect(again).toMatchObject({ status: "no_change", operationCount: 0 });
+    expect((await repo.getHead()).seq).toBe(head);
+    expect(await repo.listSources()).toHaveLength(sources);
+  });
+});
+

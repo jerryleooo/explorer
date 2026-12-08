@@ -218,4 +218,122 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
     expect(subset.length).toBeGreaterThan(0);
     expect(expectedIds).toEqual(expect.arrayContaining(subset));
   });
+
+  it("AC5: legacy accept and keyed creation replay a lost response over HTTP", async () => {
+    const { repo, req, env } = makeApiHarness();
+    const seed = await seedGraphA(repo);
+    const body = { ...buildInputBPatch(seed), idempotencyKey: "lost-create" };
+    const created = await req("POST", "/patches", body);
+    const id = (created.body.proposal as { id: string }).id;
+
+    const first = await req("POST", `/proposals/${id}/accept`, { nodeIds: ["node-e2-stable"] });
+    expect(first.status).toBe(200);
+    const head = (await req("GET", "/revisions/head")).body.seq;
+    const again = await req("POST", `/proposals/${id}/accept`, { nodeIds: ["node-e2-stable"] });
+    expect(again).toEqual({ status: 200, body: { ...first.body, replayed: true } });
+    expect((await req("GET", "/revisions/head")).body.seq).toBe(head);
+    const wider = await req("POST", `/proposals/${id}/accept`, { nodeIds: ["node-e2-stable", "unknown"] });
+    expect(wider).toMatchObject({ status: 409, body: { code: "ALREADY_DECIDED" } });
+
+    const retry = await app.request(
+      "http://localhost/api/patches",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+      env,
+    );
+    expect(retry.status).toBe(201);
+    expect(retry.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(await retry.json()).toEqual(created.body);
+  });
+
+  it("Direct editing: every hand edit with AI disabled is one attributed revision, and no-ops and layout are none", async () => {
+    const { req, shim } = makeApiHarness();
+    expect((await req("GET", "/capabilities")).body).toEqual({ aiExtraction: false });
+    const head = async () => (await req("GET", "/revisions/head")).body.seq as number;
+
+    /** Runs one edit and returns the entries of the single revision it created. */
+    const commits = async (method: string, path: string, body?: unknown) => {
+      const before = await head();
+      const res = await req(method, path, body);
+      expect(res.status, `${method} ${path}`).toBeLessThan(300);
+      expect(await head(), `${method} ${path}`).toBe(before + 1);
+      const detail = (await req("GET", `/revisions/${before + 1}`)).body as {
+        revision: { kind: string; actorType: string };
+        diff: { entries: Array<{ entityKey: string; kind: string; attribution: { authorship: string } | null }> };
+      };
+      expect(detail.revision).toMatchObject({ kind: "manual", actorType: "human" });
+      for (const e of detail.diff.entries) if (e.attribution) expect(e.attribution.authorship).toBe("human");
+      return { body: res.body, changes: Object.fromEntries(detail.diff.entries.map((e) => [e.entityKey, e.kind])) };
+    };
+    const silent = async (method: string, path: string, body?: unknown) => {
+      const before = await head();
+      expect((await req(method, path, body)).status, `${method} ${path}`).toBeLessThan(300);
+      expect(await head(), `${method} ${path}`).toBe(before);
+    };
+
+    const h = await commits("POST", "/nodes", { type: "hypothesis", title: "H" });
+    const hId = (h.body.node as { id: string }).id;
+    expect(h.changes).toEqual({ [`node:${hId}`]: "added" });
+    const e = await commits("POST", "/nodes", { type: "evidence", title: "E" });
+    const eId = (e.body.node as { id: string }).id;
+    const dup = await commits("POST", "/nodes", { type: "evidence", title: "E again" });
+    const dupId = (dup.body.node as { id: string }).id;
+
+    const link = await commits("POST", "/edges", { sourceId: eId, targetId: hId, type: "supports" });
+    const edgeId = link.body.id as string;
+    expect(link.changes).toEqual({ [`edge:${edgeId}`]: "added" });
+    await silent("POST", "/edges", { sourceId: eId, targetId: hId, type: "supports" });
+    expect((await commits("PATCH", `/edges/${edgeId}`, { type: "contradicts" })).changes).toEqual({ [`edge:${edgeId}`]: "changed" });
+    await silent("PATCH", `/edges/${edgeId}`, { type: "contradicts" });
+
+    expect((await commits("PATCH", `/nodes/${hId}`, { title: "H revised", body: "why" })).changes).toEqual({ [`node:${hId}`]: "changed" });
+    await silent("PATCH", `/nodes/${hId}`, { title: "H revised" });
+    await silent("PATCH", `/nodes/${hId}`, { x: 10, y: 20, pinned: true });
+    expect((await commits("PATCH", `/nodes/${hId}`, { status: "parked", stopNote: "later" })).changes).toEqual({ [`node:${hId}`]: "changed" });
+
+    const frontier = { potential: "high", nextAction: "look" };
+    expect((await commits("PUT", `/nodes/${hId}/frontier`, frontier)).changes).toEqual({ [`frontier:${hId}`]: "added" });
+    await silent("PUT", `/nodes/${hId}/frontier`, frontier);
+    expect((await commits("DELETE", `/nodes/${hId}/frontier`)).changes).toEqual({ [`frontier:${hId}`]: "removed" });
+
+    const merged = await commits("POST", `/nodes/${dupId}/merge`, { intoId: eId });
+    expect(merged.changes).toMatchObject({ [`node:${dupId}`]: "merged" });
+    expect((await commits("DELETE", `/edges/${edgeId}`)).changes).toEqual({ [`edge:${edgeId}`]: "removed" });
+    expect((await commits("DELETE", `/nodes/${eId}`)).changes).toMatchObject({ [`node:${eId}`]: "removed" });
+
+    // A failed write leaves neither graph nor history behind.
+    const graph = (await req("GET", "/graph")).body;
+    const seq = await head();
+    shim.failAtStatementIndex = 3;
+    expect((await req("PATCH", `/nodes/${hId}`, { title: "never" })).status).toBe(500);
+    shim.failAtStatementIndex = null;
+    expect((await req("PATCH", `/nodes/${hId}`, { title: "" })).status).toBeGreaterThanOrEqual(400);
+    expect(await head()).toBe(seq);
+    expect((await req("GET", "/graph")).body).toEqual(graph);
+
+    // A draft written before a hand edit of the same node cannot silently overwrite it.
+    const draft = await req("POST", "/patches", {
+      operations: [{ opId: "stale", kind: "update_node", nodeId: hId, set: { title: "from draft" } }],
+      idempotencyKey: "direct-draft",
+    });
+    await commits("PATCH", `/nodes/${hId}`, { title: "from hand" });
+    const refused = await req("POST", `/proposals/${(draft.body.proposal as { id: string }).id}/decisions`, { accept: "all", idempotencyKey: "direct-accept" });
+    expect(refused).toMatchObject({ status: 409, body: { code: "STALE_CONFLICT" } });
+  });
+
+  it("Direct editing: editing an AI draft by hand does not approve it", async () => {
+    const { req } = makeApiHarness();
+    const draft = await req("POST", "/patches", {
+      operations: [{ opId: "ai", kind: "add_node", node: { id: "ai-node", type: "hypothesis", title: "AI idea", generationType: "ai_generated" } }],
+      idempotencyKey: "ai-draft",
+    });
+    const id = (draft.body.proposal as { id: string }).id;
+    const head = (await req("GET", "/revisions/head")).body.seq;
+    expect((await req("PATCH", "/nodes/ai-node", { title: "Reworded by me" })).status).toBe(200);
+    expect((await req("GET", "/graph")).body.nodes).toEqual([]);
+    expect((await req("GET", "/revisions/head")).body.seq).toBe(head);
+
+    await req("POST", `/proposals/${id}/decisions`, { accept: "all", idempotencyKey: "ai-accept" });
+    const [node] = (await req("GET", "/graph")).body.nodes as Array<Record<string, unknown>>;
+    expect(node).toMatchObject({ title: "Reworded by me", authorship: "mixed", approvedByHuman: true, provenance: { generationType: "ai_generated" } });
+  });
 });

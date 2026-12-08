@@ -868,6 +868,7 @@ for (const driver of DRIVERS) {
         let calls = 0;
         const heuristic = new HeuristicExtractor();
         const extractor = {
+          info: heuristic.info,
           extract: (input: Parameters<HeuristicExtractor["extract"]>[0]) => {
             calls++;
             return heuristic.extract(input);

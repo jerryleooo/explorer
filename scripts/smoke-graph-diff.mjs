@@ -10,7 +10,11 @@ const baseUrl = (process.argv[2] || "http://localhost:5173").replace(/\/$/, "");
 const apiBase = `${baseUrl}/api`;
 const runId = `smoke-${Date.now()}`;
 
+let keys = 0;
 async function req(method, path, body) {
+  // Patch and refresh submissions require an idempotency key; each call here is a new submission.
+  const keyed = method === "POST" && (path === "/patches" || path.endsWith("/refresh"));
+  if (keyed) body = { idempotencyKey: `${runId}-auto-${++keys}`, ...body };
   const res = await fetch(`${apiBase}${path}`, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
@@ -319,6 +323,37 @@ await step("AC9: paging preserves change identity and filters keep the total", a
   }
   const filtered = await req("GET", `/diff?from=0&to=${head}&domain=Semiconductors`);
   assert(filtered.body.totalSummary.nodesAdded === full.body.totalSummary.nodesAdded, "filter changed the authoritative total");
+});
+
+await step("Direct editing: hand edits create manual revisions; no-ops and layout create none", async () => {
+  const head = async () => (await req("GET", "/revisions/head")).body.seq;
+  const start = await head();
+  const a = await req("POST", "/nodes", { type: "question", title: `${runId} direct A` });
+  const b = await req("POST", "/nodes", { type: "question", title: `${runId} direct B` });
+  const aId = a.body.node.id;
+  const bId = b.body.node.id;
+  const edge = await req("POST", "/edges", { sourceId: aId, targetId: bId, type: "led_to" });
+  await req("PUT", `/nodes/${aId}/frontier`, { nextAction: "look" });
+  await req("PATCH", `/nodes/${aId}`, { title: `${runId} direct A2`, status: "parked" });
+  await req("POST", `/nodes/${bId}/merge`, { intoId: aId });
+  assert((await head()) === start + 6, `expected 6 manual revisions, got ${(await head()) - start}`);
+  await req("PATCH", `/nodes/${aId}`, { title: `${runId} direct A2` });
+  await req("PATCH", `/nodes/${aId}`, { x: 1, y: 2 });
+  assert((await head()) === start + 6, "a no-op or layout edit created a revision");
+  const diff = await req("GET", `/diff?from=${start}&to=head`);
+  assert(!diff.body.entries.some((e) => e.entityId === bId || e.entityId === edge.body.id), "add-then-merge was not coalesced");
+  await req("DELETE", `/nodes/${aId}`);
+});
+
+await step("Hand edits inside a draft stay acceptable", async () => {
+  const draft = await req("POST", "/patches", {
+    operations: [{ opId: `${runId}-hand`, kind: "add_node", node: { id: `${runId}-draft`, type: "question", title: `${runId} draft` } }],
+  });
+  const child = await req("POST", "/nodes", { type: "question", title: `${runId} by hand`, parent: { nodeId: `${runId}-draft`, edgeType: "led_to" } });
+  const accepted = await req("POST", `/proposals/${draft.body.proposal.id}/accept`);
+  assert(accepted.status === 200 && accepted.body.status === "accepted", `accept failed: ${accepted.status}`);
+  const graph = await req("GET", "/graph");
+  assert(graph.body.nodes.some((n) => n.id === child.body.node.id), "hand-added draft node was dropped");
 });
 
 const failed = steps.filter((s) => !s.ok);

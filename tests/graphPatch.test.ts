@@ -5,7 +5,8 @@ import {
   findDependentOps,
   validatePatch,
 } from "../src/domain/patch";
-import type { ExplorationEdge, ExplorationNode, Graph, PatchOperation } from "../src/domain/types";
+import type { ExplorationEdge, ExplorationNode, Extraction, Graph, PatchOperation } from "../src/domain/types";
+import { extractionToPatch } from "../src/import/extractionToPatch";
 
 function makeNode(overrides: Partial<ExplorationNode> & { id: string; title: string }): ExplorationNode {
   return {
@@ -163,5 +164,56 @@ describe("applyPatch", () => {
     expect(promoted.provenance.generationType).toBe("ai_extracted");
     expect(promoted.provenance.anchor).toEqual({ lineStart: 3, lineEnd: 3, quote: "quoted line" });
     expect(promoted.claimAttribution).toEqual({ origin: "external", speaker: "Analyst", evidence: "Quote" });
+  });
+});
+
+describe("dedupe adapter: only the same proposition becomes evidence (AC3)", () => {
+  const claim = { origin: "external" as const, speaker: "Ada", evidence: null };
+  const existing = makeNode({ id: "x", title: "C++ builds are slow.", body: "measured", confidence: 0.5, claimAttribution: claim });
+  const incoming = { key: "k", type: "hypothesis" as const, title: "c++ builds are slow", body: "measured", confidence: 0.5, claimAttribution: claim };
+
+  function adapt(nodes: ExplorationNode[], change: Record<string, unknown>) {
+    const extraction = {
+      domain: "Tech",
+      nodes: [{ ...incoming, generationType: "ai_extracted", anchor: null, frontier: null, ...change }],
+      edges: [],
+      mergeCandidates: [],
+      extractor: { capabilityId: "t", capabilityVersion: "1" },
+    } as Extraction;
+    let n = 0;
+    return extractionToPatch(extraction, { nodes, edges: [] }, {
+      sourceId: "s",
+      sourceContentHash: "h",
+      domain: "Tech",
+      sourceHashesById: new Map(),
+      existingAnchorsByNodeId: new Map(),
+      mergeCandidates: [],
+      newId: () => `id-${n++}`,
+    }).operations;
+  }
+
+  it("dedupe: case and trailing sentence punctuation still match", () => {
+    expect(adapt([existing], {})).toMatchObject([{ kind: "attach_source", nodeId: "x" }]);
+  });
+
+  it.each([
+    ["a different body", {}, { body: "guessed" }],
+    ["a different speaker", {}, { claimAttribution: { ...claim, speaker: "Bo" } }],
+    ["a different origin", {}, { claimAttribution: { ...claim, origin: "personal" as const } }],
+    ["a different confidence", {}, { confidence: 0.9 }],
+    ["no confidence against a number", {}, { confidence: null }],
+    ["a different status", { status: "blocked" as const }, {}],
+    ["a different language name", {}, { title: "C builds are slow" }],
+  ])("dedupe: %s stays its own claim and leaves the accepted one alone", (_label, accepted, change) => {
+    const node = { ...existing, ...accepted };
+    const frozen = structuredClone(node);
+    const ops = adapt([node], change);
+    expect(ops).toMatchObject([{ kind: "add_node" }]);
+    expect(node).toEqual(frozen);
+  });
+
+  it("dedupe: every same-title claim is considered, not only the first", () => {
+    const other = { ...existing, id: "other", body: "guessed" };
+    expect(adapt([other, existing], {})).toMatchObject([{ kind: "attach_source", nodeId: "x" }]);
   });
 });
