@@ -53,8 +53,8 @@ Today (`main` @ `9c38d80`):
 **Invariants (in addition to #6 I1–I11 and #7 W1–W7):**
 
 - **F1 – Import never commits.** Validation, dry-run, job creation and proposal creation write zero accepted rows, zero revisions and never move `last_seen`. Only #6 decisions commit (#6 I2).
-- **F2 – Restore is all-or-nothing.** A restore either publishes the complete validated archive into the target in one atomic batch or leaves the target byte-for-byte unchanged (§6.4).
-- **F3 – No authority from content.** `approvedByHuman`, `approvedAt`, op `status`/`decision`, review-log rows, `actorType` and authorship in an artifact are **historical metadata** at best. On reviewed import they are never applied; on restore they are restored as history and labelled unverified (§6.5).
+- **F2 – Restore is all-or-nothing.** A restore either publishes the complete validated archive into the target in one atomic batch or leaves the target byte-for-byte unchanged (§6.3–§6.5).
+- **F3 – No authority from content.** `approvedByHuman`, `approvedAt`, op `status`/`decision`, review-log rows, `actorType` and authorship in an artifact are **historical metadata** at best. On reviewed import they are never applied; on restore they are restored as history and labelled unverified (§6.6).
 - **F4 – No deletion by omission.** An entity absent from a Snapshot is never removed. Only an explicit `remove_*` op in a Patch, reviewed and accepted, removes anything.
 - **F5 – Distinct claims stay distinct.** Import uses #6's strict proposition-equivalence rule (#6 §4.1) and conflicting-claim rule (#6 §4.3). Same title is never "same node".
 - **F6 – Lossless or labelled.** Every persisted column is either carried by the Archive codec or listed in the exclusion table (§5.4); a test enforces this against the live schema (§12).
@@ -150,14 +150,14 @@ Today (`main` @ `9c38d80`):
 
 #### 4.2.3 Workspace Archive (`kind: "archive-manifest"`, `profile: "lossless"`)
 
-An Archive is a **set of files**: one `manifest.json` (the envelope) plus JSONL record files and source blobs. It has two equivalent encodings: a ZIP file (`.egf.zip`) and a plain directory (the same relative paths; this is the form #18 will commit to Git).
+An Archive is a **set of files**: one `manifest.json` (the envelope) plus JSONL record files (source text included). It has two equivalent encodings: a ZIP file (`.egf.zip`) and a plain directory (the same relative paths; this is the form #18 will commit to Git).
 
 ```
 manifest.json
 graph/nodes.jsonl            graph/edges.jsonl          graph/frontiers.jsonl     graph/anchors.jsonl
 history/revisions.jsonl      history/revision-changes.jsonl
 proposals/proposals.jsonl    proposals/operations.jsonl proposals/review-log.jsonl
-sources/sources.jsonl        sources/blobs/<sha256-hex>.txt
+sources/sources.jsonl        sources/contents.jsonl
 audit/node-revisions.jsonl   audit/events.jsonl         audit/sessions.jsonl
 state/cursors.jsonl
 ```
@@ -165,7 +165,7 @@ state/cursors.jsonl
 - `graph/*` hold **every** row of the workspace, accepted *and* draft (`proposalId` is a field), so open proposals restore exactly.
 - `history/*` hold all #6 `graph_revisions` and `graph_revision_changes` (full `before`/`after` JSON, `cause`, `opId`).
 - `proposals/*` hold proposals (incl. `inputBaseRevisionSeq`, `inputBaseKind`, `reviewBaseRevisionSeq`, `inputPatchHash`, `inputKind`, `extractor`, `mergeCandidates`), operations (current **and** `original*` payloads, `expect`, `dependsOn`, `status`, `conflict`, `decision`, `committedRevisionId`) and the review log (incl. `requestHash`, `result`).
-- `sources/sources.jsonl` holds metadata (`id`, `kind`, `origin`, `name`, `contentHash`, `createdAt`); content lives in `sources/blobs/<hex>.txt` (deduplicated by hash). "Original source bytes" today means the UTF-8 text Explorer stored; binary attachments are not implemented and are listed under `unavailable` (§5.4).
+- `sources/sources.jsonl` holds one record **per source row** with its full metadata (`id`, `kind`, `origin`, `name`, `contentHash`, `createdAt`). Two sources with identical text but different `origin`/`name`/`kind` stay two records. `sources/contents.jsonl` holds the text once per distinct hash (`{ contentHash, content }`, sorted by hash): byte-level deduplication only, never a merge of source identity. The archive therefore always has the fixed set of ≤ 20 entries in the layout above, however many sources it carries. "Original source bytes" today means the UTF-8 text Explorer stored; binary attachments are not implemented and are listed under `unavailable` (§5.4).
 - `audit/*` carry legacy `node_revisions`, `session_events` (with `revisionId`) and `exploration_sessions` unchanged.
 - `state/cursors.jsonl` carries `graph_cursors` (`last_seen`).
 
@@ -184,7 +184,7 @@ state/cursors.jsonl
 ```
 
 - Each JSONL line is one record in canonical JSON (§4.3); lines end with `\n`; files are sorted by the record's sort key (nodes/edges/anchors/sources by `id`; revisions by `seq`; changes by `(seq, ord)`; proposals by `(createdAt, id)`; operations by `(proposalId, ord)`; review log by `(proposalId, seq)`; events by `(timestamp, id)`).
-- `contentDigest` = `sha256` of the canonical JSON array `[[path, sha256], …]` sorted by path. A restored workspace re-exported must reproduce the same `contentDigest` (§6.4 step 7).
+- `contentDigest` = `sha256` of the canonical JSON array `[[path, sha256], …]` sorted by path. A restored workspace re-exported must reproduce the same `contentDigest` (§6.5 verifies this on the staged copy before publication).
 
 ### 4.3 Canonical serialization & digests
 
@@ -250,7 +250,11 @@ Reads only. The only write it can cause is #6's existing lazy `ensureBaseline()`
 
 `GET /api/interchange/archive?layout=1&deterministic=0|1` → `application/zip`.
 
-- Reads every table listed in §5.4 for the workspace at one consistent read point: read `head` first, read all rows, re-read `head`; if it moved, retry (max 3) or return `409 HEAD_MOVED` (no torn archive).
+- **One read snapshot for all tables.** `head` alone cannot prove consistency: #6 reject-only decisions, op edits, refresh, cursor acks and layout writes change archive tables without moving `head`. The export therefore reads **every** table in §5.4 inside a single read transaction:
+  - D1: one `db.batch()` containing only the `SELECT`s (D1 executes a batch as one transaction, so all statements see the same state);
+  - local SQLite: `BEGIN` … all `SELECT`s … `COMMIT` on one connection.
+  The `SqlDatabase` port gains `readSnapshot(statements): Promise<rows[][]>` implemented both ways (and in `tests/d1Shim.ts`). Rows are not paginated across separate calls. If the snapshot cannot be read in one transaction (D1 result-size or time limit), export fails with `413 ARCHIVE_TOO_LARGE_FOR_API` and directs the user to the CLI; it never stitches several reads into one archive.
+- AC1 includes an interleaving test: a barrier driver runs a reject-only decision, an op edit, a cursor ack and a layout drag between the export's statements; the archive must reflect either all-before or all-after for each, and its validation (§6.2) must pass.
 - Streams JSONL entries into a ZIP (store or deflate). Hashes are computed while writing; the manifest is written last but placed in the central directory so readers find it first.
 - API size cap (§9.1). Larger workspaces use the CLI against a local database.
 
@@ -266,14 +270,14 @@ Export UI shows, before download: *"This file contains the full text of every im
 | `edges` (incl. `metadata`) | yes | accepted | |
 | `frontiers` | yes | accepted | |
 | `node_source_anchors` (#6) | yes | at revision | |
-| `sources` (incl. `origin`, `content_hash`) | yes, content as blob | referenced only | `content_hash` NULL on legacy rows is computed on export; restore writes the stored value back (NULL stays NULL) and the record carries both |
+| `sources` (incl. `origin`, `content_hash`) | yes (metadata per row + text in `contents.jsonl`) | referenced only | `content_hash` NULL on legacy rows is computed on export; restore writes the stored value back (NULL stays NULL) and the record carries both |
 | `graph_revisions`, `graph_revision_changes` (#6) | yes | — | `summary` is exported but treated as a cache: restore recomputes and verifies it |
 | `proposals`, `proposal_operations`, `proposal_review_log` (#6) | yes | — | |
 | `graph_cursors` (#6) | yes | — | |
 | `node_revisions`, `session_events`, `exploration_sessions` | yes | — | |
 | `workspaces.namespace` (§8) | yes (envelope `namespace`) | yes | |
 | `proposal_creation_requests` (#6) | **excluded** | — | idempotency cache holding serialized responses; not knowledge. Restored workspaces start with empty receipts; replays of pre-restore keys become fresh requests |
-| `interchange_jobs`, `interchange_publications` (§8) | **excluded** | — | operational log of this database |
+| `interchange_jobs`, `interchange_publications`, `interchange_job_steps` (§8) | **excluded** | — | operational log of this database |
 | Secrets, env bindings, agentaab tokens | never stored in DB; never exported | — | |
 | Conversations / Q&A (#9), view state (#7 URL/`sessionStorage`), binary attachments | `unavailable` | — | extend the format (MINOR + feature) when the owning feature ships |
 
@@ -295,7 +299,7 @@ Streaming, bounded parse (§9.1), then:
 
 1. Manifest: envelope rules (§4.5), entry list, no duplicate/unsafe paths, every listed entry present and no unlisted entries (`UNEXPECTED_ENTRY`), per-entry `sha256`, byte and record counts, `contentDigest`.
 2. Records: schema per record type; enum values; ID syntax; duplicate IDs per type (`DUPLICATE_ID`).
-3. Referential integrity: edges → nodes; anchors → nodes & sources; frontiers → nodes; nodes `proposalId` → proposals; operations → proposals; `committedRevisionId` → revisions; change rows → revisions; source blobs exist and hash-match `contentHash`; `sourceRefs` → sources; events/revisions `sessionId` → sessions (or null).
+3. Referential integrity: edges → nodes; anchors → nodes & sources; frontiers → nodes; nodes `proposalId` → proposals; operations → proposals; `committedRevisionId` → revisions; change rows → revisions; every `contentHash` has exactly one `contents.jsonl` record whose text hashes to it, and no unreferenced content records; `sourceRefs` → sources; events/revisions `sessionId` → sessions (or null).
 4. **Revision chain:** `seq` dense from 0; exactly one baseline at `seq 0`; `parentSeq = seq − 1` for non-baseline; `createdAt` non-decreasing; one net change row per `(revision, entityType, entityId)`; `(revision, ord)` unique.
 5. **History replay check:** `replay(baseline, changes up to head)` equals the accepted rows in `graph/*` under the #6 knowledge projection plus attribution — i.e. the history really produces the current graph (`HISTORY_MISMATCH` otherwise). Layout (`x/y/pinned`) is excluded from this comparison because layout writes create no revisions (#6 I4).
 6. **Proposal consistency:** recompute each `inputPatchHash` from `original*` payloads (#6 I10); an op `accepted` must have `committedRevisionId` and at least one change row with its `opId` in that revision; a revision of `kind = proposal` must reference a proposal; draft rows exist exactly for the materialized `add_*` ops of open proposals; review-log `seq` dense per proposal.
@@ -303,33 +307,52 @@ Streaming, bounded parse (§9.1), then:
 
 Any error → `422 { code, errors: Diagnostic[] }`. Validation runs before the job row exists, so nothing is written.
 
-### 6.3 Staging
+### 6.3 Job state machine & ownership
 
-A job row is created (`status = staging`) with `staging_workspace_id = "__egf_staging__:" + jobId`. All records are inserted under the staging workspace id in **chunked batches** (≤ 100 bound parameters per statement, as #6 §4.4). No query in the app ever selects a staging workspace, so staged rows are invisible. Inserts go in FK order: sessions, sources, proposals, nodes, edges, frontiers, anchors, revisions, changes, operations, review log, node revisions, events, cursors. A primary-key collision here is the `ID_COLLISION` signal (§6.1): staging is aborted and cleaned.
+Every restore job moves through `validating → staging → verified → published`, or to `abandoned`/`failed`. Ownership is a **lease**: `interchange_jobs.lease_token` (random per owner) and `lease_until`.
 
-### 6.4 Atomic publication
+Every write batch of a job (each staging chunk, the verify transition, the publish batch, each cleanup chunk) starts with a **guard row**:
 
-One `db.batch()` (atomic on D1 and local SQLite):
+```sql
+INSERT INTO interchange_job_steps (job_id, step, guard, at)
+VALUES (:job, :step, (SELECT 1 FROM interchange_jobs
+                      WHERE id = :job AND status = :expectedStatus AND lease_token = :token AND lease_until > :now), :now);
+```
 
-1. **Emptiness guard:** `INSERT INTO interchange_publications (job_id, target_workspace_id, guard, published_at) VALUES (?, ?, (SELECT 1 WHERE <target still empty>), ?)`. `guard` is `NOT NULL`, so if the target gained any row since validation the subquery yields NULL, the insert fails and the **whole batch rolls back**. `target_workspace_id` is `UNIQUE`, so two concurrent restores cannot both publish.
-2. Delete the target's fresh empty baseline revision and its `last_seen` cursor (only the shape allowed in §6.1).
-3. `UPDATE <table> SET workspace_id = :target WHERE workspace_id = :staging` for every workspace-scoped table.
-4. Upsert `workspaces (workspace_id = target, namespace = archive namespace, origin = 'restored', restored_from = {jobId, contentDigest, generator, archiveHead})`.
-5. Mark the job `published`.
+`guard` is `NOT NULL` and `(job_id, step)` is the primary key with `step` = last step + 1. If the job changed state, lost its lease, or another writer took the same step, the insert fails and **the whole batch rolls back** (the same unique-slot pattern as #6 §4.4). Each staging batch also extends `lease_until` (e.g. +10 min).
 
-After the batch: **verify** by exporting the target in deterministic mode and comparing `contentDigest` with the archive's (excluding `exclusions`). A mismatch marks the job `published_unverified` and is reported as an error to the caller (the data is complete but the bug must be visible; the test suite requires `verified`).
+- **Cleanup takes ownership first.** A cleaner may only claim a job whose `status ∈ {validating, staging, verified}` and `lease_until < now`: its claim batch inserts a guard row on those conditions (with the stale token it read), then sets `status = 'abandoned'` and a new `lease_token`. Only then does it delete staged rows, in guarded chunks expecting `status = 'abandoned'` and its own token.
+- **Mutual exclusion.** Once `abandoned`, every later staging, verify or publish batch of the old owner fails its guard. Once `published`, a claim fails its guard. So either publication or cleanup commits first, never both; tests force each order.
 
-Failure before or in publication → delete staged rows in chunked batches, job `failed` with diagnostics. A job left in `staging` (crash) is cleaned by the next job start for any staging older than 1 hour. Target is unchanged in all failure paths (F2).
+### 6.4 Staging (FK topological order)
 
-### 6.5 Restored approvals & actors
+After §6.2 succeeds, the job row is created (`status = staging`, `staging_workspace_id = "__egf_staging__:" + jobId`). Records are inserted under the staging workspace id in guarded, **chunked batches** (≤ 100 bound parameters per statement, as #6 §4.4). No app query selects a staging workspace, so staged rows are invisible.
+
+- **Insert order is the topological order of the real foreign keys**, computed from `PRAGMA foreign_key_list` over the migrated schema (not hand-written) and asserted by `interchangeCoverage.test.ts`. With 0001–0003 plus the #6 tables (including `node_source_anchors.revision_id` as added by the #14 draft) it is: `exploration_sessions`, `sources` → `proposals` → `graph_revisions` (→ proposals) → `nodes` (→ proposals) → `edges`, `frontiers`, `graph_revision_changes` (→ revisions), `node_source_anchors` (→ sources, **revisions** via `revision_id`) → `proposal_operations` (→ proposals, revisions) → `proposal_review_log` (→ proposals, revisions) → `node_revisions`, `session_events` (→ sessions), `graph_cursors`. Cleanup deletes in reverse order.
+- A primary-key collision is the `ID_COLLISION` signal (§6.1): the job fails and is cleaned by its owner.
+
+### 6.5 Verify the staged copy, then publish it atomically
+
+1. **Verify before anything is visible.** Export the **staging** workspace with the deterministic exporter (same read-snapshot rule as §5.2) and compare its `contentDigest` with the archive's (excluding §5.4 exclusions). Also check per-table row counts. Mismatch → job `failed`, staged rows cleaned, target untouched, error returned. Match → one guarded batch sets `status = 'verified'` and stores `verified_digest` and per-table counts on the job.
+2. **Publish batch** (one `db.batch()`, atomic on D1 and local SQLite):
+   1. job guard row expecting `status = 'verified'` and the owner's token;
+   2. **integrity + emptiness guard:** `INSERT INTO interchange_publications (job_id, target_workspace_id, guard, published_at) VALUES (?, ?, (SELECT 1 WHERE <target still empty> AND <every staged table count = verified count>), ?)`. `guard` is `NOT NULL`, so if the target gained any row or the staged copy changed since verification, the insert fails and the whole batch rolls back. `target_workspace_id` is `UNIQUE`, so two concurrent restores cannot both publish;
+   3. delete the target's fresh empty baseline revision and its `last_seen` cursor (only the shape allowed in §6.1);
+   4. `UPDATE <table> SET workspace_id = :target WHERE workspace_id = :staging` for every workspace-scoped table (moving rows does not change their content, so the verified digest still holds);
+   5. upsert `workspaces (workspace_id = target, namespace = archive namespace, origin = 'restored', restored_from = {jobId, contentDigest, generator, archiveHead})`;
+   6. job `status = 'published'`.
+
+The target therefore only ever becomes visible as the already-verified copy (F2). Any failure before or in publication leaves the target unchanged; the owner (or a cleaner after lease expiry, §6.3) removes staged rows. A post-publication re-export is still run by tests as a regression check, but correctness does not depend on it, and concurrent legitimate edits after publication are allowed.
+
+### 6.6 Restored approvals & actors
 
 - Restored `approvedByHuman`, `decision`, review log and `actorType` are **historical records** of the source workspace. They grant nothing: restored **open** proposals remain `pending`/`conflict` and need new decisions; restored accepted state is simply the restored head.
 - The workspace carries `origin = 'restored'`; the revision list/API shows *"History restored from archive <digest> on <date>; not independently verified"* on revisions `≤ archiveHead.seq` (#7 history panel shows this label).
 - **Actors:** today actors are typed only (`human`/`ai`), with no user IDs, so the mapping is identity. When #21 introduces principals, the archive gains an `actors` feature and restore maps external principals to local ones explicitly (unknown → `external:<id>` label, never a local user).
 
-### 6.6 Idempotency
+### 6.7 Idempotency
 
-`POST /api/interchange/restores` with the same `idempotencyKey` and same archive digest replays the job result; a different digest → `422 IDEMPOTENCY_KEY_REUSED`. The key is reserved when the job row is created at staging: a retry while that job is `staging` gets `409 JOB_IN_PROGRESS`; when a job ends `failed`, its cleanup batch sets `idempotency_key = NULL`, so a retry after a failure is a fresh attempt (only successes keep keys, as in #6 §4.1.1). Restoring the same archive again into the now non-empty workspace → `409 WORKSPACE_NOT_EMPTY` (use reviewed import, which yields `no_change`).
+`POST /api/interchange/restores` with the same `idempotencyKey` and same archive digest replays the job result; a different digest → `422 IDEMPOTENCY_KEY_REUSED`. The key is reserved when the job row is created: a retry while that job is `staging`/`verified` gets `409 JOB_IN_PROGRESS`; when a job ends `failed` or `abandoned`, its cleanup batch sets `idempotency_key = NULL`, so a retry after a failure is a fresh attempt (only successes keep keys, as in #6 §4.1.1). Restoring the same archive again into the now non-empty workspace → `409 WORKSPACE_NOT_EMPTY` (use reviewed import, which yields `no_change`).
 
 ## 7. Reviewed Import (into a non-empty workspace)
 
@@ -340,7 +363,7 @@ Failure before or in publication → delete staged rows in chunked batches, job 
 1. Envelope negotiation, bounded parse, schema and integrity validation (the same validators as §6.2 steps 1–3 for archives; Snapshot/Patch schema + digest + references within the artifact).
 2. **Compile** the artifact into #6 typed ops against the current accepted head (§7.2/§7.3) — a pure function `compileImport(artifact, acceptedHead, ctx)` returning `{ ops, diagnostics, lossReport, sources }`.
 3. If any diagnostic is an error → `422` with all diagnostics; no writes.
-4. Create the proposal through #6 `createPatchProposal` (`input_kind = 'interchange'`, a new string value of the existing TEXT column), in #6's single creation batch, plus the `interchange_jobs` row. The proposal's source is a synthetic `sources` row of kind `interchange` whose content is the canonical manifest/envelope summary (bounded, not the whole artifact); the artifact's own `sources` become `sources` rows (deduplicated by `content_hash`, #6 §4.1) referenced by ops.
+4. Create the proposal through #6 `createPatchProposal` (`input_kind = 'interchange'`, a new string value of the existing TEXT column), in #6's single creation batch, plus the `interchange_jobs` row. The proposal's source is a synthetic `sources` row of kind `interchange` whose content is the canonical manifest/envelope summary (bounded, not the whole artifact); the artifact's own `sources` become `sources` rows referenced by ops. **Interchange never reuses a source by content hash alone** (unlike #6's extraction dedupe): a source record keeps its own `origin`, `kind`, `name` and `createdAt`. An existing local source is reused only if it is the *same source*: same lineage and same `id`, or (foreign) an existing source with identical `origin`, `kind`, `name` and `contentHash`; in both cases all four must be equal. Otherwise a new source row is created, even when the text is identical. Mapping is reported per source in the preview.
 5. Zero effective ops → `status = no_change` (#6 §4.1 step 5); the job records `no_change` and the UI says *"Nothing new in this file."*
 6. Response: `201 { job, proposal, preview: pending diff, lossReport }`. The UI navigates to `/map?view=diff&compare=input:<proposalId>` (#7). Review, partial accept, conflicts, refresh and discard are entirely #6/#7.
 
@@ -359,7 +382,7 @@ For each record, resolve the **local identity** (§7.3), then:
 | Entity in the local graph but absent from the Snapshot | nothing (F4) |
 | Boundary ref | if the outside node resolves locally, the edge is compiled like any edge; otherwise skipped and listed in the loss report (`unresolved_boundary`) |
 | Same title, different claim | separate `add_node` with advisory `possibleDuplicateOf` (#6 strict equivalence, F5) |
-| Anchors | `attach_source` unless an anchor with the same node, source `content_hash`, lines and quote already exists |
+| Anchors | `attach_source` unless an anchor already exists with the same node, the same **resolved source row** (not just the same text), the same lines and quote **and** the same `claimAttribution` (`origin`, `speaker`, `evidence`). Evidence with a different attribution is always kept as a separate anchor |
 
 Attribution: declared `authorship`, `generationType`, `claimAttribution` and `provenance` are preserved as content metadata (subject to #3 `sanitizeClaimAttribution`, so AI content can never be labelled personal); `approvedByHuman`/`approvedAt` are **reset** to `false`/`null` and the loss report lists `approval_not_transferred` (F3). Layout is applied as the draft node's initial `x/y` only if `layout = keep`; it never creates or blocks knowledge ops.
 
@@ -373,8 +396,9 @@ Attribution: declared `authorship`, `generationType`, `claimAttribution` and `pr
 
 ### 7.4 Compiling a Patch and an Archive
 
-- **Patch, same lineage:** ops pass through after temp-ID minting and reference checks. `base` is recorded on the job as the **declared base**; #6 sets `input_base = head` at creation and validates every `expect` against head, so a stale declared base surfaces as `conflict` ops in the #7 review (not silently rebased). If `base.revisionId` is unknown locally, diagnostic warning `BASE_REVISION_UNKNOWN` is shown and `expect` is authoritative.
-- **Patch, foreign lineage:** references must resolve through §7.3 external references; unresolved canonical references → `UNKNOWN_REFERENCE` (error). `add_*` ops get `provenance.interchange`.
+- **Patch, same lineage, known base** (`base.namespace` = target namespace, a local revision with `base.seq` exists **and** its id equals `base.revisionId`, and `base.seq` ≥ the local baseline): the patch is compiled and validated against `graphAt(base.seq)` and created through #6's **explicit-base** creation (#6 §4.1.1 hashes "the explicit base, if supplied"), so `input_base_revision_seq = review_base_revision_seq = base.seq`. #6's normal machinery then applies: if `head > base`, the pending preview is `rebasable` or `conflicted` from the change rows in `(base, head]`, and an op conflicts when **any entity it reads or writes** (targets, endpoints, merge pair, attach target, anchors) changed there — even if its `expect` still matches (#6 §4.4 step 4, §4.5). Nothing is silently rebased; the reviewer refreshes explicitly.
+- **Patch with unknown or diverged base** (different `revisionId` at that seq, seq beyond head, pre-baseline, or foreign lineage): replay against the author's view cannot be proven. Ops that only add new entities and reference nothing outside the patch (`add_node`, `add_edge`/`attach_source` between temp IDs and new sources) are compiled. Every op that reads or writes an existing entity is **rejected** with `BASE_REVISION_UNKNOWN` unless the request explicitly sets `rebaseToCurrentHead: true`. With that flag the whole patch is recompiled against the current head (its `expect`s are checked there, mismatches → `EXPECT_MISMATCH` errors), the proposal is created with `input_base = head`, and the job, proposal and preview carry `rebasedFromUnknownBase: true`, which #7 shows as a banner (*"This patch was written against a revision this workspace does not have; review every change"*). There is no implicit fallback.
+- **Patch, foreign lineage:** always the unknown-base path above; references must additionally resolve through §7.3 external references (unresolved → `UNKNOWN_REFERENCE`). `add_*` ops get `provenance.interchange`.
 - **Archive into a non-empty workspace:** only its accepted head is compiled, as a Snapshot (§7.2). History, drafts and review log are **not** merged (no fabricated history); loss report `history_not_merged`, `drafts_not_merged`.
 - All compiled ops go through #6 `validatePatch` at creation (dependency closure, no orphans, domain rules). A dependency on an op that #6 rejects is reported per op.
 
@@ -384,7 +408,7 @@ Attribution: declared `authorship`, `generationType`, `claimAttribution` and `pr
 
 - Pure: reads an accepted graph at a pinned revision, **writes nothing** (no job, no proposal, no source, no cursor, no baseline creation — callers must pass an already-resolved revision).
 - `candidateDigest = sha256(JCS({ base, normalizedOps }))` after temp-ID normalization (temp IDs renamed `$1…$n` in op order) so equal patches have equal digests.
-- `stale` = every op is schema-valid and resolvable but at least one `expect` fails at `compiledAgainst` head ≠ `base`.
+- `stale` = the base is known and `head > base` and at least one op reads or writes an entity changed in `(base, head]` (the #6 conflict rule), whether or not its `expect` still matches. An unknown base returns `invalid` with `BASE_REVISION_UNKNOWN` for the affected ops.
 - It never claims approval or truth. Commit-time revalidation remains #6's job.
 
 `POST /api/interchange/validate` exposes the same function for any artifact kind (plus archive integrity checks) as a dry run: `200 { valid, kind, formatVersion, counts, diagnostics, lossReport, preview?: DiffSummary }`. The `preview` summary is computed in memory with #6 `applyPatch` (no proposal is created).
@@ -406,7 +430,7 @@ Attribution: declared `authorship`, `generationType`, `claimAttribution` and `pr
 
 ```sql
 -- Stable lineage namespace per workspace (minted lazily as a UUID on first export/import/restore).
-CREATE TABLE workspaces (
+CREATE TABLE IF NOT EXISTS workspaces (
   workspace_id TEXT PRIMARY KEY,
   namespace TEXT NOT NULL UNIQUE,
   origin TEXT NOT NULL DEFAULT 'native',   -- native | restored
@@ -419,7 +443,11 @@ CREATE TABLE interchange_jobs (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
   kind TEXT NOT NULL,                      -- restore | import
-  status TEXT NOT NULL,                    -- staging | published | published_unverified | proposal_created | no_change | failed
+  status TEXT NOT NULL,                    -- validating | staging | verified | published | abandoned | failed (restore); proposal_created | no_change | failed (import)
+  lease_token TEXT,                        -- current owner (restore, §6.3)
+  lease_until TEXT,
+  verified_digest TEXT,                    -- contentDigest of the verified staged copy
+  verified_counts TEXT,                    -- JSON per-table row counts of the verified staged copy
   artifact_kind TEXT NOT NULL,             -- snapshot | patch | archive | legacy_v1
   format_version TEXT NOT NULL,
   artifact_digest TEXT NOT NULL,
@@ -443,11 +471,20 @@ CREATE TABLE interchange_publications (
   guard INTEGER NOT NULL,
   published_at TEXT NOT NULL
 );
+
+-- Ownership guard for every job write batch (§6.3); (job_id, step) is the CAS slot.
+CREATE TABLE interchange_job_steps (
+  job_id TEXT NOT NULL REFERENCES interchange_jobs (id),
+  step INTEGER NOT NULL,
+  guard INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (job_id, step)
+);
 ```
 
 - `proposals.input_kind` gains the value `interchange`; `sources.kind` gains `interchange` (both TEXT; code-level enums `SOURCE_KINDS` and the #6 input kind are extended).
 - `Provenance` gains optional `interchange?: { namespace; externalId; artifactDigest; jobId }` (JSON in the existing `provenance` columns; no DDL).
-- **Rollback:** code rollback is safe — older code never reads these tables or values. A `interchange`-kind source/proposal is displayed by older UI as an unknown kind (string) and is still reviewable through #6. Schema rollback (only if required): `DROP TABLE interchange_publications; DROP TABLE interchange_jobs; DROP TABLE workspaces;` — this loses namespaces, so later imports of earlier exports are treated as foreign lineage (no data corruption). D1 has no down migrations; rollback DDL is applied manually with `wrangler d1 execute` and is not authorized by this design.
+- **Rollback:** code rollback is safe — older code never reads these tables or values. A `interchange`-kind source/proposal is displayed by older UI as an unknown kind (string) and is still reviewable through #6. Schema rollback (only if required): `DROP TABLE interchange_job_steps; DROP TABLE interchange_publications; DROP TABLE interchange_jobs;` — **`workspaces` is kept**, so namespaces survive and earlier exports stay same-lineage after a re-roll-forward (the forward migration uses `CREATE TABLE IF NOT EXISTS workspaces` for that reason). Staged rows of unfinished jobs must be cleaned (§6.3) before dropping the job tables; the rehearsal in §12.1 covers this. D1 has no down migrations; rollback DDL is applied manually with `wrangler d1 execute` and is not authorized by this design.
 
 ## 9. Untrusted Input
 
@@ -459,7 +496,7 @@ CREATE TABLE interchange_publications (
 | Archive compressed upload | 25 MiB | 1 GiB |
 | Archive total uncompressed | 100 MiB | 4 GiB |
 | Single archive entry uncompressed | 25 MiB | 1 GiB |
-| Entries in archive | 64 (fixed layout + blobs ≤ `sources` limit) | same rule |
+| Entries in archive | exactly the fixed layout (§4.2.3, ≤ 20); anything else → `UNEXPECTED_ENTRY` | same |
 | Compression ratio per entry / total | ≤ 50:1 | ≤ 200:1 |
 | Nodes / edges / anchors / revisions / change rows | 50k / 200k / 200k / 100k / 1M | 10× |
 | Operations per Patch | 5,000 | 50,000 |
@@ -501,7 +538,7 @@ Error responses never reveal whether an ID exists in another workspace (`UNKNOWN
 | Global primary keys block same-database restore | P0 restores into a separate database (`ID_COLLISION`, §6.1); documented. Follow-up: composite `(workspace_id, id)` keys or per-workspace databases, decided with #21 multi-tenancy |
 | Archive becomes lossy when a later migration adds a column | Coverage test against `PRAGMA table_info` (F6) |
 | Large restore exceeds D1 batch/time limits | Staging in chunked batches; publication is a handful of `UPDATE … WHERE workspace_id` statements; API size caps; scale test at the #6 ≥1,000-node fixture plus a 20k-entity archive on local SQLite |
-| Forged history in an archive | Internal consistency checks (§6.2) + "restored, unverified" labelling (§6.5); restore is an explicit owner action into an empty workspace; signatures are a future `requires` feature |
+| Forged history in an archive | Internal consistency checks (§6.2) + "restored, unverified" labelling (§6.6); restore is an explicit owner action into an empty workspace; signatures are a future `requires` feature |
 | Import silently overwrites a personal claim | Two-way compile never updates claim fields across lineages; #6 §4.3 rule; everything is reviewed in #7 |
 | Duplicate nodes on re-import | External references + `ALREADY_PENDING` (§7.3); acceptance test re-imports twice |
 | Provenance scan cost on large graphs | O(n) per import; add an index table after measuring |
@@ -511,10 +548,10 @@ Error responses never reveal whether an ID exists in another workspace (`UNKNOWN
 
 ## 11. Implementation Order & Dependencies
 
-1. **#6 implementation (PR #14) merged** — required: `graph_revisions`, `graph_revision_changes`, `node_source_anchors`, `proposal_operations` with immutable `original_*`, `proposal_review_log`, `graph_cursors`, `graphAt`, `applyPatch`, `validatePatch`, `createPatchProposal` with keyed creation, `proposals.input_kind`. **Before starting #16, check on merged `main`:** (a) operation rows store **self-contained** original payloads (#6 I10) — the #14 draft's `PatchOp` `add_node`/`add_edge` variants carry only IDs; if that persists, the archive must export the materialized draft rows *and* `original_payload` as stored, and the Patch kind must still require full content for `add_*`; (b) the field naming (`review_base_revision_seq` vs a `baseSeq` alias) — the format uses the merged #6 design names and maps. Report any gap on #14/#6 instead of re-deciding #6 semantics here.
+1. **#6 implementation (PR #14) merged** — required: `graph_revisions`, `graph_revision_changes`, `node_source_anchors`, `proposal_operations` with immutable `original_*`, `proposal_review_log`, `graph_cursors`, `graphAt`, `applyPatch`, `validatePatch`, `createPatchProposal` with keyed creation, `proposals.input_kind`. **Before starting #16, check on merged `main`:** (a) operation rows store **self-contained** original payloads (#6 I10) — the #14 draft's `PatchOp` `add_node`/`add_edge` variants carry only IDs; if that persists, the archive must export the materialized draft rows *and* `original_payload` as stored, and the Patch kind must still require full content for `add_*`; (b) the field naming (`review_base_revision_seq` vs a `baseSeq` alias) — the format uses the merged #6 design names and maps; (c) `createPatchProposal` accepts an **explicit base ≤ head**, validates against `graphAt(base)` and records it as both input and review base (needed by §7.4); (d) `node_source_anchors.revision_id` and the other FKs match the order derived in §6.4. Report any gap on #14/#6 instead of re-deciding #6 semantics here.
 2. **#16 Phase A — format & export (no UI dependency):** `src/interchange` library, schemas + generation test, canonical serialization, Snapshot/Archive export endpoints, `/capabilities`, `/validate`, legacy v1 reader, CLI `validate/export`, migration 0005 + `workspaces` namespace.
 3. **#16 Phase B — restore:** staging, publication guard, verification, CLI/API restore.
-4. **#16 Phase C — reviewed import:** compile (Snapshot/Patch/Archive-head), external refs, `interchange` proposals via #6. API usable without #7; the UI review path requires **#7 implementation (PR #19) merged** — until then the import dialog links to the existing `/proposals/:id` page, which can only review additions (documented limitation; acceptance requires #7).
+4. **#16 Phase C — reviewed import:** compile (Snapshot/Patch/Archive-head), external refs, `interchange` proposals via #6. API usable without #7. The UI review path and AC5 are gated on the **#7 capabilities being on `main`**, not on any single PR: the Diff Workspace showing a per-input comparison with its canvas encodings **and** op-level Accept/Reject/Refresh actions (#7 §4.3). PR #19 alone (comparison read, list and entry points) does not unlock AC5. Until then the import dialog links to the existing `/proposals/:id` page, which can only review additions (documented limitation).
 5. **UI:** Export menu (replaces the single header link; legacy JSON stays), Import dialog (file → `/validate` preview with counts, diagnostics, loss report → Create review → #7), Restore entry on an empty workspace.
 
 Each phase may be its own PR in the order above; all of them are CodingAda's implementation scope.
@@ -529,7 +566,8 @@ Each phase may be its own PR in the order above; all of them are CodingAda's imp
 | Tests | `pnpm test` (all files, no `.skip`/`.only`) |
 | Build | `pnpm build` |
 | Schemas up to date | `pnpm schemas:generate && git diff --exit-code schemas/` |
-| Migration | `pnpm db:migrate:local` applies `0005_interchange.sql` on a fresh local state **and** on a state migrated to 0004 with data |
+| Migration | `pnpm db:migrate:local` applies the #16 migration (`0005_interchange.sql`, or the number it finally gets) on a fresh local state **and** on a state migrated through the previous migration with data |
+| Rollback rehearsal | On a local DB with the #16 migration and an `interchange` proposal: build and run the last pre-#16 `main` commit (`git worktree`), open `/proposals/:id` and accept/discard it via the legacy endpoints; record the result. Then apply the rollback DDL (§8) and confirm `workspaces.namespace` is still present |
 | Local API smoke | `pnpm dev`, then `node scripts/smoke-interchange.mjs http://localhost:5173` (AC1–AC5 over HTTP against local D1; exits non-zero on failure; no remote calls) |
 | Browser E2E | `pnpm test:e2e -- interchange` (if #7's E2E harness has landed; otherwise a recorded manual run with screenshots, see AC5) |
 
@@ -551,15 +589,15 @@ Each phase may be its own PR in the order above; all of them are CodingAda's imp
 ### 12.2 Mapping to issue #16 acceptance criteria
 
 **AC1 — Lossless export → restore into a separate empty workspace.**
-Done when: archive of Graph F restored into a **separate database** (fresh local SQLite / second d1Shim) yields: deterministic re-export `contentDigest` equal to the source's; deep-equal rows for every table in §5.4 (except exclusions); identical IDs; source blobs and hashes; `GET /api/diff` for three revision pairs (adjacent, non-adjacent, baseline→head) equal between source and target; per-input `proposed`/`pending`/`committed` diffs equal; the open proposal still `pending` with its conflict op and needs a fresh decision; `origin = restored` label present; source database byte-identical before/after export (dump compare after the lazy baseline exists). A manually created and edited graph with **no AI credentials configured** is included. Exclusions/unavailable features listed in the manifest match §5.4.
+Done when: archive of Graph F restored into a **separate database** (fresh local SQLite / second d1Shim) yields: deterministic re-export `contentDigest` equal to the source's; deep-equal rows for every table in §5.4 (except exclusions); identical IDs; source records (per-row `origin`/`name`/`kind`) and content hashes; `GET /api/diff` for three revision pairs (adjacent, non-adjacent, baseline→head) equal between source and target; per-input `proposed`/`pending`/`committed` diffs equal; the open proposal still `pending` with its conflict op and needs a fresh decision; `origin = restored` label present; source database byte-identical before/after export (dump compare after the lazy baseline exists). A manually created and edited graph with **no AI credentials configured** is included. Exclusions/unavailable features listed in the manifest match §5.4.
 Verified by: `pnpm test -- tests/interchangeRestore.test.ts -t "AC1"`, smoke step AC1.
 
 **AC2 — Revisions, scopes, idempotent and conflicting reviewed import.**
-Done when: snapshots at two revisions contain exactly `graphAt(seq)` entities and anchors; a scoped subgraph has correct `edges` and `boundary` stubs; re-importing the same archive/snapshot/patch twice yields `no_change` (or `ALREADY_PENDING` while the first is open) with zero duplicate nodes; a foreign snapshot with conflicting IDs, same titles with distinct claims, and a stale-base patch into the non-empty Graph F produces a proposal whose #7/#6 pending preview shows the exact semantic changes (separate claim nodes with `possibleDuplicateOf`, `conflict` ops for stale `expect`); **no accepted row, revision or cursor changes until a decision**; partial selection commits only the chosen ops plus dependencies; a failure injected in the creation batch leaves zero rows.
+Done when: snapshots at two revisions contain exactly `graphAt(seq)` entities and anchors; a scoped subgraph has correct `edges` and `boundary` stubs; re-importing the same archive/snapshot/patch twice yields `no_change` (or `ALREADY_PENDING` while the first is open) with zero duplicate nodes; a foreign snapshot with conflicting IDs, same titles with distinct claims, and a stale-base patch into the non-empty Graph F produces a proposal whose #7/#6 pending preview shows the exact semantic changes (separate claim nodes with `possibleDuplicateOf`, `conflict` ops for stale `expect`); **no accepted row, revision or cursor changes until a decision**; partial selection commits only the chosen ops plus dependencies; a failure injected in the creation batch leaves zero rows; a same-lineage patch whose `expect` still matches but whose edge endpoint changed in `(base, head]` is shown as `conflict`; an unknown-base patch touching existing entities is rejected without `rebaseToCurrentHead` and bannered with it; the same text imported once as `personal` and once as `external` yields two sources and two anchors whose origins and claim attributions survive reload and re-export.
 Verified by: `pnpm test -- tests/interchangeImport.test.ts -t "AC2"`, smoke step AC2.
 
 **AC3 — Untrusted input is rejected without leaks or partial writes.**
-Done when each of these returns its diagnostic code and the database dump is unchanged: malformed JSON, unsupported major version, unknown required feature, unknown field, broken references, revision-chain break, history replay mismatch, forged approval in a Patch, forged accepted op without change rows in an Archive, cross-workspace reference (indistinguishable from unknown), path traversal / absolute path / symlink entry / duplicate entry, zip bomb (ratio and total), oversized body, hash and digest mismatch, invalid UTF-8; no export contains a field outside the schema; no import requires a derived index; restore with a concurrent write to the target loses the guard and leaves the target unchanged.
+Done when each of these returns its diagnostic code and the database dump is unchanged: malformed JSON, unsupported major version, unknown required feature, unknown field, broken references, revision-chain break, history replay mismatch, forged approval in a Patch, forged accepted op without change rows in an Archive, cross-workspace reference (indistinguishable from unknown), path traversal / absolute path / symlink entry / duplicate entry, zip bomb (ratio and total), oversized body, hash and digest mismatch, invalid UTF-8; no export contains a field outside the schema; no import requires a derived index; restore with a concurrent write to the target loses the guard and leaves the target unchanged; a staged copy whose verification fails is never published; cleanup-first and publish-first races each leave exactly one outcome.
 Verified by: `pnpm test -- tests/interchangeSecurity.test.ts -t "AC3"`.
 
 **AC4 — Format contract.**
@@ -575,9 +613,9 @@ The independent Codex reviewer runs these against the implementation PR HEAD in 
 
 | # | Scenario | How | Pass condition | Evidence |
 | --- | --- | --- | --- | --- |
-| P1 | Lossless round trip | Seed Graph F via `scripts/smoke-interchange.mjs --seed`; `egf export archive --deterministic`; `egf restore` into a new file; re-export | equal `contentDigest`; `egf validate` clean | command output, both digests |
-| P2 | Reviewed import, no writes before decision | Import a modified snapshot over HTTP; dump DB; accept a subset via #6 decisions | dump unchanged until decision; exactly one new revision containing only selected ops | before/after dumps, revision detail JSON |
-| P3 | Hostile archive (failure path) | Upload the provided `tests/fixtures/hostile/*.egf.zip` set | each rejected with the expected code; DB dump unchanged | response bodies, dump hash |
+| P1 | Lossless round trip | Seed Graph F via `scripts/smoke-interchange.mjs --seed`; `egf export archive --deterministic`; `egf restore` into a new file; re-export; call `GET /api/diff` for three revision pairs and `GET /api/proposals/:id/diff` for the open and partially accepted proposals on both | equal `contentDigest`; `egf validate` clean; diff responses equal; the open proposal's ops still `pending`/`conflict` | command output, both digests, diff JSON pairs |
+| P2 | Reviewed import, no writes before decision | Snapshot `GET /api/graph`, `GET /api/revisions/head`, `GET /api/revisions` and `GET /api/cursors/last_seen`; import a modified snapshot over HTTP (this legitimately writes a draft proposal, its sources and a job row); re-read the four; accept a subset via #6 decisions | accepted graph, revision list/head and cursor unchanged until the decision; afterwards exactly one new revision containing only the selected ops; cursor still unchanged | the four responses before/after import and after decision, revision detail JSON |
+| P3 | Hostile archive (failure path) | Upload the provided `tests/fixtures/hostile/*.egf.zip` set | parse/validation failures (§6.2): expected code and **zero writes** (dump hash unchanged); failures after staging starts (ID collision, verification mismatch fixture): target workspace tables unchanged, no staged rows left, only the job row/steps with diagnostics remain | response bodies, dump hashes, job row |
 | P4 | Re-import idempotency | Import the same file twice (before and after acceptance) | `ALREADY_PENDING` then `no_change`; node count unchanged | API responses, counts |
 
 ## 13. Deployment Prerequisites & Authorization Limits
