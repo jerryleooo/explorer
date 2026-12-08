@@ -3,7 +3,9 @@
 - **Issue:** [jerryleooo/explorer#8](https://github.com/jerryleooo/explorer/issues/8), body updated 2026-12-08 18:19:44 SGT
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) (local-first exploration, frontiers, semantic zoom, diff-aware map navigation)
 - **Foundation (#6):** [jerryleooo/explorer#6](https://github.com/jerryleooo/explorer/issues/6), [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (merged [PR #10](https://github.com/jerryleooo/explorer/pull/10))
-- **Coordinated with:** [jerryleooo/explorer#7](https://github.com/jerryleooo/explorer/issues/7) ([merged Diff Workspace spec](./spec-graph-diff-workspace.md), Diff Navigator & Graph Lens), [jerryleooo/explorer#9](https://github.com/jerryleooo/explorer/issues/9) (conversation-driven ingestion)
+- **Coordinated with:** [jerryleooo/explorer#7](https://github.com/jerryleooo/explorer/issues/7) ([merged Diff Workspace spec](./spec-graph-diff-workspace.md), Diff Navigator & Graph Lens; implementation in [PR #19](https://github.com/jerryleooo/explorer/pull/19)), [jerryleooo/explorer#9](https://github.com/jerryleooo/explorer/issues/9) (conversation-driven ingestion; design in [PR #12](https://github.com/jerryleooo/explorer/pull/12)), [jerryleooo/explorer#15](https://github.com/jerryleooo/explorer/issues/15) (P1 World Map experiment over the canonical graph)
+- **#6 implementation:** [PR #14](https://github.com/jerryleooo/explorer/pull/14) (adds `migrations/0004_graph_revisions.sql`)
+- **Implementation order, D1 migration and release prerequisites:** §13
 - **Attribution principles:** [jerryleooo/explorer#3](https://github.com/jerryleooo/explorer/issues/3), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md)
 - **Status:** Design Review (Stage 1)
 
@@ -59,7 +61,7 @@ Explorer maintains three strictly orthogonal state layers:
 | Layer | Contents | Persistence | `#6` Knowledge Revision? |
 | --- | --- | --- | --- |
 | **1. Canonical Knowledge (`#6`, `#3`)** | `nodes` (`type`, `title`, `body`, `status`, `stopNote`, `confidence`, `domain`, `claimAttribution`, `sourceRefs`), `edges`, `frontiers`, `node_source_anchors`, `graph_revisions`, `proposals` | SQLite / D1 (`0001`, `0003`, `0004`) | **Yes** — every accepted knowledge change creates one `graph_revisions` commit |
-| **2. Spatial Layout (`#8`)** | Settled positions, pins, measured card envelopes and a layout version | SQLite / D1 presentation tables keyed by `(workspaceId, viewId, nodeId)` for placement and `(workspaceId, viewId)` for version. Initial Hybrid Map modes share `hybrid-map` geometry. Compact List uses no spatial rows. | **Never** |
+| **2. Spatial Layout (`#8`)** | Settled positions, pins, measured card envelopes and a layout version | SQLite / D1 presentation tables keyed by `(workspaceId, viewId, nodeId)` for placement and `(workspaceId, viewId)` for version (migration in §13.2). Initial Hybrid Map modes share `hybrid-map` geometry. Compact List uses no spatial rows. | **Never** |
 | **3. View State (`#8`, `#7`)** | Camera/zoom, semantic level, focus, selection, collapse, lens, filters, context stack or list expansion/scroll | Browser persistence keyed by authenticated user, workspace and view. URL links may explicitly override saved focus. The active comparison and revision/baseline are carried across view switches. | **Never** |
 
 ### Core Invariants
@@ -317,7 +319,7 @@ Every gate below must pass locally (with command outputs, timings, and screensho
 | **Typecheck** | `pnpm typecheck` |
 | **Unit, Repository & API Tests** | `pnpm test` (Vitest, zero `.skip`/`.only`, including `tests/layoutEngine.test.ts`, `tests/semanticZoomProjection.test.ts`, `tests/layoutApi.test.ts`, plus all existing & `#6` suites green) |
 | **Production Bundle Build** | `pnpm build` |
-| **Local D1 Migration Check** | `pnpm db:migrate:local` (applies the base migrations and #8 presentation migration on fresh and seeded databases) |
+| **Local D1 Migration Check** | `pnpm db:migrate:local` (applies `0001`–`0004`, any merged `0005`, and the #8 presentation migration of §13.2 on fresh and seeded databases), plus `tests/mapPresentationMigration.test.ts` on both drivers (§13.2) |
 | **Scripted Local API & Concurrency Smoke** | `pnpm dev` + `node scripts/smoke-exploration-map.mjs http://localhost:5173` (seeds fixtures via HTTP, exercises >100-node D1 chunked `PATCH /api/layout`, unconditional pin-lock & `409 STALE_LAYOUT` / `409 NODE_PINNED` guards, move→delete ghost coordinate capture, and confirms `GET /api/revisions/head` `seq` never increments on layout/pin writes; exits non-zero on failure) |
 | **Headless Browser E2E & Perf Suite** | `npx playwright test tests/e2e/naturalExplorationMap.spec.ts` against the real running local Vite + Worker/D1 server (zero mocked visualization or static HTML) |
 
@@ -373,3 +375,92 @@ These implementation gates extend AC1–AC9.
 - **No production deployment and no remote D1 migration** (`pnpm deploy` and `pnpm db:migrate:remote` are not authorized). All database, API, and browser E2E verification runs strictly against local SQLite / local Wrangler D1.
 - **No `agentaab` capability publishing and no paid/live LLM calls.** Any AI-assisted fixture path uses deterministic local test stubs, and existing runtime AI calls stay exclusively behind `agentaab`.
 - **No changes to `.github/workflows`**, and no out-of-scope implementation of `#6`, `#7`, or `#9` in this design document.
+
+## 13. Implementation Order, D1 Migration & Release Prerequisites
+
+### 13.1 Dependencies and Order
+
+Status on 2026-12-08: #6 implementation [PR #14](https://github.com/jerryleooo/explorer/pull/14) and #7 implementation [PR #19](https://github.com/jerryleooo/explorer/pull/19) (stacked on #14) are open. The #9 design is [PR #12](https://github.com/jerryleooo/explorer/pull/12). #15 has no design yet.
+
+| Item | Relationship to #8 | Rule |
+| --- | --- | --- |
+| **#6** (PR #14, migration `0004`) | **Hard prerequisite.** #8 reads revisions, diffs, two-sided locators, pending comparisons and review commands, and its layout guard binds the accepted head and pending preview identity. Tests reuse `tests/d1Shim.ts`. | No #8 slice that touches the API, repository or migrations merges before #14 is on `main`. |
+| **#7** (PR #19, no migration) | **Prerequisite for the shared read model and canvas.** #7 owns the comparison assembler (`GET /api/comparisons/view`), coordinate-time policy, review chrome, Diff Navigator and ack. #8 owns the layout engine, placement store, layout endpoints, semantic zoom, map camera implementation and the `GraphCanvas` remount/`fitView` removal. #8 keeps the camera signatures in #7 §4.5 and replaces the minimal #7 versions. | #8 slices that edit `GraphCanvas`, `GraphPage`, `web/api.ts` or comparison reads branch from `main` after #19 merges. #8 does not edit #19's branch. |
+| **#9** (PR #12, migration `0005`) | **Peer consumer.** #9 depends on #7 and requests Focus on Changes and draft placement from #8 through the contracts in §§7 and 8.3. Neither feature reads the other's tables. | No ordering between #8 and #9. Each takes the next free migration number when it merges (§13.2). |
+| **#15** (World Map, P1) | **Downstream.** Uses the §8.4 read model and commands. Its geometry is either derived or stored as presentation rows under its own `view_id` in the §13.2 tables, so it needs no new canonical schema. | Starts after slice 8C merges. It never blocks #8 or edits the Hybrid Map namespace. |
+
+**#8 implementation slices**, each a separate PR with its own tests:
+
+1. **8A – Layout engine and prototypes.** Pure `src/layout/` (Candidates A and B, the three-phase resolver, `assertZeroOverlap`) with unit tests and the benchmark (§4.1). It has no API, schema or canvas dependency, so it can start immediately.
+2. **8B – Presentation store and layout API.** After #14 merges: migration (§13.2), repository port, `PATCH /api/layout`, `PATCH /api/nodes/:id/layout`, the legacy route, the paged placement snapshot and guarded batches (§8.1), with `tests/layoutApi.test.ts` on both drivers.
+3. **8C – Shared projection and Compact List.** After #19 merges: `GET /api/workspaces/:workspaceId/projection`, the import-graph test and Compact List (§8.4, AC10–AC11).
+4. **8D – Map integration.** After 8A–8C: canvas wiring, measurement and font lock, semantic zoom, camera stack, views and the AC1–AC13 browser runs.
+
+### 13.2 D1 Migration (Required)
+
+The placement store needs **one additive migration**. Use the next free number after `0004` when 8B merges. It is `0005_map_presentation.sql` if #9's `0005` has not merged, otherwise `0006_map_presentation.sql`. It must sort after `0004`. View state is browser-only and needs no schema.
+
+```sql
+CREATE TABLE map_placements (
+  workspace_id TEXT NOT NULL,
+  view_id TEXT NOT NULL,             -- 'hybrid-map'; other first-party views use their own ID
+  node_id TEXT NOT NULL,             -- canonical or draft ID; no FK, rows outlive removal (§4.3)
+  x REAL,
+  y REAL,
+  width REAL,
+  height REAL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, view_id, node_id),
+  CHECK ((x IS NULL) = (y IS NULL)),
+  CHECK ((width IS NULL) = (height IS NULL)),
+  CHECK (width IS NULL OR (width > 0 AND height > 0)),
+  CHECK (pinned IN (0, 1)),
+  CHECK (pinned = 0 OR x IS NOT NULL)
+);
+
+CREATE TABLE map_layout_versions (
+  workspace_id TEXT NOT NULL,
+  view_id TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace_id, view_id)
+);
+
+-- Transient guard rows for the atomic batch CAS (§8.1); emptied inside each batch.
+CREATE TABLE map_layout_guards (
+  batch_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  ok INTEGER NOT NULL CHECK (ok = 1),
+  PRIMARY KEY (batch_id, seq)
+);
+
+-- Backfill Hybrid Map from legacy columns, including drafts and unplaced rows.
+INSERT OR IGNORE INTO map_placements
+  (workspace_id, view_id, node_id, x, y, width, height, pinned, updated_at)
+SELECT workspace_id, 'hybrid-map', id,
+       CASE WHEN x IS NOT NULL AND y IS NOT NULL THEN x END,
+       CASE WHEN x IS NOT NULL AND y IS NOT NULL THEN y END,
+       NULL, NULL,
+       CASE WHEN x IS NOT NULL AND y IS NOT NULL AND pinned = 1 THEN 1 ELSE 0 END,
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM nodes;
+
+INSERT OR IGNORE INTO map_layout_versions (workspace_id, view_id, version)
+SELECT DISTINCT workspace_id, 'hybrid-map', 0 FROM nodes;
+```
+
+- **Additive only.** It creates three tables and inserts rows. It does not alter, drop or rewrite `nodes`, `edges` or any #6 table, and it creates no revision. A coordinate with only one axis set becomes unplaced, and a pin without a position is cleared. The test asserts both.
+- **Cutover.** After the migration, layout reads and writes use only `map_placements` and `map_layout_versions`. Graph and export payloads serve Hybrid Map placement in their existing `x`, `y` and `pinned` fields. A node created later gets its unplaced row inside the same guarded batch on first layout or initialization (§8.1), using insert-if-absent. Legacy `nodes.x/y/pinned` columns stay in place and are no longer written.
+- **Rollback.** Code rollback is safe because nothing existing is removed. An older build reads `nodes.x/y/pinned`, which are frozen at cutover. Before rolling back, copy current Hybrid Map placement back with one documented `UPDATE nodes SET x, y, pinned FROM map_placements WHERE view_id = 'hybrid-map'` statement. The schema rollback drops the three tables and is for local databases only. No remote rollback runs without the release decision in §13.3.
+- **Tests.** `tests/mapPresentationMigration.test.ts` runs on `node:sqlite` and the D1 shim. It covers a fresh database, a seeded legacy database (placed, unplaced, half-null, pinned-unplaced and draft rows), a second application of the backfill after a newer placement write (no overwrite), workspace isolation and zero `graph_revisions` rows. `pnpm db:migrate:local` must apply cleanly on fresh and seeded local state.
+
+### 13.3 Deployment and Release Prerequisites
+
+This design and its implementation slices are verified locally only. The following must exist before any release, and none is created by #8:
+
+1. **Production target.** The current Cloudflare account has no `explorer` Worker and no D1 database. The production target is an open question for Jerry.
+2. **D1 binding.** `wrangler.jsonc` still has the placeholder `database_id` `00000000-0000-0000-0000-000000000000`.
+3. **Authentication and authorization.** The Worker API has no authentication today. §§8.1 and 8.4 require server-side workspace and actor checks before any read or write. Implementation routes every new endpoint through one access seam that resolves workspace and actor. Locally the seam resolves the single development principal, and tests cover foreign-workspace refusal through the seam. Real production authentication is a separate release prerequisite and is not part of #8.
+4. **Release order once decided.** Create resources, set the binding, enable authentication, apply migrations `0001` onward in order to the new database, then deploy. Each step needs Jerry's explicit approval.
+
+Until then: no `pnpm deploy`, no `pnpm db:migrate:remote`, no Cloudflare resource creation and no production data writes (§12).
