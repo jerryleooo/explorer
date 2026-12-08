@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { computeGraphDiff, nodeKnowledgeEqual, reconstructGraphFromChanges } from "../src/domain/diff";
+import {
+  computeGraphDiff,
+  nodeKnowledgeEqual,
+  reconstructGraphFromChanges,
+  resolveRevisionAt,
+  resolveTimeRange,
+} from "../src/domain/diff";
 import type { ExplorationEdge, ExplorationNode, Graph, GraphRevisionChange, RevisionRef } from "../src/domain/types";
 
 function revRef(seq: number, historyComplete = true): RevisionRef {
@@ -135,3 +141,22 @@ describe("AC4: pure knowledge projection, coalescing and layout exclusion", () =
     expect(reconstructGraphFromChanges(changes).nodes.map((n) => n.title)).toEqual(["v2", "Added"]);
   });
 });
+
+describe("temporal boundary resolution (pure)", () => {
+  const revisions = [
+    { seq: 0, createdAt: "2026-11-01T00:00:00.000Z", historyComplete: false },
+    { seq: 1, createdAt: "2026-11-08T00:00:00.000Z", historyComplete: true },
+    { seq: 2, createdAt: "2026-11-08T00:00:00.000Z", historyComplete: true },
+  ];
+
+  it("temporal: takes the highest seq on a tie and treats ranges as half-open", () => {
+    expect(resolveRevisionAt(revisions, "2026-11-08T00:00:00.000Z")).toMatchObject({ seq: 2 });
+    expect(resolveTimeRange(revisions, "2026-11-08T00:00:00.000Z", "2026-11-09T00:00:00.000Z")).toMatchObject({ fromSeq: 0, toSeq: 2 });
+    expect(resolveTimeRange(revisions, "2026-11-09T00:00:00.000Z", "2026-11-10T00:00:00.000Z")).toMatchObject({ fromSeq: 2, toSeq: 2, empty: true });
+  });
+
+  it("temporal: does not clamp times before a migrated baseline", () => {
+    expect(resolveRevisionAt(revisions, "2026-10-01T00:00:00.000Z")).toMatchObject({ available: false, reason: "pre_migration_history" });
+  });
+});
+

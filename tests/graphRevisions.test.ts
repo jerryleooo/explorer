@@ -112,6 +112,7 @@ for (const driver of DRIVERS) {
         const graphBefore = await repo.getGraph();
         const headBefore = await repo.getHead();
         const revListBefore = await repo.listGraphRevisions();
+        const anchorsBefore = await ctx.queryAll(`SELECT * FROM node_source_anchors WHERE proposal_id IS NULL ORDER BY id`);
 
         const created = await repo.createPatchProposal(buildInputBPatch(seed));
         expect(created.proposal.baseRevisionSeq).toBe(seed.headSeq);
@@ -145,7 +146,14 @@ for (const driver of DRIVERS) {
             { field: "confidence", before: null, after: 0.82 },
           ]),
         );
-        expect(hChange?.changeId).toMatch(new RegExp(`^node:${seed.h.id}@r\\d+\\.\\.d`));
+        expect(hChange?.changeId).toBe(`node:${seed.h.id}@r${seed.headSeq}..d${created.proposal.id}.0`);
+        expect(propDiff.pending!.to).toMatchObject({ state: "current" });
+        const nonZero = Object.fromEntries(Object.entries(propDiff.pending!.totalSummary).filter(([key, n]) => n !== 0 && key !== "sourcesAttached"));
+        expect(nonZero).toEqual({ nodesAdded: 1, edgesAdded: 2, linksBetweenExisting: 1, nodesChanged: 1, frontierReopened: 1, anchorsAdded: 1 });
+        const semantic = (diff: { entries: Array<{ entityKey: string; kind: string; fields: unknown }> }) =>
+          diff.entries.map(({ entityKey, kind, fields }) => ({ entityKey, kind, fields }));
+        expect(semantic(propDiff.proposed!)).toEqual(semantic(propDiff.pending!));
+        expect(await ctx.queryAll(`SELECT * FROM node_source_anchors WHERE proposal_id IS NULL ORDER BY id`)).toEqual(anchorsBefore);
 
         // Accepted Graph A, head, and revision count MUST be byte-identical before approval
         expect(await repo.getGraph()).toEqual(graphBefore);
@@ -168,7 +176,7 @@ for (const driver of DRIVERS) {
 
         // Accept {E2->H (with includeDependencies -> pulls in E2), H update} and reject {Q->E1}
         const decision = await repo.decideOperations(created.proposal.id, {
-          accept: ["op-edge-e2-h", "op-update-h"],
+          accept: ["op-edge-e2-h", "op-update-h", "op-attach-e1"],
           reject: ["op-edge-q-e1"],
           includeDependencies: true,
           idempotencyKey: "k-ac2-1",
@@ -200,7 +208,16 @@ for (const driver of DRIVERS) {
           edgesAdded: 1,
           linksBetweenExisting: 0,
           nodesChanged: 1,
+          anchorsAdded: 1,
         });
+        const proposalDiff = await repo.getProposalDiff(created.proposal.id);
+        if (!proposalDiff.available) throw new Error("diff unavailable");
+        const acceptedOps = new Set(["op-add-e2", "op-edge-e2-h", "op-update-h", "op-attach-e1"]);
+        expect(committedDiff.entries.map((e) => e.entityKey)).toEqual(
+          proposalDiff.proposed!.entries.filter((e) => e.opIds.some((id) => acceptedOps.has(id))).map((e) => e.entityKey),
+        );
+        const attached = (await repo.getGraphAt(decision.revision!.seq)).anchors.filter((a) => a.nodeId === seed.e1.id);
+        expect(attached).toMatchObject([{ claimAttribution: { origin: "external", speaker: "Supply Chain Report" }, anchor: { lineStart: 2 } }]);
 
         // Reload via a brand new repository instance on the same DB
         const reloaded = ctx.reopen();
@@ -359,6 +376,34 @@ for (const driver of DRIVERS) {
       });
     });
 
+    describe("AC4: evidence follows hand merges and deletes at every revision", () => {
+      it("AC4: graphAt returns the exact anchors before a merge, after it, and after deletion, with no orphans", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal(buildInputBPatch(seed));
+        await repo.decideOperations(created.proposal.id, { accept: ["op-attach-e1"], idempotencyKey: "attach" });
+        const attached = (await repo.getHead()).seq;
+        const [extra] = (await repo.getGraphAt(attached)).anchors;
+
+        await repo.mergeNodes(seed.e1.id, seed.h.id);
+        const merged = (await repo.getHead()).seq;
+        await repo.deleteNode(seed.h.id);
+        const deleted = (await repo.getHead()).seq;
+
+        expect((await repo.getGraphAt(attached)).anchors).toMatchObject([{ id: extra!.id, nodeId: seed.e1.id }]);
+        const afterMerge = (await repo.getGraphAt(merged)).anchors;
+        expect(afterMerge.find((a) => a.id === extra!.id)).toMatchObject({ nodeId: seed.h.id, claimAttribution: extra!.claimAttribution });
+        expect(afterMerge.every((a) => a.nodeId === seed.h.id)).toBe(true);
+        expect((await repo.getGraphAt(deleted)).anchors).toEqual([]);
+        expect(await ctx.queryAll(`SELECT a.id FROM node_source_anchors a LEFT JOIN nodes n ON n.id = a.node_id WHERE n.id IS NULL`)).toEqual([]);
+        expect((await repo.diffRevisions(attached, deleted)).entries.find((e) => e.entityKey === `anchor:${extra!.id}`)).toMatchObject({
+          kind: "removed",
+          before: { nodeId: seed.e1.id },
+        });
+      });
+    });
+
     describe("AC5: concurrency, conflict detection, rebase, idempotency, and fault injection", () => {
       it("AC5: handles overlapping stale conflicts + refresh + re-accept, non-overlapping rebase, barrier HEAD_MOVED, idempotent replay, and N-th statement rollback", async () => {
         const ctx = driver.create();
@@ -380,6 +425,17 @@ for (const driver of DRIVERS) {
         const r1 = await repo.decideOperations(p1.proposal.id, { accept: "all", idempotencyKey: "k-p1" });
         expect(r1.revision!.seq).toBe(seed.headSeq + 1);
 
+        const pendingOf = async (id: string) => {
+          const diff = await repo.getProposalDiff(id);
+          if (!diff.available) throw new Error("diff unavailable");
+          return diff;
+        };
+        const stale = await pendingOf(p2.proposal.id);
+        expect(stale.pending!.to).toMatchObject({ state: "conflicted" });
+        expect(stale.pending!.blocked).toMatchObject([{ opId: "p2-h", entityId: seed.h.id }]);
+        expect(stale.inputBaseSeq).toBe(seed.headSeq);
+        expect((await pendingOf(p3.proposal.id)).pending!.to).toMatchObject({ state: "rebasable" });
+
         // P2 -> 409 STALE_CONFLICT naming H and changedInSeq
         await expect(
           repo.decideOperations(p2.proposal.id, { accept: "all", idempotencyKey: "k-p2-conflict" }),
@@ -400,6 +456,7 @@ for (const driver of DRIVERS) {
         const r2 = await repo.decideOperations(p2.proposal.id, { accept: ["p2-h"], idempotencyKey: "k-p2-ok" });
         expect(r2.revision!.seq).toBe(r1.revision!.seq + 1);
         expect((await repo.getNode(seed.h.id))!.body).toBe("P2 body");
+        expect((await pendingOf(p2.proposal.id)).inputBaseSeq).toBe(seed.headSeq);
 
         // (b) Non-overlapping P3 commits with rebased: true
         const r3 = await repo.decideOperations(p3.proposal.id, { accept: "all", idempotencyKey: "k-p3" });
@@ -1075,6 +1132,10 @@ for (const driver of DRIVERS) {
         const sinceLast = await repo.diffRevisions("last_seen", "head");
         expect(sinceLast.from.seq).toBe(seed.headSeq);
         expect(sinceLast.summary).toMatchObject({ nodesAdded: 1, edgesAdded: 1, nodesChanged: 1 });
+        expect((await repo.getCursor()).revisionSeq).toBe(seed.headSeq);
+        await repo.diffRevisions("last_seen", "head", { limit: 1, domain: "Semiconductors" });
+        await importSource(repo, new HeuristicExtractor(), { kind: "markdown", name: "c.md", content: "Q: does importing move the cursor?" });
+        await repo.refreshProposal(b2.proposal.id, { idempotencyKey: "cursor-refresh" });
         expect((await repo.getCursor()).revisionSeq).toBe(seed.headSeq);
 
         // Moving cursor backwards -> 422
