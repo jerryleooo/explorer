@@ -432,8 +432,10 @@ export interface PatchOperation {
 
 export interface FieldDiff {
   field: string;
-  before: unknown;
-  after: unknown;
+  before?: unknown;
+  after?: unknown;
+  composed?: boolean;
+  segments?: Array<{ seq: number; before: unknown; after: unknown }>;
 }
 
 export interface DiffEntryAttribution {

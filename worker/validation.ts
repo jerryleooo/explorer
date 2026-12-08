@@ -431,5 +431,6 @@ export function parseEditOperation(body: unknown): EditOperationInput {
   if (o.edge !== undefined) {
     res.edge = { type: oneOf(EDGE_TYPES, object(o.edge).type, "edge.type") };
   }
+  if (o.idempotencyKey !== undefined) res.idempotencyKey = str(o.idempotencyKey, "idempotencyKey");
   return res;
 }

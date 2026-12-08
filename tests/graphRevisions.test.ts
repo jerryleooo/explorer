@@ -21,7 +21,7 @@ interface DriverFactory {
     /** Sets fault injection for the N-th (1-based) statement of the next batch(). */
     setFailAt(n: number | null): void;
     /** Installs a beforeBatch hook for concurrency barrier testing. */
-    setBeforeBatch(fn: (() => Promise<void>) | undefined): void;
+    setBeforeBatch(fn: ((statements?: SqlStatement[]) => Promise<void>) | undefined): void;
     /** Last batch statement count. */
     getLastBatchSize(): number;
   };
@@ -30,7 +30,7 @@ interface DriverFactory {
 class InstrumentableNodeSqlite implements SqlDatabase {
   readonly inner = new NodeSqliteDatabase();
   failAt: number | null = null;
-  beforeBatch?: () => Promise<void>;
+  beforeBatch?: (statements?: SqlStatement[]) => Promise<void>;
   lastBatchSize = 0;
 
   all<T>(sql: string, params?: SqlValue[]): Promise<T[]> {
@@ -41,7 +41,7 @@ class InstrumentableNodeSqlite implements SqlDatabase {
   }
   async batch(statements: SqlStatement[]): Promise<void> {
     this.lastBatchSize = statements.length;
-    if (this.beforeBatch) await this.beforeBatch();
+    if (this.beforeBatch) await this.beforeBatch(statements);
     const failAt = this.failAt;
     this.inner.db.exec("BEGIN");
     try {
@@ -478,6 +478,147 @@ for (const driver of DRIVERS) {
         const recovered = await repo.decideOperations(pf.proposal.id, { accept: "all", idempotencyKey: "k-fault" });
         expect(recovered.revision).not.toBeNull();
         expect((await snapshotCounts()).revs).toBe(baselineCounts.revs + 1);
+      });
+
+      it("AC5: accept versus reject of the same op yields one review row and REVIEW_CONFLICT", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal({
+          operations: [{ opId: "race-op", kind: "update_node", nodeId: seed.h.id, set: { body: "race" } }],
+        });
+        let arrived = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        ctx.setBeforeBatch(async () => {
+          arrived++;
+          if (arrived === 2) release();
+          await gate;
+        });
+        const [accepted, rejected] = await Promise.allSettled([
+          repo.decideOperations(created.proposal.id, { accept: ["race-op"], idempotencyKey: "race-accept" }),
+          repo.decideOperations(created.proposal.id, { reject: ["race-op"], idempotencyKey: "race-reject" }),
+        ]);
+        ctx.setBeforeBatch(undefined);
+        const outcomes = [accepted, rejected];
+        expect(outcomes.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+        const loser = outcomes.find((item) => item.status === "rejected") as PromiseRejectedResult;
+        expect(loser.reason).toSatisfy((err: unknown) => err instanceof ConflictError && err.code === "REVIEW_CONFLICT" && Array.isArray((err as ConflictError).details?.operations));
+        const rows = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
+        expect(rows[0]!.c).toBe(1);
+        const op = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposal_operations WHERE id = ?`, ["race-op"]);
+        expect(["accepted", "rejected"]).toContain(op[0]!.status);
+      });
+
+      it.each(["accept", "reject"] as const)("AC5: %s wins the same slot and the loser is REVIEW_CONFLICT", async (winner) => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal({
+          operations: [{ opId: `ord-${winner}`, kind: "update_node", nodeId: seed.h.id, set: { title: "After" } }],
+        });
+        const titleBefore = seed.h.title;
+        let seen = 0;
+        let releaseAccept!: () => void;
+        let releaseReject!: () => void;
+        const acceptGate = new Promise<void>((resolve) => { releaseAccept = resolve; });
+        const rejectGate = new Promise<void>((resolve) => { releaseReject = resolve; });
+        ctx.setBeforeBatch(async (statements) => {
+          const kind = (statements ?? []).some((s) => s.sql.includes("INSERT INTO graph_revisions")) ? "accept" : "reject";
+          seen++;
+          if (seen === 2) {
+            const releaseWinner = winner === "accept" ? releaseAccept : releaseReject;
+            const releaseLoser = winner === "accept" ? releaseReject : releaseAccept;
+            releaseWinner();
+            setImmediate(releaseLoser);
+          }
+          await (kind === "accept" ? acceptGate : rejectGate);
+        });
+        const [accepted, rejected] = await Promise.allSettled([
+          repo.decideOperations(created.proposal.id, { accept: [`ord-${winner}`], idempotencyKey: `ord-accept-${winner}` }),
+          repo.decideOperations(created.proposal.id, { reject: [`ord-${winner}`], idempotencyKey: `ord-reject-${winner}` }),
+        ]);
+        ctx.setBeforeBatch(undefined);
+        const loser = [accepted, rejected].find((item) => item.status === "rejected") as PromiseRejectedResult;
+        const expectedStatus = winner === "accept" ? "accepted" : "rejected";
+        expect(loser.reason).toMatchObject({
+          code: "REVIEW_CONFLICT",
+          details: { operations: expect.arrayContaining([{ opId: `ord-${winner}`, status: expectedStatus }]) },
+        });
+        const op = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposal_operations WHERE id = ?`, [`ord-${winner}`]);
+        expect(op[0]!.status).toBe(expectedStatus);
+        const title = await ctx.queryAll<{ title: string }>(`SELECT title FROM nodes WHERE id = ?`, [seed.h.id]);
+        expect(title[0]!.title).toBe(winner === "accept" ? "After" : titleBefore);
+      });
+
+      it("AC5: reject committed after pending was observed does not apply the stale accept", async () => {
+        const ctx = driver.create();
+        let proposalId = "";
+        let armed = false;
+        const repo = new SqlGraphRepository(ctx.db, {
+          now: () => new Date("2026-12-08T10:00:00.000Z"),
+          beforeDecisionCommit: async () => {
+            if (!armed) return;
+            const other = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+            await other.decideOperations(proposalId, { reject: ["stale-op"], idempotencyKey: "stale-reject" });
+          },
+        });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal({
+          operations: [{ opId: "stale-op", kind: "update_node", nodeId: seed.h.id, set: { title: "After" } }],
+        });
+        proposalId = created.proposal.id;
+        armed = true;
+        const headBefore = await ctx.queryAll<{ seq: number }>(`SELECT MAX(seq) AS seq FROM graph_revisions`);
+        await expect(repo.decideOperations(created.proposal.id, { accept: ["stale-op"], idempotencyKey: "stale-accept" })).
+          rejects.toMatchObject({
+            code: "REVIEW_CONFLICT",
+            details: { operations: expect.arrayContaining([{ opId: "stale-op", status: "rejected" }]) },
+          });
+        const op = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposal_operations WHERE id = ?`, ["stale-op"]);
+        expect(op[0]!.status).toBe("rejected");
+        const title = await ctx.queryAll<{ title: string }>(`SELECT title FROM nodes WHERE id = ?`, [seed.h.id]);
+        expect(title[0]!.title).toBe(seed.h.title);
+        const logs = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
+        expect(logs[0]!.c).toBe(1);
+        const headAfter = await ctx.queryAll<{ seq: number }>(`SELECT MAX(seq) AS seq FROM graph_revisions`);
+        expect(headAfter[0]!.seq).toBe(headBefore[0]!.seq);
+        const proposal = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposals WHERE id = ?`, [created.proposal.id]);
+        expect(proposal[0]!.status).toBe("discarded");
+      });
+
+      it("AC5: reject versus reject of the same op yields one review row and REVIEW_CONFLICT", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal({
+          operations: [{ opId: "rej-op", kind: "update_node", nodeId: seed.h.id, set: { body: "reject race" } }],
+        });
+        let arrived = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        ctx.setBeforeBatch(async () => {
+          arrived++;
+          if (arrived === 2) release();
+          await gate;
+        });
+        const [left, right] = await Promise.allSettled([
+          repo.decideOperations(created.proposal.id, { reject: ["rej-op"], idempotencyKey: "rej-a" }),
+          repo.decideOperations(created.proposal.id, { reject: ["rej-op"], idempotencyKey: "rej-b" }),
+        ]);
+        ctx.setBeforeBatch(undefined);
+        const outcomes = [left, right];
+        expect(outcomes.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+        const loser = outcomes.find((item) => item.status === "rejected") as PromiseRejectedResult;
+        expect(loser.reason).toSatisfy((err: unknown) => err instanceof ConflictError && err.code === "REVIEW_CONFLICT");
+        const rows = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
+        expect(rows[0]!.c).toBe(1);
+        const events = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM session_events WHERE entity_id = ? AND event_type = 'discarded'`, [created.proposal.id]);
+        expect(events[0]!.c).toBeLessThanOrEqual(1);
       });
     });
 

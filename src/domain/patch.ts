@@ -598,12 +598,15 @@ export interface ApplyPatchContext {
   revisionId: string;
   revisionSeq: number;
   newId: () => string;
+  anchors?: readonly NodeSourceAnchor[];
 }
 
 export interface PatchMutationRecord {
   nextGraph: Graph;
   changes: GraphRevisionChange[];
   anchorsAdded: NodeSourceAnchor[];
+  anchorsUpdated: NodeSourceAnchor[];
+  anchorsDeleted: NodeSourceAnchor[];
   promotedNodeIds: string[];
   promotedEdgeIds: string[];
   updatedNodes: Map<string, ExplorationNode>;
@@ -661,6 +664,9 @@ export function applyPatch(
 
   const changes: GraphRevisionChange[] = [];
   const anchorsAdded: NodeSourceAnchor[] = [];
+  const anchorsUpdated: NodeSourceAnchor[] = [];
+  const anchorsDeleted: NodeSourceAnchor[] = [];
+  const liveAnchors = [...(ctx.anchors ?? [])];
   const promotedNodeIds: string[] = [];
   const promotedEdgeIds: string[] = [];
   const updatedNodes = new Map<string, ExplorationNode>();
@@ -772,6 +778,13 @@ export function applyPatch(
           upsertedFrontiers.delete(op.nodeId);
           pushChange(item.id, "frontier", op.nodeId, "deleted", before.frontier, null);
         }
+        for (let i = liveAnchors.length - 1; i >= 0; i--) {
+          const anchor = liveAnchors[i]!;
+          if (anchor.nodeId !== op.nodeId) continue;
+          liveAnchors.splice(i, 1);
+          anchorsDeleted.push(anchor);
+          pushChange(item.id, "anchor", anchor.id, "deleted", anchor, null);
+        }
         nodes.delete(op.nodeId);
         updatedNodes.delete(op.nodeId);
         deletedNodeIds.add(op.nodeId);
@@ -871,6 +884,28 @@ export function applyPatch(
 
         if (fromWasAccepted) {
           pushChange(item.id, "node", op.fromId, "merged", from, { mergedInto: op.intoId }, { mergedInto: op.intoId });
+          for (let i = 0; i < liveAnchors.length; i++) {
+            const anchor = liveAnchors[i]!;
+            if (anchor.nodeId !== op.fromId) continue;
+            const moved = { ...anchor, nodeId: op.intoId };
+            liveAnchors[i] = moved;
+            anchorsUpdated.push(moved);
+            pushChange(item.id, "anchor", anchor.id, "updated", anchor, moved, { mergedInto: op.intoId });
+          }
+          if (from.provenance.anchor) {
+            const materialized: NodeSourceAnchor = {
+              id: ctx.newId(),
+              nodeId: op.intoId,
+              sourceId: from.provenance.sourceId ?? "",
+              anchor: from.provenance.anchor,
+              claimAttribution: from.claimAttribution,
+              revisionId: ctx.revisionId,
+              createdAt: ctx.ts,
+            };
+            liveAnchors.push(materialized);
+            anchorsAdded.push(materialized);
+            pushChange(item.id, "anchor", materialized.id, "created", null, materialized, { mergedInto: op.intoId });
+          }
         }
         pushChange(item.id, "node", op.intoId, "updated", into, merged);
         events.push({ actorType: "human", eventType: "merged", entityType: "node", entityId: op.fromId, before: from, after: { mergedInto: op.intoId } });
@@ -974,6 +1009,8 @@ export function applyPatch(
     },
     changes,
     anchorsAdded,
+    anchorsUpdated,
+    anchorsDeleted,
     promotedNodeIds,
     promotedEdgeIds,
     updatedNodes,

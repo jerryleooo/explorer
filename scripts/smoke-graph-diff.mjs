@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Local API smoke test for Versioned Graph Diff (#6).
- * Runs AC1 -> AC6 over HTTP against a running local dev server (Miniflare / D1).
+ * Runs AC1 -> AC9 over HTTP against a running local dev server (Miniflare / D1).
+ * The 1,200-node AC9 identity check lives in tests/graphDiffScale.test.ts; this script checks paging and filters on the live API.
  * Usage: node scripts/smoke-graph-diff.mjs http://localhost:5173
  */
 
@@ -282,6 +283,42 @@ await step("AC6: last_seen cursor read never advances; forward-only ack enforced
     const ackBack = await req("POST", "/cursors/last_seen/ack", { revisionSeq: head - 1 });
     assert(ackBack.status === 422, `expected 422 on backward ack, got ${ackBack.status}`);
   }
+});
+
+await step("AC8: time boundary and non-adjacent coalescing", async () => {
+  const head = (await req("GET", "/revisions/head")).body;
+  const at = await req("GET", `/revisions/at?time=${encodeURIComponent(head.revision.createdAt)}`);
+  assert(at.status === 200 && at.body.available === true, `time resolution failed: ${JSON.stringify(at.body)}`);
+  const early = await req("GET", "/revisions/at?time=2000-01-01T00:00:00.000Z");
+  assert(early.status === 200, `early time failed: ${early.status}`);
+  const added = await req("POST", "/patches", {
+    idempotencyKey: `${runId}-ac8-add`,
+    operations: [{ opId: `${runId}-x`, kind: "add_node", node: { id: `${runId}-x`, type: "evidence", title: "Transient", domain: "Semiconductors" } }],
+  });
+  assert(added.status === 201, `AC8 add failed: ${added.status}`);
+  await req("POST", `/proposals/${added.body.proposal.id}/decisions`, { accept: "all", idempotencyKey: `${runId}-ac8-add-ok` });
+  const removed = await req("POST", "/patches", {
+    operations: [{ opId: `${runId}-rx`, kind: "remove_node", nodeId: `${runId}-x` }],
+  });
+  await req("POST", `/proposals/${removed.body.proposal.id}/decisions`, { accept: "all", idempotencyKey: `${runId}-ac8-rm-ok` });
+  const from = head.seq;
+  const to = (await req("GET", "/revisions/head")).body.seq;
+  const diff = await req("GET", `/diff?from=${from}&to=${to}`);
+  assert(!diff.body.entries.some((e) => e.entityId === `${runId}-x`), `add-then-remove was not coalesced`);
+});
+
+await step("AC9: paging preserves change identity and filters keep the total", async () => {
+  const head = (await req("GET", "/revisions/head")).body.seq;
+  const full = await req("GET", `/diff?from=0&to=${head}`);
+  assert(full.status === 200, `full diff failed: ${full.status}`);
+  const page = await req("GET", `/diff?from=0&to=${head}&limit=2`);
+  assert(page.status === 200 && page.body.page.limit === 2, `page failed: ${JSON.stringify(page.body.page)}`);
+  if (page.body.page.nextCursor) {
+    const next = await req("GET", `/diff?from=0&to=${head}&limit=2&cursor=${encodeURIComponent(page.body.page.nextCursor)}`);
+    assert(next.body.entries[0]?.changeId !== page.body.entries[0]?.changeId, "cursor repeated the first page");
+  }
+  const filtered = await req("GET", `/diff?from=0&to=${head}&domain=Semiconductors`);
+  assert(filtered.body.totalSummary.nodesAdded === full.body.totalSummary.nodesAdded, "filter changed the authoritative total");
 });
 
 const failed = steps.filter((s) => !s.ok);
