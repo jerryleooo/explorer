@@ -152,7 +152,7 @@ app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await c.req.json().catch(() => undefined));
   const agentaab = agentaabConfigFrom(c.env);
   const extractor = useAi && agentaab ? new AgentaabGraphExtractor(agentaab) : null;
-  return c.json(await exploreNextLayer(c.var.repo, c.req.param("id"), extractor), 201);
+  return c.json(await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, c.req.header("Idempotency-Key") || undefined), 201);
 });
 app.get("/nodes/:id/revisions", async (c) => c.json(await c.var.repo.listRevisions(c.req.param("id"))));
 
@@ -168,7 +168,8 @@ app.delete("/edges/:id", async (c) => {
 
 app.post("/imports", async (c) => {
   const { extractor, ...request } = parseImport(await c.req.json());
-  return c.json(await importSource(c.var.repo, extractorFor(c.env, extractor), request), 201);
+  const idempotencyKey = c.req.header("Idempotency-Key") || undefined;
+  return c.json(await importSource(c.var.repo, extractorFor(c.env, extractor), { ...request, idempotencyKey }), 201);
 });
 app.get("/proposals", async (c) => c.json(await c.var.repo.listProposals()));
 app.get("/proposals/:id", async (c) => c.json(await c.var.repo.getProposal(c.req.param("id"))));
