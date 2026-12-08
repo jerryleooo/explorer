@@ -24,8 +24,29 @@ export async function hashSourceContent(content: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** NFKC, case-fold, collapse whitespace, strip trailing punctuation. */
+export function normalizeClaimText(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim().replace(/[\p{P}\p{S}]+$/u, "");
+}
+
 export function normalizeClaimTitle(title: string): string {
-  return title.trim().toLowerCase().replace(/\s+/g, " ");
+  return normalizeClaimText(title);
+}
+
+function persistedStatus(status: string | null | undefined): string {
+  return status && status.length > 0 ? status : "open";
+}
+
+function sameClaim(existing: ExplorationNode, incoming: { type: string; title: string; body?: string; confidence?: number | null; claimAttribution: { origin: string; speaker?: string | null } }): boolean {
+  return (
+    existing.type === incoming.type &&
+    normalizeClaimText(existing.title) === normalizeClaimText(incoming.title) &&
+    normalizeClaimText(existing.body ?? "") === normalizeClaimText(incoming.body ?? "") &&
+    existing.claimAttribution.origin === incoming.claimAttribution.origin &&
+    (existing.claimAttribution.speaker ?? null) === (incoming.claimAttribution.speaker ?? null) &&
+    existing.confidence === (incoming.confidence ?? null) &&
+    persistedStatus(existing.status) === "open"
+  );
 }
 
 export interface ExtractionToPatchOptions {
@@ -99,10 +120,10 @@ export function extractionToPatch(
   acceptedGraph: Graph,
   opts: ExtractionToPatchOptions,
 ): ExtractionPatchResult {
-  const acceptedByClaimKey = new Map<string, ExplorationNode>();
+  const acceptedByTitle = new Map<string, ExplorationNode>();
   for (const n of acceptedGraph.nodes) {
-    const k = `${n.type}|${normalizeClaimTitle(n.title)}|${n.claimAttribution.origin}`;
-    if (!acceptedByClaimKey.has(k)) acceptedByClaimKey.set(k, n);
+    const k = `${n.type}|${normalizeClaimText(n.title)}`;
+    if (!acceptedByTitle.has(k)) acceptedByTitle.set(k, n);
   }
   const acceptedEdgeKeys = new Set(acceptedGraph.edges.map(edgeKey));
 
@@ -113,8 +134,9 @@ export function extractionToPatch(
 
   for (const n of extraction.nodes) {
     const claimAttribution = sanitizeClaimAttribution(n.claimAttribution, n.generationType);
-    const claimKey = `${n.type}|${normalizeClaimTitle(n.title)}|${claimAttribution.origin}`;
-    const existing = acceptedByClaimKey.get(claimKey);
+    const titleKey = `${n.type}|${normalizeClaimText(n.title)}`;
+    const titled = acceptedByTitle.get(titleKey);
+    const existing = titled && sameClaim(titled, { ...n, claimAttribution }) ? titled : undefined;
 
     if (existing) {
       keyToNodeId.set(n.key, existing.id);
@@ -159,7 +181,14 @@ export function extractionToPatch(
           }
         : null,
     };
-    operations.push({ opId, kind: "add_node", node: spec });
+    operations.push({
+      opId,
+      kind: "add_node",
+      node: spec,
+      ...(titled && !existing
+        ? { possibleDuplicateOf: { nodeId: titled.id, reason: "same type and normalized title, but body, speaker, origin, confidence, or status differs" } }
+        : {}),
+    });
   }
 
   const plannedEdgeKeys = new Set<string>(acceptedEdgeKeys);

@@ -67,6 +67,18 @@ app.onError((err, c) => {
   return c.json({ error: err instanceof Error ? err.message : "internal error" }, 500);
 });
 
+function parseDiffProjection(c: { req: { query: (name: string) => string | undefined } }) {
+  const split = (raw: string | undefined) => raw?.split(",").map((part) => part.trim()).filter(Boolean);
+  const limitRaw = c.req.query("limit");
+  return {
+    domain: c.req.query("domain"),
+    kinds: split(c.req.query("kinds")),
+    entityTypes: split(c.req.query("entityTypes")),
+    limit: limitRaw === undefined ? undefined : parseNonNegativeInt(limitRaw, "limit"),
+    cursor: c.req.query("cursor"),
+  };
+}
+
 /** AI runs through the agentaab capability; without it, the no-AI structural importer is used. */
 function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined): GraphExtractor {
   const agentaab = agentaabConfigFrom(env);
@@ -96,15 +108,29 @@ app.get("/revisions", async (c) => {
   const limit = limitRaw !== undefined ? parseNonNegativeInt(limitRaw, "limit") : undefined;
   return c.json(await c.var.repo.listGraphRevisions({ beforeSeq, limit }));
 });
+app.get("/revisions/at", async (c) => {
+  const time = c.req.query("time");
+  if (!time) throw new ValidationError("time is required");
+  return c.json(await c.var.repo.resolveRevisionAt(time));
+});
 app.get("/revisions/:seq", async (c) => {
   const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
   return c.json(await c.var.repo.getGraphRevision(seq));
 });
 
 app.get("/diff", async (c) => {
+  const fromTime = c.req.query("fromTime");
+  const toTime = c.req.query("toTime");
+  if (fromTime || toTime) {
+    if (!fromTime || !toTime) throw new ValidationError("fromTime and toTime are both required");
+    const bounds = await c.var.repo.resolveTimeRange(fromTime, toTime);
+    if (!bounds.available) return c.json(bounds);
+    const diff = await c.var.repo.diffRevisions(bounds.fromSeq ?? bounds.seq, bounds.toSeq ?? bounds.seq, parseDiffProjection(c));
+    return c.json({ ...diff, ...bounds, empty: bounds.empty ?? diff.entries.length === 0 });
+  }
   const from = parseDiffFrom(c.req.query("from"));
   const to = parseDiffTo(c.req.query("to"));
-  return c.json(await c.var.repo.diffRevisions(from, to));
+  return c.json(await c.var.repo.diffRevisions(from, to, parseDiffProjection(c)));
 });
 
 app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));

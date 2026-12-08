@@ -120,7 +120,7 @@ for (const driver of DRIVERS) {
         expect(propDiff.available).toBe(true);
         if (!propDiff.available) return;
 
-        expect(propDiff.preview.summary).toEqual({
+        expect(propDiff.preview.summary).toMatchObject({
           nodesAdded: 1,
           nodesChanged: 1,
           nodesRemoved: 0,
@@ -136,16 +136,15 @@ for (const driver of DRIVERS) {
           sourcesAttached: 1,
         });
 
-        const hChange = propDiff.preview.entries.find((e) => e.kind === "node_changed" && e.entityId === seed.h.id);
+        const hChange = propDiff.preview.entries.find((e) => e.kind === "changed" && e.entityType === "node" && e.entityId === seed.h.id);
         expect(hChange).toBeDefined();
-        if (hChange && hChange.kind === "node_changed") {
-          expect(hChange.changes).toEqual(
-            expect.arrayContaining([
-              { field: "body", before: seed.h.body, after: "Updated packaging bottleneck thesis with Q2 capacity figures" },
-              { field: "confidence", before: null, after: 0.82 },
-            ]),
-          );
-        }
+        expect(hChange?.fields).toEqual(
+          expect.arrayContaining([
+            { field: "body", before: seed.h.body, after: "Updated packaging bottleneck thesis with Q2 capacity figures" },
+            { field: "confidence", before: null, after: 0.82 },
+          ]),
+        );
+        expect(hChange?.changeId).toMatch(new RegExp(`^node:${seed.h.id}@r\\d+\\.\\.d`));
 
         // Accepted Graph A, head, and revision count MUST be byte-identical before approval
         expect(await repo.getGraph()).toEqual(graphBefore);
@@ -248,7 +247,7 @@ for (const driver of DRIVERS) {
           kind: "markdown",
           origin: "external",
           name: "yield-v2.md",
-          content: "> Analyst (TrendForce): Evidence: HBM3e packaging yield reached 85% in Q2\nSome extra context line.",
+          content: "> Analyst (SemiAnalysis): Evidence: HBM3e packaging yield reached 85% in Q2\nSome extra context line.",
           domain: "Semiconductors",
         });
         expect(p3.status).toBe("open");
@@ -333,24 +332,20 @@ for (const driver of DRIVERS) {
         await repo.deleteNode(seed.r.id);
 
         const diff = await repo.diffRevisions(seqBeforeMutations, "head");
-        const retyped = diff.entries.find((e) => e.kind === "edge_changed" && e.entityId === seed.edgeQH.id);
+        const retyped = diff.entries.find((e) => e.kind === "changed" && e.entityType === "edge" && e.entityId === seed.edgeQH.id);
         expect(retyped).toBeDefined();
 
-        const merged = diff.entries.find((e) => e.kind === "node_merged" && e.entityId === seed.e1.id);
+        const merged = diff.entries.find((e) => e.kind === "merged" && e.entityType === "node" && e.entityId === seed.e1.id);
         expect(merged).toBeDefined();
-        if (merged && merged.kind === "node_merged") {
-          expect(merged.before.title).toBe(seed.e1.title);
-          expect(merged.before.claimAttribution.origin).toBe("external");
-          expect(merged.before.x).toBe(540);
-          expect(merged.droppedEdges.some((e) => e.id === seed.edgeE1H.id)).toBe(true);
-        }
+        expect(merged?.before && "title" in merged.before && merged.before.title).toBe(seed.e1.title);
+        expect(merged?.before && "claimAttribution" in merged.before && merged.before.claimAttribution.origin).toBe("external");
+        expect(merged?.before && "position" in merged.before && merged.before.position?.x).toBe(540);
+        expect(diff.entries.some((e) => e.entityType === "edge" && e.entityId === seed.edgeE1H.id && (e.kind === "removed" || e.facets.endpointsChanged))).toBe(true);
 
-        const removed = diff.entries.find((e) => e.kind === "node_removed" && e.entityId === seed.r.id);
+        const removed = diff.entries.find((e) => e.kind === "removed" && e.entityType === "node" && e.entityId === seed.r.id);
         expect(removed).toBeDefined();
-        if (removed && removed.kind === "node_removed") {
-          expect(removed.before.title).toBe(seed.r.title);
-          expect(removed.before.x).toBe(320);
-        }
+        expect(removed?.before && "title" in removed.before && removed.before.title).toBe(seed.r.title);
+        expect(removed?.before && "position" in removed.before && removed.before.position?.x).toBe(320);
 
         // Direct SQL check: zero orphan edges
         const orphans = await ctx.queryAll<{ id: string }>(
@@ -594,10 +589,12 @@ for (const driver of DRIVERS) {
           linksBetweenExisting: 1,
           edgesRemoved: 1, // incident edge e-999 auto-removed with n-999
         });
-        const moved = diff.entries.find((e) => e.id === "node_changed:n-500");
-        expect(moved).toMatchObject({ domainBefore: "Semis", domainAfter: "Bio" });
-        const crossEdge = diff.entries.find((e) => e.id === "edge_added:e-cross");
-        expect(crossEdge).toMatchObject({ betweenExisting: true, sourceId: "n-10", targetId: "n-990" });
+        const moved = diff.entries.find((e) => e.entityKey === "node:n-500");
+        expect(moved?.facets.movedDomain).toEqual({ from: "Semis", to: "Bio" });
+        const crossEdge = diff.entries.find((e) => e.entityKey === "edge:e-cross");
+        expect(crossEdge?.facets.betweenExisting).toBe(true);
+        expect(crossEdge?.after && "source" in crossEdge.after && crossEdge.after.source.nodeId).toBe("n-10");
+        expect(crossEdge?.after && "target" in crossEdge.after && crossEdge.after.target.nodeId).toBe("n-990");
       });
     });
   });

@@ -1,3 +1,4 @@
+import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
   ConflictInfo,
@@ -80,7 +81,13 @@ export interface NewDraftEdgeSpec {
 }
 
 export type NewPatchOpInput =
-  | { opId?: string; kind: "add_node"; node: NewDraftNodeSpec; dependsOn?: string[] }
+  | {
+      opId?: string;
+      kind: "add_node";
+      node: NewDraftNodeSpec;
+      dependsOn?: string[];
+      possibleDuplicateOf?: { nodeId: string; reason: string };
+    }
   | { opId?: string; kind: "add_edge"; edge: NewDraftEdgeSpec; dependsOn?: string[] }
   | {
       opId?: string;
@@ -253,7 +260,9 @@ export interface GraphRepository {
   listGraphRevisions(opts?: { beforeSeq?: number; limit?: number }): Promise<GraphRevision[]>;
   getGraphRevision(seq: number): Promise<GraphRevisionDetail>;
   getGraphAt(seq: number): Promise<Graph>;
-  diffRevisions(from: number | "baseline" | "last_seen", to: number | "head"): Promise<GraphDiff>;
+  diffRevisions(from: number | "baseline" | "last_seen", to: number | "head", opts?: DiffProjection): Promise<GraphDiff>;
+  resolveRevisionAt(time: string): Promise<TimeResolution>;
+  resolveTimeRange(fromTime: string, toTime: string): Promise<TimeResolution & { fromSeq?: number; toSeq?: number; fromTime: string; toTime: string; rule: "half-open"; empty?: boolean }>;
   getProposalDiff(id: string): Promise<ProposalDiff>;
   createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult>;
   decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult>;

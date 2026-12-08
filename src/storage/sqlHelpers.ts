@@ -98,6 +98,10 @@ export interface ProposalRow {
   extractor: string;
   merge_candidates: string;
   base_revision_seq: number | null;
+  input_base_revision_seq?: number | null;
+  input_base_kind?: string | null;
+  review_base_revision_seq?: number | null;
+  input_patch_hash?: string | null;
   input_kind: string | null;
   created_at: string;
   resolved_at: string | null;
@@ -334,6 +338,10 @@ export function toProposal(row: ProposalRow): Proposal {
     extractor: JSON.parse(row.extractor) as ExtractorInfo,
     mergeCandidates: JSON.parse(row.merge_candidates) as MergeCandidate[],
     baseRevisionSeq: row.base_revision_seq ?? null,
+    inputBaseRevisionSeq: row.input_base_revision_seq ?? row.base_revision_seq ?? null,
+    inputBaseKind: row.input_base_kind === "migrated_baseline" ? "migrated_baseline" : "recorded",
+    reviewBaseRevisionSeq: row.review_base_revision_seq ?? row.base_revision_seq ?? null,
+    inputPatchHash: row.input_patch_hash ?? null,
     inputKind: (row.input_kind ?? "import") as ProposalInputKind,
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,
@@ -527,7 +535,13 @@ export function serializePatchOp(op: PatchOp): { payload: string; expect: string
     case "set_status":
       return { payload: JSON.stringify({ nodeId: op.nodeId, status: op.status, stopNote: op.stopNote }), expect: JSON.stringify(op.expect) };
     case "add_node":
-      return { payload: JSON.stringify({ nodeId: op.nodeId }), expect: "{}" };
+      return {
+        payload: JSON.stringify({
+          nodeId: op.nodeId,
+          ...(op.possibleDuplicateOf ? { possibleDuplicateOf: op.possibleDuplicateOf } : {}),
+        }),
+        expect: "{}",
+      };
     case "add_edge":
       return { payload: JSON.stringify({ edgeId: op.edgeId }), expect: "{}" };
     case "merge_nodes":

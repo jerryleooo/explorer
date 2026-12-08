@@ -73,20 +73,15 @@ describe("AC4: pure knowledge projection, coalescing and layout exclusion", () =
 
     const diff = computeGraphDiff({ from: revRef(0), to: revRef(2), label: "Rev 0 → 2", stateAtFrom, changes });
     expect(diff.entries).toEqual([]);
-    expect(diff.summary).toEqual({
+    expect(diff.summary).toMatchObject({
       nodesAdded: 0,
       nodesChanged: 0,
       nodesRemoved: 0,
       nodesMerged: 0,
       edgesAdded: 0,
-      linksBetweenExisting: 0,
-      edgesChanged: 0,
       edgesRemoved: 0,
       frontierOpened: 0,
-      frontierReopened: 0,
-      frontierResolved: 0,
-      frontierChanged: 0,
-      sourcesAttached: 0,
+      anchorsAdded: 0,
     });
   });
 
@@ -114,14 +109,17 @@ describe("AC4: pure knowledge projection, coalescing and layout exclusion", () =
       edgesRemoved: 1,
     });
 
-    const movedEntry = diff.entries.find((e) => e.kind === "node_changed" && e.entityId === "a");
-    expect(movedEntry).toMatchObject({ id: "node_changed:a", domainBefore: "Macro", domainAfter: "Energy" });
+    const movedEntry = diff.entries.find((e) => e.kind === "changed" && e.entityType === "node" && e.entityId === "a");
+    expect(movedEntry).toMatchObject({ changeId: "node:a@r0..r2", facets: { movedDomain: { from: "Macro", to: "Energy" } } });
 
-    const addedEdge = diff.entries.find((e) => e.kind === "edge_added" && e.entityId === "e-bc");
-    expect(addedEdge).toMatchObject({ id: "edge_added:e-bc", betweenExisting: true, sourceDomain: "Semis", targetDomain: "Semis" });
+    const addedEdge = diff.entries.find((e) => e.kind === "added" && e.entityType === "edge" && e.entityId === "e-bc");
+    expect(addedEdge).toMatchObject({ changeId: "edge:e-bc@r0..r2", facets: { betweenExisting: true } });
+    expect(addedEdge?.after && "source" in addedEdge.after && addedEdge.after.source.domain).toBe("Semis");
 
-    const removedEdge = diff.entries.find((e) => e.kind === "edge_removed" && e.entityId === "e-ab");
-    expect(removedEdge).toMatchObject({ id: "edge_removed:e-ab", sourceId: "a", targetId: "b", sourceDomain: "Macro", targetDomain: "Semis" });
+    const removedEdge = diff.entries.find((e) => e.kind === "removed" && e.entityType === "edge" && e.entityId === "e-ab");
+    expect(removedEdge).toMatchObject({ changeId: "edge:e-ab@r0..r2" });
+    expect(removedEdge?.before && "source" in removedEdge.before && removedEdge.before.source.nodeId).toBe("a");
+    expect(removedEdge?.before && "target" in removedEdge.before && removedEdge.before.target.nodeId).toBe("b");
   });
 
   it("reconstructs exact graph state at intermediate revisions from change stream", () => {

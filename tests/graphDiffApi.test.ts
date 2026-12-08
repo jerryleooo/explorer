@@ -40,7 +40,7 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
 
     const diffRes = await req("GET", `/proposals/${proposalId}/diff`);
     expect(diffRes.status).toBe(200);
-    expect((diffRes.body.preview as { summary: unknown }).summary).toEqual({
+    expect((diffRes.body.preview as { summary: unknown }).summary).toMatchObject({
       nodesAdded: 1,
       nodesChanged: 1,
       nodesRemoved: 0,

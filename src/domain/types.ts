@@ -176,6 +176,11 @@ export interface Proposal {
   extractor: ExtractorInfo;
   mergeCandidates: MergeCandidate[];
   baseRevisionSeq: number | null;
+  inputBaseRevisionSeq?: number | null;
+  inputBaseKind?: "recorded" | "migrated_baseline";
+  reviewBaseRevisionSeq?: number | null;
+  inputPatchHash?: string | null;
+  resultRevisionSeqs?: number[];
   inputKind: ProposalInputKind;
   operationCount?: number;
   createdAt: string;
@@ -310,6 +315,7 @@ export interface DiffSummary {
   nodesChanged: number;
   nodesRemoved: number;
   nodesMerged: number;
+  nodesMovedDomain: number;
   edgesAdded: number;
   linksBetweenExisting: number;
   edgesChanged: number;
@@ -318,6 +324,9 @@ export interface DiffSummary {
   frontierReopened: number;
   frontierResolved: number;
   frontierChanged: number;
+  anchorsAdded: number;
+  anchorsRemoved: number;
+  /** Alias of anchorsAdded so existing callers and the smoke script keep a stable field. */
   sourcesAttached: number;
 }
 
@@ -345,6 +354,7 @@ export interface GraphRevisionChange {
   entityType: RevisionChangeEntityType;
   entityId: string;
   changeKind: RevisionChangeKind;
+  cause?: unknown;
   before: unknown;
   after: unknown;
 }
@@ -394,7 +404,7 @@ export interface OpDecision {
 }
 
 export type PatchOp =
-  | { kind: "add_node"; nodeId: string }
+  | { kind: "add_node"; nodeId: string; possibleDuplicateOf?: { nodeId: string; reason: string } }
   | { kind: "add_edge"; edgeId: string }
   | { kind: "update_node"; nodeId: string; set: Partial<NodeKnowledge>; expect: Partial<NodeKnowledge> }
   | { kind: "remove_node"; nodeId: string; expect: Partial<NodeKnowledge> }
@@ -434,134 +444,143 @@ export interface DiffEntryAttribution {
 }
 
 export type FrontierTransitionKind = "opened" | "reopened" | "resolved" | "changed";
+export type DiffKind = "added" | "changed" | "removed" | "merged";
 
-export type DiffEntry =
-  | {
-      id: string;
-      kind: "node_added";
-      entityType: "node";
-      entityId: string;
-      after: ExplorationNode;
-      domain: string;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "node_changed";
-      entityType: "node";
-      entityId: string;
-      before: ExplorationNode;
-      after: ExplorationNode;
-      changes: FieldDiff[];
-      domainBefore: string;
-      domainAfter: string;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "node_removed";
-      entityType: "node";
-      entityId: string;
-      before: ExplorationNode;
-      domain: string;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "node_merged";
-      entityType: "node";
-      entityId: string;
-      before: ExplorationNode;
-      mergedIntoId: string;
-      intoBefore: ExplorationNode | null;
-      intoAfter: ExplorationNode | null;
-      repointedEdges: Array<{ edgeId: string; before: ExplorationEdge; after: ExplorationEdge }>;
-      droppedEdges: ExplorationEdge[];
-      domain: string;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "edge_added";
-      entityType: "edge";
-      entityId: string;
-      after: ExplorationEdge;
-      betweenExisting: boolean;
-      sourceId: string;
-      targetId: string;
-      sourceDomain: string | null;
-      targetDomain: string | null;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "edge_changed";
-      entityType: "edge";
-      entityId: string;
-      before: ExplorationEdge;
-      after: ExplorationEdge;
-      changes: FieldDiff[];
-      sourceId: string;
-      targetId: string;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "edge_removed";
-      entityType: "edge";
-      entityId: string;
-      before: ExplorationEdge;
-      sourceId: string;
-      targetId: string;
-      sourceDomain: string | null;
-      targetDomain: string | null;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution;
-    }
-  | {
-      id: string;
-      kind: "frontier_transition";
-      entityType: "frontier";
-      entityId: string;
-      nodeId: string;
-      transition: FrontierTransitionKind;
-      statusBefore: NodeStatus;
-      statusAfter: NodeStatus;
-      frontierBefore: FrontierState | null;
-      frontierAfter: FrontierState | null;
-      domain: string;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution | null;
-    }
-  | {
-      id: string;
-      kind: "source_attached";
-      entityType: "anchor";
-      entityId: string;
-      anchorId: string;
-      nodeId: string;
-      sourceId: string;
-      anchor: SourceAnchor | null;
-      claimAttribution: ClaimAttribution;
-      domain: string | null;
-      revisionSeqs: number[];
-      opId: string | null;
-      attribution: DiffEntryAttribution | null;
-    };
+export interface LocatorContext {
+  parentIds: string[];
+  childIds: string[];
+  incidentEdgeIds: string[];
+  parentCount: number;
+  childCount: number;
+  incidentEdgeCount: number;
+}
+
+export interface PositionHint {
+  x: number;
+  y: number;
+  capturedAtSeq: number;
+}
+
+export interface AnchorRef {
+  anchorId: string;
+  sourceId: string;
+  lineStart: number | null;
+  lineEnd: number | null;
+  quote: string | null;
+  claimAttribution: ClaimAttribution;
+}
+
+export interface NodeLocator {
+  nodeId: string;
+  type: NodeType;
+  title: string;
+  domain: string;
+  status: NodeStatus;
+  hasFrontier: boolean;
+  claimAttribution: ClaimAttribution;
+  provenance: Provenance;
+  anchors: AnchorRef[];
+  context: LocatorContext;
+  position: PositionHint | null;
+  existsAtHead?: boolean;
+  attributed?: boolean;
+}
+
+export interface NodeRef {
+  nodeId: string;
+  title: string;
+  domain: string;
+  position: PositionHint | null;
+  existsAtHead?: boolean;
+}
+
+export interface EdgeLocator {
+  edgeId: string;
+  type: EdgeType;
+  attribution: DiffEntryAttribution;
+  source: NodeRef;
+  target: NodeRef;
+}
+
+export interface AnchorLocator {
+  anchorId: string;
+  nodeId: string;
+  sourceId: string;
+  lineStart: number | null;
+  lineEnd: number | null;
+  quote: string | null;
+  claimAttribution: ClaimAttribution;
+}
+
+export interface FrontierLocator {
+  nodeId: string;
+  frontier: FrontierKnowledge | null;
+  status: NodeStatus;
+}
+
+export type Locator = NodeLocator | EdgeLocator | AnchorLocator | FrontierLocator;
+
+export interface DiffFacets {
+  movedDomain?: { from: string; to: string };
+  endpointsChanged?: boolean;
+  betweenExisting?: boolean;
+  crossDomain?: boolean;
+  frontierTransition?: FrontierTransitionKind;
+}
+
+export interface DiffTransition {
+  seq: number;
+  revisionChangeId: string;
+  changeKind: RevisionChangeKind;
+  cause: unknown;
+}
+
+export interface MergeHop {
+  fromId: string;
+  intoId: string;
+  seq: number;
+  revisionChangeId: string;
+}
+
+export interface MergeTerminal {
+  entityKey: string;
+  presentAtTo: boolean;
+  removedAtSeq: number | null;
+  removedRevisionChangeId: string | null;
+  entryChangeId: string | null;
+  locator: NodeLocator;
+}
+
+export interface DiffEntry {
+  changeId: string;
+  entityKey: string;
+  entityType: RevisionChangeEntityType;
+  entityId: string;
+  kind: DiffKind;
+  facets: DiffFacets;
+  fields: FieldDiff[];
+  before: Locator | null;
+  after: Locator | null;
+  revisionChangeIds: string[];
+  transitions: DiffTransition[];
+  opIds: string[];
+  attribution: DiffEntryAttribution | null;
+  mergeChain?: MergeHop[];
+  mergedInto?: string;
+  mergeTerminal?: MergeTerminal;
+  repointedEdgeChangeIds?: string[];
+  movedAnchorChangeIds?: string[];
+}
+
+export interface BlockedOp {
+  opId: string;
+  entityType?: string;
+  entityId?: string;
+  changedInSeq?: number | null;
+  reason: string;
+  before?: unknown;
+  after?: unknown;
+}
 
 export interface RevisionRef {
   kind: "revision";
@@ -576,6 +595,15 @@ export interface DraftRef {
   proposalId: string;
   baseSeq: number;
   headSeq: number;
+  reviewLogSeq?: number;
+  part?: "proposed" | "pending";
+  state?: "current" | "rebasable" | "conflicted";
+}
+
+export interface DiffPage {
+  limit: number;
+  nextCursor: string | null;
+  total: number;
 }
 
 export interface GraphDiff {
@@ -584,7 +612,26 @@ export interface GraphDiff {
   historyComplete: boolean;
   label: string;
   summary: DiffSummary;
+  totalSummary: DiffSummary;
+  filteredSummary?: DiffSummary;
   entries: DiffEntry[];
+  blocked?: BlockedOp[];
+  page: DiffPage;
+  empty?: boolean;
+  inputPatchHash?: string;
+}
+
+export interface CommittedField {
+  field: string;
+  before?: unknown;
+  after?: unknown;
+  composed: boolean;
+  segments?: Array<{ seq: number; before: unknown; after: unknown }>;
+}
+
+export interface CommittedDiff extends GraphDiff {
+  segments: Array<{ seq: number; revisionId: string; entries: DiffEntry[] }>;
+  interleavedRevisionSeqs: number[];
 }
 
 export type ProposalDiff =
@@ -592,10 +639,20 @@ export type ProposalDiff =
       available: true;
       proposalId: string;
       status: ProposalStatus;
+      inputBaseSeq: number;
+      inputBaseKind: "recorded" | "migrated_baseline";
+      reviewBaseSeq: number;
+      headSeq: number;
+      resultRevisionSeqs: number[];
+      inputPatchHash: string | null;
+      historyComplete: boolean;
+      label?: string;
+      proposed?: GraphDiff;
+      pending?: GraphDiff;
+      committed?: CommittedDiff | null;
       base: RevisionRef;
       head: RevisionRef;
       preview: GraphDiff;
-      committed: GraphDiff | null;
     }
   | {
       available: false;
@@ -613,6 +670,7 @@ export interface GraphExport extends Graph {
   graphRevisions: GraphRevision[];
   revisionChanges: GraphRevisionChange[];
   proposalOperations: PatchOperation[];
+  proposalReviewLog: unknown[];
   sourceAnchors: NodeSourceAnchor[];
   cursors: GraphCursor[];
 }
