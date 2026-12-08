@@ -20,6 +20,8 @@ export function useGraphShortcuts(handlers: ShortcutHandlers) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;
       }
+      // Enter on a focused control activates that control, not the graph.
+      if (e.key === "Enter" && e.target instanceof Element && e.target.closest("button, a, summary, [role=option]")) return;
       const action: Record<string, (() => void) | undefined> = {
         n: handlers.addChild,
         f: handlers.toggleFrontier,

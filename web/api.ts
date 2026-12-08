@@ -6,16 +6,39 @@ import type {
   FrontierInput,
   Graph,
   GraphEvent,
+  GraphRevision,
   NewEdge,
   NewNode,
   NodePatch,
   NodeRevision,
+  PatchOperation,
   Proposal,
+  ProposalDiff,
   ProposalView,
   Source,
   SourceKind,
   SourceOrigin,
 } from "../src/domain/types";
+import type { ComparisonView } from "../src/domain/comparisonView";
+import type {
+  CursorStatus,
+  DecideOperationsInput,
+  DecideOperationsResult,
+  EditOperationInput,
+  RefreshProposalResult,
+} from "../src/domain/repository";
+
+/** Keeps the #6 error code and details (dependency lists, conflicts) for the review UI. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly details: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -24,15 +47,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? `${res.status} ${res.statusText}`);
+    const payload = (await res.json().catch(() => null)) as ({ error?: string; code?: string } & Record<string, unknown>) | null;
+    throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, res.status, payload?.code, payload ?? {});
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
-  comparisonView: (query: string) => request<import("../src/domain/comparisonView").ComparisonView>("GET", `/comparisons/view?${query}`),
+  comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
+  proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
+  decide: (id: string, input: DecideOperationsInput) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
+  editOperation: (id: string, opId: string, input: EditOperationInput) =>
+    request<PatchOperation>("PATCH", `/proposals/${id}/operations/${encodeURIComponent(opId)}`, input),
+  refreshProposal: (id: string) => request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`),
+  lastSeen: () => request<CursorStatus>("GET", "/cursors/last_seen"),
+  ackLastSeen: (revisionSeq: number) => request<CursorStatus>("POST", "/cursors/last_seen/ack", { revisionSeq }),
+  graphRevisions: (beforeSeq?: number) =>
+    request<GraphRevision[]>("GET", `/revisions?limit=50${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
   deleteNode: (id: string) => request<void>("DELETE", `/nodes/${id}`),
