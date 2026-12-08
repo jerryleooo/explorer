@@ -1,11 +1,11 @@
 # Spec & TD: Graph Diff Workspace — In-Place Change Review, Per-Input & Since-Last-Visit Comparison, Diff-Aware Navigation
 
-- **Issue:** [jerryleooo/explorer#7](https://github.com/jerryleooo/explorer/issues/7)
-- **Foundation:** [#6](https://github.com/jerryleooo/explorer/issues/6) — [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (PR #10). #6 is authoritative for revisions, patches, decisions, diffs and the last-seen cursor. #7 is a **consumer and UI**; it never computes its own knowledge diff.
+- **Issue:** [jerryleooo/explorer#7](https://github.com/jerryleooo/explorer/issues/7) (body as of 2026-12-08 09:16 UTC)
+- **Foundation:** [#6](https://github.com/jerryleooo/explorer/issues/6) — [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (PR #10). #6 is authoritative for revisions, patches, decisions, diffs, change identity and the last-seen cursor. #7 is a **consumer and UI**. It never computes its own semantic diff, and it depends only on the #6 *contracts* listed in §5.1, not on details that #6 is still revising (the change-ID derivation, the non-adjacent comparison algorithm, refresh internals).
 - **Coordinates with:** [#8](https://github.com/jerryleooo/explorer/issues/8) (natural map: stable incremental layout, semantic zoom, camera primitives, multi-view projections), [#9](https://github.com/jerryleooo/explorer/issues/9) (conversation input; depends on #7)
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) — "Graph First, Chat as Input, Diff as Feedback"
 - **Attribution principles:** [#3](https://github.com/jerryleooo/explorer/issues/3), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md)
-- **Status:** Design Review (Stage 1)
+- **Status:** Design Review (Stage 1), revision 2 (addresses the review in PR #11)
 
 ## 1. Product Boundary & Goal
 
@@ -15,186 +15,287 @@ Today (`main` @ `6bb4a44`, with #6 specified but not yet implemented):
 
 - `web/pages/ProposalPage.tsx` shows a proposal as a **separate route and subgraph**: draft rows plus "existing" context, a `Review Graph Diff` modal with checkboxes over **draft nodes only**, and `acceptProposal(id, nodeIds?)`. It cannot show updates, removals, merges, frontier transitions or a link between two existing nodes. After acceptance it navigates away, so the user never sees the actual resulting change.
 - `web/pages/GraphPage.tsx` has no notion of a revision, a baseline or a change. `HomePage` "Continue exploring" knows nothing about what changed since the last visit.
-- `web/components/GraphCanvas.tsx` has two stability hazards. (a) Dagre fallback positions are computed over the **currently shown** subset (`layout(shownNodes, shownEdges)`, line 134), so filtering or changing the visible set can move unpinned nodes that have no persisted `x/y`. (b) `fitView` on mount (line 207) re-fits the whole graph whenever the canvas remounts, for example on a route change.
-- Nothing in the UI distinguishes draft state from accepted state beyond a "draft" card class.
+- `web/components/GraphCanvas.tsx` has two stability hazards. (a) Dagre fallback positions are computed over the **currently shown** subset (`layout(shownNodes, shownEdges)`, line 134), so filtering can move unpinned nodes that have no persisted `x/y`. (b) `fitView` on mount (line 207) re-fits the whole graph whenever the canvas remounts.
+- Nothing distinguishes draft from accepted state beyond a "draft" card class.
 
 **Goal of #7:**
 
-1. One **Diff Workspace** built into the existing `GraphPage` / `GraphCanvas` / `Workspace` / `Inspector`. It offers **Before / Diff / After** modes over an explicit comparison (base → target), and it is the default after an input.
-2. **Two required comparisons, always kept distinct and labelled:**
-   - *per-input*: this input's recorded pre-input revision → its proposed draft or its accepted result;
-   - *since last visit*: the persisted last-seen accepted revision → the current accepted head.
-   Selected historical revisions are a third, secondary comparison.
-3. **In-place review:** select, accept, reject or edit individual #6 patch operations, with their dependencies and conflicts. After commit the workspace shows the actual committed result. Rejected changes never appear in the accepted map.
-4. **Diff-aware navigation (P0):** Focus on Changes, a Diff Navigator organised by region, three Graph Lenses, offscreen and collapsed aggregates, and Back to Context. Every change is discoverable on a 1,000+ node map without manual search or panning.
-5. **Return experience:** a compact "What's changed since your last visit" entry with Review, an explicit Mark-as-seen action, frontier continuation, and history reachable from the map.
+1. One **Diff Workspace** built into the existing `GraphPage` / `GraphCanvas` / `Workspace` / `Inspector`, with **Before / Diff / After** modes over an explicit, server-assembled comparison (§4.2). It is the default view after an input.
+2. **Two required comparisons, always kept distinct and labelled.** *Per-input* shows only this input's own changes against its recorded pre-input base, with separate accepted and pending layers. *Since last visit* is the net accepted change from the persisted last-seen revision to head. Selected historical revisions are a third, secondary comparison.
+3. **In-place review.** Accept, reject or edit individual #6 patch operations, with dependencies and conflicts, from any per-input view while pending operations remain. After commit, show the actual committed result. Rejected changes never appear in the accepted map.
+4. **Diff-aware navigation (P0).** Focus on Changes, a Diff Navigator organised by region, three Graph Lenses, offscreen and collapsed aggregates, and Back to Context. Every change is discoverable on a 1,000+ node map without manual search or panning.
+5. **Return experience.** A compact "What's changed since your last visit" entry with Review and an explicit Mark-as-seen action, plus frontier continuation and history reachable from the map.
 
-## 2. Core Concepts (UI state over #6 data)
+## 2. Core Concepts
 
 | Concept | Definition | Source of truth | Persisted? |
 | --- | --- | --- | --- |
-| **Comparison** | An explicit `(base, target)` pair with a kind and a human label. Kinds: `input-proposed`, `input-accepted`, `since-last-seen`, `revisions` | #6 `GraphDiff` (`from`, `to`, `label`, `historyComplete`) | Identity lives in the URL (§4.1). Data comes from #6 |
-| **Change** | One `DiffEntry` from #6, identified by a stable **`changeId`** (see §5.1) | #6 `GET /api/diff` / `GET /api/proposals/:id/diff` | Server-derived, never stored by #7 |
-| **Mode** | `before` \| `diff` \| `after` — which state of the comparison is drawn | UI | URL |
-| **Lens** | `full` \| `context` (Changes + Context, default in Diff) \| `changes` (Changes Only) — which entities are drawn | UI | URL |
-| **Region** | A deterministic group of changes that share a local branch/domain neighbourhood (§5.3) | Pure projection over the diff and graph | Derived, never stored |
+| **Comparison** | An explicit comparison with kind `input` \| `since-last-seen` \| `revisions` and a human label showing its exact revision boundaries | #6 comparisons, assembled by the read-only projection endpoint (§4.2) | Identity lives in the URL (§4.6) |
+| **Recorded base** | The accepted revision an input was created against. Immutable for the life of the input. A #6 refresh never rewrites it; any later review head is a separate value | #6 proposal | Server (#6) |
+| **Context snapshot** | The accepted graph that a comparison is drawn on (§4.2). It is **not** a change set: unrelated content in it is never annotated | Projection endpoint | Derived |
+| **Layer** (per-input only) | `accepted`: this input's committed changes. `pending`: its undecided operations (draft). Each layer has its own entries and totals | #6 per-input comparison, committed and preview parts | Server (#6) |
+| **Change** | One #6 diff entry, identified by #6's **stable change identity** (`changeId`; its derivation is #6's concern) | #6 | Server-derived, never stored by #7 |
+| **Mode** | `before` \| `diff` \| `after` | UI | URL |
+| **Lens** | `full` \| `context` (Changes + Context, the default in Diff) \| `changes` (Changes Only) | UI | URL |
+| **Region** | A deterministic group of changes that share a local branch or domain neighbourhood (§5.3) | Pure projection | Derived |
+| **Coordinate time** | Which layout a comparison uses: `live` (current persisted layout) or a fixed revision seq (historical layout) (§5.4) | Projection endpoint | Derived |
 | **Visited** | The user has navigated to or inspected a change. A reading aid only | Client | `localStorage`, keyed by comparison identity |
-| **Decision** | accept / reject / edit of a patch operation | #6 `POST /api/proposals/:id/decisions`, `PATCH …/operations/:opId` | Server (#6) |
-| **Acknowledgement** | Explicit "Mark as seen up to rev N" | #6 `POST /api/cursors/last_seen/ack` | Server (#6) |
-| **Camera context** | `{ x, y, zoom, focusId, selection, lens, collapsed/expanded, semantic level (when #8 lands) }` | Client | In-memory history stack, per tab |
+| **Decision** | Accept, reject or edit a patch operation | #6 decisions / operation edit | Server (#6) |
+| **Acknowledgement** | Explicit "Mark as seen up to rev N" | #6 cursor ack | Server (#6) |
+| **Camera context** | `{ view, compare, layer, mode, lens, selection, x, y, zoom, focusId, collapsed/expanded, semantic level (#8) }` | Client | `sessionStorage` (§4.5) |
 
 **Invariants (in addition to #6 I1–I3):**
 
-- **W1 – Three separate verbs.** *Visited* (navigation), *decided* (approval) and *acknowledged* (last-seen cursor) are independent. Zooming, panning, changing lens or mode, dismissing an indicator, visiting every change or loading a page never decides an operation or advances the cursor. Only the explicit Accept/Reject buttons call `decisions`, and only the explicit Mark-as-seen button calls `ack`.
-- **W2 – Draft is never shown as accepted.** Anything from a pending operation carries a draft encoding (§6) and a "Draft" text label wherever it appears: canvas, list, inspector and counts. A proposed comparison is never labelled as accepted. Per-input totals report *proposed* and *accepted* counts separately.
-- **W3 – Positions are a function of the comparison, not of the mode or lens.** One position map is resolved per comparison (§5.4). Mode and lens only change styling and visibility. Switching them never moves an existing node or changes the viewport.
-- **W4 – Counts come from #6.** Totals equal the number of unique `changeId`s in the authoritative diff. Visible and filtered counts are derived from those totals and shown separately. No count comes from client-side extraction or LLM output.
-- **W5 – No mutation from viewing.** Mode, lens, view, camera, history browsing and navigation never write. The only writes are explicit decisions, explicit edits, explicit acknowledgements and the existing manual graph edits (which create #6 `manual` revisions, as today).
-- **W6 – Removed entities are comparison-only.** Ghosts exist only in comparisons. They are read-only: no drag, connect, edit, delete or frontier toggle, and the Inspector shows historical values with "Removed in rev N".
+- **W1 – Three separate verbs.** *Visited* (navigation), *decided* (approval) and *acknowledged* (last-seen cursor) are independent of each other. None of the following ever decides an operation or advances the cursor: zooming, panning, changing lens, mode, layer or view, dismissing an indicator, visiting every change, reloading, or using browser back/forward. Only the explicit Accept/Reject buttons call decisions, and only the explicit Mark-as-seen button calls ack.
+- **W2 – Draft is never shown as accepted.** Every element from a pending operation carries the draft encoding (§6) and a "Draft" label: on the canvas, in the list, in the inspector and in the counts. Pending and accepted totals are always shown separately. The since-last-seen and revisions comparisons never contain draft entries.
+- **W3 – Positions are a function of the comparison and its coordinate time** (§5.4), not of mode, lens, layer or visibility. Mode, lens and layer only change styling and visibility. Switching them never moves a node or changes the viewport.
+- **W4 – Counts come from #6.** Totals are the number of unique `changeId`s in the authoritative #6 comparison for that layer. Visible and filtered counts are derived from those totals and shown separately. No count comes from client extraction or LLM output.
+- **W5 – Knowledge and layout are separate writes; viewing writes nothing.** Mode, lens, layer, view, camera, history browsing and navigation never write. A knowledge edit (title, type, status, edge, frontier, …) creates a #6 `manual` revision. A layout edit (drag, pin, `x/y`) is persisted as layout only and **never** creates a revision, per #6 AC4. Both kinds of edit are allowed only on live entities in a comparison whose coordinate time is `live`.
+- **W6 – Removed entities exist only in comparisons.** Ghosts are read-only: no drag, connect, edit, delete or frontier toggle. The Inspector shows their historical values with "Removed in rev N".
+- **W7 – A per-input comparison is input-scoped.** Only this input's own entries (accepted layer plus pending layer) are annotated or counted. Revisions committed by other inputs or by manual edits, including ones interleaved between this input's commits, are never shown as part of this input's delta (§4.2).
 
 ## 3. Scope & Non-Goals
 
 | Area | In #7 (P0) | Coordinated / deferred |
 | --- | --- | --- |
-| Comparisons | per-input (proposed + accepted result), since-last-seen, any two revisions picked from history | **P1:** temporal range presets (this input / since last visit / last week / last month / custom) resolved to explicit revision boundaries, plus a domain filter over the same diff. Core P0 comparisons do not wait for P1 |
-| Canvas | Before/Diff/After on the existing `GraphCanvas`, union graph with ghosts, change encodings, aggregates on collapsed nodes, offscreen indicators, no forced fit | **#8:** layout algorithm, incremental placement of new nodes, semantic-zoom levels, node visual redesign, Fit All / Focus primitives at map scale |
-| Navigation | Focus on Changes, Diff Navigator (overview, regions, list, prev/next), three lenses, Back to Context, camera history | **#8** owns the shared camera/semantic-zoom implementation. #7 defines the contract it needs (§4.4) and ships a minimal implementation on the current canvas if #8 has not landed |
-| Review | op-level accept/reject/edit, accept all, dependencies, conflicts/refresh, discard, post-commit result | — |
+| Comparisons | per-input (accepted + pending layers), since-last-seen, any two revisions picked from history | **P1:** temporal range presets (this input / since last visit / last week / last month / custom) resolved to explicit revision boundaries, plus a domain filter over the same diff. Core P0 comparisons do not wait for P1 |
+| Backend | one additive **read-only** projection endpoint that assembles Before/After snapshots from #6 primitives (§4.2). No migration | All revision, patch, diff and cursor semantics stay in #6 |
+| Canvas | Before/Diff/After on the existing `GraphCanvas`, union graph with ghosts, change encodings, aggregates on collapsed nodes, offscreen indicators, no forced fit | **#8:** layout algorithm, incremental placement, semantic-zoom levels, node visual redesign, map-scale Fit All / Focus |
+| Navigation | Focus on Changes, Diff Navigator, three lenses, Back to Context, camera persistence | **#8** owns the shared camera/semantic-zoom implementation. #7 defines the contract (§4.5) and ships a minimal version if #8 has not landed |
+| Review | op-level accept/reject/edit, accept all, dependencies, conflicts/refresh, discard, post-commit result, dual-layer per-input view | — |
 | Return | "What's changed" card on Home and in the map, Mark as seen, frontier continuation, revision history panel | — |
-| Multi-view | Diff is a projection of the canonical graph. Switching between Exploration (map) and Diff preserves selection and comparison | **#8:** dedicated Knowledge / Frontier projections |
-| Input | Reuses existing producers (`ImportPanel`, explore-next) and opens their result in the Diff Workspace | **#9:** composer, conversation, Q&A. #9 embeds the #7 workspace for each input |
+| Multi-view | Exploration ↔ Diff round trip that preserves comparison, selection and camera (§4.6) | **#8:** dedicated Knowledge / Frontier projections |
+| Input | Existing producers (`ImportPanel`, explore-next) open their result in the Diff Workspace | **#9:** composer, conversation, Q&A. #9 embeds the #7 workspace for each input |
 
-**Non-goals:** a generic activity dashboard on the canvas; Git branching; automatic commit of anything; a new graph library or graph DB; diff computation in the client; layout redesign; new extractor capability or agentaab changes; new knowledge semantics beyond #6.
+**Non-goals:** a generic activity dashboard on the canvas; Git branching; automatic commit; a new graph library or graph DB; semantic diff computation outside #6; layout redesign; extractor or agentaab changes; new knowledge semantics beyond #6.
 
 ## 4. High-Level Design
 
-### 4.1 Routes & state model
+### 4.1 Overview
 
-The comparison and view state live in the **URL**, so a reload, the back button or a shared link restores the same comparison. Ephemeral state (visited set, camera stack) stays on the client.
+`DiffWorkspace` is a state layer (`useComparison`) composed into `GraphPage`, not a separate page. It reads view state from the URL (§4.6). It loads one **ComparisonView** from the projection endpoint (§4.2), turns it into a union graph with change annotations (§5.2), and renders it with `GraphCanvas`, `Workspace`, the Navigator and the `Inspector`. Writes go only to #6's decision, operation-edit, refresh, ack and manual-edit endpoints, and to the existing layout endpoint.
 
-| Route | Meaning |
-| --- | --- |
-| `/map?compare=input:<proposalId>&target=proposed\|accepted&mode=diff&lens=context&change=<changeId>` | Per-input comparison. `target` defaults to `proposed` while ops are pending, otherwise `accepted` |
-| `/map?compare=last_seen` | Last-seen cursor → head (labels always show the resolved seqs, e.g. "Since your last visit · rev 4 → 9") |
-| `/map?compare=rev:<from>..<to>` | Any two accepted revisions (from the history panel) |
-| `/proposals/:proposalId` | Kept for links and legacy navigation. It renders the same Diff Workspace with `compare=input:<id>` instead of a separate subgraph page |
-| `/map`, `/map/:domain`, `/graph/:nodeId` | Unchanged Exploration view. Adding `compare=…` turns on Diff without leaving the page. Removing it returns to Exploration with the same selection and camera |
+### 4.2 Comparison semantics & the projection endpoint
 
-`DiffWorkspace` is a state layer (`useComparison(compareSpec)`) composed into `GraphPage`. It is not a new page. It loads:
+The browser cannot rebuild a proposed graph from proposal rows. #6 materializes draft rows only for `add_node` and `add_edge`, so updates, removals, merges, frontier changes and source attachments exist only as typed operations. The browser must also never mix revision baselines. For both reasons, #7 adds one **read-only** endpoint:
 
-- **Diff:** `GET /api/proposals/:id/diff` (`preview` and `committed`) for inputs, `GET /api/diff?from&to` otherwise.
-- **Before graph:** `GET /api/graph?revision=<from>`.
-- **After graph:** for accepted targets, `GET /api/graph?revision=<to>` (or the current graph when `to = head`). For `input-proposed`, `GET /api/proposals/:id`, which is the accepted head plus materialized draft rows.
+`GET /api/comparisons/view?compare=<spec>[&layer=all|accepted|pending][&select=<opId,…>]`
 
-From these it derives a **union graph**: After entities, plus Before-only entities marked as ghosts, plus the change annotations. Before, Diff and After are three styled projections of that one union graph.
-
-### 4.2 Interaction with the #6 patch/commit model
-
-| User action | #6 call | UI result |
-| --- | --- | --- |
-| Import / explore-next completes | existing producers → proposal with `base_revision_seq` | Navigate to `compare=input:<id>&target=proposed&mode=diff`. For `status: no_change` (Q&A-only or no-op), show a genuine "No knowledge changes from this input" state, with no commit and no fake list |
-| Select ops, then Accept selected / Accept all | `POST …/decisions { accept, reject?, idempotencyKey }` | `422 DEPENDENCY_REQUIRED` → inline "Also requires: …" with a confirm that retries with `includeDependencies: true` and lists the added ops. On success, switch to `target=accepted` and show the **actual committed diff** (`committed`). Remaining pending ops stay visible as Draft |
-| Reject op(s) | `decisions { accept: [], reject }` | The op leaves the proposed overlay. Dependents are flagged "blocked by rejected op" until it is restored. No revision is created |
-| Edit an op | `PATCH …/operations/:opId` | The change is re-rendered from the returned op. `editedFrom` is shown in the inspector |
-| Commit races / stale base | `409 STALE_CONFLICT` / `HEAD_MOVED` | A conflict banner names the entities and `changedInSeq`. The user can **Refresh & re-review** (`POST …/refresh`). Nothing is applied silently. Conflict ops carry a "Conflict" label and are not selectable until re-reviewed |
-| Discard | legacy `POST …/discard` (rejects all pending ops) | The accepted graph is unchanged. The workspace shows that the input resolved with 0 accepted changes |
-| Retry after a network error | same `idempotencyKey` (one per Accept click, reused on retry) | `replayed: true` is treated as success, with no duplicate revision |
-| Mark as seen | `POST /api/cursors/last_seen/ack { revisionSeq: <comparison.to> }` | The cursor moves to the **displayed** target seq, not a newer head that appeared later. Forward-only: a `422` is surfaced, never swallowed |
-| Manual edit while in Diff | existing endpoints (#6 `manual` revision) | Allowed on live entities in the After/Diff modes of an accepted comparison. The comparison label becomes stale ("head moved to rev N — update comparison"), and the user decides when to re-target. No silent re-baseline |
-
-### 4.3 UI contracts (components)
-
-| Component | Contract |
-| --- | --- |
-| **ComparisonBar** (toolbar) | Explicit base → target label, e.g. "Input · notes.md · rev 4 → proposed (draft)", "Input · notes.md · rev 4 → accepted rev 5", "Since your last visit · rev 4 → 9", "rev 2 → 7". It also shows `historyComplete: false` labelling ("from baseline snapshot; earlier history not reconstructable"), the Before/Diff/After segmented control, the lens selector, a comparison switcher (this input ↔ since last visit ↔ history), and a total vs visible counts summary, e.g. "12 changes · 9 shown · 3 hidden by lens". All controls are keyboard-operable |
-| **Change Summary** | Counts by type from #6 `summary` (`nodesAdded`, `nodesChanged`, `nodesRemoved`, `nodesMerged`, `edgesAdded`, `linksBetweenExisting`, `edgesChanged`, `edgesRemoved`, frontier opened/reopened/resolved/changed, `sourcesAttached`). Zero types are omitted. A comparison with only `linksBetweenExisting` reads, for example, "1 new link between existing nodes" |
-| **Diff Navigator** (left sidebar, reusing the `Workspace.leftSidebar` slot) | **Overview** (regions with per-region counts and domain), a **change list** grouped by region and then by change type, previous/next region and previous/next change, a visited marker, and an approval status (Draft / Accepted / Rejected / Conflict) as a separate column. Selecting an item focuses its target (§4.4) and selects the entity. The list is a `listbox`/`tree` with roving focus. `J/K` move to the next/previous change, `Shift+J/K` to the next/previous region, `Enter` focuses, `Space` toggles selection for review |
-| **Change Inspector** (the `Inspector` gains a change section) | For the selected changed entity: operation kind and `opId`, field-level before → after, the source quote and anchor with the "Open source" link, `claimAttribution` / authorship / generation / approval as separate rows (as in #3), revision seq(s), dependencies (`dependsOn` and dependents), conflict info, and Accept/Reject/Edit for pending ops. Ghosts get a read-only historical view. Merged entries show "merged into X" with re-pointed and dropped edges |
-| **Review Bar** (input-proposed only) | "N selected of M pending", Accept selected, Accept all, Reject selected, Discard input. It never auto-commits. The Accept button is disabled while a decision request is in flight, to prevent double submission |
-| **What's Changed card** | Shown on `HomePage` (above "Continue exploring") and as a compact, dismissible chip on the map when `diff(last_seen, head)` is non-empty. It shows the resolved rev range, short type counts, **Review** (opens `compare=last_seen`), **Mark as seen**, and up to three frontier transitions with "Continue →" (the existing frontier navigation). Dismissing it hides it for the session and **does not** acknowledge. When there are no changes it renders nothing, or a single muted line in the map |
-| **History panel** | Revision list (`GET /api/revisions`) from the map toolbar: seq, kind, actor, time, input/source label, summary counts, and the baseline label. Picking two revisions opens `compare=rev:a..b`. Picking one opens `rev:(n-1)..n` |
-
-### 4.4 Diff-aware navigation & camera contract (coordinated with #8)
-
-#7 needs these camera primitives. #8 owns their map-scale implementation. If #8 has not landed, #7 ships them on the current React Flow canvas with the same signatures, so #8 can replace the internals without changing #7.
+It returns:
 
 ```ts
-interface MapCamera {
-  current(): CameraContext;                        // x, y, zoom, focusId, selection, lens, collapsed/expanded, level?
-  push(): void;                                    // save the current context before an intentional jump
-  back(): CameraContext | null;                    // restore the previous context (closest valid one if entities vanished, with an explanation)
-  focusBounds(ids: string[], opts?: { padding?: number; maxZoom?: number }): void;  // region-only fit, animated unless reduced-motion
-  reveal(ids: string[]): RevealResult;             // expand collapsed/filtered ancestors needed to show ids; returns what was revealed, for the visible explanation
+interface ComparisonView {
+  comparison: {
+    kind: "input" | "since-last-seen" | "revisions";
+    label: string;                       // exact boundaries, e.g. "Input · notes.md · recorded base rev 4 · drawn on rev 7"
+    recordedBaseSeq?: number;            // input only; immutable
+    contextSeq: number;                  // accepted revision the snapshots are built on
+    fromSeq?: number; toSeq?: number;    // net comparisons
+    historyComplete: boolean;
+    unrelatedRevisions?: number[];       // input only: revisions in (recordedBase, contextSeq] that are not this input's
+  };
+  before: Graph;                         // complete snapshot
+  after: Graph;                          // complete snapshot (proposed for the pending layer)
+  layers: {                              // input: both layers; net comparisons: `accepted` only
+    accepted: { entries: DiffEntry[]; summary: DiffSummary };
+    pending?: { entries: DiffEntry[]; summary: DiffSummary;
+                blocked: { opId: string; reason: "rejected_dependency" | "conflict" | "invalid" }[];
+                requiredBySelection?: string[] };   // dependency closure added for `select`
+  };
+  coordinateTime: "live" | { seq: number };
 }
 ```
 
-- **Focus on Changes.** After an input, the initial camera focuses the **first region** (§5.3) at a readable zoom, with nearby unchanged context. If the user is actively navigating or editing when the result arrives (for example a long-running explore-next), show a non-disruptive "Focus on changes" action instead of moving the camera. On return (`compare=last_seen`), the same navigation applies.
-- **Never** force-fit the whole graph on a revision, a mode or lens switch, or a remount. `fitView` on mount is replaced by an explicit initial-camera policy: restore the saved camera, else focus the region or selection, else fit the focused neighbourhood.
-- **Distant regions** are focused one at a time. Next region calls `push()` and then `focusBounds(region)`. All regions are never fitted into one unreadable viewport.
-- **Reveal.** If a change is under a collapsed branch, outside the domain or focus subset, or filtered by a lens, then `reveal()` expands only the necessary ancestors. A visible note explains what was revealed, for example "Expanded 'Cross-chain' to show 2 changes".
-- **Back to Context** restores the context saved before the first jump of the current navigation run. It works with a single click and keyboard (`Backspace`/`Alt+←` outside text fields; the exact binding is an implementation choice). It never undoes decisions.
-- **Aggregates and indicators.** A collapsed node or hidden branch with changes beneath it shows a change badge with unique counts by type (for example "+3 · Δ1 · −1"), drawn alongside the existing `+N nodes` toggle. Changes outside the viewport produce edge-of-viewport indicators with direction and count, each clickable to its region. Domain chips in the sidebar carry their change counts. All of them are computed from unique `changeId`s (§5.3).
-- **Lenses.** `full` draws the whole current scope with the change encoding. `context` draws the changes, their endpoints, and k-hop unchanged context (default k=1, subdued). `changes` draws the changes plus the minimum structure needed to read them: the endpoints of changed edges, and labelled **context stubs** ("3 unchanged links to 'Solver latency'") where a connecting path is elided. A persistent hint says "Filtered view — unchanged knowledge hidden, not deleted". Lenses keep positions, comparison, selection and review state.
+**Construction rule.** The endpoint only *assembles*. Its entries and summaries are passed through unchanged from #6's per-input (committed and preview) and net comparisons. Its snapshots come only from #6 primitives:
 
-### 4.5 Multi-view
+- the accepted graph at a revision;
+- #6's `applyPatch` over pending operations, which is the same pure function #6 uses for its preview and its commit, so the preview equals the result;
+- #6's per-entity before/after snapshots.
 
-Exploration and Diff are projections of the same canonical graph and history. The view switch preserves the selected entity, the comparison identity (when switching back into Diff), the camera and the collapsed state. It writes nothing. Knowledge and Frontier projections follow #8's phasing. #7 exposes `compare` and `change` as URL parameters any projection can honour, so those projections can display diff state later without new API.
+It writes nothing and never touches the cursor. Implementation sits in `src/domain/comparisonView.ts` (pure, takes graphs and #6 comparison results) plus one route in `worker/index.ts`.
 
-## 5. Data Derivation (client-side projections over #6 data)
+**Snapshots per comparison kind:**
 
-All of these are **pure functions in `src/domain/`**, shared by the web app and the tests, so they can be unit-tested without a browser. None of them creates or alters a count; they only group and locate #6 entries.
+| Comparison | Context snapshot C | Before | After | Annotated entries |
+| --- | --- | --- | --- | --- |
+| **Input, pending ops remain** | current head H (pending ops apply to H, as #6 defines) | C with **this input's** accepted effects reverted to the pre-input values from #6's per-input committed comparison. No other entity is altered | `applyPatch(C, pending ops not blocked)`, or `select` plus its dependency closure when previewing a selection | accepted layer (solid) + pending layer (draft) |
+| **Input, fully resolved** | the accepted graph at the input's **last commit revision** Rlast (or H if nothing was accepted) | C with this input's accepted effects reverted, as above | C | accepted layer only |
+| **Since last seen** | head H | accepted graph at the last-seen seq | accepted graph at H | #6 net comparison (no drafts) |
+| **Revisions a..b** | b | accepted graph at a | accepted graph at b | #6 net comparison (any two available revisions, as #6 provides) |
 
-### 5.1 Requirements on #6's diff response (already in #6's "Confirmed extension"; restated as #7's dependency)
+**Interleaving, staleness, multi-commit and rebase:**
 
-- Every `DiffEntry` carries a **stable `changeId`**. It is deterministic for the same `(from, to, entityType, entityId)` comparison, and unique within the comparison.
-- Entries carry `before`/`after` snapshots including **domain**, **historical coordinates**, **edge endpoints at both revisions**, `opId` (for drafts), `revisionSeq`s, attribution metadata, anchors and `betweenExisting`.
-- Draft comparisons (`preview`) and committed comparisons (`committed`) are separate objects with their own summaries.
+- **No unrelated revisions** (`recordedBase` → C consists only of this input's revisions): Before deep-equals the accepted graph at the recorded base. A test asserts this.
+- **Unrelated revisions exist** (another input committed, or a manual edit, between the base and C, including between two partial commits of this input): those changes appear as **unannotated context**, identical in Before and After, so toggling modes never reveals them as "this input's" change. A banner states it, e.g. "2 other revisions (rev 5, rev 6) since this input's base are shown as context, not as changes from this input", with a link to `compare=rev:<base>..<C>`.
+- **Entities touched by both** the input and an unrelated revision get an "Also changed by rev N" marker. The Inspector shows the input's own before/after and the unrelated value separately. #7 reads which revisions touched an entity from #6's revision detail; it does not infer them.
+- **Rebased or conflicting commits** follow #6: conflict ops land in `pending.blocked` with reason `conflict` and are shown with the Conflict encoding, and Refresh is an explicit action. The recorded base label never changes on refresh. If #6 exposes a separate review head, it is shown next to the recorded base.
+- **Blocked dependencies.** Pending ops that depend on a rejected or conflict op are excluded from the After snapshot and listed as blocked, with the reason, in the list and the inspector. They are never silently dropped from the totals: blocked ops are counted in the pending layer and labelled as blocked.
 
-If the #6 implementation lands without `changeId` or domain/endpoint fields, the #7 PR adds them **additively in #6's `src/domain/diff.ts`**, with tests in #6's `tests/graphDiff.test.ts`. They are not recomputed in the client. #7 introduces **no migration**.
+### 4.3 Interaction with the #6 patch/commit model
 
-### 5.2 Union graph & status derivation — `src/domain/diffView.ts`
+| User action | #6 call | UI result |
+| --- | --- | --- |
+| Import or explore-next completes | existing producers → a proposal with a recorded base | Navigate to `view=diff&compare=input:<id>` (layer `all`, mode `diff`) with the first region focused. For a `no_change` input (no-op or Q&A-only): a genuine "No knowledge changes from this input" state, no commit and no list |
+| Accept selected / Accept all | decisions with a client idempotency key | `422 DEPENDENCY_REQUIRED` → inline "Also requires: …", with a confirm that retries including the dependencies and lists the added ops. On success the view stays on layer `all`. The committed ops move to the accepted layer, which shows the **actual committed changes** as #6 reports them. Remaining pending ops stay in the pending layer and stay reviewable |
+| Reject op(s) | decisions with a reject list | The op leaves the pending overlay. Dependents become `blocked: rejected_dependency` until the reject is reversed or the op is edited. No revision is created |
+| Edit an op | #6 operation edit | Re-fetch the ComparisonView. `editedFrom` is shown in the inspector |
+| Stale or conflicting commit | `409 STALE_CONFLICT` / `HEAD_MOVED` | A conflict banner names the entities and their revisions. **Refresh & re-review** is explicit. Nothing is applied silently |
+| Discard input | legacy discard (rejects all pending) | The accepted graph is unchanged. The input resolves with its current accepted layer (empty if nothing was accepted) |
+| Network retry | same idempotency key per Accept click | A replayed response is treated as success, with no duplicate revision |
+| Mark as seen | cursor ack with the **displayed** `toSeq` | The cursor moves to the displayed target, not a newer head. A forward-only `422` is surfaced, never swallowed |
+| Knowledge edit while in Diff | existing endpoints → #6 `manual` revision | Live coordinate time only. The comparison label becomes stale ("head moved to rev N — update comparison"), and re-targeting is the user's choice |
+| Drag / pin while in Diff | existing layout `PATCH` (x/y/pinned) | Live coordinate time only. Layout-only, **no revision**. Only the dragged node moves |
 
-`buildDiffView(before, after, diff)` returns:
+### 4.4 UI contracts (components)
 
-- union nodes and edges, each tagged `unchanged | added | changed | removed | merged-away | frontier-transition`, with `draft: boolean`;
-- removed and merged entities as ghosts, drawn at their historical coordinates;
-- the per-mode visibility:
-  - **Before** = the Before state, without draft encoding;
-  - **After** = the After state (draft-encoded when `target=proposed`);
-  - **Diff** = the union, with unchanged entities subdued.
+| Component | Contract |
+| --- | --- |
+| **ComparisonBar** (toolbar) | Shows the exact boundary label from `comparison.label` (recorded base, context seq, target; "proposed (draft)" vs "accepted"), the `historyComplete: false` label, the unrelated-revisions banner, the Before/Diff/After control, the lens selector, the layer selector (input only: All / Accepted / Pending, with independent counts, e.g. "Accepted 5 · Pending 3 (draft) · Blocked 1"), a comparison switcher (this input ↔ since last visit ↔ history) and total vs visible counts ("12 changes · 9 shown · 3 hidden by lens"). Every control is keyboard-operable |
+| **Change Summary** | Per-layer counts by type from #6 summaries (nodes added/changed/removed/merged, edges added, links between existing nodes, edges changed/removed, frontier opened/reopened/resolved/changed, sources attached). Zero-count types are omitted. An edge-only comparison reads, for example, "1 new link between existing nodes" |
+| **Diff Navigator** (left sidebar, reusing the `Workspace.leftSidebar` slot) | Overview of regions with per-region counts and domain. A change list grouped by region and then by type. Previous/next region and change. A visited marker. Status as a separate column (Accepted / Draft / Rejected / Blocked / Conflict). Selecting an item focuses its target (§4.5) and selects the entity. Built as a `listbox`/`tree` with roving focus: `J/K` change, `Shift+J/K` region, `Enter` focus, `Space` toggle review selection |
+| **Change Inspector** (the `Inspector` gains a change section) | Operation kind and `opId`; field-level before → after; source quote, anchor and "Open source"; `claimAttribution`, authorship, generation and approval as separate rows (#3); revision seq(s); "Also changed by rev N"; dependencies and dependents; blocked or conflict reason; Accept/Reject/Edit for pending ops. Ghosts get a read-only historical view. Merges show "merged into X" with re-pointed and dropped edges |
+| **Review Bar** | Shown in **every** per-input view (any layer, any mode) while pending ops are > 0: "N selected of M pending", Accept selected, Accept all, Reject selected, Discard input. In the Accepted layer it stays visible with a "Show pending" shortcut. Disabled while a decision is in flight. Never auto-commits |
+| **What's Changed card** | On `HomePage` above "Continue exploring", and as a compact dismissible chip in the map, when the since-last-seen comparison is non-empty. Shows the rev range, type counts, **Review**, **Mark as seen**, up to three frontier transitions with "Continue →", and "N inputs awaiting review" (a link, never counted as changes). Dismissing it does not acknowledge |
+| **History panel** | The revision list from the map toolbar (seq, kind, actor, time, input label, counts, baseline label). Choosing two revisions opens `compare=rev:a..b`; choosing one opens its own revision's change |
 
-An edge-only comparison yields zero node changes and ≥1 edge change, and both endpoints stay drawn and navigable.
+### 4.5 Diff-aware navigation, camera & Back to Context (coordinated with #8)
+
+#8 owns the map-scale implementation of these primitives. If #8 has not landed, #7 ships them on the current React Flow canvas with the same signatures.
+
+```ts
+interface MapCamera {
+  current(): CameraContext;
+  beginRun(): string;                              // saves the origin context, returns its ctx id (idempotent within a run)
+  backToContext(): RestoreResult;                  // restores the run origin; reports substitutions, if any
+  focusBounds(ids: string[], opts?: { padding?: number; maxZoom?: number }): void;  // region-only fit; animated unless reduced motion
+  reveal(ids: string[]): RevealResult;             // expands only the needed collapsed/filtered ancestors; returns them for the explanation
+}
+```
+
+**Focus on Changes.**
+
+- After an input, the initial camera focuses the **first region** (§5.3) at a readable zoom, with nearby unchanged context.
+- If the user is navigating or editing when the result arrives, a non-disruptive "Focus on changes" action appears instead.
+- The since-last-seen comparison uses the same navigation.
+- Nothing ever force-fits the whole graph. `fitView` on mount is replaced by an initial-camera policy, in this order: restore the saved camera (§4.6), else focus the URL `change`/`sel`, else the first region, else the focused neighbourhood.
+
+**Navigation runs and Back to Context.**
+
+- A *run* starts at the first programmatic jump (Navigator item, prev/next, indicator, Focus on Changes, Reveal) after any user-driven camera state.
+- `beginRun()` stores the **origin context** (the full camera context, including collapsed/expanded state and view/compare/layer/mode/lens/selection) in a `sessionStorage` stack and writes `ctx=<id>` into the URL with `replace`.
+- Distant regions are focused one at a time. All regions are never fitted into one view.
+- A single **Back to Context** (button and keyboard) restores the origin of the current run, undoes the run's Reveal expansions, and ends the run. It never undoes decisions.
+- **After a reload** in the same tab, `ctx` resolves from `sessionStorage`, so Back still works. A shared link or new tab has no stored origin, so the button is hidden rather than guessing.
+- **Invalidated entities.** If the origin's selected or focused entity no longer exists (it was removed by an accepted op, by a refresh, or by a comparison change), the camera is restored and selection goes to the nearest surviving ancestor (or none). A notice explains, e.g. "'X' no longer exists in this comparison; restored nearby context".
+
+**Aggregates, indicators and lenses.**
+
+- Collapsed nodes or hidden branches with changes beneath them carry a badge of unique counts by type (for example "+3 · Δ1 · −1"), drawn alongside the existing `+N nodes` toggle.
+- Offscreen changes show edge-of-viewport indicators with direction and count; each indicator jumps to its region.
+- Domain chips show their change counts.
+- Reveal shows its explanation, e.g. "Expanded 'Cross-chain' to show 2 changes".
+- `full` draws the whole scope. `context` draws changes, their endpoints and k-hop unchanged context (default k=1, subdued). `changes` draws changes plus the endpoints of changed edges and labelled **context stubs** where paths are elided, together with a persistent "Filtered view — unchanged knowledge hidden, not deleted" hint.
+
+### 4.6 View state, URL round trip & multi-view
+
+**URL contract.** Exploration and Diff share the map routes (`/map`, `/map/:domain`, `/graph/:nodeId`). These query parameters define the view state:
+
+| Param | Values | Browser history |
+| --- | --- | --- |
+| `view` | `map` (Exploration, default) \| `diff` | **push** |
+| `compare` | `input:<proposalId>` \| `last_seen` \| `rev:<a>..<b>` | **push** |
+| `layer` | `all` \| `accepted` \| `pending` (input only) | replace |
+| `mode`, `lens` | as in §2 | replace |
+| `sel` | `node:<id>` \| `edge:<id>` | replace |
+| `change` | `changeId` | replace |
+| `ctx` | Back-to-Context origin id | replace |
+
+**Round trip.**
+
+- Switching Diff → Exploration sets `view=map` and **keeps** `compare`, `layer`, `mode`, `lens` and `sel` in the URL. Exploration ignores the comparison params for rendering.
+- Switching back to Diff (`view=diff`) restores the same comparison, layer, mode, lens and selection. Exploration ↔ Diff ↔ Exploration ↔ Diff is lossless.
+- Browser back/forward walks the pushed entries: view switches and comparison changes.
+- `last_seen` is resolved to concrete seqs when the view opens, and the label shows them. It is **not** re-resolved on view toggles or browser back/forward. Re-targeting is explicit.
+
+**Camera persistence.**
+
+- The camera context per `(view, compare)` is saved to `sessionStorage`, debounced and on `pagehide`. A reload in the same tab restores the exact camera.
+- A shared link or new tab falls back to the initial-camera policy using `change`/`sel`.
+
+**Legacy route.** `/proposals/:proposalId` redirects (`replace`) to `/map?view=diff&compare=input:<id>`. Old links keep working.
+
+**Multi-view.** Exploration and Diff are projections of the same canonical graph. Switching between them writes nothing. Knowledge and Frontier projections follow #8's phasing and can honour the same `compare` and `sel` params later without new API.
+
+## 5. Data Derivation
+
+### 5.1 Contracts #7 relies on from #6 (abstract; not tied to details under revision)
+
+| # | Contract | Used for |
+| --- | --- | --- |
+| D1 | A stable change identity per diff entry, unique within a comparison and the same when the same comparison is re-requested | Navigator, visited set, `change` URL param, reconciliation |
+| D2 | Entries carry before/after entity snapshots, including domain, edge endpoints at both sides, last recorded layout coordinates, attribution, anchors, `betweenExisting`, `opId` (drafts) and the revision seq(s) | Ghosts, regions, inspector, historical coordinates |
+| D3 | A per-input comparison split into **committed** changes (this input's revisions only, possibly non-contiguous) and **preview** of pending ops; plus `applyPatch` as the shared pure function behind preview and commit | Layers and the After snapshot (§4.2) |
+| D4 | Accepted graph at any available revision, and a net comparison between any two available revisions, with unavailable-history results for pre-migration gaps | Before/After for net comparisons and history |
+| D5 | An immutable recorded base per input, never overwritten by refresh; op statuses including conflict; dependency information | Labels, banners, blocked ops |
+| D6 | Revision detail listing the entities each revision touched | "Also changed by rev N" (W7) |
+| D7 | A forward-only, explicit-ack last-seen cursor that reads never advance | Return flow |
+
+If the #6 implementation lacks D1, D2 or D6 fields, #7 adds them **additively inside #6's diff module and its tests**. They are never recomputed in the browser. #7 adds **no migration**.
+
+### 5.2 Union graph & status — `src/domain/diffView.ts`
+
+`buildDiffView(view: ComparisonView)` takes the server snapshots and entries and returns:
+
+- the union of `before` and `after`;
+- for each entity: its status (`unchanged | added | changed | removed | merged-away | frontier-transition`), its `layer` (`accepted | pending`), `blocked`, and `alsoChangedBy`;
+- removed and merged entities as ghosts;
+- per-mode visibility: **Before** = `before` with no annotations; **After** = `after` (pending-layer entities draft-encoded); **Diff** = the union with unchanged entities subdued.
+
+Annotations come only from `layers.*.entries`; snapshot differences that have no entry (unrelated context) are never annotated. An edge-only comparison keeps both endpoints drawn and navigable.
 
 ### 5.3 Regions & visibility — `src/domain/diffRegions.ts`
 
 **Location.** Each change is anchored to one or more location nodes:
 
 - a node change → the node itself;
-- an edge change → both endpoints, taken from the revision where the edge exists;
-- a removed or merged entity → its historical position and its historical endpoints or parents;
+- an edge change → both endpoints, taken from the side where the edge exists;
+- a removed or merged entity → its historical position and endpoints or parents;
 - a frontier transition → its node;
-- `source_attached` → the claim node.
+- a source attachment → the claim node.
 
-**Grouping** is deterministic and context- and domain-based, not by count:
+**Grouping** is deterministic and based on context and domain, not counts:
 
 1. Each location node resolves to `(domain, branch anchor)`. The branch anchor is its ancestor at a bounded depth along the reasoning edges (`led_to`, `derived_from`, `requires`) in the union graph. Unknown domain → "General"; disconnected → its own region.
-2. Changes with the same `(domain, branch anchor)` form a region. Regions whose location nodes are within a small hop distance merge.
+2. Location nodes with the same key form a region. Regions within a small hop distance merge.
 3. Ordering is stable: domain, then depth, then anchor title, then id.
 
-**Multi-region changes.** A change with several location nodes in different regions (a multi-parent node, or a cross-domain edge) gets one deterministic **primary** region and is listed as a **cross-reference** in the others ("also in: AI Agents › Memory"). Totals count it once.
+**Multi-region changes.** A multi-parent or cross-domain change has one deterministic **primary** region and labelled **cross-references** elsewhere. Totals count it once.
 
-**Visibility.** `computeVisibility(regions, renderedIds, collapsed, lens, scope)` returns, per change: `visible | offscreen | collapsed-under:<id> | filtered-by:<lens|domain|focus>`. It also returns the reconciliation `total = visible + offscreen + collapsed + filtered` over unique `changeId`s, which the ComparisonBar and the tests assert.
+**Visibility.** `computeVisibility` classifies each change as `visible | offscreen | collapsed-under:<id> | filtered-by:<lens|domain|focus>`, and reconciles `total = visible + offscreen + collapsed + filtered` over unique `changeId`s.
 
-### 5.4 Stable positions (W3)
+### 5.4 Positions & coordinate time (W3)
 
-The position for each union entity is resolved once per comparison, in this precedence:
+Coordinate time is set by the projection endpoint:
 
-1. persisted `x/y` of the live node;
-2. the historical `x/y` from the #6 snapshot (ghosts and Before-only nodes);
-3. the position already held in this session;
-4. the #8 incremental placement near connected neighbours, once #8 lands. Until then, Dagre computed over the **full union graph of the scope** — never over the lens- or mode-filtered subset — and cached.
+- **`live`** when the comparison's target is the current head or the pending layer (per-input with pending ops, since-last-seen, `rev:a..head`, or a resolved input whose Rlast = head).
+- **`{ seq: target }`** for historical targets (`rev:a..b` with b < head, or a resolved input whose Rlast < head).
 
-Mode, lens, visited state and navigation reuse the cached map. A new revision adds positions only for new entities. Layout and camera changes never create revisions (per #6).
+**Position precedence per entity, resolved once per `(comparison, coordinate time)` and cached:**
+
+| | `live` | historical `{seq}` |
+| --- | --- | --- |
+| entity in `after` | current persisted `x/y` | `x/y` in the `after` snapshot (the layout as recorded in #6 snapshots at or before `seq`) |
+| ghost / Before-only | `x/y` in the `before` snapshot | `x/y` in the `before` snapshot |
+| no recorded coordinates (e.g. new draft node) | #8 incremental placement near neighbours once landed; until then a deterministic fallback (Dagre over the **full union of the comparison**, ordered by id — never over the lens- or mode-filtered subset) | same deterministic fallback |
+
+**Consequences:**
+
+- Historical comparisons are **immutable**: later drags never change them, and a reload reproduces identical positions. Their canvas is read-only for layout and knowledge ("Historical layout — open live map to arrange").
+- Live comparisons reflect deliberate drags and pins. Those are layout-only and create no revision (W5), and only the dragged node moves.
+- Mode, lens, layer, visited state and navigation reuse the cached map.
+- A newly committed revision only *adds* positions for new entities. Existing ones never move.
+
+#6 snapshots record layout as of each entity's last knowledge change. Historical coordinates are therefore "layout as of the last recorded knowledge change at or before `seq`". This is deterministic and documented in the UI tooltip. Exact historical layout tracking would need layout history, which is out of scope (#8).
 
 ## 6. Visual Encoding (restrained, not colour-only; light and dark mode)
 
@@ -203,37 +304,39 @@ Mode, lens, visited state and navigation reuse the cached map. A new revision ad
 | Unchanged (in Diff) | normal card, reduced emphasis | — | muted |
 | Added — accepted | solid accent outline | `+ Added` | green-family accent |
 | Added — **draft** | **dashed** outline, hatched corner | `+ Draft` | same hue, lower saturation |
-| Changed | solid outline with a side bar | `Δ Changed` (field names on hover/select) | amber-family |
-| Removed (ghost) | dotted outline, ~40% opacity, title struck through, no handles | `− Removed` | neutral/red-family |
+| Changed (accepted / draft) | outline with a side bar (dashed when draft) | `Δ Changed` / `Δ Draft` | amber-family |
+| Removed (ghost) | dotted outline, ~40% opacity, title struck through, no handles | `− Removed` (`− Draft removal` when pending) | neutral/red-family |
 | Merged away (ghost) | dotted outline with an arrow to the survivor | `⇢ Merged into …` | neutral |
 | Frontier transition | existing `◎ frontier` pill plus a transition word | `◎ Reopened` / `Opened` / `Resolved` | existing frontier colour |
-| Edge added / between existing | thicker solid line with a mid-edge `+` marker (`+ link` when `betweenExisting`) | label on hover/select | accent |
+| Edge added / between existing | thicker line (dashed when draft) with a mid-edge `+` marker (`+ link` when between existing nodes) | label on hover/select | accent |
 | Edge removed | dashed ghost line | `−` marker | neutral |
 | Edge retyped | solid line with a `Δ` marker | before → after type in the inspector | amber-family |
-| Conflict | double outline | `! Conflict` | red-family |
+| Blocked / Conflict | double outline | `⊘ Blocked` / `! Conflict` | red-family |
+| Also changed elsewhere | small corner mark | `↻ rev N` | neutral |
 
-All pairs meet WCAG AA contrast in both `prefers-color-scheme` themes, extending `web/styles.css`. Every status is readable in grayscale through its glyph and label. Labels are exposed through `aria-label`/`title` on the cards and through the change list. Animation follows `prefers-reduced-motion`.
+All pairs meet WCAG AA contrast in both `prefers-color-scheme` themes (extending `web/styles.css`). Every status is readable in grayscale through its glyph and label, and is exposed through `aria-label` and the change list. Animation follows `prefers-reduced-motion`.
 
 ## 7. Legacy Compatibility
 
-- **Legacy proposals.** Open legacy drafts appear as `add_node`/`add_edge` ops, as synthesized by #6, and are reviewed in the same workspace. Accepted or discarded legacy proposals return `{ available: false, reason: "pre-revision input" }`. The workspace shows "History not available for this input (created before revision tracking)" and never fabricates a diff.
-- **Migrated baseline.** A since-last-seen comparison starting at the migrated baseline shows #6's baseline label ("Since baseline snapshot of {date}; earlier history is not reconstructable").
-- **`/proposals/:id` links** keep working (§4.1). The legacy `accept`/`discard` endpoints remain in place for any external caller, but the UI uses `decisions`.
-- **Existing workflows are unchanged in the Exploration view:** focus/depth `[ ]`, expand/collapse, search `/`, drag with persisted coordinates, pin, connect, `N`/`F`/`⌫` shortcuts, the Inspector with #3 attribution rows, frontier dashboard, sessions and export.
+- **Legacy proposals.** Open legacy drafts appear as `add_node`/`add_edge` ops synthesized by #6 and are reviewed in the same workspace. Resolved legacy proposals show "History not available for this input (created before revision tracking)" and never a fabricated diff.
+- **Migrated baseline.** Comparisons that start at it carry #6's baseline label and `historyComplete: false`.
+- **`/proposals/:id`** redirects to the workspace (§4.6). The legacy accept/discard endpoints remain for external callers; the UI uses decisions.
+- **Exploration view behaviour is unchanged:** focus/depth `[ ]`, expand/collapse, search `/`, drag with persisted coordinates (no revision), pin, connect, the `N`/`F`/`⌫` shortcuts, the Inspector with #3 attribution rows, frontier dashboard, sessions and export.
 - **Existing tests stay green** unmodified, except for additive assertions.
 
 ## 8. Risks & Mitigations
 
 | Risk | Mitigation |
 | --- | --- |
-| #8 not landed: no map-scale semantic zoom or incremental placement | The `MapCamera` contract (§4.4) is implemented minimally on the current canvas. The position precedence (§5.4) fixes the filtered-subset Dagre hazard locally. #8 replaces the internals behind the same interface. The PR states which navigation pieces are #7-minimal and which are #8-final |
-| 1,000+ node map overloads React Flow DOM | Diff defaults to the `context` lens (bounded render). Regions focus one at a time. Counts come from the diff, not from rendered nodes. The PR measures and reports render and interaction timings and rendered-node counts. Global-overview DOM bounds are #8's acceptance; #7 does not claim them |
-| Ghosts overlap newly placed nodes at historical coordinates | Ghosts render beneath live nodes and are non-interactive for drag/connect. #8's collision-aware placement treats ghost bounds as soft obstacles |
-| Region grouping feels arbitrary | Deterministic, explained ("grouped by domain › branch"). The flat list grouped by type is always available. Correctness is asserted by reconciliation, not by aesthetics |
-| Users confuse visited, accepted and seen | Three separate controls and labels (W1). Tests assert that no navigation path calls `decisions`/`ack` |
-| Stale comparison after a manual edit or a concurrent commit | An explicit stale label and a re-target action. #6's 409 is surfaced with refresh, never silently re-based in the UI |
-| Proposal route behaviour change surprises users | Same URL, same accept semantics. The diff modal is replaced by the in-place list and Review Bar |
-| Hardcoded demo data creeping into the UI | All fixtures are created through the real API by a seed script. The E2E suite asserts that UI counts equal API counts fetched in the same test |
+| #6 revisions (change identity, non-adjacent comparison, refresh) change details | #7 depends only on the D1–D7 contracts (§5.1). The projection endpoint is a thin assembler, so adapting to #6 details touches one module and its tests |
+| Projection endpoint drifts from #6's preview and commit | It uses #6's own `applyPatch` and passes #6's entries through unchanged. Tests assert that the After snapshot equals the committed graph after accept-all when nothing interleaves, and that UI counts equal #6 counts |
+| Reverting the input's effects for Before is wrong when entities were also touched elsewhere | Those entities are flagged "Also changed by rev N", and the inspector shows both values. Without interleaving, Before is asserted equal to the graph at the recorded base |
+| #8 not landed | The `MapCamera` contract is implemented minimally on the current canvas, and position precedence fixes the filtered-subset Dagre hazard. The PR states which pieces are #7-minimal |
+| 1,000+ node map overloads the React Flow DOM | The default `context` lens is bounded, regions are focused one at a time, and counts come from #6, not from rendered nodes. The PR reports timings and rendered-node counts. Global-overview DOM bounds are #8's acceptance |
+| Ghosts overlap new nodes | Ghosts render beneath live nodes and are non-interactive. #8 placement treats ghost bounds as soft obstacles |
+| Users confuse visited, accepted and seen | Separate controls and labels (W1). Tests assert that no navigation path issues decision or ack requests |
+| Historical layout is approximate | Deterministic, immutable, and labelled in a tooltip (§5.4) |
+| Hardcoded demo data | Fixtures are created only via the API seed script, and E2E asserts UI ↔ API equality |
 
 ## 9. ACCEPTANCE CONTRACT
 
@@ -244,61 +347,74 @@ All pairs meet WCAG AA contrast in both `prefers-color-scheme` themes, extending
 | Types | `pnpm typecheck` |
 | Unit / repository / API tests | `pnpm test` (all files, no `.skip`/`.only`), including the #6 suites and the new #7 files below |
 | Build | `pnpm build` |
-| Local migrations | `pnpm db:migrate:local` on a fresh isolated local state (#7 adds no migration; this proves #6's migrations are applied) |
-| Fixture seeding (real API) | `pnpm dev`, then `node scripts/seed-diff-fixture.mjs --base http://localhost:5173 --profile small` and `--profile large`. Both profiles are created **only through HTTP API calls** (`/api/nodes`, `/api/edges`, `/api/patches`, `/api/proposals/:id/decisions`, `/api/imports`) on isolated local D1. The script prints the created revision seqs, proposal ids and expected `changeId` sets as JSON, and exits non-zero on any API error |
-| Browser E2E | `pnpm test:e2e`. This is a new script running Playwright (`@playwright/test`, a devDependency) in headless Chromium against `pnpm dev` with isolated local D1 state. It seeds through the script above. No remote calls, no mocks of `/api/*`, no route interception of API responses |
+| Local migrations | `pnpm db:migrate:local` on a fresh isolated local state (#7 adds no migration) |
+| Fixture seeding (real API) | `pnpm dev`, then `node scripts/seed-diff-fixture.mjs --base http://localhost:5173 --profile small` and `--profile large`. Both profiles are created **only through HTTP API calls** on isolated local D1. The script prints the created seqs, proposal ids and fixture stats as JSON, and exits non-zero on any API error. `--print-titles` prints the fixture titles one per line, without seeding |
+| Browser E2E | `pnpm test:e2e`: a new script running Playwright (`@playwright/test`, a devDependency) in headless Chromium against `pnpm dev` with isolated local D1. It seeds through the script above. No remote calls; no mocking or interception of `/api/*` |
 
-**New unit test files:**
+**New unit and API test files:**
 
-- `tests/diffView.test.ts` — union graph, per-mode visibility, status and draft tagging, ghosts read-only, edge-only and no-op;
-- `tests/diffRegions.test.ts` — deterministic grouping, multi-parent and cross-domain primary/cross-reference, unknown domain, disconnected nodes, unique-ID reconciliation, ≥1,000-node synthetic graph completeness;
-- `tests/diffVisibility.test.ts` — visible/offscreen/collapsed/filtered partition sums to the total;
-- `tests/diffPositions.test.ts` — position precedence; lens/mode switches yield an identical position map; a filtered subset never moves unpinned nodes;
-- `tests/mapCamera.test.ts` — push/back stack, closest valid context when an entity vanishes, reveal result;
-- `tests/diffWorkspaceApi.test.ts` — drives the Hono app via the #6 D1 shim to cover the API sequences the UI relies on: decisions with an idempotency retry, `DEPENDENCY_REQUIRED`, `STALE_CONFLICT`, and `ack` being forward-only and never advanced by reads.
+- `tests/comparisonView.test.ts` — the pure assembler. Covers:
+  - Before equals the graph at the recorded base when no unrelated revisions exist;
+  - After equals the committed graph after accept-all;
+  - all B1 op kinds reflected in After;
+  - blocked dependencies;
+  - interleaved, multi-commit and rebased inputs;
+  - entries passed through unchanged from #6.
+- `tests/diffView.test.ts` — union, statuses, layers, ghosts read-only, unannotated context, edge-only, no-op.
+- `tests/diffRegions.test.ts` — grouping determinism, multi-parent and cross-domain primary/cross-references, unknown domain, disconnected nodes, unique-ID reconciliation on a ≥1,000-node synthetic graph.
+- `tests/diffVisibility.test.ts` — the visibility partition sums to the total.
+- `tests/diffPositions.test.ts` — precedence per coordinate time; mode/lens/layer switches leave the map identical; filtered subsets never move nodes; historical coordinates ignore later drags.
+- `tests/mapCamera.test.ts` — run origin, back-to-context, reload via stored `ctx`, invalidated-entity substitution, reveal undo.
+- `tests/viewState.test.ts` — URL parse/serialize round trip; push vs replace policy; Exploration ↔ Diff keeps params.
+- `tests/diffWorkspaceApi.test.ts` — the projection endpoint and the UI's API sequences via the #6 D1 shim:
+  - decisions with an idempotent retry, dependency-required responses and stale conflicts;
+  - ack is forward-only and never advanced by reads;
+  - the projection endpoint performs no writes (row counts and head unchanged).
 
-**New E2E files (under `e2e/`):** `diff-input.spec.ts`, `diff-review.spec.ts`, `diff-last-seen.spec.ts`, `diff-stability.spec.ts`, `diff-regression.spec.ts`, `diff-navigator-scale.spec.ts`. Every test is named with its AC prefix, so `pnpm test -- -t "ACn"` and `pnpm test:e2e -g "ACn"` select it.
+**New E2E files (`e2e/`):** `diff-input.spec.ts`, `diff-review.spec.ts`, `diff-last-seen.spec.ts`, `diff-stability.spec.ts`, `diff-regression.spec.ts`, `diff-navigator-scale.spec.ts`, `diff-view-state.spec.ts`. Tests are named with AC prefixes, so `pnpm test -- -t "ACn"` and `pnpm test:e2e -g "ACn"` select them.
 
-**Fixtures (seeded via API; Chinese and English content):**
+**Fixtures (seeded via API; mixed 中文 / English content):**
 
-- **small**: accepted graph A — a question, a hypothesis, evidence, a parked frontier node R, an unrelated context branch in another domain, and a node X to be merged and a node Y to be removed. Then:
-  - Input **B1** (typed patch): new evidence node; new edge between two existing nodes; `update_node` on the hypothesis; `merge_nodes X→…`; `remove_node Y` (with its incident `remove_edge`); `set_status`/`set_frontier` reopening R; `attach_source`.
-  - Input **B2**: an edge-only patch.
-  - Input **B3**: identical re-import → `no_change`.
-- **large**: ≥1,000 accepted nodes; ≥4 domains; ≥10 levels of reasoning depth; cycles; cross-links; disconnected nodes; a shared multi-parent node. A last-seen ack at a known seq is followed by changes in **two distant, initially offscreen and collapsed deep branches**: additions, an edge-only change between existing nodes, a removed entity, a change on the shared multi-parent node, and a cross-domain edge. Finally a pending input draft with ops in both branches.
+- **small**: accepted graph A — question, hypothesis, evidence, a parked frontier node R, an unrelated context branch in another domain, a node X to merge and a node Y to remove. Then:
+  - **B1**, a typed patch: new evidence node; new edge between existing nodes; `update_node` on the hypothesis; `merge_nodes X→…`; `remove_node Y` with its incident edge removals; reopen R; `attach_source`.
+  - **B2**: edge-only.
+  - **B3**: identical re-import → `no_change`.
+  - **P1 / P2**: two inputs created on the same base, used for interleaving.
+- **large**: ≥1,000 accepted nodes, ≥4 domains, ≥10 levels, cycles, cross-links, disconnected nodes, a shared multi-parent node. A last-seen ack at a known seq is followed by changes in **two distant, initially offscreen and collapsed deep branches**: additions, an edge-only change, a removed entity, a change on the shared node and a cross-domain edge. A pending input draft has ops in both branches.
 
-**Screenshots and recording** are saved by Playwright to `e2e/artifacts/` and attached to the PR, light and dark:
+**Artifacts** (`e2e/artifacts/`, attached to the PR, light and dark themes):
 
-- Before / Diff / After for B1, both `target=proposed` and `target=accepted`;
-- the edge-only B2 and the no-op B3 states;
-- the "What's changed" card, and the since-last-seen Diff;
-- the history panel with two revisions selected;
-- the three lenses on the same region;
-- a ghost inspector;
-- a dependency prompt and a conflict banner;
-- a short recording (`.webm`): global overview → distant deep branch → second region → Back to original context.
-
-`e2e/artifacts/perf.json` records the large-fixture measurements: initial load to first-region focus, region switch, lens switch, mode switch, and rendered React Flow node count in each state. It also records browser version, OS, CPU and viewport. The PR reports these numbers verbatim.
+- Before/Diff/After of B1 (layers all, accepted and pending, after a partial accept);
+- B2 edge-only and B3 no-op;
+- the interleaving banner;
+- the What's Changed card and the since-last-seen Diff;
+- the history panel;
+- the three lenses;
+- the ghost inspector;
+- the dependency prompt and the conflict banner;
+- a historical comparison next to the live map after a drag;
+- a `.webm` recording: global overview → distant deep branch → second region → Back to original context;
+- `perf.json`: load to first-region focus, region/lens/mode switch timings, rendered node counts per state, browser/OS/CPU/viewport.
 
 ### 9.2 Mapping to issue #7 acceptance criteria
 
-| # | Issue criterion | Done when (testable) | Verified by |
+| # | Issue criterion (current body) | Done when (testable) | Verified by |
 | --- | --- | --- | --- |
-| **AC1** | Real E2E fixture: import A then B (new node, new edge between existing nodes, modified hypothesis, deleted/merged entity, new/reopened frontier, unrelated context). Before/Diff/After show correct states and exact counts, incl. edge-only and no-op | After B1 is submitted, the workspace opens `compare=input:B1&target=proposed&mode=diff` with the first region focused. The ComparisonBar label shows base rev and "proposed (draft)". Rendered summary counts **equal** `GET /api/proposals/B1/diff` `preview.summary`, fetched in the same test, type by type. Before shows A exactly: no draft or ghost elements, and the merged/removed nodes are live. Diff shows the new node, `+ link` between existing nodes, `Δ` hypothesis, `− Removed` Y ghost, `⇢ Merged` X ghost, `◎ Reopened` R, and subdued unrelated context. After shows A+B with draft encoding. B2 shows "0 nodes · 1 new link between existing nodes" with both endpoints rendered. B3 shows the "No knowledge changes" empty state, with no revision created (`GET /api/revisions/head` unchanged) | `pnpm test -- tests/diffView.test.ts -t "AC1"`; `pnpm test:e2e -g "AC1"` (`e2e/diff-input.spec.ts`); screenshots listed in §9.1 |
-| **AC2** | Changes can be located in the graph and inspected with evidence; approve a subset, reload and verify the accepted graph and history exactly match the backend. Discard leaves accepted state unchanged | Clicking each list item selects and focuses its entity (asserted via the selected-node id and the entity's bounding box inside the viewport). The Inspector shows op kind, before → after fields, the source quote/anchor and the #3 attribution rows. Accept a subset that needs a dependency → "Also requires" prompt → confirm → `target=accepted` shows the committed diff, which **deep-equals** `GET /api/proposals/B1/diff` `committed`. After `page.reload()`, the rendered accepted graph (node and edge ids, titles, statuses) equals `GET /api/graph`, and the history panel equals `GET /api/revisions`. Rejected ops are absent from the accepted map. For a second input, Discard → `GET /api/graph` and head are deep-equal to before | `pnpm test -- tests/diffWorkspaceApi.test.ts -t "AC2"`; `pnpm test:e2e -g "AC2"` (`e2e/diff-review.spec.ts`) |
-| **AC3** | Reload on another visit and compare from the persisted last-seen baseline; prior revision selectable; explicit acknowledgment updates the baseline, not simply loading the page | In a new browser context (new visit), Home shows the What's Changed card with the range `last_seen → head` from `GET /api/cursors/last_seen`. Loading Home, the map, Review, every change, all lenses and modes, and dismissing the card → `GET /api/cursors/last_seen` is unchanged (asserted after each step, and no `POST …/ack` request appears in the network log). History panel: picking two revisions shows `rev:a..b` counts equal to `GET /api/diff?from=a&to=b`. Mark as seen → the cursor equals the displayed `to`, and after a reload the card is gone until a new revision exists | `pnpm test -- tests/diffWorkspaceApi.test.ts -t "AC3"`; `pnpm test:e2e -g "AC3"` (`e2e/diff-last-seen.spec.ts`) |
-| **AC4** | Switching comparison modes keeps node locations and viewport stable except for intentional navigation; no hidden changed items silently omitted; removed items comparison-only and not editable | Switch Before→Diff→After→Diff and through all three lenses. The bounding boxes of every live node present in both states, and the React Flow viewport transform, are identical within 1px. A `MutationObserver`/transform log shows no `fitView`. Accepting a decision and receiving a new revision does not move existing nodes or the viewport. In every lens, the ComparisonBar "hidden" count equals the total minus visible, and each hidden change is reachable from the list. Ghosts have no drag handles or connect handles; `⌫`/`F`/Inspector edit controls are absent or disabled; ghosts are absent in Exploration view and in `GET /api/graph` | `pnpm test -- tests/diffPositions.test.ts tests/diffVisibility.test.ts -t "AC4"`; `pnpm test:e2e -g "AC4"` (`e2e/diff-stability.spec.ts`) |
-| **AC5** | Existing focus/expand/collapse, search, drag, inspector and attribution workflows continue; keyboard-accessible change list; statuses not colour-only | A regression E2E in the Exploration view and inside Diff covers: focus node and `[ ]` depth; expand/collapse toggle; `/` search → select; drag persists `x/y` with no new revision; connect two nodes; frontier toggle; Inspector attribution rows (#3). Change list keyboard-only: `Tab` into the list, `J/K`, `Shift+J/K`, `Enter` focus, `Space` select, Accept via keyboard. Axe scan (`@axe-core/playwright`) reports no serious/critical violations on ComparisonBar, Navigator and Inspector in both themes. A grayscale screenshot (CSS `filter: grayscale(1)`) still shows each status glyph/label. All existing `pnpm test` suites pass | `pnpm test:e2e -g "AC5"` (`e2e/diff-regression.spec.ts`); `pnpm test` |
-| **AC6** | Browser E2E against the real persisted API with Chinese/English content, plus screenshots/recording of actual Before/Diff/After and the return flow; run pnpm test/typecheck/build and E2E; PR includes results. No hardcoded demonstration data | All E2E specs use fixtures seeded through the API with mixed 中文/English titles, bodies and quotes, and assert UI ↔ API equality. Implementation code contains no fixture identifiers: `git grep` for fixture titles under `web/` and `src/` returns nothing. The PR body contains the outputs of every §9.1 gate and attaches the artifacts | §9.1 gates; `git grep -n -e "<fixture title>" -- web src` returns nothing; artifacts |
-| **AC7** | After two successive inputs and a partial approval, the per-input diff and the since-last-visit cumulative diff show the correct distinct results. Switching views preserves the selected entity and revision/baseline, with no graph mutation. No Git branching or automatic commit | Ack at seq s0. B1 is partially accepted (→ s1). B4 (a new input on s1) is fully accepted (→ s2). B1's input diff shows `committed` = only the s1 changes and `preview` = B1's remaining pending ops, labelled Draft. B4's diff shows only its own changes. `since-last-seen` shows net `s0 → s2` (equal to `GET /api/diff?from=s0&to=s2`), contains **no** draft entries, and its counts differ from either input's diff as expected. Toggling Exploration ↔ Diff ↔ Exploration keeps the selected node id, the `compare` param and the viewport. Head and the cursor are unchanged by the toggles. No revision appears without an Accept click (head count is checked around every non-decision action) | `pnpm test -- tests/diffWorkspaceApi.test.ts -t "AC7"`; `pnpm test:e2e -g "AC7"` (`e2e/diff-last-seen.spec.ts`) |
-| **AC8** | Browser E2E with a real persisted fixture (≥1,000 nodes, multiple domains, ≥10 levels, two distant offscreen/collapsed changed branches; additions, edge-only, removed, shared multi-parent). From a global or unrelated local view, discover every change through overview/aggregates and the navigator without manual search or panning; inspect evidence/context, selectively approve/reject drafts, then return to prior camera/focus | With the large profile, start at `/map` focused on an unrelated node. The test uses **only** the What's Changed card, aggregate badges, offscreen indicators and Navigator controls; it never calls `page.mouse.wheel`/drag on the canvas or the search box. It reaches every `changeId` from `GET /api/diff?from=last_seen&to=head` and from the pending draft. It inspects one change per region (quote shown), accepts one op and rejects one op in different regions, then clicks Back to Context → the viewport transform and focus/selection equal the values captured at the start | `pnpm test:e2e -g "AC8"` (`e2e/diff-navigator-scale.spec.ts`); recording |
-| **AC9** | Previous/next and list selection reach all changes exactly as in the authoritative diff; aggregates reconcile to unique change IDs incl. shared/cross-domain; zero-change comparison shows a genuine empty state; changes hidden by filters are counted and revealable | Iterating next-change from the first to the wrap-around visits a set equal to the API `changeId` set: no missing items, and duplicates are only allowed as labelled cross-references. The sum of the per-region primary counts equals the total. Collapsed/domain badge counts equal the unique ids beneath them. A comparison with `from = to` shows the empty state with zero list items and no indicators. With the `changes` lens and a collapsed branch, the "hidden" count is > 0 and "Reveal" makes the affected changes visible, with the expansion explanation shown | `pnpm test -- tests/diffRegions.test.ts tests/diffVisibility.test.ts -t "AC9"`; `pnpm test:e2e -g "AC9"` |
-| **AC10** | Verify the three lenses, per-input vs last-visit baselines, Before/Diff/After, and both draft/accepted review paths preserve accurate counts, provenance, stable positions, camera history and explicit approval semantics. Acknowledgment is a separate deliberate action | A matrix test over {full, context, changes} × {input-proposed, input-accepted, since-last-seen} × {before, diff, after}. Each cell checks: total count = the API total; the Inspector provenance of a fixed changed node equals the API entry; live-node positions are unchanged versus the first cell; Back to Context returns to the matrix start camera; no `decisions` or `ack` request in the network log. Afterwards, ack only through Mark as seen | `pnpm test:e2e -g "AC10"` (`e2e/diff-stability.spec.ts`); `pnpm test -- tests/mapCamera.test.ts` |
-| **AC11** | Screenshots/recording of global overview → distant deep branch → second region → original context, using the actual application and fixture; report fixture size, browser/device, performance and test results. No hardcoded markers, fake aggregation or static mock | The AC8 run produces the `.webm` recording and the step screenshots, plus `perf.json` (§9.1). The PR body reports the fixture node/edge/domain/depth counts (as printed by the seed script), browser/OS/CPU, the timings, the rendered-node counts and all gate outputs. The aggregates under test are asserted equal to API-derived counts (AC9), so no marker can be hardcoded | artifacts + PR body; `pnpm test:e2e -g "AC8\|AC11"` |
+| **AC1** | Real E2E fixture: import A then B (new node, new edge between existing nodes, modified hypothesis, deleted/merged entity, new/reopened frontier, unrelated context). Before/Diff/After show correct states and exact counts, incl. edge-only and no-op | After B1, the workspace opens `view=diff&compare=input:B1` with the first region focused, labelled with the recorded base and "proposed (draft)". **Before**: the rendered entity ids, titles and statuses deep-equal `GET /api/graph?revision=<base>` (no unrelated revisions here). **After**: equal to the ComparisonView `after`, which contains the **updated hypothesis, the removal of Y, the merge of X, reopened R and the attached source**, not just the new rows. In `tests/comparisonView.test.ts`, that `after` equals the accepted graph after accept-all (knowledge projection). **Diff**: new node, `+ link`, `Δ` hypothesis, `−` Y ghost, `⇢` X ghost, `◎ Reopened` R, subdued unrelated context. Per-type counts equal #6's preview summary fetched in the test. B2 reads "1 new link between existing nodes" with both endpoints drawn. B3 shows the "No knowledge changes" state, and the head is unchanged | `pnpm test -- tests/comparisonView.test.ts tests/diffView.test.ts -t "AC1"`; `pnpm test:e2e -g "AC1"` (`e2e/diff-input.spec.ts`); screenshots |
+| **AC2** | Changes can be located and inspected with evidence; approve subset, reload and verify accepted graph/history exactly match backend. Discard leaves accepted state unchanged | Every list item selects and focuses its entity (selected id + bounding box in the viewport). The Inspector shows the op, before → after, quote/anchor and #3 rows. **Dual-layer flow:** (1) accept a subset that needs a dependency → "Also requires" → confirm; (2) the view stays on layer `all`, the accepted layer equals #6's committed part and the pending layer equals the remaining preview, and the Review Bar is still present; (3) reload: same layers and counts, the rendered accepted graph equals `GET /api/graph`, the history panel equals `GET /api/revisions`; (4) edit one pending op and reject another (its dependent shows `⊘ Blocked`); (5) accept the edited op → it moves to the accepted layer with its edited values and the pending total drops accordingly. Rejected ops are absent from the accepted map. For another input, Discard → `GET /api/graph` and head deep-equal their previous values | `pnpm test -- tests/diffWorkspaceApi.test.ts -t "AC2"`; `pnpm test:e2e -g "AC2"` (`e2e/diff-review.spec.ts`) |
+| **AC3** | Reload on another visit and compare from persisted last-seen baseline; prior revision selectable; explicit acknowledgment updates baseline, not simply loading the page | In a new browser context, Home shows the card with `last_seen → head` from the cursor API. Loading Home, the map, Review, every change, all lenses, modes and views, dismissing the card, reloading and browser back/forward all leave the cursor unchanged (checked after each step; no ack request in the network log). History: picking two revisions shows counts equal to #6's net comparison for that pair. Mark as seen → the cursor equals the displayed `toSeq`; after a reload the card is gone until a new revision exists | `pnpm test -- tests/diffWorkspaceApi.test.ts -t "AC3"`; `pnpm test:e2e -g "AC3"` (`e2e/diff-last-seen.spec.ts`) |
+| **AC4** | Switching modes keeps node locations and viewport stable except intentional navigation; no hidden changed items silently omitted; removed items comparison-only and not editable | Cycle through Before/Diff/After × the three lenses × the layers: every common live node's bounding box and the viewport transform stay identical within 1px, with no `fitView` call. A new revision from a decision adds nodes without moving existing ones or the viewport. **Coordinate time:** drag node N (head unchanged, so no revision), then open `rev:a..b` with b before the drag: N sits at its snapshot coordinates, a reload gives identical positions, and layout dragging is disabled there. In every lens, hidden = total − visible, and every hidden change is reachable. Ghosts have no handles or edit controls, and they are absent from Exploration and from `GET /api/graph` | `pnpm test -- tests/diffPositions.test.ts tests/diffVisibility.test.ts -t "AC4"`; `pnpm test:e2e -g "AC4"` (`e2e/diff-stability.spec.ts`) |
+| **AC5** | Existing focus/expand/collapse, search, drag, inspector and attribution workflows continue; keyboard-accessible change list; statuses not colour-only | Regression in Exploration and in Diff (live coordinate time): focus and `[ ]` depth; expand/collapse; `/` search; drag persists `x/y` with no revision; connect; frontier toggle (creates a manual revision); Inspector #3 rows. Keyboard-only list: `Tab`, `J/K`, `Shift+J/K`, `Enter`, `Space`, Accept. `@axe-core/playwright` reports no serious or critical violations in either theme. A grayscale screenshot still shows every glyph and label. All existing suites pass | `pnpm test:e2e -g "AC5"` (`e2e/diff-regression.spec.ts`); `pnpm test` |
+| **AC6** | Browser E2E against real persisted API, Chinese/English content, screenshots/recording of Before/Diff/After and return flow; run test/typecheck/build and E2E; PR includes results; no hardcoded demo data | All E2E runs use API-seeded mixed-language fixtures and assert UI ↔ API equality. `git grep` for any fixture title (taken from the seed script's JSON output) under `web/` and `src/` returns nothing. The PR body contains every §9.1 gate output and the artifacts | §9.1 gates; `node scripts/seed-diff-fixture.mjs --print-titles \| xargs -I{} git grep -nF {} -- web src` returns nothing; artifacts |
+| **AC7** | After two successive inputs and a partial approval, per-input and since-last-visit diffs show correct distinct results. Switching views preserves selected entity and revision/baseline, no mutation. No Git branching or auto-commit | **Sequential:** ack at s0; B1 partially accepted (→ s1); B4 created on s1 and accepted (→ s2). B1's accepted layer equals only its s1 changes and its pending layer equals its remaining ops (Draft). B4 shows only its own changes. Since-last-seen equals #6's net `s0→s2` and contains no draft entries. **Interleaving:** P1 and P2 are created on the same base s; part of P1 is accepted (r1), P2 is accepted (r2), the rest of P1 is accepted (r3). P1's accepted layer = the r1 and r3 changes only, P2's changes are drawn unannotated with the "rev r2 shown as context" banner, entities touched by both carry `↻ rev r2`, and P1's counts equal #6's committed summary for P1. **Views:** Exploration → Diff → Exploration → Diff keeps `sel`, `compare`, `layer`, `mode`, `lens` and the camera; reload and browser back/forward restore the same state. Head and cursor are unchanged by all of these, and no revision appears without an Accept click | `pnpm test -- tests/comparisonView.test.ts tests/viewState.test.ts tests/diffWorkspaceApi.test.ts -t "AC7"`; `pnpm test:e2e -g "AC7"` (`e2e/diff-last-seen.spec.ts`, `e2e/diff-view-state.spec.ts`) |
+| **AC8** | ≥1,000-node persisted fixture (multiple domains, ≥10 levels, two distant offscreen/collapsed changed branches; additions, edge-only, removed, shared multi-parent): discover every change via overview/aggregates and navigator without manual search or panning; inspect; selectively approve/reject drafts; return to prior camera/focus | Large profile, starting at `/map` focused on an unrelated node. The test uses **only** the What's Changed card, aggregate badges, offscreen indicators and Navigator controls; no wheel/drag on the canvas and no search box. It reaches every `changeId` of the since-last-seen comparison and of the pending draft, inspects one change per region (quote shown), accepts one op and rejects one op in different regions, then uses Back to Context once → the viewport transform, focus, selection and collapsed state equal the captured origin | `pnpm test:e2e -g "AC8"` (`e2e/diff-navigator-scale.spec.ts`); recording |
+| **AC9** | Prev/next and list reach all changes exactly as the authoritative diff; aggregates reconcile to unique IDs incl. shared/cross-domain; zero-change empty state; changes hidden by filters counted and revealable | Next-change iteration up to the wrap-around visits exactly the API `changeId` set; duplicates appear only as labelled cross-references. Per-region primary counts sum to the total. Badge counts equal the unique ids beneath them. A `from = to` comparison shows the empty state with no items and no indicators. In the `changes` lens with a collapsed branch, hidden > 0 and Reveal shows the changes along with the explanation | `pnpm test -- tests/diffRegions.test.ts tests/diffVisibility.test.ts -t "AC9"`; `pnpm test:e2e -g "AC9"` |
+| **AC10** | Three lenses, per-input vs last-visit baselines, Before/Diff/After, and draft/accepted review paths preserve counts, provenance, stable positions, camera history and explicit approval; acknowledgment separate | A matrix over {full, context, changes} × {input layer pending, input layer accepted, since-last-seen} × {before, diff, after}. Each cell checks: total = the API total; the inspector provenance of a fixed changed node = the API entry; common live-node positions unchanged; no decision or ack requests. Then: Back to Context returns to the matrix origin, **including after a reload** (stored `ctx`). When the origin's selected node is removed by an accepted op, Back restores the camera with the substitution notice. A shared-link context has no Back button. Ack happens only via Mark as seen | `pnpm test -- tests/mapCamera.test.ts -t "AC10"`; `pnpm test:e2e -g "AC10"` (`e2e/diff-stability.spec.ts`, `e2e/diff-view-state.spec.ts`) |
+| **AC11** | Screenshots/recording of global overview → distant deep branch → second region → original context with actual app and fixture; report fixture size, browser/device, performance, test results; no hardcoded markers, fake aggregation or static mock | The AC8 run produces the `.webm`, step screenshots and `perf.json`. The PR body reports the fixture stats (from the seed script), browser/OS/CPU, timings, rendered-node counts and all gate outputs. Aggregates are asserted equal to API-derived counts (AC9), so no marker can be hardcoded | artifacts + PR body; `pnpm test:e2e -g "AC8\|AC11"` |
 
 ## 10. Authorization Limits
 
-- **No production deployment and no remote D1 migration** (`pnpm deploy` and `pnpm db:migrate:remote` are not authorized). All verification runs against local, isolated state.
-- **No changes to `.github/workflows`.** `pnpm test:e2e` runs locally, and its results are pasted into the PR. Adding E2E to CI is a separate, explicitly authorized change.
+- **No production deployment and no remote D1 migration** (`pnpm deploy` and `pnpm db:migrate:remote` are not authorized). Verification is local and isolated.
+- **No changes to `.github/workflows`.** `pnpm test:e2e` runs locally, and its results go into the PR. Adding E2E to CI requires separate authorization.
 - **No agentaab capability publishing and no paid/live LLM calls.** AI paths use the existing deterministic fixtures. The #9 composer and Q&A are out of scope.
-- **No layout algorithm or visual redesign** beyond the change encodings (#8), and no change to #6 semantics beyond the additive diff fields in §5.1.
+- **No layout algorithm or visual redesign** beyond the change encodings (#8). No change to #6 semantics beyond the additive D1/D2/D6 fields (§5.1).
