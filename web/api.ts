@@ -63,6 +63,7 @@ export const api = {
   refreshProposal: (id: string) => request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`),
   lastSeen: () => request<CursorStatus>("GET", "/cursors/last_seen"),
   ackLastSeen: (revisionSeq: number) => request<CursorStatus>("POST", "/cursors/last_seen/ack", { revisionSeq }),
+  head: () => request<{ seq: number }>("GET", "/revisions/head"),
   graphRevisions: (beforeSeq?: number) =>
     request<GraphRevision[]>("GET", `/revisions?limit=50${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),

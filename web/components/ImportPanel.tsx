@@ -2,13 +2,14 @@ import { useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
 import { SOURCE_ORIGINS, type Proposal, type SourceOrigin } from "../../src/domain/types";
 import { api } from "../api";
+import { inputPath, watchInteraction } from "../diff/arrival";
 import { SOURCE_ORIGIN_LABEL, guessSourceKind } from "../labels";
 import { useStore } from "../store";
 
 const ACCEPTED = ".md,.markdown,.txt,.text";
 
 export function ImportPanel({ domains }: { domains: string[] }) {
-  const { aiExtraction, refresh, setNotice } = useStore();
+  const { aiExtraction, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -23,6 +24,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
 
   const importAll = async (sources: Array<{ name: string; content: string }>) => {
     let last: Proposal | null = null;
+    const interrupted = watchInteraction();
     try {
       for (const [i, s] of sources.entries()) {
         setBusy(`${extractor === "ai" ? "Reading" : "Structuring"} ${s.name}${sources.length > 1 ? ` (${i + 1}/${sources.length})` : ""}…`);
@@ -41,9 +43,10 @@ export function ImportPanel({ domains }: { domains: string[] }) {
       setBusy(null);
       await refresh();
     }
+    const busyElsewhere = interrupted();
     if (last) {
-      if (last.status === "no_change") setNotice(`No new knowledge changes detected in “${last.sourceName}”.`);
-      else navigate(`/proposals/${last.id}`);
+      if (busyElsewhere) setArrival(last);
+      else navigate(inputPath(last.id));
     }
   };
 

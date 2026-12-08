@@ -81,8 +81,8 @@ export function WhatsChangedCard() {
 const dismissedKey = "explorer.chip.dismissed";
 
 /** Compact map reminder. Dismissing hides the chip; it is not an acknowledgement. */
-export function WhatsChangedChip() {
-  const { setNotice } = useStore();
+export function WhatsChangedChip({ onOpen }: { onOpen: (path: string) => void }) {
+  const { proposals, setNotice } = useStore();
   const { view, reload } = useWhatsChanged();
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(dismissedKey));
   if (!view) return null;
@@ -92,10 +92,15 @@ export function WhatsChangedChip() {
   return (
     <div className="whats-changed-chip" data-testid="whats-changed-chip">
       <span>Since last seen · {range} · {lines.map((l) => l.text).join(", ")}</span>
-      <Link className="btn small primary" to={LAST_SEEN_PATH}>Review</Link>
+      <button type="button" className="btn small primary" onClick={() => onOpen(LAST_SEEN_PATH)}>Review</button>
       <button type="button" className="btn small" onClick={() => void markSeen(view.comparison.contextSeq).then(reload, (e: Error) => setNotice(e.message))}>
         Mark as seen
       </button>
+      {proposals.length > 0 && (
+        <button type="button" className="link" onClick={() => onOpen(`/map?view=diff&compare=input:${proposals[0]!.id}`)}>
+          {proposals.length} {proposals.length === 1 ? "input" : "inputs"} awaiting review →
+        </button>
+      )}
       <button
         type="button"
         className="btn small ghost"

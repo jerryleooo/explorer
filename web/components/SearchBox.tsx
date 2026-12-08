@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
+import { focusPath } from "../diff/arrival";
 import { NODE_TYPE_LABEL, isEditingText } from "../labels";
 import { useStore } from "../store";
 
 export function SearchBox() {
   const { graph } = useStore();
   const navigate = useNavigate();
+  const location = useLocation();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -36,7 +38,7 @@ export function SearchBox() {
   const go = (id: string) => {
     setQuery("");
     input.current?.blur();
-    navigate(`/graph/${id}`);
+    navigate(focusPath(id, location.search));
   };
 
   return (

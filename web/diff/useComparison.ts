@@ -18,6 +18,8 @@ interface Loaded {
   /** For inputs, the all-layers view: the shared placement basis and both layer totals. */
   basis: ComparisonView;
   proposal: ProposalView | null;
+  /** The all-layers view of an input, even while looking at its original proposal or one commit. */
+  review: ComparisonView;
   /** Titles from the immutable original proposal, so rejected drafts keep their names. */
   originalNames: Map<string, string>;
 }
@@ -76,8 +78,9 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
       layered ? api.comparisonView(query(layer)) : Promise.resolve(null),
       proposalId ? api.proposal(proposalId) : Promise.resolve(null),
       proposalId ? api.proposalDiff(proposalId) : Promise.resolve(null),
+      proposalId && subView ? api.comparisonView(new URLSearchParams({ compare }).toString()) : Promise.resolve(null),
     ]).then(
-      ([basis, selected, proposal, diff]) => {
+      ([basis, selected, proposal, diff, whole]) => {
         if (cancelled) return;
         setLoading(false);
         const view = selected ?? basis;
@@ -98,17 +101,18 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
           }
         }
         const identity = comparisonIdentity(compare, state, basis);
+        const review = whole && !("available" in whole) ? whole : basis;
         // Pin a freshly resolved "since last seen" range so reload and links keep it.
         if (compare === "last_seen" && !(state.from && state.to)) {
           const from = String(basis.comparison.beforeSeq);
           const to = String(basis.comparison.contextSeq);
           loadedKey.current = [compare, subView ? "" : layer, state.part, state.segment, from, to, tick].join("|");
-          setData({ key: loadedKey.current, identity, view, basis, proposal, originalNames });
+          setData({ key: loadedKey.current, identity, view, basis, proposal, review, originalNames });
           update({ from, to }, { push: false });
           return;
         }
         loadedKey.current = key;
-        setData({ key, identity, view, basis, proposal, originalNames });
+        setData({ key, identity, view, basis, proposal, review, originalNames });
       },
       (err: unknown) => {
         if (cancelled) return;

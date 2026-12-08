@@ -1,4 +1,4 @@
-import { summaryLines, viewChanges, type DiffMode, type LayeredChange } from "../../src/domain/diffView";
+import { summaryLines, type DiffMode, type LayeredChange } from "../../src/domain/diffView";
 import type { Lens } from "../../src/domain/diffVisibility";
 import type { ComparisonView } from "../../src/domain/comparisonView";
 import type { DiffViewState } from "../../src/domain/viewState";
@@ -39,7 +39,7 @@ export function ComparisonBar(props: {
   onBack: (() => void) | null;
   onOpenHistory: () => void;
   onMarkSeen: (() => void) | null;
-  onRetarget: (() => void) | null;
+  onExploration: () => void;
 }) {
   const { view, basis, changes, totals, state, update } = props;
   const { comparison } = view;
@@ -54,7 +54,6 @@ export function ComparisonBar(props: {
     totals.collapsed ? `${totals.collapsed} collapsed` : "",
     totals.filtered ? `${totals.filtered} hidden by lens or mode` : "",
   ].filter(Boolean);
-  const other = comparison.otherRevisionSeqs ?? [];
 
   return (
     <div className="comparison-bar">
@@ -80,6 +79,7 @@ export function ComparisonBar(props: {
           </select>
         </label>
         <button type="button" className="btn small" onClick={props.onOpenHistory}>History</button>
+        <button type="button" className="btn small ghost" onClick={props.onExploration}>Exploration view</button>
         {props.onMarkSeen && (
           <button type="button" className="btn small primary" onClick={props.onMarkSeen}>Mark as seen up to rev {comparison.contextSeq}</button>
         )}
@@ -141,6 +141,26 @@ export function ComparisonBar(props: {
         </ul>
       </div>
 
+    </div>
+  );
+}
+
+/** Standing explanations, drawn over the canvas so they never move it. */
+export function ComparisonNotices(props: {
+  view: ComparisonView;
+  blockedCount: number;
+  changeCount: number;
+  state: DiffViewState;
+  update: UpdateViewState;
+  onRetarget: (() => void) | null;
+  headSeq: number;
+}) {
+  const { view, state, update } = props;
+  const { comparison } = view;
+  const isInput = comparison.kind === "input";
+  const other = comparison.otherRevisionSeqs ?? [];
+  return (
+    <>
       {(state.lens ?? "context") === "changes" && <p className="comparison-hint">Filtered view — unchanged knowledge hidden, not deleted.</p>}
       {view.coordinateTime !== "live" && (
         <p className="comparison-hint" title="Layout as of each entity's last recorded knowledge change at or before this revision.">
@@ -159,19 +179,21 @@ export function ComparisonBar(props: {
       )}
       {props.onRetarget && (
         <p className="comparison-banner" role="status">
-          Head moved to rev {comparison.headSeq}.{" "}
+          Head moved to rev {props.headSeq}.{" "}
           <button type="button" className="link" onClick={props.onRetarget}>Update comparison</button>
         </p>
       )}
-      {totals.total === 0 && basis.blockedReviewOps.length === 0 && (
+      {props.changeCount === 0 && (
         <p className="comparison-empty" data-testid="empty-state">
           {isInput && comparison.inputStatus === "no_change"
             ? "No knowledge changes from this input"
-            : viewChanges(view).length === 0
-              ? isInput ? "No effective changes in this view" : "No changes between these revisions"
-              : ""}
+            : props.blockedCount > 0
+              ? "No effective pending changes"
+              : isInput
+                ? "No effective changes in this view"
+                : "No changes between these revisions"}
         </p>
       )}
-    </div>
+    </>
   );
 }

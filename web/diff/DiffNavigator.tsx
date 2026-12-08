@@ -26,6 +26,12 @@ export function DiffNavigator(props: {
   onStepChange: (delta: 1 | -1) => void;
   onStepRegion: (delta: 1 | -1) => void;
   onSelectBlocked: (opId: string) => void;
+  domains: Array<[string, number]>;
+  domain: string | undefined;
+  onDomain: (domain: string | undefined) => void;
+  /** Other inputs still awaiting review: links, never counted as changes. */
+  awaiting: Array<{ id: string; name: string }>;
+  onOpenInput: (proposalId: string) => void;
 }) {
   const { model, regions, visibility, currentChange, visited, ops, selectedOps } = props;
   const byId = new Map(model.changes.map((c) => [c.change.changeId, c]));
@@ -64,6 +70,19 @@ export function DiffNavigator(props: {
 
   return (
     <aside className="left-sidebar diff-navigator" aria-label="Diff navigator">
+      {props.domains.length > 1 && (
+        <div className="sidebar-section">
+          <div className="sidebar-title">Domains</div>
+          <div className="row wrap" role="group" aria-label="Filter by domain">
+            <button type="button" className="chip" aria-pressed={!props.domain} onClick={() => props.onDomain(undefined)}>All</button>
+            {props.domains.map(([name, count]) => (
+              <button key={name} type="button" className="chip" aria-pressed={props.domain === name} onClick={() => props.onDomain(name)}>
+                {name} · {count}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="sidebar-section">
         <div className="sidebar-title">Regions · {regions.filter((r) => r.changeIds.length).length}</div>
         <div className="row wrap">
@@ -152,6 +171,17 @@ export function DiffNavigator(props: {
           </div>
         )}
       </div>
+
+      {props.awaiting.length > 0 && (
+        <div className="sidebar-section">
+          <div className="sidebar-title">Awaiting review · {props.awaiting.length}</div>
+          {props.awaiting.map((input) => (
+            <button key={input.id} type="button" className="sidebar-nav" onClick={() => props.onOpenInput(input.id)}>
+              <span className="truncate">{input.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {blocked.length > 0 && (
         <div className="sidebar-section">
