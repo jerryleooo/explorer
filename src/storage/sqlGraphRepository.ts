@@ -151,6 +151,19 @@ export class SqlGraphRepository implements GraphRepository {
     this.beforeDecisionCommit = options.beforeDecisionCommit;
   }
 
+  private async replayCommittedDecision(idempotencyKey: string | undefined, requestHash: string): Promise<DecideOperationsResult | null> {
+    if (!idempotencyKey) return null;
+    const logged = await this.db.first<{ request_hash: string; result: string }>(
+      `SELECT request_hash, result FROM proposal_review_log WHERE workspace_id = ? AND idempotency_key = ?`,
+      [this.ws, idempotencyKey],
+    );
+    if (!logged) return null;
+    if (logged.request_hash !== requestHash) {
+      throw new UnprocessableError("idempotency key reused with a different request", "IDEMPOTENCY_KEY_REUSED");
+    }
+    return { ...(JSON.parse(logged.result) as DecideOperationsResult), replayed: true };
+  }
+
   private async statusesDrifted(proposalId: string, observed: Map<string, string>): Promise<boolean> {
     if (observed.size === 0) return false;
     const ids = [...observed.keys()];
@@ -2249,12 +2262,9 @@ export class SqlGraphRepository implements GraphRepository {
       throw new ValidationError("select at least one operation to accept or reject");
     }
 
-    const observedStatus = new Map<string, string>();
-    for (const opId of [...requestedAcceptIds, ...rejectIds]) {
-      observedStatus.set(opId, byId.get(opId)!.status);
-    }
-    // The slot is claimed only after this point. A reject that commits in the window
-    // still matches the statuses read above; a zero-row update aborts the whole batch.
+    const observedStatus = new Map(allOps.map((op) => [op.id, op.status]));
+    const observedProposalStatus = proposal.status;
+    // A decision on any op invalidates this snapshot, including ops this request did not name.
     if (this.beforeDecisionCommit) await this.beforeDecisionCommit();
     const reviewSeqRow = await this.db.first<{ seq: number }>(
       `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
@@ -2269,13 +2279,21 @@ export class SqlGraphRepository implements GraphRepository {
             VALUES (?, ?, ?, ?, 'decide', ?, ?, ?, ?, ?)`,
       params: [reviewId, this.ws, proposalId, reviewSeq, input.idempotencyKey ?? null, requestHash, JSON.stringify(result), revisionId, ts],
     });
-    // A status that no longer matches the read snapshot duplicates the op primary key and aborts the batch.
-    const statusGuards = (opIds: string[]): SqlStatement[] => opIds.map((opId) => ({
-      sql: `INSERT INTO proposal_operations (id, workspace_id, proposal_id, ord, kind, payload, created_at)
-            SELECT id, workspace_id, proposal_id, ord, kind, payload, created_at
-            FROM proposal_operations WHERE id = ? AND workspace_id = ? AND status != ?`,
-      params: [opId, this.ws, observedStatus.get(opId)!],
-    }));
+    // Any drifted op or proposal status duplicates its primary key and aborts the whole batch.
+    const statusGuards = (): SqlStatement[] => [
+      ...[...observedStatus.entries()].map(([opId, status]) => ({
+        sql: `INSERT INTO proposal_operations (id, workspace_id, proposal_id, ord, kind, payload, created_at)
+              SELECT id, workspace_id, proposal_id, ord, kind, payload, created_at
+              FROM proposal_operations WHERE id = ? AND workspace_id = ? AND status != ?`,
+        params: [opId, this.ws, status],
+      })),
+      {
+        sql: `INSERT INTO proposals (id, workspace_id, source_id, extractor, created_at)
+              SELECT id, workspace_id, source_id, extractor, created_at
+              FROM proposals WHERE id = ? AND workspace_id = ? AND status != ?`,
+        params: [proposalId, this.ws, observedProposalStatus],
+      },
+    ];
 
     // Reject-only path: no revision created (§4.4 step 6)
     if (requestedAcceptIds.length === 0 && rejectIds.length > 0) {
@@ -2290,7 +2308,7 @@ export class SqlGraphRepository implements GraphRepository {
         resolvedAt: nextStatus === "open" ? null : ts,
         mergeCandidates: nextStatus === "open" ? proposal.mergeCandidates : [],
       };
-      const statements: SqlStatement[] = [...statusGuards(rejectIds)];
+      const statements: SqlStatement[] = [...statusGuards()];
       for (const rid of rejectIds) {
         const dec = { at: ts, ...(input.reason ? { reason: input.reason } : {}) };
         statements.push({
@@ -2310,6 +2328,8 @@ export class SqlGraphRepository implements GraphRepository {
       try {
         await this.db.batch(statements);
       } catch (err) {
+        const replay = await this.replayCommittedDecision(input.idempotencyKey, requestHash);
+        if (replay) return replay;
         if (await this.statusesDrifted(proposalId, observedStatus)) await this.reviewConflict(proposalId, reviewSeq);
         if (isUniqueConstraintError(err) && input.idempotencyKey) {
           const logged = await this.db.first<{ request_hash: string; result: string }>(
@@ -2615,7 +2635,7 @@ export class SqlGraphRepository implements GraphRepository {
     }
 
     // Op statuses
-    statements.unshift(...statusGuards([...finalAcceptIds, ...rejectIds]));
+    statements.unshift(...statusGuards());
     for (const opId of finalAcceptIds) {
       const prev = byId.get(opId)?.decision;
       const dec = { ...(prev ?? {}), at: ts };
@@ -2679,6 +2699,8 @@ export class SqlGraphRepository implements GraphRepository {
     try {
       await this.db.batch(statements);
     } catch (err) {
+      const replay = await this.replayCommittedDecision(input.idempotencyKey, requestHash);
+      if (replay) return replay;
       if (await this.statusesDrifted(proposalId, observedStatus)) await this.reviewConflict(proposalId, reviewSeq);
       if (isUniqueConstraintError(err)) {
         // Check if this was a concurrent duplicate idempotency key
