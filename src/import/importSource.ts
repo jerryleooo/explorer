@@ -35,5 +35,6 @@ export async function importSource(repo: GraphRepository, extractor: GraphExtrac
     domain: request.domain?.trim() || extraction.domain,
     extraction,
     mergeCandidates: [...byKey.values()],
+    inputKind: "import",
   });
 }

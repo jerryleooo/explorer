@@ -1,0 +1,604 @@
+import { describe, expect, it } from "vitest";
+import { ConflictError, UnprocessableError } from "../src/domain/repository";
+import { conflictingClaimToPatchOps } from "../src/import/extractionToPatch";
+import { HeuristicExtractor } from "../src/import/heuristicExtractor";
+import { importSource } from "../src/import/importSource";
+import { D1SqlDatabase } from "../src/storage/d1";
+import type { SqlDatabase, SqlStatement, SqlValue } from "../src/storage/sql";
+import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
+import { D1Shim } from "./d1Shim";
+import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
+import { NodeSqliteDatabase } from "./nodeSqlite";
+
+interface DriverFactory {
+  name: string;
+  create(): {
+    db: SqlDatabase;
+    /** Creates a second repository pointing at the SAME underlying database (simulates reload / concurrency). */
+    reopen(): SqlGraphRepository;
+    /** Raw SQL query helper for direct table assertions (e.g. orphan checks, row counts). */
+    queryAll<T>(sql: string, params?: SqlValue[]): Promise<T[]>;
+    /** Sets fault injection for the N-th (1-based) statement of the next batch(). */
+    setFailAt(n: number | null): void;
+    /** Installs a beforeBatch hook for concurrency barrier testing. */
+    setBeforeBatch(fn: (() => Promise<void>) | undefined): void;
+    /** Last batch statement count. */
+    getLastBatchSize(): number;
+  };
+}
+
+class InstrumentableNodeSqlite implements SqlDatabase {
+  readonly inner = new NodeSqliteDatabase();
+  failAt: number | null = null;
+  beforeBatch?: () => Promise<void>;
+  lastBatchSize = 0;
+
+  all<T>(sql: string, params?: SqlValue[]): Promise<T[]> {
+    return this.inner.all<T>(sql, params);
+  }
+  first<T>(sql: string, params?: SqlValue[]): Promise<T | null> {
+    return this.inner.first<T>(sql, params);
+  }
+  async batch(statements: SqlStatement[]): Promise<void> {
+    this.lastBatchSize = statements.length;
+    if (this.beforeBatch) await this.beforeBatch();
+    const failAt = this.failAt;
+    this.inner.db.exec("BEGIN");
+    try {
+      for (let i = 0; i < statements.length; i++) {
+        if (failAt != null && i + 1 === failAt) {
+          throw new Error(`INJECTED_WRITE_FAILURE at statement ${i + 1}`);
+        }
+        const s = statements[i]!;
+        this.inner.db.prepare(s.sql).run(...(s.params ?? []));
+      }
+      this.inner.db.exec("COMMIT");
+    } catch (err) {
+      this.inner.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+}
+
+const DRIVERS: DriverFactory[] = [
+  {
+    name: "NodeSqliteDatabase",
+    create() {
+      const db = new InstrumentableNodeSqlite();
+      return {
+        db,
+        reopen: () => new SqlGraphRepository(db, { now: () => new Date("2026-12-08T12:00:00.000Z") }),
+        queryAll: <T,>(sql: string, params?: SqlValue[]) => db.all<T>(sql, params),
+        setFailAt: (n) => {
+          db.failAt = n;
+        },
+        setBeforeBatch: (fn) => {
+          db.beforeBatch = fn;
+        },
+        getLastBatchSize: () => db.lastBatchSize,
+      };
+    },
+  },
+  {
+    name: "D1SqlDatabase(d1Shim)",
+    create() {
+      const shim = new D1Shim();
+      const db = new D1SqlDatabase(shim.asD1Database());
+      return {
+        db,
+        reopen: () => new SqlGraphRepository(new D1SqlDatabase(new D1Shim({ sqlite: shim.sqlite, skipMigrations: true }).asD1Database()), { now: () => new Date("2026-12-08T12:00:00.000Z") }),
+        queryAll: <T,>(sql: string, params?: SqlValue[]) => db.all<T>(sql, params),
+        setFailAt: (n) => {
+          shim.failAtStatementIndex = n;
+        },
+        setBeforeBatch: (fn) => {
+          shim.beforeBatch = fn;
+        },
+        getLastBatchSize: () => shim.lastBatchStatementCount,
+      };
+    },
+  },
+];
+
+for (const driver of DRIVERS) {
+  describe(`[${driver.name}] Versioned Graph Diff`, () => {
+    describe("AC1: preview semantic changes without mutating accepted Graph A", () => {
+      it("AC1: stores base_revision_seq, produces exact preview summary and field-level diff, and leaves accepted Graph A byte-identical", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+
+        const graphBefore = await repo.getGraph();
+        const headBefore = await repo.getHead();
+        const revListBefore = await repo.listGraphRevisions();
+
+        const created = await repo.createPatchProposal(buildInputBPatch(seed));
+        expect(created.proposal.baseRevisionSeq).toBe(seed.headSeq);
+        expect(created.proposal.status).toBe("open");
+
+        const propDiff = await repo.getProposalDiff(created.proposal.id);
+        expect(propDiff.available).toBe(true);
+        if (!propDiff.available) return;
+
+        expect(propDiff.preview.summary).toEqual({
+          nodesAdded: 1,
+          nodesChanged: 1,
+          nodesRemoved: 0,
+          nodesMerged: 0,
+          edgesAdded: 2,
+          linksBetweenExisting: 1,
+          edgesChanged: 0,
+          edgesRemoved: 0,
+          frontierOpened: 0,
+          frontierReopened: 1,
+          frontierResolved: 0,
+          frontierChanged: 0,
+          sourcesAttached: 1,
+        });
+
+        const hChange = propDiff.preview.entries.find((e) => e.kind === "node_changed" && e.entityId === seed.h.id);
+        expect(hChange).toBeDefined();
+        if (hChange && hChange.kind === "node_changed") {
+          expect(hChange.changes).toEqual(
+            expect.arrayContaining([
+              { field: "body", before: seed.h.body, after: "Updated packaging bottleneck thesis with Q2 capacity figures" },
+              { field: "confidence", before: null, after: 0.82 },
+            ]),
+          );
+        }
+
+        // Accepted Graph A, head, and revision count MUST be byte-identical before approval
+        expect(await repo.getGraph()).toEqual(graphBefore);
+        expect(await repo.getHead()).toEqual(headBefore);
+        expect(await repo.listGraphRevisions()).toEqual(revListBefore);
+      });
+    });
+
+    describe("AC2: selective acceptance with dependency checks, stable IDs, attribution, and reload", () => {
+      it("AC2: enforces DEPENDENCY_REQUIRED, commits selected ops atomically, preserves stable IDs/attribution/anchors, rejects cleanly, and matches on reload", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal(buildInputBPatch(seed, "stable-e2", "stable-e2-h", "stable-q-e1"));
+
+        // Accepting add_edge E2->H without add_node E2 -> 422 DEPENDENCY_REQUIRED
+        await expect(
+          repo.decideOperations(created.proposal.id, { accept: ["op-edge-e2-h"], idempotencyKey: "k-fail" }),
+        ).rejects.toSatisfy((err: unknown) => err instanceof UnprocessableError && err.code === "DEPENDENCY_REQUIRED");
+
+        // Accept {E2->H (with includeDependencies -> pulls in E2), H update} and reject {Q->E1}
+        const decision = await repo.decideOperations(created.proposal.id, {
+          accept: ["op-edge-e2-h", "op-update-h"],
+          reject: ["op-edge-q-e1"],
+          includeDependencies: true,
+          idempotencyKey: "k-ac2-1",
+        });
+
+        expect(decision.revision).not.toBeNull();
+        expect(decision.revision!.seq).toBe(seed.headSeq + 1);
+        expect(decision.includedDependencies).toEqual(["op-add-e2"]);
+
+        const acceptedGraph = await repo.getGraph();
+        const e2 = acceptedGraph.nodes.find((n) => n.id === "stable-e2")!;
+        expect(e2).toBeDefined();
+        expect(e2.authorship).toBe("ai");
+        expect(e2.provenance.generationType).toBe("ai_extracted");
+        expect(e2.claimAttribution).toEqual({ origin: "external", speaker: "Supply Chain Report", evidence: "Q2 update" });
+        expect(e2.provenance.anchor?.quote).toContain("TSMC raised 2027 CoWoS capacity target by 20%");
+        expect(e2.approvedByHuman).toBe(true);
+        expect(e2.approvedAt).toBe("2026-12-08T10:00:00.000Z");
+
+        expect(acceptedGraph.edges.find((e) => e.id === "stable-e2-h")).toBeDefined();
+        expect(acceptedGraph.edges.find((e) => e.id === "stable-q-e1")).toBeUndefined();
+
+        const view = await repo.getProposal(created.proposal.id);
+        expect(view.operations.find((o) => o.id === "op-edge-q-e1")?.status).toBe("rejected");
+
+        const committedDiff = await repo.diffRevisions(seed.headSeq, decision.revision!.seq);
+        expect(committedDiff.summary).toMatchObject({
+          nodesAdded: 1,
+          edgesAdded: 1,
+          linksBetweenExisting: 0,
+          nodesChanged: 1,
+        });
+
+        // Reload via a brand new repository instance on the same DB
+        const reloaded = ctx.reopen();
+        expect(await reloaded.getGraph()).toEqual(acceptedGraph);
+        expect(await reloaded.getHead()).toEqual(await repo.getHead());
+        expect(await reloaded.diffRevisions(seed.headSeq, decision.revision!.seq)).toEqual(committedDiff);
+      });
+    });
+
+    describe("AC3: no-op reimport, attach_source deduplication, and conflicting external claim protection", () => {
+      it("AC3: identical reimport yields no_change + source reuse; extra evidence attaches without duplicating claim; external update on personal H returns 422 while adapter adds contradicts node", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+
+        const doc = "> Analyst (SemiAnalysis): Evidence: HBM3e packaging yield reached 85% in Q2";
+        const p1 = await importSource(repo, new HeuristicExtractor(), {
+          kind: "markdown",
+          origin: "external",
+          name: "yield-v1.md",
+          content: doc,
+          domain: "Semiconductors",
+        });
+        expect(p1.status).toBe("open");
+        await repo.acceptProposal(p1.id);
+        const headAfterFirst = (await repo.getHead()).seq;
+        const sourceCountBefore = (await repo.listSources()).length;
+        const nodeCountBefore = (await repo.getGraph()).nodes.length;
+
+        // Identical reimport -> status = no_change, 0 ops, no new revision, no new source row
+        const p2 = await importSource(repo, new HeuristicExtractor(), {
+          kind: "markdown",
+          origin: "external",
+          name: "yield-v1-copy.md",
+          content: doc,
+          domain: "Semiconductors",
+        });
+        expect(p2.status).toBe("no_change");
+        expect(p2.operationCount).toBe(0);
+        expect((await repo.getHead()).seq).toBe(headAfterFirst);
+        expect((await repo.listSources()).length).toBe(sourceCountBefore);
+
+        // Same claim from a NEW source -> single attach_source op, node count unchanged after accept
+        const p3 = await importSource(repo, new HeuristicExtractor(), {
+          kind: "markdown",
+          origin: "external",
+          name: "yield-v2.md",
+          content: "> Analyst (TrendForce): Evidence: HBM3e packaging yield reached 85% in Q2\nSome extra context line.",
+          domain: "Semiconductors",
+        });
+        expect(p3.status).toBe("open");
+        const v3 = await repo.getProposal(p3.id);
+        expect(v3.operations).toHaveLength(1);
+        expect(v3.operations[0]!.op.kind).toBe("attach_source");
+        await repo.acceptProposal(p3.id);
+        expect((await repo.getGraph()).nodes.length).toBe(nodeCountBefore);
+        const anchors = await ctx.queryAll<{ id: string }>(`SELECT id FROM node_source_anchors`);
+        expect(anchors.length).toBeGreaterThanOrEqual(1);
+
+        // External patch trying to update personal H -> 422 CONFLICTING_CLAIM_ORIGIN
+        await expect(
+          repo.createPatchProposal({
+            producingClaimOrigin: "external",
+            operations: [
+              {
+                kind: "update_node",
+                nodeId: seed.h.id,
+                set: { body: "External report overrides personal thesis" },
+              },
+            ],
+          }),
+        ).rejects.toSatisfy((err: unknown) => err instanceof UnprocessableError && err.code === "INVALID_PATCH");
+
+        // Adapter expresses conflicting external claim as separate add_node + contradicts edge
+        let idCounter = 0;
+        const conflictOps = conflictingClaimToPatchOps(
+          seed.h.id,
+          {
+            type: "evidence",
+            title: "CoWoS capacity is no longer the primary bottleneck",
+            body: "Alternative channel view",
+            domain: "Semiconductors",
+            claimAttribution: { origin: "external", speaker: "CounterAnalyst", evidence: "Channel check" },
+            relation: "contradicts",
+          },
+          () => `conflict-${++idCounter}`,
+        );
+        const conflictProp = await repo.createPatchProposal({
+          producingClaimOrigin: "external",
+          operations: conflictOps,
+        });
+        await repo.decideOperations(conflictProp.proposal.id, { accept: "all", idempotencyKey: "k-conflict-claim" });
+
+        const hAfter = (await repo.getNode(seed.h.id))!;
+        expect(hAfter.title).toBe(seed.h.title);
+        expect(hAfter.body).toBe(seed.h.body);
+        expect(hAfter.claimAttribution).toEqual(seed.h.claimAttribution);
+        const graphNow = await repo.getGraph();
+        expect(graphNow.edges.some((e) => e.targetId === seed.h.id && e.type === "contradicts")).toBe(true);
+      });
+    });
+
+    describe("AC4: delete/merge/retype/remove retain historical values, no orphans, visual-only excluded, edit-then-revert coalesced", () => {
+      it("AC4: verifies patch + manual removals/merges/retypes, zero orphan edges, layout-only no-ops, and edit-then-revert coalescing", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const startSeq = seed.headSeq;
+
+        // Visual-only move/pin creates NO revision and empty diff
+        await repo.updateNode(seed.h.id, { x: 800, y: 600, pinned: true });
+        expect((await repo.getHead()).seq).toBe(startSeq);
+        expect((await repo.diffRevisions(startSeq, "head")).entries).toEqual([]);
+
+        // Edit-then-revert across two revisions -> composed diff drops entity
+        await repo.updateNode(seed.q.id, { title: "Temp title" });
+        await repo.updateNode(seed.q.id, { title: seed.q.title });
+        const revertDiff = await repo.diffRevisions(startSeq, "head");
+        expect(revertDiff.entries).toEqual([]);
+
+        // Retype edge via patch, merge E1 into H via patch, remove R via manual
+        const seqBeforeMutations = (await repo.getHead()).seq;
+        const mutPatch = await repo.createPatchProposal({
+          operations: [
+            { opId: "op-retype", kind: "update_edge", edgeId: seed.edgeQH.id, set: { type: "derived_from" } },
+            { opId: "op-merge", kind: "merge_nodes", fromId: seed.e1.id, intoId: seed.h.id },
+          ],
+        });
+        await repo.decideOperations(mutPatch.proposal.id, { accept: "all", idempotencyKey: "k-ac4-mut" });
+        await repo.deleteNode(seed.r.id);
+
+        const diff = await repo.diffRevisions(seqBeforeMutations, "head");
+        const retyped = diff.entries.find((e) => e.kind === "edge_changed" && e.entityId === seed.edgeQH.id);
+        expect(retyped).toBeDefined();
+
+        const merged = diff.entries.find((e) => e.kind === "node_merged" && e.entityId === seed.e1.id);
+        expect(merged).toBeDefined();
+        if (merged && merged.kind === "node_merged") {
+          expect(merged.before.title).toBe(seed.e1.title);
+          expect(merged.before.claimAttribution.origin).toBe("external");
+          expect(merged.before.x).toBe(540);
+          expect(merged.droppedEdges.some((e) => e.id === seed.edgeE1H.id)).toBe(true);
+        }
+
+        const removed = diff.entries.find((e) => e.kind === "node_removed" && e.entityId === seed.r.id);
+        expect(removed).toBeDefined();
+        if (removed && removed.kind === "node_removed") {
+          expect(removed.before.title).toBe(seed.r.title);
+          expect(removed.before.x).toBe(320);
+        }
+
+        // Direct SQL check: zero orphan edges
+        const orphans = await ctx.queryAll<{ id: string }>(
+          `SELECT e.id FROM edges e
+           LEFT JOIN nodes s ON s.id = e.source_node_id
+           LEFT JOIN nodes t ON t.id = e.target_node_id
+           WHERE e.proposal_id IS NULL AND (s.id IS NULL OR t.id IS NULL)`,
+        );
+        expect(orphans).toEqual([]);
+      });
+    });
+
+    describe("AC5: concurrency, conflict detection, rebase, idempotency, and fault injection", () => {
+      it("AC5: handles overlapping stale conflicts + refresh + re-accept, non-overlapping rebase, barrier HEAD_MOVED, idempotent replay, and N-th statement rollback", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+
+        // (a) Two drafts P1, P2 on same base both update H
+        const p1 = await repo.createPatchProposal({
+          operations: [{ opId: "p1-h", kind: "update_node", nodeId: seed.h.id, set: { body: "P1 body" } }],
+        });
+        const p2 = await repo.createPatchProposal({
+          operations: [{ opId: "p2-h", kind: "update_node", nodeId: seed.h.id, set: { body: "P2 body" } }],
+        });
+        // (b) Non-overlapping P3 on same base updates Q
+        const p3 = await repo.createPatchProposal({
+          operations: [{ opId: "p3-q", kind: "update_node", nodeId: seed.q.id, set: { body: "P3 body on Q" } }],
+        });
+
+        const r1 = await repo.decideOperations(p1.proposal.id, { accept: "all", idempotencyKey: "k-p1" });
+        expect(r1.revision!.seq).toBe(seed.headSeq + 1);
+
+        // P2 -> 409 STALE_CONFLICT naming H and changedInSeq
+        await expect(
+          repo.decideOperations(p2.proposal.id, { accept: "all", idempotencyKey: "k-p2-conflict" }),
+        ).rejects.toSatisfy(
+          (err: unknown) =>
+            err instanceof ConflictError &&
+            err.code === "STALE_CONFLICT" &&
+            Array.isArray(err.details?.conflicts) &&
+            (err.details.conflicts as Array<{ entityId: string; changedInSeq: number }>).some(
+              (c) => c.entityId === seed.h.id && c.changedInSeq === r1.revision!.seq,
+            ),
+        );
+
+        // Refresh P2 -> op marked conflict; explicit re-accept commits in order
+        const refreshed = await repo.refreshProposal(p2.proposal.id);
+        expect(refreshed.conflicts).toHaveLength(1);
+        expect(refreshed.operations[0]!.status).toBe("conflict");
+        const r2 = await repo.decideOperations(p2.proposal.id, { accept: ["p2-h"], idempotencyKey: "k-p2-ok" });
+        expect(r2.revision!.seq).toBe(r1.revision!.seq + 1);
+        expect((await repo.getNode(seed.h.id))!.body).toBe("P2 body");
+
+        // (b) Non-overlapping P3 commits with rebased: true
+        const r3 = await repo.decideOperations(p3.proposal.id, { accept: "all", idempotencyKey: "k-p3" });
+        expect(r3.rebased).toBe(true);
+        expect(r3.revision!.baseSeq).toBe(seed.headSeq);
+        expect(r3.revision!.parentSeq).toBe(r2.revision!.seq);
+
+        // (d) Idempotent retry with same idempotencyKey -> replayed: true, revision count unchanged
+        const revCountBeforeReplay = (await repo.listGraphRevisions()).length;
+        const replay = await repo.decideOperations(p3.proposal.id, { accept: "all", idempotencyKey: "k-p3" });
+        expect(replay.replayed).toBe(true);
+        expect(replay.revision!.id).toBe(r3.revision!.id);
+        expect((await repo.listGraphRevisions()).length).toBe(revCountBeforeReplay);
+
+        // (c) Concurrency barrier: interleave two accepts after read phase -> 1 succeeds, 1 gets 409 HEAD_MOVED
+        const pa = await repo.createPatchProposal({
+          operations: [{ opId: "pa-1", kind: "add_node", node: { type: "finding", title: "Concurrent A" } }],
+        });
+        const pb = await repo.createPatchProposal({
+          operations: [{ opId: "pb-1", kind: "add_node", node: { type: "finding", title: "Concurrent B" } }],
+        });
+        let arrived = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        ctx.setBeforeBatch(async () => {
+          arrived++;
+          if (arrived === 2) release();
+          await gate;
+        });
+        const [resA, resB] = await Promise.allSettled([
+          repo.decideOperations(pa.proposal.id, { accept: "all", idempotencyKey: "k-conc-a" }),
+          repo.decideOperations(pb.proposal.id, { accept: "all", idempotencyKey: "k-conc-b" }),
+        ]);
+        ctx.setBeforeBatch(undefined);
+
+        const fulfilled = [resA, resB].filter((r) => r.status === "fulfilled");
+        const rejected = [resA, resB].filter((r) => r.status === "rejected");
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        expect((rejected[0] as PromiseRejectedResult).reason).toSatisfy(
+          (err: unknown) => err instanceof ConflictError && err.code === "HEAD_MOVED",
+        );
+
+        // (e) Fault injection: fail on the N-th batch statement for every N, verify full rollback, then succeed cleanly
+        const pf = await repo.createPatchProposal({
+          operations: [
+            { opId: "pf-n", kind: "add_node", node: { id: "pf-node", type: "evidence", title: "Fault-test node" } },
+            { opId: "pf-e", kind: "add_edge", edge: { id: "pf-edge", sourceId: "pf-node", targetId: seed.h.id, type: "supports" }, dependsOn: ["pf-n"] },
+          ],
+        });
+        const snapshotCounts = async () => ({
+          revs: (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM graph_revisions`))[0]!.c,
+          changes: (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM graph_revision_changes`))[0]!.c,
+          acceptedOps: (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_operations WHERE status = 'accepted'`))[0]!.c,
+          acceptedNodes: (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM nodes WHERE proposal_id IS NULL`))[0]!.c,
+          events: (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM session_events`))[0]!.c,
+        });
+        const baselineCounts = await snapshotCounts();
+
+        // Discover batch size by failing on statement 1 first, then sweep N = 1..batchSize
+        ctx.setFailAt(1);
+        await expect(repo.decideOperations(pf.proposal.id, { accept: "all", idempotencyKey: "k-fault" })).rejects.toThrow(/INJECTED_WRITE_FAILURE/);
+        expect(await snapshotCounts()).toEqual(baselineCounts);
+        const batchSize = ctx.getLastBatchSize();
+        expect(batchSize).toBeGreaterThan(3);
+
+        for (let n = 2; n <= batchSize; n++) {
+          ctx.setFailAt(n);
+          await expect(repo.decideOperations(pf.proposal.id, { accept: "all", idempotencyKey: "k-fault" })).rejects.toThrow(/INJECTED_WRITE_FAILURE/);
+          expect(await snapshotCounts()).toEqual(baselineCounts);
+        }
+
+        // Clear fault injection -> retry succeeds once cleanly
+        ctx.setFailAt(null);
+        const recovered = await repo.decideOperations(pf.proposal.id, { accept: "all", idempotencyKey: "k-fault" });
+        expect(recovered.revision).not.toBeNull();
+        expect((await snapshotCounts()).revs).toBe(baselineCounts.revs + 1);
+      });
+    });
+
+    describe("AC6: per-input comparisons, persisted last-seen cursor across reloads", () => {
+      it("AC6: tracks separate bases for partial-accept B1, draft B2, no-op B3, and never advances last-seen until explicit forward-only ack", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+
+        // Ack last_seen at seed.headSeq
+        await repo.ackCursor(seed.headSeq);
+        expect((await repo.getCursor()).revisionSeq).toBe(seed.headSeq);
+
+        // B1: partially accepted across two decision calls -> two revisions
+        const b1 = await repo.createPatchProposal(buildInputBPatch(seed, "b1-e2", "b1-e2-h", "b1-q-e1"));
+        await repo.decideOperations(b1.proposal.id, { accept: ["op-add-e2"], idempotencyKey: "b1-step1" });
+        await repo.decideOperations(b1.proposal.id, { accept: ["op-edge-e2-h", "op-update-h"], idempotencyKey: "b1-step2" });
+
+        // B2: draft only
+        const b2 = await repo.createPatchProposal({
+          operations: [{ opId: "b2-n", kind: "add_node", node: { type: "question", title: "Draft-only question" } }],
+        });
+
+        // B3: no-op
+        const b3 = await repo.createPatchProposal({ operations: [] });
+        expect(b3.proposal.status).toBe("no_change");
+
+        const d1 = await repo.getProposalDiff(b1.proposal.id);
+        const d2 = await repo.getProposalDiff(b2.proposal.id);
+        const d3 = await repo.getProposalDiff(b3.proposal.id);
+        expect(d1.available && d2.available && d3.available).toBe(true);
+        if (!d1.available || !d2.available || !d3.available) return;
+
+        expect(d1.base.seq).toBe(seed.headSeq);
+        expect(d1.committed?.summary).toMatchObject({ nodesAdded: 1, edgesAdded: 1, nodesChanged: 1 });
+        expect(d1.preview.summary.frontierReopened).toBe(1); // remaining pending ops on B1
+
+        expect(d2.base.seq).toBe(seed.headSeq + 2);
+        expect(d2.committed?.entries).toEqual([]);
+        expect(d2.preview.summary.nodesAdded).toBe(1);
+
+        expect(d3.committed?.entries).toEqual([]);
+        expect(d3.preview.entries).toEqual([]);
+
+        // Reading graph, diff, cursor, or committing never advances last_seen
+        await repo.getGraph();
+        const sinceLast = await repo.diffRevisions("last_seen", "head");
+        expect(sinceLast.from.seq).toBe(seed.headSeq);
+        expect(sinceLast.summary).toMatchObject({ nodesAdded: 1, edgesAdded: 1, nodesChanged: 1 });
+        expect((await repo.getCursor()).revisionSeq).toBe(seed.headSeq);
+
+        // Moving cursor backwards -> 422
+        await expect(repo.ackCursor(seed.headSeq - 1)).rejects.toSatisfy(
+          (err: unknown) => err instanceof UnprocessableError && err.code === "CURSOR_BACKWARD",
+        );
+
+        // Reload and verify since-last-seen diff is stable
+        const reloaded = ctx.reopen();
+        expect(await reloaded.diffRevisions("last_seen", "head")).toEqual(sinceLast);
+        await reloaded.ackCursor((await reloaded.getHead()).seq);
+        expect((await reloaded.diffRevisions("last_seen", "head")).entries).toEqual([]);
+      });
+    });
+
+    describe("Confirmed extension: 1,000-node persisted graph completeness", () => {
+      it("computes complete authoritative diff on a persisted 1,000-node multi-domain deep-branch graph without dropping changes", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        await repo.getHead();
+
+        // Seed 1,000 nodes across 5 domains with deep chains in two large patch proposals
+        const domains = ["Semis", "Energy", "Macro", "AI", "Bio"];
+        const ops1: Parameters<typeof repo.createPatchProposal>[0]["operations"] = [];
+        for (let i = 0; i < 1000; i++) {
+          const dom = domains[i % domains.length]!;
+          ops1.push({
+            opId: `op-n-${i}`,
+            kind: "add_node",
+            node: { id: `n-${i}`, type: i % 3 === 0 ? "question" : i % 3 === 1 ? "hypothesis" : "evidence", title: `Node ${i}`, domain: dom },
+          });
+          if (i >= 5) {
+            ops1.push({
+              opId: `op-e-${i}`,
+              kind: "add_edge",
+              edge: { id: `e-${i}`, sourceId: `n-${i - 5}`, targetId: `n-${i}`, type: "led_to" },
+              dependsOn: [`op-n-${i - 5}`, `op-n-${i}`],
+            });
+          }
+        }
+        const seedProp = await repo.createPatchProposal({ operations: ops1 });
+        const rev1 = await repo.decideOperations(seedProp.proposal.id, { accept: "all", idempotencyKey: "scale-seed" });
+        expect((await repo.getGraph()).nodes).toHaveLength(1000);
+
+        // Apply cross-domain move, edge-only addition, and removal on top of the 1,000-node graph
+        const deltaProp = await repo.createPatchProposal({
+          operations: [
+            { opId: "d-move", kind: "update_node", nodeId: "n-500", set: { domain: "Bio", body: "Moved across domains" } },
+            { opId: "d-link", kind: "add_edge", edge: { id: "e-cross", sourceId: "n-10", targetId: "n-990", type: "supports" } },
+            { opId: "d-rem", kind: "remove_node", nodeId: "n-999" },
+          ],
+        });
+        const rev2 = await repo.decideOperations(deltaProp.proposal.id, { accept: "all", idempotencyKey: "scale-delta" });
+
+        const diff = await repo.diffRevisions(rev1.revision!.seq, rev2.revision!.seq);
+        expect(diff.summary).toMatchObject({
+          nodesChanged: 1,
+          nodesRemoved: 1,
+          edgesAdded: 1,
+          linksBetweenExisting: 1,
+          edgesRemoved: 1, // incident edge e-999 auto-removed with n-999
+        });
+        const moved = diff.entries.find((e) => e.id === "node_changed:n-500");
+        expect(moved).toMatchObject({ domainBefore: "Semis", domainAfter: "Bio" });
+        const crossEdge = diff.entries.find((e) => e.id === "edge_added:e-cross");
+        expect(crossEdge).toMatchObject({ betweenExisting: true, sourceId: "n-10", targetId: "n-990" });
+      });
+    });
+  });
+}

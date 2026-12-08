@@ -1,145 +1,114 @@
+import {
+  computeGraphDiff,
+  emptyDiffSummary,
+  frontierKnowledge,
+  frontierKnowledgeEqual,
+  nodeKnowledge,
+  nodeKnowledgeEqual,
+  reconstructGraphFromChanges,
+} from "../domain/diff";
 import { positionNear } from "../domain/graph";
-import { NotFoundError, ValidationError, type GraphRepository, type NewProposal } from "../domain/repository";
+import {
+  applyPatch,
+  checkSelectionDependencies,
+  edgeKey,
+  entitiesTouchedByOp,
+  findDependentOps,
+  mergeClaimAttribution,
+  validatePatch,
+} from "../domain/patch";
+import {
+  ConflictError,
+  NotFoundError,
+  UnprocessableError,
+  ValidationError,
+  type CursorStatus,
+  type DecideOperationsInput,
+  type DecideOperationsResult,
+  type EditOperationInput,
+  type GraphRepository,
+  type GraphRevisionDetail,
+  type NewPatchOpInput,
+  type NewPatchProposal,
+  type NewProposal,
+  type PatchProposalResult,
+  type RefreshProposalResult,
+} from "../domain/repository";
 import {
   authorshipOf,
-  normalizeClaimOrigin,
   normalizeSourceOrigin,
   type ActorType,
   type Authorship,
-  type ClaimAttribution,
+  type ConflictInfo,
   type EdgeType,
   type EntityType,
   type EventType,
   type ExplorationEdge,
   type ExplorationNode,
   type ExplorationSession,
-  type ExtractorInfo,
   type FrontierInput,
   type FrontierState,
   type GenerationType,
   type Graph,
+  type GraphDiff,
   type GraphEvent,
   type GraphExport,
-  type Level,
+  type GraphRevision,
+  type GraphRevisionChange,
   type MergeCandidate,
   type NewEdge,
   type NewNode,
-  type NodeContent,
   type NodePatch,
   type NodeRevision,
-  type NodeStatus,
-  type NodeType,
+  type NodeSourceAnchor,
+  type PatchOp,
+  type PatchOperation,
   type Proposal,
-  type ProposalStatus,
+  type ProposalDiff,
   type ProposalView,
   type Provenance,
   type Source,
-  type SourceKind,
 } from "../domain/types";
 import { sanitizeClaimAttribution } from "../import/extraction";
+import { extractionToPatch, hashSourceContent } from "../import/extractionToPatch";
 import type { SqlDatabase, SqlStatement } from "./sql";
+import {
+  baselineLabel,
+  chunkArray,
+  contentOf,
+  extractorProvenance,
+  isUniqueConstraintError,
+  pick,
+  serializePatchOp,
+  summarizeEvents,
+  toEdge,
+  toEvent,
+  toGraphCursor,
+  toGraphRevision,
+  toGraphRevisionChange,
+  toNode,
+  toNodeSourceAnchor,
+  toPatchOperation,
+  toProposal,
+  toRevision,
+  toRevisionRef,
+  toSession,
+  toSource,
+  type EdgeRow,
+  type EventRow,
+  type GraphCursorRow,
+  type GraphRevisionChangeRow,
+  type GraphRevisionRow,
+  type NodeRow,
+  type NodeSourceAnchorRow,
+  type ProposalOperationRow,
+  type ProposalRow,
+  type RevisionRow,
+  type SessionRow,
+  type SourceRow,
+} from "./sqlHelpers";
 
-interface AttributionRow {
-  authorship: string;
-  generation_type: string;
-  provenance: string;
-  approved_by_human: number;
-  approved_at: string | null;
-}
-
-interface NodeRow extends AttributionRow {
-  id: string;
-  proposal_id: string | null;
-  type: string;
-  title: string;
-  body: string;
-  status: string;
-  stop_note: string | null;
-  confidence: number | null;
-  domain: string;
-  source_refs: string;
-  claim_origin: string | null;
-  claim_speaker: string | null;
-  claim_evidence: string | null;
-  x: number | null;
-  y: number | null;
-  pinned: number;
-  created_at: string;
-  updated_at: string;
-  f_node_id: string | null;
-  potential: string | null;
-  uncertainty: string | null;
-  next_action: string | null;
-  blocked_by: string | null;
-  reopen_condition: string | null;
-  last_explored_at: string | null;
-  f_authorship: string | null;
-  f_generation_type: string | null;
-  f_approved: number | null;
-}
-
-interface EdgeRow extends AttributionRow {
-  id: string;
-  proposal_id: string | null;
-  source_node_id: string;
-  target_node_id: string;
-  type: string;
-  created_at: string;
-}
-
-interface ProposalRow {
-  id: string;
-  source_id: string;
-  source_name: string;
-  source_origin: string | null;
-  status: string;
-  domain: string;
-  extractor: string;
-  merge_candidates: string;
-  created_at: string;
-  resolved_at: string | null;
-}
-
-interface SourceRow {
-  id: string;
-  kind: string;
-  origin: string | null;
-  name: string;
-  content: string;
-  created_at: string;
-}
-
-interface RevisionRow {
-  id: string;
-  node_id: string;
-  previous_revision_id: string | null;
-  content: string;
-  actor_type: string;
-  generation_type: string;
-  provenance: string;
-  session_id: string | null;
-  created_at: string;
-}
-
-interface SessionRow {
-  id: string;
-  title: string;
-  started_at: string;
-  ended_at: string | null;
-  summary: string | null;
-}
-
-interface EventRow {
-  id: string;
-  session_id: string | null;
-  actor_type: string;
-  event_type: string;
-  entity_type: string;
-  entity_id: string;
-  before: string | null;
-  after: string | null;
-  timestamp: string;
-}
+export { summarizeEvents };
 
 const NODE_SELECT = `
   SELECT n.*, f.node_id AS f_node_id, f.potential, f.uncertainty, f.next_action, f.blocked_by,
@@ -155,11 +124,12 @@ export interface RepositoryOptions {
   newId?: () => string;
 }
 
-/** GraphRepository over any SQLite-dialect database (D1 in web mode, local SQLite later). */
+/** GraphRepository over any SQLite-dialect database (D1 in web mode, local SQLite in tests/desktop). */
 export class SqlGraphRepository implements GraphRepository {
   private readonly ws: string;
   private readonly now: () => Date;
   private readonly newId: () => string;
+  private revisionSchemaCache: boolean | null = null;
 
   constructor(
     private readonly db: SqlDatabase,
@@ -168,6 +138,116 @@ export class SqlGraphRepository implements GraphRepository {
     this.ws = options.workspaceId ?? "default";
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => crypto.randomUUID());
+  }
+
+  private async hasRevisionSchema(): Promise<boolean> {
+    if (this.revisionSchemaCache !== null) return this.revisionSchemaCache;
+    const row = await this.db.first<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'graph_revisions'`,
+    );
+    this.revisionSchemaCache = row !== null;
+    return this.revisionSchemaCache;
+  }
+
+  /**
+   * Idempotently ensures revision seq = 0 (baseline) and the `last_seen` cursor exist for this workspace.
+   * Safe under concurrent first requests via UNIQUE(workspace_id, seq).
+   */
+  private async ensureBaseline(): Promise<GraphRevision> {
+    const existing = await this.db.first<GraphRevisionRow>(
+      `SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`,
+      [this.ws],
+    );
+    if (existing) return toGraphRevision(existing);
+
+    const [graph, hasProp, hasEvt] = await Promise.all([
+      this.getGraph(),
+      this.db.first<{ id: string }>(`SELECT id FROM proposals WHERE workspace_id = ? LIMIT 1`, [this.ws]),
+      this.db.first<{ id: string }>(`SELECT id FROM session_events WHERE workspace_id = ? LIMIT 1`, [this.ws]),
+    ]);
+
+    const isMigrated = graph.nodes.length > 0 || graph.edges.length > 0 || hasProp !== null || hasEvt !== null;
+    const historyComplete = !isMigrated;
+    const ts = this.timestamp();
+    const revId = this.newId();
+    const summary = emptyDiffSummary();
+
+    const statements: SqlStatement[] = [
+      {
+        sql: `INSERT INTO graph_revisions (id, workspace_id, seq, parent_seq, base_seq, kind, actor_type, proposal_id, session_id, idempotency_key, history_complete, summary, created_at)
+              VALUES (?, ?, 0, NULL, NULL, 'baseline', 'human', NULL, NULL, NULL, ?, ?, ?)`,
+        params: [revId, this.ws, historyComplete ? 1 : 0, JSON.stringify(summary), ts],
+      },
+    ];
+
+    let ord = 0;
+    for (const node of graph.nodes) {
+      statements.push({
+        sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, ord, op_id, entity_type, entity_id, change_kind, before, after)
+              VALUES (?, ?, ?, ?, NULL, 'node', ?, 'baseline', NULL, ?)`,
+        params: [this.newId(), this.ws, revId, ord++, node.id, JSON.stringify(node)],
+      });
+      if (node.frontier) {
+        statements.push({
+          sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, ord, op_id, entity_type, entity_id, change_kind, before, after)
+                VALUES (?, ?, ?, ?, NULL, 'frontier', ?, 'baseline', NULL, ?)`,
+          params: [this.newId(), this.ws, revId, ord++, node.id, JSON.stringify(node.frontier)],
+        });
+      }
+    }
+    for (const edge of graph.edges) {
+      statements.push({
+        sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, ord, op_id, entity_type, entity_id, change_kind, before, after)
+              VALUES (?, ?, ?, ?, NULL, 'edge', ?, 'baseline', NULL, ?)`,
+        params: [this.newId(), this.ws, revId, ord++, edge.id, JSON.stringify(edge)],
+      });
+    }
+
+    statements.push({
+      sql: `INSERT OR IGNORE INTO graph_cursors (workspace_id, name, revision_seq, updated_at) VALUES (?, 'last_seen', 0, ?)`,
+      params: [this.ws, ts],
+    });
+
+    try {
+      await this.db.batch(statements);
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        const winner = await this.db.first<GraphRevisionRow>(
+          `SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`,
+          [this.ws],
+        );
+        if (winner) return toGraphRevision(winner);
+      }
+      throw err;
+    }
+
+    return {
+      id: revId,
+      seq: 0,
+      parentSeq: null,
+      baseSeq: null,
+      kind: "baseline",
+      actorType: "human",
+      proposalId: null,
+      sessionId: null,
+      historyComplete,
+      summary,
+      createdAt: ts,
+      label: baselineLabel(ts, historyComplete),
+    };
+  }
+
+  /** Retries a manual knowledge commit once if a concurrent writer took head + 1. */
+  private async withManualRetry<T>(fn: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await fn();
+      } catch (err) {
+        if (attempt === 0 && err instanceof ConflictError && err.code === "HEAD_MOVED") continue;
+        throw err;
+      }
+    }
+    throw new ConflictError("head moved concurrently", "HEAD_MOVED");
   }
 
   async getGraph(): Promise<Graph> {
@@ -186,189 +266,489 @@ export class SqlGraphRepository implements GraphRepository {
   async createNode(input: NewNode): Promise<{ node: ExplorationNode; edge: ExplorationEdge | null }> {
     const title = input.title.trim();
     if (!title) throw new ValidationError("title is required");
-    const parent = input.parent ? await this.requireNode(input.parent.nodeId) : null;
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    const proposalId = parent?.proposalId ?? null;
-    let x = input.x ?? null;
-    let y = input.y ?? null;
-    if (x == null && y == null && parent && parent.x != null && parent.y != null) {
-      const siblings = await this.db.all<{ x: number | null; y: number | null }>(
-        `SELECT x, y FROM nodes WHERE workspace_id = ? AND (proposal_id IS NULL OR proposal_id = ?)`,
-        [this.ws, proposalId ?? ""],
-      );
-      const placed = positionNear({ x: parent.x, y: parent.y }, siblings);
-      x = placed.x;
-      y = placed.y;
-    }
-    const node: ExplorationNode = {
-      id: this.newId(),
-      proposalId,
-      type: input.type,
-      title,
-      body: input.body ?? "",
-      status: "open",
-      stopNote: null,
-      confidence: null,
-      domain: input.domain?.trim() || parent?.domain || "",
-      sourceRefs: [],
-      claimAttribution: input.claimAttribution
-        ? sanitizeClaimAttribution(input.claimAttribution, "human")
-        : { origin: "personal", speaker: null, evidence: null },
-      x,
-      y,
-      pinned: input.pinned ?? false,
-      createdAt: ts,
-      updatedAt: ts,
-      frontier: null,
-      ...this.humanAttribution(proposalId, session, ts),
-    };
-    const statements = this.insertNode(node, "human", session, null, ts);
-    let edge: ExplorationEdge | null = null;
-    if (parent && input.parent) {
-      edge = {
+
+    return this.withManualRetry(async () => {
+      const parent = input.parent ? await this.requireNode(input.parent.nodeId) : null;
+      const proposalId = parent?.proposalId ?? null;
+      const useRevisions = proposalId === null && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+      let x = input.x ?? null;
+      let y = input.y ?? null;
+      if (x == null && y == null && parent && parent.x != null && parent.y != null) {
+        const siblings = await this.db.all<{ x: number | null; y: number | null }>(
+          `SELECT x, y FROM nodes WHERE workspace_id = ? AND (proposal_id IS NULL OR proposal_id = ?)`,
+          [this.ws, proposalId ?? ""],
+        );
+        const placed = positionNear({ x: parent.x, y: parent.y }, siblings);
+        x = placed.x;
+        y = placed.y;
+      }
+      const node: ExplorationNode = {
         id: this.newId(),
         proposalId,
-        sourceId: parent.id,
-        targetId: node.id,
-        type: input.parent.edgeType,
+        type: input.type,
+        title,
+        body: input.body ?? "",
+        status: "open",
+        stopNote: null,
+        confidence: null,
+        domain: input.domain?.trim() || parent?.domain || "",
+        sourceRefs: [],
+        claimAttribution: input.claimAttribution
+          ? sanitizeClaimAttribution(input.claimAttribution, "human")
+          : { origin: "personal", speaker: null, evidence: null },
+        x,
+        y,
+        pinned: input.pinned ?? false,
         createdAt: ts,
+        updatedAt: ts,
+        frontier: null,
         ...this.humanAttribution(proposalId, session, ts),
       };
-      statements.push(...this.insertEdge(edge, "human", session, ts), ...this.touchFrontier(parent, ts));
-    }
-    await this.db.batch(statements);
-    return { node, edge };
+
+      const revId = useRevisions ? this.newId() : null;
+      const statements: SqlStatement[] = [];
+      const changes: GraphRevisionChange[] = [];
+      let edge: ExplorationEdge | null = null;
+      if (parent && input.parent) {
+        edge = {
+          id: this.newId(),
+          proposalId,
+          sourceId: parent.id,
+          targetId: node.id,
+          type: input.parent.edgeType,
+          createdAt: ts,
+          ...this.humanAttribution(proposalId, session, ts),
+        };
+      }
+
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        changes.push({
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "node",
+          entityId: node.id,
+          changeKind: "created",
+          before: null,
+          after: node,
+        });
+        if (edge) {
+          changes.push({
+            id: this.newId(),
+            revisionId: revId,
+            revisionSeq: nextSeq,
+            ord: 1,
+            opId: null,
+            entityType: "edge",
+            entityId: edge.id,
+            changeKind: "created",
+            before: null,
+            after: edge,
+          });
+        }
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: parent ? { nodes: [parent], edges: [] } : { nodes: [], edges: [] },
+          changes,
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(...this.insertNode(node, "human", session, null, ts, revId));
+      if (parent && edge) {
+        statements.push(...this.insertEdge(edge, "human", session, ts, revId), ...this.touchFrontier(parent, ts));
+      }
+      for (const ch of changes) statements.push(this.insertRevisionChangeStmt(ch));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return { node, edge };
+    });
   }
 
   async updateNode(id: string, patch: NodePatch): Promise<ExplorationNode> {
-    const before = await this.requireNode(id);
     if (patch.title !== undefined && !patch.title.trim()) throw new ValidationError("title cannot be empty");
     if (patch.confidence != null && (patch.confidence < 0 || patch.confidence > 1)) {
       throw new ValidationError("confidence must be between 0 and 1");
     }
-    const ts = this.timestamp();
-    const after: ExplorationNode = { ...before, ...patch, title: patch.title?.trim() ?? before.title, updatedAt: ts };
-    // A human rewriting AI-authored text makes it mixed; accepting or re-classifying it does not.
-    const textChanged = after.title !== before.title || after.body !== before.body;
-    if (textChanged && before.authorship === "ai") after.authorship = "mixed";
-    if (after.frontier) after.frontier = { ...after.frontier, lastExploredAt: ts };
 
-    const session = await this.getActiveSession();
-    const statements: SqlStatement[] = [
-      {
-        sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
-              source_refs = ?, x = ?, y = ?, pinned = ?, authorship = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`,
-        params: [
-          after.type,
-          after.title,
-          after.body,
-          after.status,
-          after.stopNote,
-          after.confidence,
-          after.domain,
-          JSON.stringify(after.sourceRefs),
-          after.x,
-          after.y,
-          after.pinned ? 1 : 0,
-          after.authorship,
-          ts,
-          id,
-          this.ws,
-        ],
-      },
-      ...this.touchFrontier(before, ts),
-      this.event(session, "human", "updated", "node", id, before, after, ts),
-    ];
-    if (JSON.stringify(contentOf(before)) !== JSON.stringify(contentOf(after))) {
-      const previous = await this.latestRevisionId(id);
-      statements.push(this.revision(after, "human", { generationType: "human" }, session, previous, ts));
-    }
-    await this.db.batch(statements);
-    return after;
+    return this.withManualRetry(async () => {
+      const before = await this.requireNode(id);
+      const ts = this.timestamp();
+      const after: ExplorationNode = { ...before, ...patch, title: patch.title?.trim() ?? before.title, updatedAt: ts };
+      const textChanged = after.title !== before.title || after.body !== before.body;
+      if (textChanged && before.authorship === "ai") after.authorship = "mixed";
+      if (after.frontier) after.frontier = { ...after.frontier, lastExploredAt: ts };
+
+      const knowledgeChanged = !nodeKnowledgeEqual(before, after);
+      const useRevisions = before.proposalId === null && knowledgeChanged && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const session = await this.getActiveSession();
+
+      const statements: SqlStatement[] = [];
+      let change: GraphRevisionChange | null = null;
+
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        change = {
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "node",
+          entityId: id,
+          changeKind: "updated",
+          before,
+          after,
+        };
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [before], edges: [] },
+          changes: [change],
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(
+        {
+          sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
+                source_refs = ?, x = ?, y = ?, pinned = ?, authorship = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`,
+          params: [
+            after.type,
+            after.title,
+            after.body,
+            after.status,
+            after.stopNote,
+            after.confidence,
+            after.domain,
+            JSON.stringify(after.sourceRefs),
+            after.x,
+            after.y,
+            after.pinned ? 1 : 0,
+            after.authorship,
+            ts,
+            id,
+            this.ws,
+          ],
+        },
+        ...this.touchFrontier(before, ts),
+        this.event(session, "human", "updated", "node", id, before, after, ts, revId),
+      );
+      if (JSON.stringify(contentOf(before)) !== JSON.stringify(contentOf(after))) {
+        const previous = await this.latestRevisionId(id);
+        statements.push(this.revision(after, "human", { generationType: "human" }, session, previous, ts));
+      }
+      if (change) statements.push(this.insertRevisionChangeStmt(change));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return after;
+    });
   }
 
   async deleteNode(id: string): Promise<void> {
-    const before = await this.requireNode(id);
-    const edges = await this.edgesTouching([id]);
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    await this.db.batch([
-      ...edges.map((e) => this.event(session, "human", "deleted", "edge", e.id, e, null, ts)),
-      { sql: `DELETE FROM edges WHERE workspace_id = ? AND (source_node_id = ? OR target_node_id = ?)`, params: [this.ws, id, id] },
-      { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [id] },
-      { sql: `DELETE FROM nodes WHERE id = ? AND workspace_id = ?`, params: [id, this.ws] },
-      this.event(session, "human", "deleted", "node", id, before, null, ts),
-    ]);
+    await this.withManualRetry(async () => {
+      const before = await this.requireNode(id);
+      const edges = await this.edgesTouching([id]);
+      const acceptedEdges = edges.filter((e) => e.proposalId === null);
+      const useRevisions = before.proposalId === null && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+
+      const statements: SqlStatement[] = [];
+      const changes: GraphRevisionChange[] = [];
+
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        let ord = 0;
+        for (const e of acceptedEdges) {
+          changes.push({
+            id: this.newId(),
+            revisionId: revId,
+            revisionSeq: nextSeq,
+            ord: ord++,
+            opId: null,
+            entityType: "edge",
+            entityId: e.id,
+            changeKind: "deleted",
+            before: e,
+            after: null,
+          });
+        }
+        if (before.frontier) {
+          changes.push({
+            id: this.newId(),
+            revisionId: revId,
+            revisionSeq: nextSeq,
+            ord: ord++,
+            opId: null,
+            entityType: "frontier",
+            entityId: id,
+            changeKind: "deleted",
+            before: before.frontier,
+            after: null,
+          });
+        }
+        changes.push({
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: ord++,
+          opId: null,
+          entityType: "node",
+          entityId: id,
+          changeKind: "deleted",
+          before,
+          after: null,
+        });
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [before], edges: acceptedEdges },
+          changes,
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(
+        ...edges.map((e) => this.event(session, "human", "deleted", "edge", e.id, e, null, ts, revId)),
+        { sql: `DELETE FROM edges WHERE workspace_id = ? AND (source_node_id = ? OR target_node_id = ?)`, params: [this.ws, id, id] },
+        { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [id] },
+        { sql: `DELETE FROM nodes WHERE id = ? AND workspace_id = ?`, params: [id, this.ws] },
+        this.event(session, "human", "deleted", "node", id, before, null, ts, revId),
+        ...changes.map((ch) => this.insertRevisionChangeStmt(ch)),
+      );
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+    });
   }
 
   async mergeNodes(fromId: string, intoId: string): Promise<ExplorationNode> {
     if (fromId === intoId) throw new ValidationError("cannot merge a node into itself");
-    const [from, into] = await Promise.all([this.requireNode(fromId), this.requireNode(intoId)]);
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    const statements: SqlStatement[] = [];
 
-    const edges = await this.edgesTouching([fromId, intoId]);
-    const kept = new Set(edges.filter((e) => e.sourceId !== fromId && e.targetId !== fromId).map(edgeKey));
-    for (const e of edges.filter((e) => e.sourceId === fromId || e.targetId === fromId)) {
-      const moved = { ...e, sourceId: e.sourceId === fromId ? intoId : e.sourceId, targetId: e.targetId === fromId ? intoId : e.targetId };
-      if (moved.sourceId === moved.targetId || kept.has(edgeKey(moved))) {
-        statements.push({ sql: `DELETE FROM edges WHERE id = ?`, params: [e.id] });
-        statements.push(this.event(session, "human", "deleted", "edge", e.id, e, null, ts));
-      } else {
-        kept.add(edgeKey(moved));
-        statements.push({ sql: `UPDATE edges SET source_node_id = ?, target_node_id = ? WHERE id = ?`, params: [moved.sourceId, moved.targetId, e.id] });
-        statements.push(this.event(session, "human", "updated", "edge", e.id, e, moved, ts));
+    return this.withManualRetry(async () => {
+      const [from, into] = await Promise.all([this.requireNode(fromId), this.requireNode(intoId)]);
+      const useRevisions = into.proposalId === null && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+
+      const edges = await this.edgesTouching([fromId, intoId]);
+      const kept = new Set(edges.filter((e) => e.sourceId !== fromId && e.targetId !== fromId).map(edgeKey));
+
+      const entityStmts: SqlStatement[] = [];
+      const changes: GraphRevisionChange[] = [];
+      let ord = 0;
+      const nextSeq = head ? head.seq + 1 : 0;
+
+      for (const e of edges.filter((e) => e.sourceId === fromId || e.targetId === fromId)) {
+        const moved = { ...e, sourceId: e.sourceId === fromId ? intoId : e.sourceId, targetId: e.targetId === fromId ? intoId : e.targetId };
+        if (moved.sourceId === moved.targetId || kept.has(edgeKey(moved))) {
+          entityStmts.push({ sql: `DELETE FROM edges WHERE id = ?`, params: [e.id] });
+          entityStmts.push(this.event(session, "human", "deleted", "edge", e.id, e, null, ts, revId));
+          if (useRevisions && revId && e.proposalId === null) {
+            changes.push({
+              id: this.newId(),
+              revisionId: revId,
+              revisionSeq: nextSeq,
+              ord: ord++,
+              opId: null,
+              entityType: "edge",
+              entityId: e.id,
+              changeKind: "deleted",
+              before: e,
+              after: null,
+            });
+          }
+        } else {
+          kept.add(edgeKey(moved));
+          entityStmts.push({ sql: `UPDATE edges SET source_node_id = ?, target_node_id = ? WHERE id = ?`, params: [moved.sourceId, moved.targetId, e.id] });
+          entityStmts.push(this.event(session, "human", "updated", "edge", e.id, e, moved, ts, revId));
+          if (useRevisions && revId && e.proposalId === null) {
+            changes.push({
+              id: this.newId(),
+              revisionId: revId,
+              revisionSeq: nextSeq,
+              ord: ord++,
+              opId: null,
+              entityType: "edge",
+              entityId: e.id,
+              changeKind: "updated",
+              before: e,
+              after: moved,
+            });
+          }
+        }
       }
-    }
 
-    if (from.frontier && !into.frontier) {
-      statements.push({ sql: `UPDATE frontiers SET node_id = ? WHERE node_id = ?`, params: [intoId, fromId] });
-    } else {
-      statements.push({ sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [fromId] });
-    }
+      if (from.frontier && !into.frontier) {
+        entityStmts.push({ sql: `UPDATE frontiers SET node_id = ? WHERE node_id = ?`, params: [intoId, fromId] });
+        if (useRevisions && revId) {
+          changes.push({
+            id: this.newId(),
+            revisionId: revId,
+            revisionSeq: nextSeq,
+            ord: ord++,
+            opId: null,
+            entityType: "frontier",
+            entityId: intoId,
+            changeKind: "created",
+            before: null,
+            after: from.frontier,
+          });
+          if (from.proposalId === null) {
+            changes.push({
+              id: this.newId(),
+              revisionId: revId,
+              revisionSeq: nextSeq,
+              ord: ord++,
+              opId: null,
+              entityType: "frontier",
+              entityId: fromId,
+              changeKind: "deleted",
+              before: from.frontier,
+              after: null,
+            });
+          }
+        }
+      } else {
+        entityStmts.push({ sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [fromId] });
+        if (useRevisions && revId && from.frontier && from.proposalId === null) {
+          changes.push({
+            id: this.newId(),
+            revisionId: revId,
+            revisionSeq: nextSeq,
+            ord: ord++,
+            opId: null,
+            entityType: "frontier",
+            entityId: fromId,
+            changeKind: "deleted",
+            before: from.frontier,
+            after: null,
+          });
+        }
+      }
 
-    const sourceRefs = [
-      ...new Set([
-        ...into.sourceRefs,
-        ...from.sourceRefs,
-        ...(into.provenance.sourceId ? [into.provenance.sourceId] : []),
-        ...(from.provenance.sourceId ? [from.provenance.sourceId] : []),
-      ]),
-    ];
-    const mergedCount = (into.provenance.mergedCount ?? 0) + 1 + (from.provenance.mergedCount ?? 0);
-    const provenance: Provenance = { ...into.provenance, mergedCount };
-    const claimAttribution = mergeClaimAttribution(into, from);
-    const merged: ExplorationNode = {
-      ...into,
-      sourceRefs,
-      claimAttribution,
-      provenance,
-      frontier: into.frontier ?? from.frontier,
-      updatedAt: ts,
-    };
-    statements.push(
-      {
-        sql: `UPDATE nodes SET source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, provenance = ?, updated_at = ?
-              WHERE id = ? AND workspace_id = ?`,
-        params: [
-          JSON.stringify(sourceRefs),
-          claimAttribution.origin,
-          claimAttribution.speaker,
-          claimAttribution.evidence,
-          JSON.stringify(provenance),
-          ts,
-          intoId,
-          this.ws,
-        ],
-      },
-      { sql: `DELETE FROM nodes WHERE id = ? AND workspace_id = ?`, params: [fromId, this.ws] },
-      this.event(session, "human", "merged", "node", fromId, from, { mergedInto: intoId }, ts),
-      this.event(session, "human", "updated", "node", intoId, into, merged, ts),
-    );
-    await this.db.batch(statements);
-    return merged;
+      const sourceRefs = [
+        ...new Set([
+          ...into.sourceRefs,
+          ...from.sourceRefs,
+          ...(into.provenance.sourceId ? [into.provenance.sourceId] : []),
+          ...(from.provenance.sourceId ? [from.provenance.sourceId] : []),
+        ]),
+      ];
+      const mergedCount = (into.provenance.mergedCount ?? 0) + 1 + (from.provenance.mergedCount ?? 0);
+      const provenance: Provenance = { ...into.provenance, mergedCount };
+      const claimAttribution = mergeClaimAttribution(into, from);
+      const merged: ExplorationNode = {
+        ...into,
+        sourceRefs,
+        claimAttribution,
+        provenance,
+        frontier: into.frontier ?? from.frontier,
+        updatedAt: ts,
+      };
+
+      if (useRevisions && revId) {
+        if (from.proposalId === null) {
+          changes.push({
+            id: this.newId(),
+            revisionId: revId,
+            revisionSeq: nextSeq,
+            ord: ord++,
+            opId: null,
+            entityType: "node",
+            entityId: fromId,
+            changeKind: "merged",
+            before: from,
+            after: { mergedInto: intoId },
+          });
+        }
+        changes.push({
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: ord++,
+          opId: null,
+          entityType: "node",
+          entityId: intoId,
+          changeKind: "updated",
+          before: into,
+          after: merged,
+        });
+      }
+
+      entityStmts.push(
+        {
+          sql: `UPDATE nodes SET source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, provenance = ?, updated_at = ?
+                WHERE id = ? AND workspace_id = ?`,
+          params: [
+            JSON.stringify(sourceRefs),
+            claimAttribution.origin,
+            claimAttribution.speaker,
+            claimAttribution.evidence,
+            JSON.stringify(provenance),
+            ts,
+            intoId,
+            this.ws,
+          ],
+        },
+        { sql: `DELETE FROM nodes WHERE id = ? AND workspace_id = ?`, params: [fromId, this.ws] },
+        this.event(session, "human", "merged", "node", fromId, from, { mergedInto: intoId }, ts, revId),
+        this.event(session, "human", "updated", "node", intoId, into, merged, ts, revId),
+      );
+
+      const statements: SqlStatement[] = [];
+      if (useRevisions && head && revId) {
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [from, into].filter((n) => n.proposalId === null), edges: edges.filter((e) => e.proposalId === null) },
+          changes,
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+      statements.push(...entityStmts, ...changes.map((ch) => this.insertRevisionChangeStmt(ch)));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return merged;
+    });
   }
 
   async listRevisions(nodeId: string): Promise<NodeRevision[]> {
@@ -381,102 +761,565 @@ export class SqlGraphRepository implements GraphRepository {
 
   async createEdge(input: NewEdge): Promise<ExplorationEdge> {
     if (input.sourceId === input.targetId) throw new ValidationError("an edge cannot connect a node to itself");
-    const [source, target] = await Promise.all([this.requireNode(input.sourceId), this.requireNode(input.targetId)]);
-    const duplicate = await this.db.first<EdgeRow>(
-      `SELECT * FROM edges WHERE workspace_id = ? AND source_node_id = ? AND target_node_id = ? AND type = ?`,
-      [this.ws, input.sourceId, input.targetId, input.type],
-    );
-    if (duplicate) return toEdge(duplicate);
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    const proposalId = source.proposalId ?? target.proposalId;
-    const edge: ExplorationEdge = { id: this.newId(), proposalId, ...input, createdAt: ts, ...this.humanAttribution(proposalId, session, ts) };
-    await this.db.batch([...this.insertEdge(edge, "human", session, ts), ...this.touchFrontier(source, ts)]);
-    return edge;
+
+    return this.withManualRetry(async () => {
+      const [source, target] = await Promise.all([this.requireNode(input.sourceId), this.requireNode(input.targetId)]);
+      const duplicate = await this.db.first<EdgeRow>(
+        `SELECT * FROM edges WHERE workspace_id = ? AND source_node_id = ? AND target_node_id = ? AND type = ?`,
+        [this.ws, input.sourceId, input.targetId, input.type],
+      );
+      if (duplicate) return toEdge(duplicate);
+
+      const proposalId = source.proposalId ?? target.proposalId;
+      const useRevisions = proposalId === null && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+      const edge: ExplorationEdge = { id: this.newId(), proposalId, ...input, createdAt: ts, ...this.humanAttribution(proposalId, session, ts) };
+
+      const statements: SqlStatement[] = [];
+      let change: GraphRevisionChange | null = null;
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        change = {
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "edge",
+          entityId: edge.id,
+          changeKind: "created",
+          before: null,
+          after: edge,
+        };
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [source, target], edges: [] },
+          changes: [change],
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(...this.insertEdge(edge, "human", session, ts, revId), ...this.touchFrontier(source, ts));
+      if (change) statements.push(this.insertRevisionChangeStmt(change));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return edge;
+    });
   }
 
   async updateEdge(id: string, type: EdgeType): Promise<ExplorationEdge> {
-    const before = await this.requireEdge(id);
-    const after = { ...before, type };
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    await this.db.batch([
-      { sql: `UPDATE edges SET type = ? WHERE id = ? AND workspace_id = ?`, params: [type, id, this.ws] },
-      this.event(session, "human", "updated", "edge", id, before, after, ts),
-    ]);
-    return after;
+    return this.withManualRetry(async () => {
+      const before = await this.requireEdge(id);
+      const after = { ...before, type };
+      const changed = before.type !== type;
+      const useRevisions = before.proposalId === null && changed && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+
+      const statements: SqlStatement[] = [];
+      let change: GraphRevisionChange | null = null;
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        change = {
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "edge",
+          entityId: id,
+          changeKind: "updated",
+          before,
+          after,
+        };
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [], edges: [before] },
+          changes: [change],
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(
+        { sql: `UPDATE edges SET type = ? WHERE id = ? AND workspace_id = ?`, params: [type, id, this.ws] },
+        this.event(session, "human", "updated", "edge", id, before, after, ts, revId),
+      );
+      if (change) statements.push(this.insertRevisionChangeStmt(change));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return after;
+    });
   }
 
   async deleteEdge(id: string): Promise<void> {
-    const before = await this.requireEdge(id);
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    await this.db.batch([
-      { sql: `DELETE FROM edges WHERE id = ? AND workspace_id = ?`, params: [id, this.ws] },
-      this.event(session, "human", "deleted", "edge", id, before, null, ts),
-    ]);
+    await this.withManualRetry(async () => {
+      const before = await this.requireEdge(id);
+      const useRevisions = before.proposalId === null && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+
+      const statements: SqlStatement[] = [];
+      let change: GraphRevisionChange | null = null;
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        change = {
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "edge",
+          entityId: id,
+          changeKind: "deleted",
+          before,
+          after: null,
+        };
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [], edges: [before] },
+          changes: [change],
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(
+        { sql: `DELETE FROM edges WHERE id = ? AND workspace_id = ?`, params: [id, this.ws] },
+        this.event(session, "human", "deleted", "edge", id, before, null, ts, revId),
+      );
+      if (change) statements.push(this.insertRevisionChangeStmt(change));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+    });
   }
 
   async setFrontier(nodeId: string, input: FrontierInput): Promise<ExplorationNode> {
-    const node = await this.requireNode(nodeId);
-    const ts = this.timestamp();
-    const before = node.frontier;
-    const after: FrontierState = {
-      potential: pick(input.potential, before?.potential),
-      uncertainty: pick(input.uncertainty, before?.uncertainty),
-      nextAction: pick(input.nextAction, before?.nextAction),
-      blockedBy: pick(input.blockedBy, before?.blockedBy),
-      reopenCondition: pick(input.reopenCondition, before?.reopenCondition),
-      lastExploredAt: before && !input.touch ? before.lastExploredAt : ts,
-      // Editing an AI-suggested frontier does not make it human-originated.
-      authorship: before?.authorship ?? "human",
-      generationType: before?.generationType ?? "human",
-      approvedByHuman: before?.approvedByHuman ?? node.proposalId === null,
-    };
-    const session = await this.getActiveSession();
-    await this.db.batch([
-      {
-        sql: `INSERT INTO frontiers (node_id, workspace_id, potential, uncertainty, next_action, blocked_by, reopen_condition,
-                authorship, generation_type, approved_by_human, last_explored_at, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT (node_id) DO UPDATE SET potential = excluded.potential, uncertainty = excluded.uncertainty,
-                next_action = excluded.next_action, blocked_by = excluded.blocked_by,
-                reopen_condition = excluded.reopen_condition, last_explored_at = excluded.last_explored_at`,
-        params: [
-          nodeId,
-          this.ws,
-          after.potential,
-          after.uncertainty,
-          after.nextAction,
-          after.blockedBy,
-          after.reopenCondition,
-          after.authorship,
-          after.generationType,
-          after.approvedByHuman ? 1 : 0,
-          after.lastExploredAt,
-          ts,
-        ],
-      },
-      this.event(session, "human", before ? "updated" : "created", "frontier", nodeId, before, after, ts),
-    ]);
-    return { ...node, frontier: after };
+    return this.withManualRetry(async () => {
+      const node = await this.requireNode(nodeId);
+      const ts = this.timestamp();
+      const before = node.frontier;
+      const after: FrontierState = {
+        potential: pick(input.potential, before?.potential),
+        uncertainty: pick(input.uncertainty, before?.uncertainty),
+        nextAction: pick(input.nextAction, before?.nextAction),
+        blockedBy: pick(input.blockedBy, before?.blockedBy),
+        reopenCondition: pick(input.reopenCondition, before?.reopenCondition),
+        lastExploredAt: before && !input.touch ? before.lastExploredAt : ts,
+        authorship: before?.authorship ?? "human",
+        generationType: before?.generationType ?? "human",
+        approvedByHuman: before?.approvedByHuman ?? node.proposalId === null,
+      };
+
+      const knowledgeChanged = !frontierKnowledgeEqual(before, after);
+      const useRevisions = node.proposalId === null && knowledgeChanged && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const session = await this.getActiveSession();
+
+      const statements: SqlStatement[] = [];
+      let change: GraphRevisionChange | null = null;
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        change = {
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "frontier",
+          entityId: nodeId,
+          changeKind: before ? "updated" : "created",
+          before,
+          after,
+        };
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [node], edges: [] },
+          changes: [change],
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(
+        {
+          sql: `INSERT INTO frontiers (node_id, workspace_id, potential, uncertainty, next_action, blocked_by, reopen_condition,
+                  authorship, generation_type, approved_by_human, last_explored_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (node_id) DO UPDATE SET potential = excluded.potential, uncertainty = excluded.uncertainty,
+                  next_action = excluded.next_action, blocked_by = excluded.blocked_by,
+                  reopen_condition = excluded.reopen_condition, last_explored_at = excluded.last_explored_at`,
+          params: [
+            nodeId,
+            this.ws,
+            after.potential,
+            after.uncertainty,
+            after.nextAction,
+            after.blockedBy,
+            after.reopenCondition,
+            after.authorship,
+            after.generationType,
+            after.approvedByHuman ? 1 : 0,
+            after.lastExploredAt,
+            ts,
+          ],
+        },
+        this.event(session, "human", before ? "updated" : "created", "frontier", nodeId, before, after, ts, revId),
+      );
+      if (change) statements.push(this.insertRevisionChangeStmt(change));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return { ...node, frontier: after };
+    });
   }
 
   async clearFrontier(nodeId: string): Promise<ExplorationNode> {
-    const node = await this.requireNode(nodeId);
-    if (!node.frontier) return node;
-    const ts = this.timestamp();
-    const session = await this.getActiveSession();
-    await this.db.batch([
-      { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [nodeId] },
-      this.event(session, "human", "deleted", "frontier", nodeId, node.frontier, null, ts),
-    ]);
-    return { ...node, frontier: null };
+    return this.withManualRetry(async () => {
+      const node = await this.requireNode(nodeId);
+      if (!node.frontier) return node;
+      const useRevisions = node.proposalId === null && (await this.hasRevisionSchema());
+      const head = useRevisions ? await this.ensureBaseline() : null;
+      const revId = useRevisions ? this.newId() : null;
+      const ts = this.timestamp();
+      const session = await this.getActiveSession();
+
+      const statements: SqlStatement[] = [];
+      let change: GraphRevisionChange | null = null;
+      if (useRevisions && head && revId) {
+        const nextSeq = head.seq + 1;
+        change = {
+          id: this.newId(),
+          revisionId: revId,
+          revisionSeq: nextSeq,
+          ord: 0,
+          opId: null,
+          entityType: "frontier",
+          entityId: nodeId,
+          changeKind: "deleted",
+          before: node.frontier,
+          after: null,
+        };
+        const summary = computeGraphDiff({
+          from: toRevisionRef(head),
+          to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+          label: `Rev ${nextSeq}`,
+          stateAtFrom: { nodes: [node], edges: [] },
+          changes: [change],
+        }).summary;
+        statements.push(this.insertGraphRevisionStmt(revId, nextSeq, head.seq, null, "manual", "human", null, session, null, summary, ts));
+      }
+
+      statements.push(
+        { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [nodeId] },
+        this.event(session, "human", "deleted", "frontier", nodeId, node.frontier, null, ts, revId),
+      );
+      if (change) statements.push(this.insertRevisionChangeStmt(change));
+
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (useRevisions && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return { ...node, frontier: null };
+    });
+  }
+
+  /** Lazily backfills content_hash for legacy sources and finds any existing source matching contentHash. */
+  private async resolveOrReuseSource(
+    sourceInput: { kind: Source["kind"]; origin?: Source["origin"]; name: string; content: string },
+    ts: string,
+  ): Promise<{ sourceId: string; contentHash: string; insertStmt: SqlStatement | null; sourceHashesById: Map<string, string> }> {
+    const contentHash = await hashSourceContent(sourceInput.content);
+    const allSources = await this.db.all<SourceRow>(`SELECT * FROM sources WHERE workspace_id = ?`, [this.ws]);
+    const sourceHashesById = new Map<string, string>();
+    const backfillStmts: SqlStatement[] = [];
+    let matchedId: string | null = null;
+
+    for (const s of allSources) {
+      let h = s.content_hash;
+      if (!h) {
+        h = await hashSourceContent(s.content);
+        backfillStmts.push({ sql: `UPDATE sources SET content_hash = ? WHERE id = ?`, params: [h, s.id] });
+      }
+      sourceHashesById.set(s.id, h);
+      if (!matchedId && h === contentHash) matchedId = s.id;
+    }
+
+    if (backfillStmts.length > 0) {
+      await this.db.batch(backfillStmts);
+    }
+
+    if (matchedId) {
+      return { sourceId: matchedId, contentHash, insertStmt: null, sourceHashesById };
+    }
+
+    const sourceId = this.newId();
+    const sourceOrigin = normalizeSourceOrigin(sourceInput.origin);
+    sourceHashesById.set(sourceId, contentHash);
+    return {
+      sourceId,
+      contentHash,
+      sourceHashesById,
+      insertStmt: {
+        sql: `INSERT INTO sources (id, workspace_id, kind, origin, name, content, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [sourceId, this.ws, sourceInput.kind, sourceOrigin, sourceInput.name, sourceInput.content, contentHash, ts],
+      },
+    };
+  }
+
+  private async loadExistingAnchorsByNodeId(): Promise<Map<string, NodeSourceAnchor[]>> {
+    const rows = await this.db.all<NodeSourceAnchorRow>(
+      `SELECT * FROM node_source_anchors WHERE workspace_id = ? ORDER BY created_at`,
+      [this.ws],
+    );
+    const map = new Map<string, NodeSourceAnchor[]>();
+    for (const r of rows) {
+      const a = toNodeSourceAnchor(r);
+      const arr = map.get(a.nodeId);
+      if (arr) arr.push(a);
+      else map.set(a.nodeId, [a]);
+    }
+    return map;
   }
 
   async createProposal(input: NewProposal): Promise<Proposal> {
     const { extraction } = input;
     if (extraction.nodes.length === 0) throw new ValidationError("nothing to extract from this source");
+
+    if (!(await this.hasRevisionSchema())) {
+      return this.createProposalLegacy(input);
+    }
+
+    const head = await this.ensureBaseline();
+    const ts = this.timestamp();
+    const session = await this.getActiveSession();
+    const acceptedGraph = await this.getGraph();
+    const existingAnchorsByNodeId = await this.loadExistingAnchorsByNodeId();
+    const { sourceId, contentHash, insertStmt, sourceHashesById } = await this.resolveOrReuseSource(input.source, ts);
+
+    const adapted = extractionToPatch(extraction, acceptedGraph, {
+      sourceId,
+      sourceContentHash: contentHash,
+      domain: input.domain,
+      sourceHashesById,
+      existingAnchorsByNodeId,
+      mergeCandidates: input.mergeCandidates,
+      attachTo: input.attachTo,
+      newId: () => this.newId(),
+    });
+
+    const proposalId = this.newId();
+    const sourceOrigin = normalizeSourceOrigin(input.source.origin);
+    const inputKind = input.inputKind ?? (input.attachTo ? "explore_next" : "import");
+
+    // No-op import: store as `no_change`, 0 ops, no revision.
+    if (adapted.operations.length === 0) {
+      const proposal: Proposal = {
+        id: proposalId,
+        sourceId,
+        sourceName: input.source.name,
+        sourceOrigin,
+        status: "no_change",
+        domain: input.domain,
+        extractor: extraction.extractor,
+        mergeCandidates: [],
+        baseRevisionSeq: head.seq,
+        inputKind,
+        operationCount: 0,
+        createdAt: ts,
+        resolvedAt: ts,
+      };
+      const stmts: SqlStatement[] = [];
+      if (insertStmt) stmts.push(insertStmt);
+      stmts.push(
+        {
+          sql: `INSERT INTO proposals (id, workspace_id, source_id, status, domain, extractor, merge_candidates, base_revision_seq, input_kind, created_at, resolved_at)
+                VALUES (?, ?, ?, 'no_change', ?, ?, '[]', ?, ?, ?, ?)`,
+          params: [proposalId, this.ws, sourceId, input.domain, JSON.stringify(extraction.extractor), head.seq, inputKind, ts, ts],
+        },
+        this.event(session, extraction.extractor.model ? "ai" : "human", "created", "proposal", proposalId, null, proposal, ts),
+      );
+      await this.db.batch(stmts);
+      return proposal;
+    }
+
+    const attachParent = input.attachTo ? await this.requireNode(input.attachTo.nodeId) : null;
+    const occupied: Array<{ x: number | null; y: number | null }> =
+      attachParent && attachParent.x != null && attachParent.y != null
+        ? acceptedGraph.nodes.map((n) => ({ x: n.x, y: n.y }))
+        : [];
+
+    const proposal: Proposal = {
+      id: proposalId,
+      sourceId,
+      sourceName: input.source.name,
+      sourceOrigin,
+      status: "open",
+      domain: input.domain,
+      extractor: extraction.extractor,
+      mergeCandidates: adapted.mergeCandidates,
+      baseRevisionSeq: head.seq,
+      inputKind,
+      operationCount: adapted.operations.length,
+      createdAt: ts,
+      resolvedAt: null,
+    };
+
+    const baseProvenance = (generationType: GenerationType, extra: Partial<Provenance> = {}): Provenance => ({
+      generationType,
+      sourceId,
+      ...extractorProvenance(extraction.extractor),
+      ...(session ? { sessionId: session.id } : {}),
+      ...extra,
+    });
+
+    const statements: SqlStatement[] = [];
+    if (insertStmt) statements.push(insertStmt);
+    statements.push({
+      sql: `INSERT INTO proposals (id, workspace_id, source_id, status, domain, extractor, merge_candidates, base_revision_seq, input_kind, created_at)
+            VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
+      params: [
+        proposalId,
+        this.ws,
+        sourceId,
+        input.domain,
+        JSON.stringify(extraction.extractor),
+        JSON.stringify(adapted.mergeCandidates),
+        head.seq,
+        inputKind,
+        ts,
+      ],
+    });
+
+    let ord = 0;
+    for (const opInput of adapted.operations) {
+      const opId = opInput.opId ?? this.newId();
+      const dependsOn = opInput.dependsOn ?? [];
+
+      if (opInput.kind === "add_node") {
+        const spec = opInput.node;
+        const generationType = spec.generationType ?? "import";
+        const authorship = authorshipOf(generationType);
+        const actor: ActorType = authorship === "ai" ? "ai" : "human";
+        let x = spec.x ?? null;
+        let y = spec.y ?? null;
+        if (x == null && y == null && attachParent && attachParent.x != null && attachParent.y != null) {
+          const placed = positionNear({ x: attachParent.x, y: attachParent.y }, occupied);
+          x = placed.x;
+          y = placed.y;
+          occupied.push(placed);
+        }
+        const nodeId = spec.id ?? this.newId();
+        const node: ExplorationNode = {
+          id: nodeId,
+          proposalId,
+          type: spec.type,
+          title: spec.title,
+          body: spec.body ?? "",
+          status: spec.status ?? "open",
+          stopNote: spec.stopNote ?? null,
+          confidence: spec.confidence ?? null,
+          domain: spec.domain ?? input.domain,
+          sourceRefs: [sourceId],
+          claimAttribution: sanitizeClaimAttribution(spec.claimAttribution, generationType),
+          x,
+          y,
+          pinned: false,
+          createdAt: ts,
+          updatedAt: ts,
+          frontier: spec.frontier
+            ? {
+                potential: spec.frontier.potential ?? null,
+                uncertainty: spec.frontier.uncertainty ?? null,
+                nextAction: spec.frontier.nextAction ?? null,
+                blockedBy: spec.frontier.blockedBy ?? null,
+                reopenCondition: spec.frontier.reopenCondition ?? null,
+                lastExploredAt: ts,
+                authorship,
+                generationType,
+                approvedByHuman: false,
+              }
+            : null,
+          authorship,
+          provenance: baseProvenance(generationType, spec.anchor ? { anchor: spec.anchor } : {}),
+          approvedByHuman: false,
+          approvedAt: null,
+        };
+        statements.push(...this.insertNode(node, actor, session, null, ts));
+        if (node.frontier) statements.push(this.insertFrontier(node.id, node.frontier, ts));
+        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, { kind: "add_node", nodeId }, dependsOn, "pending", null, ts));
+      } else if (opInput.kind === "add_edge") {
+        const spec = opInput.edge;
+        const generationType = spec.generationType ?? "import";
+        const edgeId = spec.id ?? this.newId();
+        const edge: ExplorationEdge = {
+          id: edgeId,
+          proposalId,
+          sourceId: spec.sourceId,
+          targetId: spec.targetId,
+          type: spec.type,
+          createdAt: ts,
+          authorship: authorshipOf(generationType),
+          provenance: baseProvenance(generationType),
+          approvedByHuman: false,
+          approvedAt: null,
+        };
+        statements.push(...this.insertEdge(edge, edge.authorship === "ai" ? "ai" : "human", session, ts));
+        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, { kind: "add_edge", edgeId }, dependsOn, "pending", null, ts));
+      } else if (opInput.kind === "attach_source") {
+        const op: PatchOp = {
+          kind: "attach_source",
+          nodeId: opInput.nodeId,
+          sourceId: opInput.sourceId ?? sourceId,
+          anchor: opInput.anchor ?? null,
+          claimAttribution: sanitizeClaimAttribution(opInput.claimAttribution, "import"),
+        };
+        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, op, dependsOn, "pending", null, ts));
+      }
+    }
+
+    statements.push(this.event(session, extraction.extractor.model ? "ai" : "human", "created", "proposal", proposalId, null, proposal, ts));
+    await this.db.batch(statements);
+    return proposal;
+  }
+
+  /** Pre-0004 fallback used only when a legacy 0001–0003 DB has not been migrated to 0004 yet. */
+  private async createProposalLegacy(input: NewProposal): Promise<Proposal> {
+    const { extraction } = input;
     const ts = this.timestamp();
     const session = await this.getActiveSession();
     const sourceId = this.newId();
@@ -489,7 +1332,6 @@ export class SqlGraphRepository implements GraphRepository {
       ...(session ? { sessionId: session.id } : {}),
       ...extra,
     });
-
     const mergeCandidates: MergeCandidate[] = input.mergeCandidates.flatMap((c) => {
       const proposedNodeId = ids.get(c.key);
       return proposedNodeId ? [{ proposedNodeId, existingNodeId: c.existingNodeId, likelihood: c.likelihood, reason: c.reason }] : [];
@@ -504,10 +1346,11 @@ export class SqlGraphRepository implements GraphRepository {
       domain: input.domain,
       extractor: extraction.extractor,
       mergeCandidates,
+      baseRevisionSeq: null,
+      inputKind: "import",
       createdAt: ts,
       resolvedAt: null,
     };
-
     const statements: SqlStatement[] = [
       {
         sql: `INSERT INTO sources (id, workspace_id, kind, origin, name, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -519,27 +1362,9 @@ export class SqlGraphRepository implements GraphRepository {
         params: [proposalId, this.ws, sourceId, input.domain, JSON.stringify(extraction.extractor), JSON.stringify(mergeCandidates), ts],
       },
     ];
-
-    const attachParent = input.attachTo ? await this.requireNode(input.attachTo.nodeId) : null;
-    const occupied: Array<{ x: number | null; y: number | null }> =
-      attachParent && attachParent.x != null && attachParent.y != null
-        ? await this.db.all<{ x: number | null; y: number | null }>(
-            `SELECT x, y FROM nodes WHERE workspace_id = ? AND proposal_id IS NULL`,
-            [this.ws],
-          )
-        : [];
-
     for (const extracted of extraction.nodes) {
       const authorship = authorshipOf(extracted.generationType);
       const actor: ActorType = authorship === "ai" ? "ai" : "human";
-      let x: number | null = null;
-      let y: number | null = null;
-      if (attachParent && attachParent.x != null && attachParent.y != null) {
-        const placed = positionNear({ x: attachParent.x, y: attachParent.y }, occupied);
-        x = placed.x;
-        y = placed.y;
-        occupied.push(placed);
-      }
       const node: ExplorationNode = {
         id: ids.get(extracted.key)!,
         proposalId,
@@ -552,8 +1377,8 @@ export class SqlGraphRepository implements GraphRepository {
         domain: input.domain,
         sourceRefs: [sourceId],
         claimAttribution: sanitizeClaimAttribution(extracted.claimAttribution, extracted.generationType),
-        x,
-        y,
+        x: null,
+        y: null,
         pinned: false,
         createdAt: ts,
         updatedAt: ts,
@@ -574,7 +1399,6 @@ export class SqlGraphRepository implements GraphRepository {
       statements.push(...this.insertNode(node, actor, session, null, ts));
       if (node.frontier) statements.push(this.insertFrontier(node.id, node.frontier, ts));
     }
-
     for (const extracted of extraction.edges) {
       const edge: ExplorationEdge = {
         id: this.newId(),
@@ -590,40 +1414,478 @@ export class SqlGraphRepository implements GraphRepository {
       };
       statements.push(...this.insertEdge(edge, edge.authorship === "ai" ? "ai" : "human", session, ts));
     }
-
-    if (attachParent && input.attachTo) {
-      const hasIncoming = new Set(extraction.edges.map((e) => e.targetKey));
-      const rootKeys = extraction.nodes.map((n) => n.key).filter((k) => !hasIncoming.has(k));
-      for (const key of rootKeys) {
-        const extracted = extraction.nodes.find((n) => n.key === key)!;
-        const edge: ExplorationEdge = {
-          id: this.newId(),
-          proposalId,
-          sourceId: attachParent.id,
-          targetId: ids.get(key)!,
-          type: input.attachTo.edgeType,
-          createdAt: ts,
-          authorship: authorshipOf(extracted.generationType),
-          provenance: baseProvenance(extracted.generationType),
-          approvedByHuman: false,
-          approvedAt: null,
-        };
-        statements.push(...this.insertEdge(edge, edge.authorship === "ai" ? "ai" : "human", session, ts));
-      }
-    }
     statements.push(this.event(session, extraction.extractor.model ? "ai" : "human", "created", "proposal", proposalId, null, proposal, ts));
     await this.db.batch(statements);
     return proposal;
   }
 
-  async getProposal(id: string): Promise<ProposalView> {
-    const proposal = await this.requireProposal(id);
+  async createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult> {
+    const head = await this.ensureBaseline();
+    const ts = this.timestamp();
+    const session = await this.getActiveSession();
+    const acceptedGraph = await this.getGraph();
+    const acceptedNodes = new Map(acceptedGraph.nodes.map((n) => [n.id, n]));
+    const acceptedEdges = new Map(acceptedGraph.edges.map((e) => [e.id, e]));
+
+    // Resolve source
+    let sourceId: string;
+    let sourceName: string;
+    let sourceOrigin: Source["origin"];
+    let insertSourceStmt: SqlStatement | null = null;
+    if (input.sourceId) {
+      const existing = await this.getSource(input.sourceId);
+      sourceId = existing.id;
+      sourceName = existing.name;
+      sourceOrigin = existing.origin;
+    } else {
+      const srcInput = input.source ?? {
+        kind: "text" as const,
+        origin: "unknown" as const,
+        name: "Typed patch",
+        content: JSON.stringify(input.operations),
+      };
+      const resolved = await this.resolveOrReuseSource(srcInput, ts);
+      sourceId = resolved.sourceId;
+      sourceName = srcInput.name;
+      sourceOrigin = normalizeSourceOrigin(srcInput.origin);
+      insertSourceStmt = resolved.insertStmt;
+    }
+
+    const existingSources = await this.db.all<{ id: string }>(`SELECT id FROM sources WHERE workspace_id = ?`, [this.ws]);
+    const validSourceIds = new Set(existingSources.map((s) => s.id));
+    validSourceIds.add(sourceId);
+
+    const proposalId = this.newId();
+    const extractor = input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" };
+    const domain = input.domain ?? "";
+    const inputKind = input.inputKind ?? "patch";
+
+    const draftNodes = new Map<string, ExplorationNode>();
+    const draftEdges = new Map<string, ExplorationEdge>();
+    const builtOps: PatchOperation[] = [];
+    const autoRemoveEdgeOps: PatchOperation[] = [];
+    const existingRemoveEdgeByEdgeId = new Map<string, string>();
+
+    // First pass: assign opIds and track explicit remove_edge ops
+    const rawWithIds: Array<{ opId: string; item: NewPatchOpInput }> = input.operations.map((item) => {
+      const opId = item.opId ?? this.newId();
+      if (item.kind === "remove_edge") existingRemoveEdgeByEdgeId.set(item.edgeId, opId);
+      return { opId, item };
+    });
+
+    // Track add_node nodeId -> opId for auto-dependency checking
+    const addNodeOpByNodeId = new Map<string, string>();
+    for (const { opId, item } of rawWithIds) {
+      if (item.kind === "add_node") {
+        const nodeId = item.node.id ?? this.newId();
+        item.node = { ...item.node, id: nodeId };
+        addNodeOpByNodeId.set(nodeId, opId);
+      }
+    }
+
+    let ord = 0;
+    for (const { opId, item } of rawWithIds) {
+      const dependsOn = [...(item.dependsOn ?? [])];
+      let patchOp: PatchOp;
+
+      switch (item.kind) {
+        case "add_node": {
+          const spec = item.node;
+          const nodeId = spec.id!;
+          const generationType = spec.generationType ?? "import";
+          const authorship = authorshipOf(generationType);
+          const node: ExplorationNode = {
+            id: nodeId,
+            proposalId,
+            type: spec.type,
+            title: spec.title,
+            body: spec.body ?? "",
+            status: spec.status ?? "open",
+            stopNote: spec.stopNote ?? null,
+            confidence: spec.confidence ?? null,
+            domain: spec.domain ?? domain,
+            sourceRefs: [sourceId],
+            claimAttribution: sanitizeClaimAttribution(spec.claimAttribution, generationType),
+            x: spec.x ?? null,
+            y: spec.y ?? null,
+            pinned: false,
+            createdAt: ts,
+            updatedAt: ts,
+            frontier: spec.frontier
+              ? {
+                  potential: spec.frontier.potential ?? null,
+                  uncertainty: spec.frontier.uncertainty ?? null,
+                  nextAction: spec.frontier.nextAction ?? null,
+                  blockedBy: spec.frontier.blockedBy ?? null,
+                  reopenCondition: spec.frontier.reopenCondition ?? null,
+                  lastExploredAt: ts,
+                  authorship,
+                  generationType,
+                  approvedByHuman: false,
+                }
+              : null,
+            authorship,
+            provenance: {
+              generationType,
+              sourceId,
+              ...extractorProvenance(extractor),
+              ...(session ? { sessionId: session.id } : {}),
+              ...(spec.anchor ? { anchor: spec.anchor } : {}),
+            },
+            approvedByHuman: false,
+            approvedAt: null,
+          };
+          draftNodes.set(nodeId, node);
+          patchOp = { kind: "add_node", nodeId };
+          break;
+        }
+
+        case "add_edge": {
+          const spec = item.edge;
+          const edgeId = spec.id ?? this.newId();
+          const generationType = spec.generationType ?? "import";
+          const edge: ExplorationEdge = {
+            id: edgeId,
+            proposalId,
+            sourceId: spec.sourceId,
+            targetId: spec.targetId,
+            type: spec.type,
+            createdAt: ts,
+            authorship: authorshipOf(generationType),
+            provenance: {
+              generationType,
+              sourceId,
+              ...extractorProvenance(extractor),
+              ...(session ? { sessionId: session.id } : {}),
+            },
+            approvedByHuman: false,
+            approvedAt: null,
+          };
+          draftEdges.set(edgeId, edge);
+          patchOp = { kind: "add_edge", edgeId };
+          break;
+        }
+
+        case "update_node": {
+          const target = acceptedNodes.get(item.nodeId);
+          const expect = item.expect ?? (target ? pickExpectFromNode(target, Object.keys(item.set)) : {});
+          patchOp = { kind: "update_node", nodeId: item.nodeId, set: item.set, expect };
+          break;
+        }
+
+        case "remove_node": {
+          const target = acceptedNodes.get(item.nodeId);
+          // Auto-generate remove_edge ops for any incident accepted edge not explicitly covered (§4.2)
+          if (target) {
+            for (const e of acceptedGraph.edges) {
+              if (e.sourceId !== item.nodeId && e.targetId !== item.nodeId) continue;
+              let remEdgeOpId = existingRemoveEdgeByEdgeId.get(e.id);
+              if (!remEdgeOpId) {
+                remEdgeOpId = this.newId();
+                existingRemoveEdgeByEdgeId.set(e.id, remEdgeOpId);
+                autoRemoveEdgeOps.push({
+                  id: remEdgeOpId,
+                  proposalId,
+                  ord: ord++,
+                  op: { kind: "remove_edge", edgeId: e.id, expect: { type: e.type } },
+                  dependsOn: [],
+                  status: "pending",
+                  decision: null,
+                  committedRevisionId: null,
+                  committedRevisionSeq: null,
+                  createdAt: ts,
+                });
+              }
+              if (!dependsOn.includes(remEdgeOpId)) dependsOn.push(remEdgeOpId);
+            }
+          }
+          const expect = item.expect ?? (target ? { title: target.title, type: target.type } : {});
+          patchOp = { kind: "remove_node", nodeId: item.nodeId, expect };
+          break;
+        }
+
+        case "update_edge": {
+          const target = acceptedEdges.get(item.edgeId);
+          const expect = item.expect ?? { type: target?.type ?? item.set.type };
+          patchOp = { kind: "update_edge", edgeId: item.edgeId, set: item.set, expect };
+          break;
+        }
+
+        case "remove_edge": {
+          const target = acceptedEdges.get(item.edgeId);
+          const expect = item.expect ?? { type: target?.type ?? "led_to" };
+          patchOp = { kind: "remove_edge", edgeId: item.edgeId, expect };
+          break;
+        }
+
+        case "merge_nodes": {
+          patchOp = { kind: "merge_nodes", fromId: item.fromId, intoId: item.intoId };
+          break;
+        }
+
+        case "attach_source": {
+          const attachSourceId = item.sourceId ?? sourceId;
+          patchOp = {
+            kind: "attach_source",
+            nodeId: item.nodeId,
+            sourceId: attachSourceId,
+            anchor: item.anchor ?? null,
+            claimAttribution: sanitizeClaimAttribution(item.claimAttribution, "import"),
+          };
+          break;
+        }
+
+        case "set_frontier": {
+          const target = acceptedNodes.get(item.nodeId);
+          const expect = item.expect !== undefined ? item.expect : target ? frontierKnowledge(target.frontier) : null;
+          patchOp = { kind: "set_frontier", nodeId: item.nodeId, set: item.set, expect };
+          break;
+        }
+
+        case "clear_frontier": {
+          const target = acceptedNodes.get(item.nodeId);
+          const expect = item.expect ?? frontierKnowledge(target?.frontier) ?? {
+            potential: null,
+            uncertainty: null,
+            nextAction: null,
+            blockedBy: null,
+            reopenCondition: null,
+          };
+          patchOp = { kind: "clear_frontier", nodeId: item.nodeId, expect };
+          break;
+        }
+
+        case "set_status": {
+          const target = acceptedNodes.get(item.nodeId);
+          const expect = item.expect ?? { status: target?.status ?? "open" };
+          patchOp = { kind: "set_status", nodeId: item.nodeId, status: item.status, stopNote: item.stopNote ?? null, expect };
+          break;
+        }
+      }
+
+      builtOps.push({
+        id: opId,
+        proposalId,
+        ord: ord++,
+        op: patchOp,
+        dependsOn,
+        status: "pending",
+        decision: null,
+        committedRevisionId: null,
+        committedRevisionSeq: null,
+        createdAt: ts,
+      });
+    }
+
+    const allOps = [...autoRemoveEdgeOps, ...builtOps].map((o, idx) => ({ ...o, ord: idx }));
+
+    // Validate entire patch before persisting anything (§4.2)
+    const validation = validatePatch(allOps, acceptedGraph, draftNodes, draftEdges, {
+      validSourceIds,
+      producingClaimOrigin: input.producingClaimOrigin,
+    });
+    if (!validation.valid) {
+      throw new UnprocessableError(
+        `patch validation failed: ${validation.errors.map((e) => e.message).join("; ")}`,
+        "INVALID_PATCH",
+        { errors: validation.errors },
+      );
+    }
+
+    const status = allOps.length === 0 ? "no_change" : "open";
+    const proposal: Proposal = {
+      id: proposalId,
+      sourceId,
+      sourceName,
+      sourceOrigin,
+      status,
+      domain,
+      extractor,
+      mergeCandidates: input.mergeCandidates ?? [],
+      baseRevisionSeq: head.seq,
+      inputKind,
+      operationCount: allOps.length,
+      createdAt: ts,
+      resolvedAt: status === "no_change" ? ts : null,
+    };
+
+    const statements: SqlStatement[] = [];
+    if (insertSourceStmt) statements.push(insertSourceStmt);
+    statements.push({
+      sql: `INSERT INTO proposals (id, workspace_id, source_id, status, domain, extractor, merge_candidates, base_revision_seq, input_kind, created_at, resolved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        proposalId,
+        this.ws,
+        sourceId,
+        status,
+        domain,
+        JSON.stringify(extractor),
+        JSON.stringify(proposal.mergeCandidates),
+        head.seq,
+        inputKind,
+        ts,
+        proposal.resolvedAt,
+      ],
+    });
+
+    for (const node of draftNodes.values()) {
+      const actor: ActorType = node.authorship === "ai" ? "ai" : "human";
+      statements.push(...this.insertNode(node, actor, session, null, ts));
+      if (node.frontier) statements.push(this.insertFrontier(node.id, node.frontier, ts));
+    }
+    for (const edge of draftEdges.values()) {
+      const actor: ActorType = edge.authorship === "ai" ? "ai" : "human";
+      statements.push(...this.insertEdge(edge, actor, session, ts));
+    }
+    for (const op of allOps) {
+      statements.push(this.insertProposalOpStmt(op.id, proposalId, op.ord, op.op, op.dependsOn, op.status, op.decision, ts));
+    }
+    statements.push(this.event(session, "human", "created", "proposal", proposalId, null, proposal, ts));
+    await this.db.batch(statements);
+
+    // Compute preview via the exact same applyPatch + computeGraphDiff path (§4.4)
+    const preview = this.buildDraftPreview(proposal, head, head, acceptedGraph, allOps, draftNodes, draftEdges);
+    return { proposal, operations: allOps, preview };
+  }
+
+  private buildDraftPreview(
+    proposal: Proposal,
+    baseRev: GraphRevision,
+    headRev: GraphRevision,
+    acceptedAtHead: Graph,
+    allOps: readonly PatchOperation[],
+    draftNodes: ReadonlyMap<string, ExplorationNode>,
+    draftEdges: ReadonlyMap<string, ExplorationEdge>,
+  ): GraphDiff {
+    const pendingOps = allOps.filter((o) => o.status === "pending");
+    const applied = applyPatch(acceptedAtHead, pendingOps, draftNodes, draftEdges, {
+      ts: this.timestamp(),
+      revisionId: `preview:${proposal.id}`,
+      revisionSeq: headRev.seq + 1,
+      newId: () => this.newId(),
+    });
+    return computeGraphDiff({
+      from: toRevisionRef(headRev),
+      to: { kind: "draft", proposalId: proposal.id, baseSeq: baseRev.seq, headSeq: headRev.seq },
+      label: `Input: ${proposal.sourceName} (base rev ${baseRev.seq})`,
+      stateAtFrom: acceptedAtHead,
+      changes: applied.changes,
+    });
+  }
+
+  /** Synthesizes add_node/add_edge operations for legacy pre-0004 open proposals on first access (§3.3). */
+  private async ensureProposalOperations(proposal: Proposal): Promise<{ proposal: Proposal; operations: PatchOperation[] }> {
+    const rows = await this.db.all<ProposalOperationRow>(
+      `SELECT po.*, gr.seq AS committed_revision_seq
+       FROM proposal_operations po
+       LEFT JOIN graph_revisions gr ON gr.id = po.committed_revision_id
+       WHERE po.workspace_id = ? AND po.proposal_id = ?
+       ORDER BY po.ord`,
+      [this.ws, proposal.id],
+    );
+    if (rows.length > 0 || proposal.baseRevisionSeq !== null || proposal.status !== "open") {
+      return { proposal, operations: rows.map(toPatchOperation) };
+    }
+
+    // Legacy open proposal (base_revision_seq IS NULL, 0 stored ops): synthesize from draft rows in one batch.
+    const head = await this.ensureBaseline();
     const [nodeRows, edgeRows] = await Promise.all([
-      this.db.all<NodeRow>(`${NODE_SELECT} WHERE n.workspace_id = ? AND n.proposal_id = ? ORDER BY n.created_at, n.rowid`, [this.ws, id]),
-      this.db.all<EdgeRow>(`SELECT * FROM edges WHERE workspace_id = ? AND proposal_id = ? ORDER BY created_at, rowid`, [this.ws, id]),
+      this.db.all<NodeRow>(`${NODE_SELECT} WHERE n.workspace_id = ? AND n.proposal_id = ? ORDER BY n.created_at, n.rowid`, [this.ws, proposal.id]),
+      this.db.all<EdgeRow>(`SELECT * FROM edges WHERE workspace_id = ? AND proposal_id = ? ORDER BY created_at, rowid`, [this.ws, proposal.id]),
     ]);
-    const nodes = nodeRows.map(toNode);
-    const edges = edgeRows.map(toEdge);
+    const ts = this.timestamp();
+    const legacyDecision = { at: ts, legacy: true };
+    const stmts: SqlStatement[] = [
+      { sql: `UPDATE proposals SET base_revision_seq = ? WHERE id = ?`, params: [head.seq, proposal.id] },
+    ];
+    const synthesized: PatchOperation[] = [];
+    const nodeOpIdByNodeId = new Map<string, string>();
+    let ord = 0;
+
+    for (const nr of nodeRows) {
+      const opId = this.newId();
+      nodeOpIdByNodeId.set(nr.id, opId);
+      const op: PatchOp = { kind: "add_node", nodeId: nr.id };
+      stmts.push(this.insertProposalOpStmt(opId, proposal.id, ord, op, [], "pending", legacyDecision, ts));
+      synthesized.push({
+        id: opId,
+        proposalId: proposal.id,
+        ord: ord++,
+        op,
+        dependsOn: [],
+        status: "pending",
+        decision: legacyDecision,
+        committedRevisionId: null,
+        committedRevisionSeq: null,
+        createdAt: ts,
+      });
+    }
+    for (const er of edgeRows) {
+      const opId = this.newId();
+      const dependsOn: string[] = [];
+      const srcOp = nodeOpIdByNodeId.get(er.source_node_id);
+      const tgtOp = nodeOpIdByNodeId.get(er.target_node_id);
+      if (srcOp) dependsOn.push(srcOp);
+      if (tgtOp) dependsOn.push(tgtOp);
+      const op: PatchOp = { kind: "add_edge", edgeId: er.id };
+      stmts.push(this.insertProposalOpStmt(opId, proposal.id, ord, op, dependsOn, "pending", legacyDecision, ts));
+      synthesized.push({
+        id: opId,
+        proposalId: proposal.id,
+        ord: ord++,
+        op,
+        dependsOn,
+        status: "pending",
+        decision: legacyDecision,
+        committedRevisionId: null,
+        committedRevisionSeq: null,
+        createdAt: ts,
+      });
+    }
+
+    await this.db.batch(stmts);
+    return { proposal: { ...proposal, baseRevisionSeq: head.seq }, operations: synthesized };
+  }
+
+  private async loadDraftMaps(proposalId: string): Promise<{ draftNodes: Map<string, ExplorationNode>; draftEdges: Map<string, ExplorationEdge> }> {
+    const [nodeRows, edgeRows] = await Promise.all([
+      this.db.all<NodeRow>(`${NODE_SELECT} WHERE n.workspace_id = ? AND n.proposal_id = ? ORDER BY n.created_at, n.rowid`, [this.ws, proposalId]),
+      this.db.all<EdgeRow>(`SELECT * FROM edges WHERE workspace_id = ? AND proposal_id = ? ORDER BY created_at, rowid`, [this.ws, proposalId]),
+    ]);
+    return {
+      draftNodes: new Map(nodeRows.map((r) => [r.id, toNode(r)])),
+      draftEdges: new Map(edgeRows.map((r) => [r.id, toEdge(r)])),
+    };
+  }
+
+  async getProposal(id: string): Promise<ProposalView> {
+    let proposal = await this.requireProposal(id);
+    const hasRev = await this.hasRevisionSchema();
+    let operations: PatchOperation[] = [];
+    let headSeq = 0;
+
+    if (hasRev) {
+      const head = await this.ensureBaseline();
+      headSeq = head.seq;
+      const ensured = await this.ensureProposalOperations(proposal);
+      proposal = ensured.proposal;
+      operations = ensured.operations;
+    }
+
+    const { draftNodes, draftEdges } = await this.loadDraftMaps(id);
+    // Filter out draft rows belonging to rejected ops so they don't appear as active drafts
+    const rejectedNodeIds = new Set<string>();
+    const rejectedEdgeIds = new Set<string>();
+    for (const o of operations) {
+      if (o.status === "rejected") {
+        if (o.op.kind === "add_node") rejectedNodeIds.add(o.op.nodeId);
+        if (o.op.kind === "add_edge") rejectedEdgeIds.add(o.op.edgeId);
+      }
+    }
+    const nodes = [...draftNodes.values()].filter((n) => !rejectedNodeIds.has(n.id));
+    const edges = [...draftEdges.values()].filter((e) => !rejectedEdgeIds.has(e.id));
+
     const draftIds = new Set(nodes.map((n) => n.id));
     const linkedIds = [...new Set(edges.flatMap((e) => [e.sourceId, e.targetId]).filter((nid) => !draftIds.has(nid)))];
     const candidateIds = proposal.mergeCandidates.map((c) => c.existingNodeId).filter((nid) => !draftIds.has(nid));
@@ -632,10 +1894,14 @@ export class SqlGraphRepository implements GraphRepository {
     return {
       proposal: {
         ...proposal,
+        operationCount: operations.length,
         mergeCandidates: proposal.mergeCandidates.filter((c) => draftIds.has(c.proposedNodeId) && existingIds.has(c.existingNodeId)),
       },
       graph: { nodes: [...nodes, ...existing.filter((n) => linkedIds.includes(n.id))], edges },
       mergeTargets: existing.filter((n) => candidateIds.includes(n.id)),
+      operations,
+      head: headSeq,
+      stale: proposal.baseRevisionSeq !== null && headSeq > proposal.baseRevisionSeq,
     };
   }
 
@@ -644,7 +1910,684 @@ export class SqlGraphRepository implements GraphRepository {
     return rows.map(toProposal);
   }
 
+  async decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult> {
+    const head = await this.ensureBaseline();
+
+    // Step 2: Idempotent retry check before any validation/mutation (§4.4)
+    if (input.idempotencyKey) {
+      const existingRev = await this.db.first<GraphRevisionRow>(
+        `SELECT * FROM graph_revisions WHERE workspace_id = ? AND idempotency_key = ?`,
+        [this.ws, input.idempotencyKey],
+      );
+      if (existingRev) {
+        const proposal = await this.requireProposal(proposalId);
+        return { proposal, revision: toGraphRevision(existingRev), rebased: false, replayed: true };
+      }
+    }
+
+    const rawProposal = await this.requireOpenProposal(proposalId);
+    const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
+    const byId = new Map(allOps.map((o) => [o.id, o]));
+
+    const rejectIds = [...new Set(input.reject ?? [])];
+    for (const rid of rejectIds) {
+      const op = byId.get(rid);
+      if (!op) throw new NotFoundError(`operation ${rid} not found in proposal ${proposalId}`);
+      if (op.status !== "pending" && op.status !== "conflict") {
+        throw new ValidationError(`operation ${rid} is already ${op.status}`);
+      }
+    }
+
+    let requestedAcceptIds: string[] = [];
+    const explicitAccept = input.accept !== undefined && input.accept !== "all";
+    if (input.accept === "all") {
+      requestedAcceptIds = allOps.filter((o) => o.status === "pending" && !rejectIds.includes(o.id)).map((o) => o.id);
+    } else if (Array.isArray(input.accept)) {
+      requestedAcceptIds = [...new Set(input.accept)];
+      for (const aid of requestedAcceptIds) {
+        const op = byId.get(aid);
+        if (!op) throw new NotFoundError(`operation ${aid} not found in proposal ${proposalId}`);
+        if (op.status !== "pending" && op.status !== "conflict") {
+          throw new ValidationError(`operation ${aid} is already ${op.status}`);
+        }
+      }
+    }
+
+    const rejectSet = new Set(rejectIds);
+    for (const aid of requestedAcceptIds) {
+      if (rejectSet.has(aid)) throw new ValidationError(`operation ${aid} cannot be both accepted and rejected`);
+    }
+
+    if (requestedAcceptIds.length === 0 && rejectIds.length === 0) {
+      throw new ValidationError("select at least one operation to accept or reject");
+    }
+
+    const ts = this.timestamp();
+    const session = await this.getActiveSession();
+
+    // Reject-only path: no revision created (§4.4 step 6)
+    if (requestedAcceptIds.length === 0 && rejectIds.length > 0) {
+      const rejectedDependents = findDependentOps(allOps, rejectSet);
+      const remainingActive = allOps.filter((o) => (o.status === "pending" || o.status === "conflict") && !rejectSet.has(o.id));
+      const anyAcceptedEarlier = allOps.some((o) => o.status === "accepted");
+      const nextStatus: Proposal["status"] =
+        remainingActive.length === 0 ? (anyAcceptedEarlier ? "accepted" : "discarded") : "open";
+      const nextProposal: Proposal = {
+        ...proposal,
+        status: nextStatus,
+        resolvedAt: nextStatus === "open" ? null : ts,
+        mergeCandidates: nextStatus === "open" ? proposal.mergeCandidates : [],
+      };
+      const statements: SqlStatement[] = [];
+      for (const rid of rejectIds) {
+        const dec = { at: ts, ...(input.reason ? { reason: input.reason } : {}) };
+        statements.push({
+          sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE id = ? AND workspace_id = ?`,
+          params: [JSON.stringify(dec), rid, this.ws],
+        });
+      }
+      statements.push(
+        {
+          sql: `UPDATE proposals SET status = ?, resolved_at = ?, merge_candidates = ? WHERE id = ?`,
+          params: [nextStatus, nextProposal.resolvedAt, JSON.stringify(nextProposal.mergeCandidates), proposalId],
+        },
+        this.event(session, "human", nextStatus === "discarded" ? "discarded" : "updated", "proposal", proposalId, proposal, nextProposal, ts),
+      );
+      await this.db.batch(statements);
+      return { proposal: nextProposal, revision: null, rebased: false, replayed: false, rejectedDependents };
+    }
+
+    // Dependency closure check (§4.2)
+    const depCheck = checkSelectionDependencies(allOps, requestedAcceptIds, Boolean(input.includeDependencies));
+    if (!depCheck.ok) {
+      throw new UnprocessableError(
+        "selected operations require unmet dependencies",
+        "DEPENDENCY_REQUIRED",
+        { missing: depCheck.missing },
+      );
+    }
+
+    const finalAcceptIds = depCheck.resolvedIds;
+    const finalAcceptSet = new Set(finalAcceptIds);
+    const selectedOps = allOps.filter((o) => finalAcceptSet.has(o.id));
+
+    const [{ draftNodes, draftEdges }, acceptedGraph, sourceRows] = await Promise.all([
+      this.loadDraftMaps(proposalId),
+      this.getGraph(),
+      this.db.all<{ id: string }>(`SELECT id FROM sources WHERE workspace_id = ?`, [this.ws]),
+    ]);
+    const validSourceIds = new Set(sourceRows.map((s) => s.id));
+
+    // Staleness & conflict check (§4.4 step 3)
+    const baseSeq = proposal.baseRevisionSeq ?? 0;
+    const rebased = head.seq > baseSeq;
+    const conflicts: ConflictInfo[] = [];
+
+    // Conflict ops can only be committed after refresh (when base == head) and explicit re-selection (§4.5)
+    for (const op of selectedOps) {
+      if (op.status === "conflict" && (!explicitAccept || rebased)) {
+        conflicts.push(
+          op.conflict ?? {
+            opId: op.id,
+            entityId: [...entitiesTouchedByOp(op.op, draftEdges)][0] ?? op.id,
+            changedInSeq: head.seq,
+            reason: "operation is in conflict; refresh and re-review before committing",
+            before: null,
+            after: null,
+          },
+        );
+      }
+    }
+
+    if (rebased) {
+      const intervening = await this.loadChangesInRange(baseSeq, head.seq);
+      const changedEntityMap = new Map<string, GraphRevisionChange>();
+      for (const ch of intervening) {
+        changedEntityMap.set(ch.entityId, ch);
+      }
+      for (const op of selectedOps) {
+        const touched = entitiesTouchedByOp(op.op, draftEdges);
+        for (const eid of touched) {
+          const hit = changedEntityMap.get(eid);
+          if (hit && !(hit.opId && op.dependsOn.includes(hit.opId))) {
+            conflicts.push({
+              opId: op.id,
+              entityId: eid,
+              changedInSeq: hit.revisionSeq ?? head.seq,
+              reason: `entity ${eid} was modified in revision ${hit.revisionSeq ?? head.seq}`,
+              before: hit.before,
+              after: hit.after,
+            });
+          }
+        }
+      }
+    }
+
+    // Re-validate preconditions and references against current head (pass allOps so already-accepted deps resolve)
+    const validation = validatePatch(allOps, acceptedGraph, draftNodes, draftEdges, {
+      validSourceIds,
+      isHumanEdit: true,
+    });
+    const selectedErrors = validation.errors.filter((e) => finalAcceptSet.has(e.opId));
+    if (selectedErrors.length > 0) {
+      for (const err of selectedErrors) {
+        if (err.code === "PRECONDITION_FAILED" || err.code === "DANGLING_REFERENCE") {
+          const op = byId.get(err.opId);
+          const eid = op ? ([...entitiesTouchedByOp(op.op, draftEdges)][0] ?? err.opId) : err.opId;
+          if (!conflicts.some((c) => c.opId === err.opId && c.entityId === eid)) {
+            conflicts.push({
+              opId: err.opId,
+              entityId: eid,
+              changedInSeq: head.seq,
+              reason: err.message,
+              before: null,
+              after: null,
+            });
+          }
+        } else {
+          throw new UnprocessableError(err.message, err.code, { errors: selectedErrors });
+        }
+      }
+    }
+
+    if (conflicts.length > 0) {
+      throw new ConflictError("proposal conflicts with newer revisions", "STALE_CONFLICT", {
+        head: head.seq,
+        base: baseSeq,
+        conflicts,
+      });
+    }
+
+    // Step 4: Apply in memory using the single pure applyPatch function (§4.4)
+    const nextSeq = head.seq + 1;
+    const revId = this.newId();
+    const applied = applyPatch(acceptedGraph, selectedOps, draftNodes, draftEdges, {
+      ts,
+      revisionId: revId,
+      revisionSeq: nextSeq,
+      newId: () => this.newId(),
+    });
+    const summary = computeGraphDiff({
+      from: toRevisionRef(head),
+      to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+      label: `Rev ${nextSeq}`,
+      stateAtFrom: acceptedGraph,
+      changes: applied.changes,
+    }).summary;
+
+    // Step 5: Single atomic batch (§4.4)
+    const statements: SqlStatement[] = [
+      this.insertGraphRevisionStmt(revId, nextSeq, head.seq, baseSeq, "proposal", "human", proposalId, session, input.idempotencyKey ?? null, summary, ts),
+    ];
+
+    // Promoted draft nodes (chunked for D1 100-param limit)
+    for (const chunk of chunkArray(applied.promotedNodeIds)) {
+      const marks = chunk.map(() => "?").join(", ");
+      statements.push({
+        sql: `UPDATE frontiers SET approved_by_human = 1 WHERE node_id IN (${marks})`,
+        params: chunk,
+      });
+      statements.push({
+        sql: `UPDATE nodes SET proposal_id = NULL, approved_by_human = 1, approved_at = ? WHERE proposal_id = ? AND workspace_id = ? AND id IN (${marks})`,
+        params: [ts, proposalId, this.ws, ...chunk],
+      });
+    }
+
+    // Promoted draft edges (chunked)
+    for (const chunk of chunkArray(applied.promotedEdgeIds)) {
+      const marks = chunk.map(() => "?").join(", ");
+      statements.push({
+        sql: `UPDATE edges SET proposal_id = NULL, approved_by_human = 1, approved_at = ? WHERE proposal_id = ? AND workspace_id = ? AND id IN (${marks})`,
+        params: [ts, proposalId, this.ws, ...chunk],
+      });
+    }
+
+    // Updated accepted nodes
+    for (const node of applied.updatedNodes.values()) {
+      statements.push({
+        sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
+              source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, provenance = ?, authorship = ?, updated_at = ?
+              WHERE id = ? AND workspace_id = ?`,
+        params: [
+          node.type,
+          node.title,
+          node.body,
+          node.status,
+          node.stopNote,
+          node.confidence,
+          node.domain,
+          JSON.stringify(node.sourceRefs),
+          node.claimAttribution.origin,
+          node.claimAttribution.speaker,
+          node.claimAttribution.evidence,
+          JSON.stringify(node.provenance),
+          node.authorship,
+          ts,
+          node.id,
+          this.ws,
+        ],
+      });
+    }
+
+    // Updated edges
+    for (const edge of applied.updatedEdges.values()) {
+      statements.push({
+        sql: `UPDATE edges SET source_node_id = ?, target_node_id = ?, type = ? WHERE id = ? AND workspace_id = ?`,
+        params: [edge.sourceId, edge.targetId, edge.type, edge.id, this.ws],
+      });
+    }
+
+    // Deleted edges
+    for (const chunk of chunkArray([...applied.deletedEdgeIds])) {
+      const marks = chunk.map(() => "?").join(", ");
+      statements.push({
+        sql: `DELETE FROM edges WHERE workspace_id = ? AND id IN (${marks})`,
+        params: [this.ws, ...chunk],
+      });
+    }
+
+    // Deleted frontiers
+    for (const chunk of chunkArray([...applied.deletedFrontierNodeIds])) {
+      const marks = chunk.map(() => "?").join(", ");
+      statements.push({ sql: `DELETE FROM frontiers WHERE node_id IN (${marks})`, params: chunk });
+    }
+
+    // Upserted frontiers
+    for (const [nodeId, f] of applied.upsertedFrontiers) {
+      statements.push({
+        sql: `INSERT INTO frontiers (node_id, workspace_id, potential, uncertainty, next_action, blocked_by, reopen_condition,
+                authorship, generation_type, approved_by_human, last_explored_at, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT (node_id) DO UPDATE SET potential = excluded.potential, uncertainty = excluded.uncertainty,
+                next_action = excluded.next_action, blocked_by = excluded.blocked_by,
+                reopen_condition = excluded.reopen_condition, last_explored_at = excluded.last_explored_at, approved_by_human = 1`,
+        params: [
+          nodeId,
+          this.ws,
+          f.potential,
+          f.uncertainty,
+          f.nextAction,
+          f.blockedBy,
+          f.reopenCondition,
+          f.authorship,
+          f.generationType,
+          f.approvedByHuman ? 1 : 0,
+          f.lastExploredAt,
+          ts,
+        ],
+      });
+    }
+
+    // Deleted nodes
+    for (const chunk of chunkArray([...applied.deletedNodeIds])) {
+      const marks = chunk.map(() => "?").join(", ");
+      statements.push({
+        sql: `DELETE FROM nodes WHERE workspace_id = ? AND id IN (${marks})`,
+        params: [this.ws, ...chunk],
+      });
+    }
+
+    // Added source anchors
+    for (const anchor of applied.anchorsAdded) {
+      statements.push({
+        sql: `INSERT INTO node_source_anchors (id, workspace_id, node_id, source_id, line_start, line_end, quote, claim_origin, claim_speaker, claim_evidence, revision_id, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [
+          anchor.id,
+          this.ws,
+          anchor.nodeId,
+          anchor.sourceId,
+          anchor.anchor?.lineStart ?? null,
+          anchor.anchor?.lineEnd ?? null,
+          anchor.anchor?.quote ?? null,
+          anchor.claimAttribution.origin,
+          anchor.claimAttribution.speaker,
+          anchor.claimAttribution.evidence,
+          revId,
+          anchor.createdAt,
+        ],
+      });
+    }
+
+    // Node revisions for updated nodes
+    for (const nr of applied.nodeRevisions) {
+      const prevId = await this.latestRevisionId(nr.node.id);
+      statements.push(this.revision(nr.node, nr.actorType, { generationType: "human" }, session, prevId, ts));
+    }
+
+    // Revision change records
+    for (const ch of applied.changes) {
+      statements.push(this.insertRevisionChangeStmt(ch));
+    }
+
+    // Op statuses
+    for (const opId of finalAcceptIds) {
+      const prev = byId.get(opId)?.decision;
+      const dec = { ...(prev ?? {}), at: ts };
+      statements.push({
+        sql: `UPDATE proposal_operations SET status = 'accepted', decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ?`,
+        params: [JSON.stringify(dec), revId, opId, this.ws],
+      });
+    }
+    for (const opId of rejectIds) {
+      const dec = { at: ts, ...(input.reason ? { reason: input.reason } : {}) };
+      statements.push({
+        sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE id = ? AND workspace_id = ?`,
+        params: [JSON.stringify(dec), opId, this.ws],
+      });
+    }
+
+    // Proposal status update
+    const remainingActive = allOps.filter((o) => (o.status === "pending" || o.status === "conflict") && !finalAcceptSet.has(o.id) && !rejectSet.has(o.id));
+    const allResolved = remainingActive.length === 0;
+    const acceptedNodeSet = new Set(applied.promotedNodeIds);
+    const remainingCandidates = allResolved ? [] : proposal.mergeCandidates.filter((c) => !acceptedNodeSet.has(c.proposedNodeId));
+    const nextProposal: Proposal = allResolved
+      ? { ...proposal, status: "accepted", resolvedAt: ts, mergeCandidates: [] }
+      : { ...proposal, mergeCandidates: remainingCandidates };
+
+    statements.push(
+      allResolved
+        ? { sql: `UPDATE proposals SET status = 'accepted', resolved_at = ?, merge_candidates = '[]' WHERE id = ?`, params: [ts, proposalId] }
+        : { sql: `UPDATE proposals SET merge_candidates = ? WHERE id = ?`, params: [JSON.stringify(remainingCandidates), proposalId] },
+    );
+
+    // Audit events linked to revision_id
+    for (const ev of applied.events) {
+      statements.push(this.event(session, ev.actorType, ev.eventType, ev.entityType, ev.entityId, ev.before, ev.after, ts, revId));
+    }
+    statements.push(this.event(session, "human", allResolved ? "accepted" : "updated", "proposal", proposalId, proposal, nextProposal, ts, revId));
+
+    try {
+      await this.db.batch(statements);
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        // Check if this was a concurrent duplicate idempotency key
+        if (input.idempotencyKey) {
+          const existingRev = await this.db.first<GraphRevisionRow>(
+            `SELECT * FROM graph_revisions WHERE workspace_id = ? AND idempotency_key = ?`,
+            [this.ws, input.idempotencyKey],
+          );
+          if (existingRev) {
+            const freshProposal = await this.requireProposal(proposalId);
+            return { proposal: freshProposal, revision: toGraphRevision(existingRev), rebased: false, replayed: true };
+          }
+        }
+        throw new ConflictError("graph head moved concurrently; refresh and re-review", "HEAD_MOVED", { expectedHead: head.seq });
+      }
+      throw err;
+    }
+
+    const committedRevision: GraphRevision = {
+      id: revId,
+      seq: nextSeq,
+      parentSeq: head.seq,
+      baseSeq,
+      kind: "proposal",
+      actorType: "human",
+      proposalId,
+      sessionId: session?.id ?? null,
+      historyComplete: true,
+      summary,
+      createdAt: ts,
+    };
+
+    const rejectedDependents = rejectIds.length > 0 ? findDependentOps(allOps, rejectSet) : [];
+    return {
+      proposal: nextProposal,
+      revision: committedRevision,
+      rebased,
+      replayed: false,
+      ...(depCheck.includedDependencies.length > 0 ? { includedDependencies: depCheck.includedDependencies } : {}),
+      ...(rejectedDependents.length > 0 ? { rejectedDependents } : {}),
+    };
+  }
+
+  async editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation> {
+    const rawProposal = await this.requireOpenProposal(proposalId);
+    const { operations: allOps } = await this.ensureProposalOperations(rawProposal);
+    const target = allOps.find((o) => o.id === opId);
+    if (!target) throw new NotFoundError(`operation ${opId} not found in proposal ${proposalId}`);
+    if (target.status !== "pending" && target.status !== "conflict") {
+      throw new ValidationError(`operation ${opId} is already ${target.status}`);
+    }
+
+    const [{ draftNodes, draftEdges }, acceptedGraph, sourceRows] = await Promise.all([
+      this.loadDraftMaps(proposalId),
+      this.getGraph(),
+      this.db.all<{ id: string }>(`SELECT id FROM sources WHERE workspace_id = ?`, [this.ws]),
+    ]);
+    const validSourceIds = new Set(sourceRows.map((s) => s.id));
+    const ts = this.timestamp();
+    const statements: SqlStatement[] = [];
+    let updatedOp: PatchOp = structuredClone(target.op);
+    let editedFrom: unknown = structuredClone(target.op);
+
+    if (target.op.kind === "add_node" && input.node) {
+      const draft = draftNodes.get(target.op.nodeId);
+      if (!draft) throw new NotFoundError(`draft node ${target.op.nodeId} not found`);
+      editedFrom = {
+        type: draft.type,
+        title: draft.title,
+        body: draft.body,
+        status: draft.status,
+        stopNote: draft.stopNote,
+        confidence: draft.confidence,
+        domain: draft.domain,
+        claimAttribution: draft.claimAttribution,
+      };
+      const nextNode: ExplorationNode = {
+        ...draft,
+        ...(input.node.type !== undefined ? { type: input.node.type } : {}),
+        ...(input.node.title !== undefined ? { title: input.node.title.trim() } : {}),
+        ...(input.node.body !== undefined ? { body: input.node.body } : {}),
+        ...(input.node.status !== undefined ? { status: input.node.status } : {}),
+        ...(input.node.stopNote !== undefined ? { stopNote: input.node.stopNote } : {}),
+        ...(input.node.confidence !== undefined ? { confidence: input.node.confidence } : {}),
+        ...(input.node.domain !== undefined ? { domain: input.node.domain.trim() } : {}),
+        ...(input.node.claimAttribution !== undefined ? { claimAttribution: input.node.claimAttribution } : {}),
+        updatedAt: ts,
+      };
+      const textChanged = nextNode.title !== draft.title || nextNode.body !== draft.body;
+      if (textChanged && draft.authorship === "ai") nextNode.authorship = "mixed";
+      draftNodes.set(nextNode.id, nextNode);
+      statements.push({
+        sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
+              claim_origin = ?, claim_speaker = ?, claim_evidence = ?, authorship = ?, updated_at = ?
+              WHERE id = ? AND workspace_id = ? AND proposal_id = ?`,
+        params: [
+          nextNode.type,
+          nextNode.title,
+          nextNode.body,
+          nextNode.status,
+          nextNode.stopNote,
+          nextNode.confidence,
+          nextNode.domain,
+          nextNode.claimAttribution.origin,
+          nextNode.claimAttribution.speaker,
+          nextNode.claimAttribution.evidence,
+          nextNode.authorship,
+          ts,
+          nextNode.id,
+          this.ws,
+          proposalId,
+        ],
+      });
+    } else if (target.op.kind === "add_edge" && input.edge) {
+      const draft = draftEdges.get(target.op.edgeId);
+      if (!draft) throw new NotFoundError(`draft edge ${target.op.edgeId} not found`);
+      editedFrom = { type: draft.type };
+      const nextEdge: ExplorationEdge = { ...draft, type: input.edge.type };
+      draftEdges.set(nextEdge.id, nextEdge);
+      statements.push({
+        sql: `UPDATE edges SET type = ? WHERE id = ? AND workspace_id = ? AND proposal_id = ?`,
+        params: [nextEdge.type, nextEdge.id, this.ws, proposalId],
+      });
+    } else if (input.op) {
+      updatedOp = { ...target.op, ...input.op, kind: target.op.kind } as PatchOp;
+      // Re-capture expect against current head so an edited conflict op can commit cleanly
+      updatedOp = recaptureExpect(updatedOp, acceptedGraph);
+    }
+
+    const updatedOperation: PatchOperation = {
+      ...target,
+      op: updatedOp,
+      status: "pending",
+      decision: { at: ts, editedFrom },
+      conflict: undefined,
+    };
+
+    const nextOps = allOps.map((o) => (o.id === opId ? updatedOperation : o));
+    const validation = validatePatch(nextOps, acceptedGraph, draftNodes, draftEdges, { validSourceIds, isHumanEdit: true });
+    if (!validation.valid) {
+      throw new UnprocessableError(
+        `edited operation is invalid: ${validation.errors.map((e) => e.message).join("; ")}`,
+        "INVALID_PATCH",
+        { errors: validation.errors },
+      );
+    }
+
+    const { payload, expect } = serializePatchOp(updatedOp);
+    statements.push({
+      sql: `UPDATE proposal_operations SET payload = ?, expect = ?, status = 'pending', decision = ? WHERE id = ? AND workspace_id = ?`,
+      params: [payload, expect, JSON.stringify(updatedOperation.decision), opId, this.ws],
+    });
+    await this.db.batch(statements);
+    return updatedOperation;
+  }
+
+  async refreshProposal(proposalId: string): Promise<RefreshProposalResult> {
+    const head = await this.ensureBaseline();
+    const rawProposal = await this.requireOpenProposal(proposalId);
+    const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
+    const [{ draftNodes, draftEdges }, acceptedGraph] = await Promise.all([
+      this.loadDraftMaps(proposalId),
+      this.getGraph(),
+    ]);
+
+    const prevBase = proposal.baseRevisionSeq ?? 0;
+    const intervening = head.seq > prevBase ? await this.loadChangesInRange(prevBase, head.seq) : [];
+    const changedByEntity = new Map<string, GraphRevisionChange>();
+    for (const ch of intervening) changedByEntity.set(ch.entityId, ch);
+
+    const ts = this.timestamp();
+    const session = await this.getActiveSession();
+    const statements: SqlStatement[] = [];
+    const conflicts: ConflictInfo[] = [];
+    const updatedOps: PatchOperation[] = [];
+
+    for (const op of allOps) {
+      if (op.status === "accepted" || op.status === "rejected") {
+        updatedOps.push(op);
+        continue;
+      }
+
+      const touched = entitiesTouchedByOp(op.op, draftEdges);
+      let conflict: ConflictInfo | undefined;
+      for (const eid of touched) {
+        const hit = changedByEntity.get(eid);
+        if (hit && !(hit.opId && op.dependsOn.includes(hit.opId))) {
+          conflict = {
+            opId: op.id,
+            entityId: eid,
+            changedInSeq: hit.revisionSeq ?? head.seq,
+            reason: `entity ${eid} changed in revision ${hit.revisionSeq ?? head.seq}`,
+            before: hit.before,
+            after: hit.after,
+          };
+          break;
+        }
+      }
+
+      // Check if target entity still exists in acceptedGraph
+      const singleValidation = validatePatch([op], acceptedGraph, draftNodes, draftEdges, { isHumanEdit: true, skipExpect: true });
+      const dangling = singleValidation.errors.find((e) => e.code === "DANGLING_REFERENCE");
+      if (!conflict && dangling) {
+        const eid = [...touched][0] ?? op.id;
+        conflict = {
+          opId: op.id,
+          entityId: eid,
+          changedInSeq: head.seq,
+          reason: dangling.message,
+          before: null,
+          after: null,
+        };
+      }
+
+      // Re-capture expect preconditions from current head (§4.5)
+      const refreshedOp = recaptureExpect(op.op, acceptedGraph);
+      const { payload, expect } = serializePatchOp(refreshedOp);
+
+      if (conflict) {
+        conflicts.push(conflict);
+        const decisionWithConflict = { ...(op.decision ?? { at: ts }), at: ts, conflict };
+        statements.push({
+          sql: `UPDATE proposal_operations SET payload = ?, expect = ?, status = 'conflict', decision = ? WHERE id = ? AND workspace_id = ?`,
+          params: [payload, expect, JSON.stringify(decisionWithConflict), op.id, this.ws],
+        });
+        updatedOps.push({ ...op, op: refreshedOp, status: "conflict", conflict });
+      } else {
+        statements.push({
+          sql: `UPDATE proposal_operations SET payload = ?, expect = ?, status = 'pending' WHERE id = ? AND workspace_id = ?`,
+          params: [payload, expect, op.id, this.ws],
+        });
+        updatedOps.push({ ...op, op: refreshedOp, status: "pending", conflict: undefined });
+      }
+    }
+
+    const updatedProposal: Proposal = { ...proposal, baseRevisionSeq: head.seq };
+    statements.push(
+      { sql: `UPDATE proposals SET base_revision_seq = ? WHERE id = ?`, params: [head.seq, proposalId] },
+      this.event(session, "human", "updated", "proposal", proposalId, { baseRevisionSeq: prevBase }, { baseRevisionSeq: head.seq }, ts),
+    );
+    await this.db.batch(statements);
+
+    return { proposal: updatedProposal, operations: updatedOps, head: head.seq, conflicts };
+  }
+
   async acceptProposal(id: string, nodeIds?: string[]): Promise<Proposal> {
+    if (!(await this.hasRevisionSchema())) {
+      return this.acceptProposalLegacy(id, nodeIds);
+    }
+    const rawProposal = await this.requireOpenProposal(id);
+    const { operations: allOps } = await this.ensureProposalOperations(rawProposal);
+
+    if (nodeIds === undefined) {
+      const res = await this.decideOperations(id, { accept: "all", idempotencyKey: this.newId() });
+      return res.proposal;
+    }
+
+    const requested = [...new Set(nodeIds)];
+    if (requested.length === 0) throw new ValidationError("select at least one node to accept");
+
+    const pendingAddNodes = allOps.filter((o) => o.status === "pending" && o.op.kind === "add_node");
+    const nodeOpByNodeId = new Map(pendingAddNodes.map((o) => [(o.op as { kind: "add_node"; nodeId: string }).nodeId, o.id]));
+    const matchedNodeOps = requested.flatMap((nid) => {
+      const opId = nodeOpByNodeId.get(nid);
+      return opId ? [opId] : [];
+    });
+    if (matchedNodeOps.length === 0) throw new ValidationError("no matching draft nodes in proposal");
+
+    // Also include pending add_edge ops whose endpoints will both be accepted (today's behaviour, §6)
+    const [acceptedGraph, { draftEdges }] = await Promise.all([this.getGraph(), this.loadDraftMaps(id)]);
+    const willBeAccepted = new Set<string>([...acceptedGraph.nodes.map((n) => n.id), ...requested]);
+    const matchingEdgeOps: string[] = [];
+    for (const o of allOps) {
+      if (o.status !== "pending" || o.op.kind !== "add_edge") continue;
+      const e = draftEdges.get(o.op.edgeId);
+      if (e && willBeAccepted.has(e.sourceId) && willBeAccepted.has(e.targetId)) {
+        matchingEdgeOps.push(o.id);
+      }
+    }
+
+    const res = await this.decideOperations(id, {
+      accept: [...matchedNodeOps, ...matchingEdgeOps],
+      idempotencyKey: this.newId(),
+    });
+    return res.proposal;
+  }
+
+  private async acceptProposalLegacy(id: string, nodeIds?: string[]): Promise<Proposal> {
     const proposal = await this.requireOpenProposal(id);
     const ts = this.timestamp();
     const session = await this.getActiveSession();
@@ -652,31 +2595,28 @@ export class SqlGraphRepository implements GraphRepository {
     if (nodeIds !== undefined) {
       const requested = [...new Set(nodeIds)];
       if (requested.length === 0) throw new ValidationError("select at least one node to accept");
-      const draftRows = await this.db.all<{ id: string }>(
-        `SELECT id FROM nodes WHERE proposal_id = ? AND workspace_id = ?`,
-        [id, this.ws],
-      );
+      const draftRows = await this.db.all<{ id: string }>(`SELECT id FROM nodes WHERE proposal_id = ? AND workspace_id = ?`, [id, this.ws]);
       const draftSet = new Set(draftRows.map((r) => r.id));
       const accepting = requested.filter((nid) => draftSet.has(nid));
       if (accepting.length === 0) throw new ValidationError("no matching draft nodes in proposal");
-
       const acceptingSet = new Set(accepting);
       const allAccepted = acceptingSet.size === draftSet.size;
-      const marks = accepting.map(() => "?").join(", ");
       const remainingCandidates = proposal.mergeCandidates.filter((c) => !acceptingSet.has(c.proposedNodeId));
       const nextProposal: Proposal = allAccepted
         ? { ...proposal, status: "accepted", resolvedAt: ts, mergeCandidates: [] }
         : { ...proposal, mergeCandidates: remainingCandidates };
-
-      const statements: SqlStatement[] = [
-        {
-          sql: `UPDATE frontiers SET approved_by_human = 1 WHERE node_id IN (${marks})`,
-          params: accepting,
-        },
-        {
-          sql: `UPDATE nodes SET proposal_id = NULL, approved_by_human = 1, approved_at = ? WHERE proposal_id = ? AND workspace_id = ? AND id IN (${marks})`,
-          params: [ts, id, this.ws, ...accepting],
-        },
+      const statements: SqlStatement[] = [];
+      for (const chunk of chunkArray(accepting)) {
+        const marks = chunk.map(() => "?").join(", ");
+        statements.push(
+          { sql: `UPDATE frontiers SET approved_by_human = 1 WHERE node_id IN (${marks})`, params: chunk },
+          {
+            sql: `UPDATE nodes SET proposal_id = NULL, approved_by_human = 1, approved_at = ? WHERE proposal_id = ? AND workspace_id = ? AND id IN (${marks})`,
+            params: [ts, id, this.ws, ...chunk],
+          },
+        );
+      }
+      statements.push(
         {
           sql: `UPDATE edges SET proposal_id = NULL, approved_by_human = 1, approved_at = ?
                 WHERE proposal_id = ? AND workspace_id = ?
@@ -688,7 +2628,7 @@ export class SqlGraphRepository implements GraphRepository {
           ? { sql: `UPDATE proposals SET status = 'accepted', resolved_at = ?, merge_candidates = '[]' WHERE id = ?`, params: [ts, id] }
           : { sql: `UPDATE proposals SET merge_candidates = ? WHERE id = ?`, params: [JSON.stringify(remainingCandidates), id] },
         this.event(session, "human", allAccepted ? "accepted" : "updated", "proposal", id, proposal, nextProposal, ts),
-      ];
+      );
       await this.db.batch(statements);
       return nextProposal;
     }
@@ -713,34 +2653,351 @@ export class SqlGraphRepository implements GraphRepository {
     const session = await this.getActiveSession();
     const discarded: Proposal = { ...proposal, status: "discarded", resolvedAt: ts, mergeCandidates: [] };
     const draftNodes = `SELECT id FROM nodes WHERE proposal_id = ? AND workspace_id = ?`;
-    await this.db.batch([
+    const statements: SqlStatement[] = [
       {
         sql: `DELETE FROM edges WHERE workspace_id = ? AND (proposal_id = ? OR source_node_id IN (${draftNodes}) OR target_node_id IN (${draftNodes}))`,
         params: [this.ws, id, id, this.ws, id, this.ws],
       },
       { sql: `DELETE FROM frontiers WHERE node_id IN (${draftNodes})`, params: [id, this.ws] },
       { sql: `DELETE FROM nodes WHERE proposal_id = ? AND workspace_id = ?`, params: [id, this.ws] },
+    ];
+    if (await this.hasRevisionSchema()) {
+      statements.push({
+        sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE proposal_id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
+        params: [JSON.stringify({ at: ts, reason: "proposal discarded" }), id, this.ws],
+      });
+    }
+    statements.push(
       { sql: `UPDATE proposals SET status = 'discarded', resolved_at = ?, merge_candidates = '[]' WHERE id = ?`, params: [ts, id] },
       this.event(session, "human", "discarded", "proposal", id, proposal, discarded, ts),
-    ]);
+    );
+    await this.db.batch(statements);
     return discarded;
   }
 
+  /**
+   * Resolves a merge candidate WITHOUT touching any accepted rows (I2).
+   * "merge" rewrites the draft `add_node` op into a pending `attach_source` op on `existingNodeId`
+   * and re-points draft edges to `existingNodeId` so the accepted graph only changes upon approval.
+   */
   async resolveMergeCandidate(
     proposalId: string,
     proposedNodeId: string,
     existingNodeId: string,
     decision: "merge" | "keep",
   ): Promise<ProposalView> {
-    const proposal = await this.requireOpenProposal(proposalId);
-    const candidate = proposal.mergeCandidates.find((c) => c.proposedNodeId === proposedNodeId && c.existingNodeId === existingNodeId);
+    const rawProposal = await this.requireOpenProposal(proposalId);
+    const candidate = rawProposal.mergeCandidates.find((c) => c.proposedNodeId === proposedNodeId && c.existingNodeId === existingNodeId);
     if (!candidate) throw new NotFoundError("merge candidate not found");
-    if (decision === "merge") await this.mergeNodes(proposedNodeId, existingNodeId);
-    const remaining = proposal.mergeCandidates.filter((c) =>
+
+    const remaining = rawProposal.mergeCandidates.filter((c) =>
       decision === "merge" ? c.proposedNodeId !== proposedNodeId : c !== candidate,
     );
-    await this.db.batch([{ sql: `UPDATE proposals SET merge_candidates = ? WHERE id = ?`, params: [JSON.stringify(remaining), proposalId] }]);
+
+    if (decision === "keep") {
+      await this.db.batch([{ sql: `UPDATE proposals SET merge_candidates = ? WHERE id = ?`, params: [JSON.stringify(remaining), proposalId] }]);
+      return this.getProposal(proposalId);
+    }
+
+    const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
+    const { draftNodes, draftEdges } = await this.loadDraftMaps(proposalId);
+    const draftNode = draftNodes.get(proposedNodeId);
+    if (!draftNode) throw new NotFoundError(`draft node ${proposedNodeId} not found`);
+    await this.requireNode(existingNodeId); // verify target exists
+
+    const addNodeOp = allOps.find((o) => o.op.kind === "add_node" && o.op.nodeId === proposedNodeId);
+    const statements: SqlStatement[] = [];
+
+    // Rewrite draft edges touching proposedNodeId -> existingNodeId (draft rows only, I2!)
+    const existingEdgeKeys = new Set((await this.getGraph()).edges.map(edgeKey));
+    for (const e of draftEdges.values()) {
+      if (e.sourceId !== proposedNodeId && e.targetId !== proposedNodeId) continue;
+      const newSource = e.sourceId === proposedNodeId ? existingNodeId : e.sourceId;
+      const newTarget = e.targetId === proposedNodeId ? existingNodeId : e.targetId;
+      const edgeOp = allOps.find((o) => o.op.kind === "add_edge" && o.op.edgeId === e.id);
+      if (newSource === newTarget || existingEdgeKeys.has(edgeKey({ sourceId: newSource, targetId: newTarget, type: e.type }))) {
+        statements.push({ sql: `DELETE FROM edges WHERE id = ? AND proposal_id = ?`, params: [e.id, proposalId] });
+        if (edgeOp) {
+          statements.push({ sql: `DELETE FROM proposal_operations WHERE id = ? AND workspace_id = ?`, params: [edgeOp.id, this.ws] });
+        }
+      } else {
+        existingEdgeKeys.add(edgeKey({ sourceId: newSource, targetId: newTarget, type: e.type }));
+        statements.push({
+          sql: `UPDATE edges SET source_node_id = ?, target_node_id = ? WHERE id = ? AND proposal_id = ?`,
+          params: [newSource, newTarget, e.id, proposalId],
+        });
+        if (edgeOp && addNodeOp) {
+          const nextDeps = edgeOp.dependsOn.filter((d) => d !== addNodeOp.id);
+          statements.push({
+            sql: `UPDATE proposal_operations SET depends_on = ? WHERE id = ? AND workspace_id = ?`,
+            params: [JSON.stringify(nextDeps), edgeOp.id, this.ws],
+          });
+        }
+      }
+    }
+
+    // Rewrite the add_node op into a pending attach_source op on existingNodeId (accepted target untouched!)
+    const attachOp: PatchOp = {
+      kind: "attach_source",
+      nodeId: existingNodeId,
+      sourceId: draftNode.provenance.sourceId ?? proposal.sourceId,
+      anchor: draftNode.provenance.anchor ?? null,
+      claimAttribution: draftNode.claimAttribution,
+    };
+    const { payload, expect } = serializePatchOp(attachOp);
+    if (addNodeOp) {
+      statements.push({
+        sql: `UPDATE proposal_operations SET kind = 'attach_source', payload = ?, expect = ?, depends_on = '[]' WHERE id = ? AND workspace_id = ?`,
+        params: [payload, expect, addNodeOp.id, this.ws],
+      });
+    } else {
+      statements.push(this.insertProposalOpStmt(this.newId(), proposalId, allOps.length, attachOp, [], "pending", null, this.timestamp()));
+    }
+
+    // Delete the draft node & its draft frontier (draft rows only, I2!)
+    statements.push(
+      { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [proposedNodeId] },
+      { sql: `DELETE FROM nodes WHERE id = ? AND proposal_id = ? AND workspace_id = ?`, params: [proposedNodeId, proposalId, this.ws] },
+      { sql: `UPDATE proposals SET merge_candidates = ? WHERE id = ?`, params: [JSON.stringify(remaining), proposalId] },
+    );
+
+    await this.db.batch(statements);
     return this.getProposal(proposalId);
+  }
+
+  // ==================== Historical Comparison & Cursors (#6) ====================
+
+  async getHead(): Promise<{ seq: number; revision: GraphRevision }> {
+    const revision = await this.ensureBaseline();
+    return { seq: revision.seq, revision };
+  }
+
+  async listGraphRevisions(opts: { beforeSeq?: number; limit?: number } = {}): Promise<GraphRevision[]> {
+    await this.ensureBaseline();
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const rows =
+      opts.beforeSeq != null
+        ? await this.db.all<GraphRevisionRow>(
+            `SELECT * FROM graph_revisions WHERE workspace_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
+            [this.ws, opts.beforeSeq, limit],
+          )
+        : await this.db.all<GraphRevisionRow>(
+            `SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT ?`,
+            [this.ws, limit],
+          );
+    return rows.map(toGraphRevision);
+  }
+
+  async getGraphRevision(seq: number): Promise<GraphRevisionDetail> {
+    await this.ensureBaseline();
+    const row = await this.db.first<GraphRevisionRow>(
+      `SELECT * FROM graph_revisions WHERE workspace_id = ? AND seq = ?`,
+      [this.ws, seq],
+    );
+    if (!row) throw new NotFoundError(`revision ${seq} not found`);
+    const revision = toGraphRevision(row);
+    const changeRows = await this.db.all<GraphRevisionChangeRow>(
+      `SELECT c.*, r.seq AS revision_seq FROM graph_revision_changes c
+       JOIN graph_revisions r ON r.id = c.revision_id
+       WHERE c.workspace_id = ? AND c.revision_id = ? ORDER BY c.ord`,
+      [this.ws, revision.id],
+    );
+    const changes = changeRows.map(toGraphRevisionChange);
+
+    if (seq === 0) {
+      const diff: GraphDiff = {
+        from: toRevisionRef(revision),
+        to: toRevisionRef(revision),
+        historyComplete: revision.historyComplete,
+        label: revision.label ?? baselineLabel(revision.createdAt, revision.historyComplete),
+        summary: emptyDiffSummary(),
+        entries: [],
+      };
+      return { revision, changes, diff };
+    }
+
+    const prevRev = await this.requireGraphRevision(seq - 1);
+    const stateAtPrev = await this.getGraphAt(seq - 1);
+    const diff = computeGraphDiff({
+      from: toRevisionRef(prevRev),
+      to: toRevisionRef(revision),
+      label: `Rev ${seq - 1} → ${seq}`,
+      stateAtFrom: stateAtPrev,
+      changes,
+    });
+    return { revision, changes, diff };
+  }
+
+  async getGraphAt(seq: number): Promise<Graph> {
+    const head = await this.ensureBaseline();
+    if (!Number.isInteger(seq) || seq < 0 || seq > head.seq) {
+      throw new NotFoundError(`revision ${seq} not found`);
+    }
+    const rows = await this.db.all<GraphRevisionChangeRow>(
+      `SELECT c.*, r.seq AS revision_seq
+       FROM graph_revision_changes c
+       JOIN graph_revisions r ON r.id = c.revision_id
+       WHERE c.workspace_id = ? AND r.seq <= ?
+       ORDER BY r.seq ASC, c.ord ASC`,
+      [this.ws, seq],
+    );
+    return reconstructGraphFromChanges(rows.map(toGraphRevisionChange));
+  }
+
+  async diffRevisions(from: number | "baseline" | "last_seen", to: number | "head"): Promise<GraphDiff> {
+    const head = await this.ensureBaseline();
+    let fromSeq: number;
+    if (from === "baseline") {
+      fromSeq = 0;
+    } else if (from === "last_seen") {
+      const cursor = await this.getCursor("last_seen");
+      fromSeq = cursor.revisionSeq;
+    } else {
+      fromSeq = from;
+    }
+    const toSeq = to === "head" ? head.seq : to;
+
+    if (!Number.isInteger(fromSeq) || fromSeq < 0 || fromSeq > head.seq) {
+      throw new UnprocessableError(`unknown from revision ${fromSeq}`, "INVALID_REVISION");
+    }
+    if (!Number.isInteger(toSeq) || toSeq < 0 || toSeq > head.seq) {
+      throw new UnprocessableError(`unknown to revision ${toSeq}`, "INVALID_REVISION");
+    }
+    if (fromSeq > toSeq) {
+      throw new UnprocessableError(`from revision (${fromSeq}) cannot be greater than to revision (${toSeq})`, "INVALID_REVISION_RANGE");
+    }
+
+    const [fromRev, toRev, stateAtFrom, changes] = await Promise.all([
+      this.requireGraphRevision(fromSeq),
+      this.requireGraphRevision(toSeq),
+      this.getGraphAt(fromSeq),
+      fromSeq === toSeq ? Promise.resolve([]) : this.loadChangesInRange(fromSeq, toSeq),
+    ]);
+
+    let label: string;
+    if (from === "last_seen") {
+      label = fromRev.historyComplete
+        ? `Since last seen (rev ${fromSeq} → ${toSeq})`
+        : `Since baseline — snapshot taken ${fromRev.createdAt}; earlier history is not reconstructable (rev ${fromSeq} → ${toSeq})`;
+    } else if (from === "baseline" || fromSeq === 0) {
+      label = fromRev.historyComplete
+        ? `Baseline → rev ${toSeq}`
+        : `Baseline — snapshot taken ${fromRev.createdAt}; earlier history is not reconstructable (rev 0 → ${toSeq})`;
+    } else {
+      label = `Rev ${fromSeq} → ${toSeq}`;
+    }
+
+    return computeGraphDiff({
+      from: toRevisionRef(fromRev),
+      to: toRevisionRef(toRev),
+      label,
+      stateAtFrom,
+      changes,
+    });
+  }
+
+  async getProposalDiff(id: string): Promise<ProposalDiff> {
+    const rawProposal = await this.requireProposal(id);
+    if (rawProposal.baseRevisionSeq === null && rawProposal.status !== "open") {
+      return { available: false, proposalId: id, reason: "pre-revision input" };
+    }
+
+    const head = await this.ensureBaseline();
+    const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
+    const baseSeq = proposal.baseRevisionSeq ?? 0;
+    const [baseRev, acceptedAtHead, { draftNodes, draftEdges }, propRevRows] = await Promise.all([
+      this.requireGraphRevision(baseSeq),
+      this.getGraph(),
+      this.loadDraftMaps(id),
+      this.db.all<GraphRevisionRow>(
+        `SELECT * FROM graph_revisions WHERE workspace_id = ? AND proposal_id = ? ORDER BY seq ASC`,
+        [this.ws, id],
+      ),
+    ]);
+
+    const preview = this.buildDraftPreview(proposal, baseRev, head, acceptedAtHead, allOps, draftNodes, draftEdges);
+
+    let committed: GraphDiff;
+    if (propRevRows.length === 0) {
+      committed = {
+        from: toRevisionRef(baseRev),
+        to: toRevisionRef(baseRev),
+        historyComplete: baseRev.historyComplete,
+        label: `Input: ${proposal.sourceName} (base rev ${baseRev.seq})`,
+        summary: emptyDiffSummary(),
+        entries: [],
+      };
+    } else {
+      const propRevs = propRevRows.map(toGraphRevision);
+      const lastPropRev = propRevs[propRevs.length - 1]!;
+      const revIds = propRevs.map((r) => r.id);
+      const changeRows: GraphRevisionChangeRow[] = [];
+      for (const chunk of chunkArray(revIds)) {
+        const marks = chunk.map(() => "?").join(", ");
+        const part = await this.db.all<GraphRevisionChangeRow>(
+          `SELECT c.*, r.seq AS revision_seq FROM graph_revision_changes c
+           JOIN graph_revisions r ON r.id = c.revision_id
+           WHERE c.workspace_id = ? AND c.revision_id IN (${marks})
+           ORDER BY r.seq ASC, c.ord ASC`,
+          [this.ws, ...chunk],
+        );
+        changeRows.push(...part);
+      }
+      changeRows.sort((a, b) => (a.revision_seq ?? 0) - (b.revision_seq ?? 0) || a.ord - b.ord);
+      const stateAtBase = await this.getGraphAt(baseSeq);
+      committed = computeGraphDiff({
+        from: toRevisionRef(baseRev),
+        to: toRevisionRef(lastPropRev),
+        label: `Input: ${proposal.sourceName} (rev ${baseSeq} → ${lastPropRev.seq})`,
+        stateAtFrom: stateAtBase,
+        changes: changeRows.map(toGraphRevisionChange),
+      });
+    }
+
+    return {
+      available: true,
+      proposalId: id,
+      status: proposal.status,
+      base: toRevisionRef(baseRev),
+      head: toRevisionRef(head),
+      preview,
+      committed,
+    };
+  }
+
+  async getCursor(name = "last_seen"): Promise<CursorStatus> {
+    const head = await this.ensureBaseline();
+    const row = await this.db.first<GraphCursorRow>(
+      `SELECT * FROM graph_cursors WHERE workspace_id = ? AND name = ?`,
+      [this.ws, name],
+    );
+    if (!row) {
+      return { name, revisionSeq: 0, updatedAt: head.createdAt, head: head.seq };
+    }
+    return { name: row.name, revisionSeq: row.revision_seq, updatedAt: row.updated_at, head: head.seq };
+  }
+
+  async ackCursor(revisionSeq: number, name = "last_seen"): Promise<CursorStatus> {
+    const head = await this.ensureBaseline();
+    if (!Number.isInteger(revisionSeq) || revisionSeq < 0 || revisionSeq > head.seq) {
+      throw new UnprocessableError(`revisionSeq ${revisionSeq} must be between 0 and head (${head.seq})`, "INVALID_CURSOR");
+    }
+    const current = await this.getCursor(name);
+    if (revisionSeq < current.revisionSeq) {
+      throw new UnprocessableError(
+        `cannot move cursor ${name} backwards from ${current.revisionSeq} to ${revisionSeq}`,
+        "CURSOR_BACKWARD",
+      );
+    }
+    const ts = this.timestamp();
+    await this.db.batch([
+      {
+        sql: `INSERT INTO graph_cursors (workspace_id, name, revision_seq, updated_at) VALUES (?, ?, ?, ?)
+              ON CONFLICT (workspace_id, name) DO UPDATE SET revision_seq = excluded.revision_seq, updated_at = excluded.updated_at`,
+        params: [this.ws, name, revisionSeq, ts],
+      },
+    ]);
+    return { name, revisionSeq, updatedAt: ts, head: head.seq };
   }
 
   async getSource(id: string): Promise<Source> {
@@ -803,6 +3060,9 @@ export class SqlGraphRepository implements GraphRepository {
   }
 
   async exportAll(): Promise<GraphExport> {
+    const hasRev = await this.hasRevisionSchema();
+    if (hasRev) await this.ensureBaseline();
+
     const [graph, sources, revisions, sessions, events] = await Promise.all([
       this.getGraph(),
       this.db.all<SourceRow>(`SELECT * FROM sources WHERE workspace_id = ? ORDER BY created_at`, [this.ws]),
@@ -810,6 +3070,39 @@ export class SqlGraphRepository implements GraphRepository {
       this.db.all<SessionRow>(`SELECT * FROM exploration_sessions WHERE workspace_id = ? ORDER BY started_at`, [this.ws]),
       this.listEvents({}),
     ]);
+
+    let graphRevisions: GraphRevision[] = [];
+    let revisionChanges: GraphRevisionChange[] = [];
+    let proposalOperations: PatchOperation[] = [];
+    let sourceAnchors: NodeSourceAnchor[] = [];
+    let cursors: ReturnType<typeof toGraphCursor>[] = [];
+
+    if (hasRev) {
+      const [grRows, chRows, opRows, anRows, cuRows] = await Promise.all([
+        this.db.all<GraphRevisionRow>(`SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq ASC`, [this.ws]),
+        this.db.all<GraphRevisionChangeRow>(
+          `SELECT c.*, r.seq AS revision_seq FROM graph_revision_changes c
+           JOIN graph_revisions r ON r.id = c.revision_id
+           WHERE c.workspace_id = ? ORDER BY r.seq ASC, c.ord ASC`,
+          [this.ws],
+        ),
+        this.db.all<ProposalOperationRow>(
+          `SELECT po.*, gr.seq AS committed_revision_seq
+           FROM proposal_operations po
+           LEFT JOIN graph_revisions gr ON gr.id = po.committed_revision_id
+           WHERE po.workspace_id = ? ORDER BY po.created_at, po.ord`,
+          [this.ws],
+        ),
+        this.db.all<NodeSourceAnchorRow>(`SELECT * FROM node_source_anchors WHERE workspace_id = ? ORDER BY created_at`, [this.ws]),
+        this.db.all<GraphCursorRow>(`SELECT * FROM graph_cursors WHERE workspace_id = ? ORDER BY name`, [this.ws]),
+      ]);
+      graphRevisions = grRows.map(toGraphRevision);
+      revisionChanges = chRows.map(toGraphRevisionChange);
+      proposalOperations = opRows.map(toPatchOperation);
+      sourceAnchors = anRows.map(toNodeSourceAnchor);
+      cursors = cuRows.map(toGraphCursor);
+    }
+
     return {
       version: 1,
       exportedAt: this.timestamp(),
@@ -818,7 +3111,35 @@ export class SqlGraphRepository implements GraphRepository {
       revisions: revisions.map(toRevision),
       sessions: sessions.map(toSession),
       events,
+      graphRevisions,
+      revisionChanges,
+      proposalOperations,
+      sourceAnchors,
+      cursors,
     };
+  }
+
+  // ==================== Private Helpers ====================
+
+  private async loadChangesInRange(fromSeq: number, toSeq: number): Promise<GraphRevisionChange[]> {
+    const rows = await this.db.all<GraphRevisionChangeRow>(
+      `SELECT c.*, r.seq AS revision_seq
+       FROM graph_revision_changes c
+       JOIN graph_revisions r ON r.id = c.revision_id
+       WHERE c.workspace_id = ? AND r.seq > ? AND r.seq <= ?
+       ORDER BY r.seq ASC, c.ord ASC`,
+      [this.ws, fromSeq, toSeq],
+    );
+    return rows.map(toGraphRevisionChange);
+  }
+
+  private async requireGraphRevision(seq: number): Promise<GraphRevision> {
+    const row = await this.db.first<GraphRevisionRow>(
+      `SELECT * FROM graph_revisions WHERE workspace_id = ? AND seq = ?`,
+      [this.ws, seq],
+    );
+    if (!row) throw new NotFoundError(`revision ${seq} not found`);
+    return toGraphRevision(row);
   }
 
   private humanAttribution(proposalId: string | null, session: ExplorationSession | null, ts: string) {
@@ -857,11 +3178,15 @@ export class SqlGraphRepository implements GraphRepository {
 
   private async nodesByIds(ids: string[]): Promise<ExplorationNode[]> {
     if (ids.length === 0) return [];
-    const rows = await this.db.all<NodeRow>(
-      `${NODE_SELECT} WHERE n.workspace_id = ? AND n.id IN (${ids.map(() => "?").join(", ")})`,
-      [this.ws, ...ids],
-    );
-    return rows.map(toNode);
+    const results: ExplorationNode[] = [];
+    for (const chunk of chunkArray(ids)) {
+      const rows = await this.db.all<NodeRow>(
+        `${NODE_SELECT} WHERE n.workspace_id = ? AND n.id IN (${chunk.map(() => "?").join(", ")})`,
+        [this.ws, ...chunk],
+      );
+      results.push(...rows.map(toNode));
+    }
+    return results;
   }
 
   private async edgesTouching(ids: string[]): Promise<ExplorationEdge[]> {
@@ -881,12 +3206,95 @@ export class SqlGraphRepository implements GraphRepository {
     return row?.id ?? null;
   }
 
+  private insertGraphRevisionStmt(
+    id: string,
+    seq: number,
+    parentSeq: number | null,
+    baseSeq: number | null,
+    kind: GraphRevision["kind"],
+    actorType: ActorType,
+    proposalId: string | null,
+    session: ExplorationSession | null,
+    idempotencyKey: string | null,
+    summary: GraphRevision["summary"],
+    ts: string,
+  ): SqlStatement {
+    return {
+      sql: `INSERT INTO graph_revisions (id, workspace_id, seq, parent_seq, base_seq, kind, actor_type, proposal_id, session_id, idempotency_key, history_complete, summary, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      params: [
+        id,
+        this.ws,
+        seq,
+        parentSeq,
+        baseSeq,
+        kind,
+        actorType,
+        proposalId,
+        session?.id ?? null,
+        idempotencyKey,
+        JSON.stringify(summary),
+        ts,
+      ],
+    };
+  }
+
+  private insertRevisionChangeStmt(ch: GraphRevisionChange): SqlStatement {
+    return {
+      sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, ord, op_id, entity_type, entity_id, change_kind, before, after)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        ch.id,
+        this.ws,
+        ch.revisionId,
+        ch.ord,
+        ch.opId,
+        ch.entityType,
+        ch.entityId,
+        ch.changeKind,
+        ch.before == null ? null : JSON.stringify(ch.before),
+        ch.after == null ? null : JSON.stringify(ch.after),
+      ],
+    };
+  }
+
+  private insertProposalOpStmt(
+    id: string,
+    proposalId: string,
+    ord: number,
+    op: PatchOp,
+    dependsOn: string[],
+    status: PatchOperation["status"],
+    decision: PatchOperation["decision"],
+    ts: string,
+  ): SqlStatement {
+    const { payload, expect } = serializePatchOp(op);
+    return {
+      sql: `INSERT INTO proposal_operations (id, workspace_id, proposal_id, ord, kind, payload, expect, depends_on, status, decision, committed_revision_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+      params: [
+        id,
+        this.ws,
+        proposalId,
+        ord,
+        op.kind,
+        payload,
+        expect,
+        JSON.stringify(dependsOn),
+        status,
+        decision ? JSON.stringify(decision) : null,
+        ts,
+      ],
+    };
+  }
+
   private insertNode(
     node: ExplorationNode,
     actor: ActorType,
     session: ExplorationSession | null,
     previousRevisionId: string | null,
     ts: string,
+    revisionId: string | null = null,
   ): SqlStatement[] {
     return [
       {
@@ -922,7 +3330,7 @@ export class SqlGraphRepository implements GraphRepository {
         ],
       },
       this.revision(node, actor, node.provenance, session, previousRevisionId, ts),
-      this.event(session, actor, "created", "node", node.id, null, node, ts),
+      this.event(session, actor, "created", "node", node.id, null, node, ts, revisionId),
     ];
   }
 
@@ -948,7 +3356,13 @@ export class SqlGraphRepository implements GraphRepository {
     };
   }
 
-  private insertEdge(edge: ExplorationEdge, actor: ActorType, session: ExplorationSession | null, ts: string): SqlStatement[] {
+  private insertEdge(
+    edge: ExplorationEdge,
+    actor: ActorType,
+    session: ExplorationSession | null,
+    ts: string,
+    revisionId: string | null = null,
+  ): SqlStatement[] {
     return [
       {
         sql: `INSERT INTO edges (id, workspace_id, proposal_id, source_node_id, target_node_id, type, metadata,
@@ -969,7 +3383,7 @@ export class SqlGraphRepository implements GraphRepository {
           ts,
         ],
       },
-      this.event(session, actor, "created", "edge", edge.id, null, edge, ts),
+      this.event(session, actor, "created", "edge", edge.id, null, edge, ts, revisionId),
     ];
   }
 
@@ -999,7 +3413,6 @@ export class SqlGraphRepository implements GraphRepository {
     };
   }
 
-  /** Working on a frontier (editing it or branching from it) counts as exploring it. */
   private touchFrontier(node: ExplorationNode, ts: string): SqlStatement[] {
     if (!node.frontier) return [];
     return [{ sql: `UPDATE frontiers SET last_explored_at = ? WHERE node_id = ?`, params: [ts, node.id] }];
@@ -1014,14 +3427,34 @@ export class SqlGraphRepository implements GraphRepository {
     before: unknown,
     after: unknown,
     ts: string,
+    revisionId: string | null = null,
   ): SqlStatement {
+    if (this.revisionSchemaCache === false) {
+      return {
+        sql: `INSERT INTO session_events (id, workspace_id, session_id, actor_type, event_type, entity_type, entity_id, before, after, timestamp)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [
+          this.newId(),
+          this.ws,
+          session?.id ?? null,
+          actor,
+          eventType,
+          entityType,
+          entityId,
+          before == null ? null : JSON.stringify(before),
+          after == null ? null : JSON.stringify(after),
+          ts,
+        ],
+      };
+    }
     return {
-      sql: `INSERT INTO session_events (id, workspace_id, session_id, actor_type, event_type, entity_type, entity_id, before, after, timestamp)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO session_events (id, workspace_id, session_id, revision_id, actor_type, event_type, entity_type, entity_id, before, after, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         this.newId(),
         this.ws,
         session?.id ?? null,
+        revisionId,
         actor,
         eventType,
         entityType,
@@ -1038,227 +3471,53 @@ export class SqlGraphRepository implements GraphRepository {
   }
 }
 
-function pick<T>(value: T | null | undefined, fallback: T | null | undefined): T | null {
-  return value === undefined ? (fallback ?? null) : value;
-}
-
-function edgeKey(e: { sourceId: string; targetId: string; type: string }): string {
-  return `${e.sourceId}|${e.targetId}|${e.type}`;
-}
-
-function contentOf(n: ExplorationNode): NodeContent {
-  return { type: n.type, title: n.title, body: n.body, status: n.status, stopNote: n.stopNote, confidence: n.confidence, domain: n.domain };
-}
-
-function extractorProvenance(e: ExtractorInfo): Partial<Provenance> {
-  return {
-    capabilityId: e.capabilityId,
-    capabilityVersion: e.capabilityVersion,
-    ...(e.model ? { model: e.model } : {}),
-    ...(e.traceId ? { traceId: e.traceId } : {}),
-  };
-}
-
-export function summarizeEvents(events: GraphEvent[]): string {
-  if (events.length === 0) return "No graph changes.";
-  const counts = new Map<string, number>();
-  for (const e of events) {
-    const key = `${e.entityType} ${e.eventType}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+function pickExpectFromNode(node: ExplorationNode, keys: string[]): Partial<ReturnType<typeof nodeKnowledge>> {
+  const k = nodeKnowledge(node);
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (key in k) out[key] = (k as unknown as Record<string, unknown>)[key];
   }
-  return [...counts].map(([key, n]) => `${n} ${key}`).join(", ");
+  return out;
 }
 
-function attribution(row: AttributionRow) {
-  return {
-    authorship: row.authorship as Authorship,
-    provenance: JSON.parse(row.provenance) as Provenance,
-    approvedByHuman: row.approved_by_human === 1,
-    approvedAt: row.approved_at,
-  };
-}
-
-function hasAnchorOrSource(node: ExplorationNode): boolean {
-  return Boolean(node.provenance.sourceId || node.provenance.anchor);
-}
-
-function hasDistinctSourceOrAnchor(a: ExplorationNode, b: ExplorationNode): boolean {
-  if (a.provenance.sourceId !== b.provenance.sourceId) return true;
-  const aa = a.provenance.anchor;
-  const bb = b.provenance.anchor;
-  if (!aa && !bb) return false;
-  if (!aa || !bb) return true;
-  return aa.lineStart !== bb.lineStart || aa.lineEnd !== bb.lineEnd || aa.quote !== bb.quote;
-}
-
-function combineSpeakers(a: string | null, b: string | null): string | null {
-  const parts = [a, b]
-    .flatMap((s) => (s ? s.split(";").map((p) => p.trim()) : []))
-    .filter(Boolean);
-  const unique = [...new Set(parts)];
-  return unique.length > 0 ? unique.join("; ") : null;
-}
-
-function mergeClaimAttribution(into: ExplorationNode, from: ExplorationNode): ClaimAttribution {
-  const intoAttr = into.claimAttribution;
-  const fromAttr = from.claimAttribution;
-
-  if (intoAttr.origin === "unknown" && fromAttr.origin === "unknown") return intoAttr;
-
-  if (intoAttr.origin === "unknown" && fromAttr.origin !== "unknown") {
-    if (!hasAnchorOrSource(into)) {
-      return { origin: fromAttr.origin, speaker: fromAttr.speaker, evidence: fromAttr.evidence };
+function recaptureExpect(op: PatchOp, acceptedGraph: Graph): PatchOp {
+  switch (op.kind) {
+    case "update_node": {
+      const target = acceptedGraph.nodes.find((n) => n.id === op.nodeId);
+      if (!target) return op;
+      return { ...op, expect: pickExpectFromNode(target, Object.keys(op.set)) };
     }
-    return {
-      origin: "mixed",
-      speaker: fromAttr.speaker,
-      evidence: "Merged attributed claim into unattributed anchor; original anchors preserved in event history",
-    };
-  }
-
-  if (fromAttr.origin === "unknown") {
-    if (intoAttr.origin === "personal" && hasAnchorOrSource(from) && hasDistinctSourceOrAnchor(into, from)) {
-      return {
-        origin: "mixed",
-        speaker: intoAttr.speaker,
-        evidence: "Merged with unattributed anchor; original anchors preserved in event history",
-      };
+    case "remove_node": {
+      const target = acceptedGraph.nodes.find((n) => n.id === op.nodeId);
+      if (!target) return op;
+      return { ...op, expect: { title: target.title, type: target.type } };
     }
-    return intoAttr;
-  }
-
-  if (intoAttr.origin !== fromAttr.origin) {
-    return {
-      origin: "mixed",
-      speaker: combineSpeakers(intoAttr.speaker, fromAttr.speaker),
-      evidence: "Merged distinct attributions; original anchors preserved in event history",
-    };
-  }
-
-  const mergedSpeaker = combineSpeakers(intoAttr.speaker, fromAttr.speaker);
-  if (intoAttr.speaker !== fromAttr.speaker && fromAttr.speaker) {
-    if (!intoAttr.speaker && hasAnchorOrSource(into) && hasDistinctSourceOrAnchor(into, from)) {
-      return {
-        origin: "mixed",
-        speaker: mergedSpeaker,
-        evidence: "Merged attributed speaker into unattributed anchor; original anchors preserved in event history",
-      };
+    case "update_edge": {
+      const target = acceptedGraph.edges.find((e) => e.id === op.edgeId);
+      if (!target) return op;
+      return { ...op, expect: { type: target.type } };
     }
-    return {
-      origin: intoAttr.origin,
-      speaker: mergedSpeaker,
-      evidence: "Merged multiple speakers; original anchors preserved in event history",
-    };
+    case "remove_edge": {
+      const target = acceptedGraph.edges.find((e) => e.id === op.edgeId);
+      if (!target) return op;
+      return { ...op, expect: { type: target.type } };
+    }
+    case "set_frontier": {
+      const target = acceptedGraph.nodes.find((n) => n.id === op.nodeId);
+      if (!target) return op;
+      return { ...op, expect: frontierKnowledge(target.frontier) };
+    }
+    case "clear_frontier": {
+      const target = acceptedGraph.nodes.find((n) => n.id === op.nodeId);
+      if (!target || !target.frontier) return op;
+      return { ...op, expect: frontierKnowledge(target.frontier)! };
+    }
+    case "set_status": {
+      const target = acceptedGraph.nodes.find((n) => n.id === op.nodeId);
+      if (!target) return op;
+      return { ...op, expect: { status: target.status } };
+    }
+    default:
+      return op;
   }
-
-  return intoAttr;
-}
-
-function toNode(row: NodeRow): ExplorationNode {
-  return {
-    id: row.id,
-    proposalId: row.proposal_id,
-    type: row.type as NodeType,
-    title: row.title,
-    body: row.body,
-    status: row.status as NodeStatus,
-    stopNote: row.stop_note,
-    confidence: row.confidence,
-    domain: row.domain,
-    sourceRefs: JSON.parse(row.source_refs) as string[],
-    claimAttribution: {
-      origin: normalizeClaimOrigin(row.claim_origin),
-      speaker: row.claim_speaker ?? null,
-      evidence: row.claim_evidence ?? null,
-    },
-    x: row.x,
-    y: row.y,
-    pinned: row.pinned === 1,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    ...attribution(row),
-    frontier: row.f_node_id
-      ? {
-          potential: row.potential as Level | null,
-          uncertainty: row.uncertainty as Level | null,
-          nextAction: row.next_action,
-          blockedBy: row.blocked_by,
-          reopenCondition: row.reopen_condition,
-          lastExploredAt: row.last_explored_at ?? row.updated_at,
-          authorship: (row.f_authorship ?? "human") as Authorship,
-          generationType: (row.f_generation_type ?? "human") as GenerationType,
-          approvedByHuman: row.f_approved === 1,
-        }
-      : null,
-  };
-}
-
-function toEdge(row: EdgeRow): ExplorationEdge {
-  return {
-    id: row.id,
-    proposalId: row.proposal_id,
-    sourceId: row.source_node_id,
-    targetId: row.target_node_id,
-    type: row.type as EdgeType,
-    createdAt: row.created_at,
-    ...attribution(row),
-  };
-}
-
-function toProposal(row: ProposalRow): Proposal {
-  return {
-    id: row.id,
-    sourceId: row.source_id,
-    sourceName: row.source_name,
-    sourceOrigin: normalizeSourceOrigin(row.source_origin),
-    status: row.status as ProposalStatus,
-    domain: row.domain,
-    extractor: JSON.parse(row.extractor) as ExtractorInfo,
-    mergeCandidates: JSON.parse(row.merge_candidates) as MergeCandidate[],
-    createdAt: row.created_at,
-    resolvedAt: row.resolved_at,
-  };
-}
-
-function toSource(row: SourceRow): Source {
-  return {
-    id: row.id,
-    kind: row.kind as SourceKind,
-    origin: normalizeSourceOrigin(row.origin),
-    name: row.name,
-    content: row.content,
-    createdAt: row.created_at,
-  };
-}
-
-function toRevision(row: RevisionRow): NodeRevision {
-  return {
-    id: row.id,
-    nodeId: row.node_id,
-    previousRevisionId: row.previous_revision_id,
-    content: JSON.parse(row.content) as NodeContent,
-    actorType: row.actor_type as ActorType,
-    generationType: row.generation_type as GenerationType,
-    provenance: JSON.parse(row.provenance) as Provenance,
-    sessionId: row.session_id,
-    createdAt: row.created_at,
-  };
-}
-
-function toSession(row: SessionRow): ExplorationSession {
-  return { id: row.id, title: row.title, startedAt: row.started_at, endedAt: row.ended_at, summary: row.summary };
-}
-
-function toEvent(row: EventRow): GraphEvent {
-  return {
-    id: row.id,
-    sessionId: row.session_id,
-    actorType: row.actor_type as ActorType,
-    eventType: row.event_type as EventType,
-    entityType: row.entity_type as EntityType,
-    entityId: row.entity_id,
-    before: row.before == null ? null : JSON.parse(row.before),
-    after: row.after == null ? null : JSON.parse(row.after),
-    timestamp: row.timestamp,
-  };
 }

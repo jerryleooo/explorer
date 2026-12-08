@@ -1,21 +1,38 @@
 import type {
+  ClaimAttribution,
+  ConflictInfo,
   EdgeType,
   ExplorationEdge,
   ExplorationNode,
   ExplorationSession,
   Extraction,
+  ExtractorInfo,
   FrontierInput,
+  FrontierKnowledge,
+  GenerationType,
   Graph,
+  GraphDiff,
   GraphEvent,
   GraphExport,
+  GraphRevision,
+  GraphRevisionChange,
+  Level,
   MergeCandidate,
   NewEdge,
   NewNode,
+  NodeKnowledge,
   NodePatch,
   NodeRevision,
+  NodeStatus,
+  NodeType,
+  PatchOp,
+  PatchOperation,
   Proposal,
+  ProposalDiff,
+  ProposalInputKind,
   ProposalView,
   Source,
+  SourceAnchor,
   SourceKind,
   SourceOrigin,
 } from "./types";
@@ -28,6 +45,167 @@ export interface NewProposal {
   mergeCandidates: Array<Omit<MergeCandidate, "proposedNodeId"> & { key: string }>;
   /** Optional existing node to attach root extracted nodes under (e.g. "Explore next layer"). */
   attachTo?: { nodeId: string; edgeType: EdgeType };
+  inputKind?: ProposalInputKind;
+}
+
+export interface NewDraftNodeSpec {
+  id?: string;
+  type: NodeType;
+  title: string;
+  body?: string;
+  domain?: string;
+  confidence?: number | null;
+  status?: NodeStatus;
+  stopNote?: string | null;
+  generationType?: GenerationType;
+  anchor?: SourceAnchor | null;
+  claimAttribution?: Partial<ClaimAttribution>;
+  frontier?: {
+    potential?: Level | null;
+    uncertainty?: Level | null;
+    nextAction?: string | null;
+    blockedBy?: string | null;
+    reopenCondition?: string | null;
+  } | null;
+  x?: number | null;
+  y?: number | null;
+}
+
+export interface NewDraftEdgeSpec {
+  id?: string;
+  sourceId: string;
+  targetId: string;
+  type: EdgeType;
+  generationType?: GenerationType;
+}
+
+export type NewPatchOpInput =
+  | { opId?: string; kind: "add_node"; node: NewDraftNodeSpec; dependsOn?: string[] }
+  | { opId?: string; kind: "add_edge"; edge: NewDraftEdgeSpec; dependsOn?: string[] }
+  | {
+      opId?: string;
+      kind: "update_node";
+      nodeId: string;
+      set: Partial<NodeKnowledge>;
+      expect?: Partial<NodeKnowledge>;
+      dependsOn?: string[];
+    }
+  | {
+      opId?: string;
+      kind: "remove_node";
+      nodeId: string;
+      expect?: Partial<NodeKnowledge>;
+      dependsOn?: string[];
+    }
+  | {
+      opId?: string;
+      kind: "update_edge";
+      edgeId: string;
+      set: { type: EdgeType };
+      expect?: { type: EdgeType };
+      dependsOn?: string[];
+    }
+  | {
+      opId?: string;
+      kind: "remove_edge";
+      edgeId: string;
+      expect?: { type: EdgeType };
+      dependsOn?: string[];
+    }
+  | { opId?: string; kind: "merge_nodes"; fromId: string; intoId: string; dependsOn?: string[] }
+  | {
+      opId?: string;
+      kind: "attach_source";
+      nodeId: string;
+      sourceId?: string;
+      anchor?: SourceAnchor | null;
+      claimAttribution?: Partial<ClaimAttribution>;
+      dependsOn?: string[];
+    }
+  | {
+      opId?: string;
+      kind: "set_frontier";
+      nodeId: string;
+      set: FrontierKnowledge;
+      expect?: FrontierKnowledge | null;
+      dependsOn?: string[];
+    }
+  | {
+      opId?: string;
+      kind: "clear_frontier";
+      nodeId: string;
+      expect?: FrontierKnowledge;
+      dependsOn?: string[];
+    }
+  | {
+      opId?: string;
+      kind: "set_status";
+      nodeId: string;
+      status: NodeStatus;
+      stopNote?: string | null;
+      expect?: { status: NodeStatus };
+      dependsOn?: string[];
+    };
+
+export interface NewPatchProposal {
+  source?: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string };
+  sourceId?: string;
+  domain?: string;
+  inputKind?: ProposalInputKind;
+  extractor?: ExtractorInfo;
+  /** Producing claim origin for conflict guard (e.g. external/ai cannot overwrite personal nodes). */
+  producingClaimOrigin?: ClaimAttribution["origin"];
+  operations: NewPatchOpInput[];
+  mergeCandidates?: MergeCandidate[];
+}
+
+export interface PatchProposalResult {
+  proposal: Proposal;
+  operations: PatchOperation[];
+  preview: GraphDiff;
+}
+
+export interface DecideOperationsInput {
+  accept?: string[] | "all";
+  reject?: string[];
+  includeDependencies?: boolean;
+  idempotencyKey?: string;
+  reason?: string;
+}
+
+export interface DecideOperationsResult {
+  proposal: Proposal;
+  revision: GraphRevision | null;
+  rebased: boolean;
+  replayed: boolean;
+  includedDependencies?: string[];
+  rejectedDependents?: string[];
+}
+
+export interface EditOperationInput {
+  op?: Partial<PatchOp>;
+  node?: Partial<Pick<ExplorationNode, "type" | "title" | "body" | "status" | "stopNote" | "confidence" | "domain" | "claimAttribution">>;
+  edge?: { type: EdgeType };
+}
+
+export interface RefreshProposalResult {
+  proposal: Proposal;
+  operations: PatchOperation[];
+  head: number;
+  conflicts: ConflictInfo[];
+}
+
+export interface GraphRevisionDetail {
+  revision: GraphRevision;
+  changes: GraphRevisionChange[];
+  diff: GraphDiff;
+}
+
+export interface CursorStatus {
+  name: string;
+  revisionSeq: number;
+  updatedAt: string;
+  head: number;
 }
 
 /**
@@ -69,7 +247,41 @@ export interface GraphRepository {
 
   listEvents(filter: { entityId?: string; sessionId?: string }): Promise<GraphEvent[]>;
   exportAll(): Promise<GraphExport>;
+
+  // Versioned Graph Diff (#6)
+  getHead(): Promise<{ seq: number; revision: GraphRevision }>;
+  listGraphRevisions(opts?: { beforeSeq?: number; limit?: number }): Promise<GraphRevision[]>;
+  getGraphRevision(seq: number): Promise<GraphRevisionDetail>;
+  getGraphAt(seq: number): Promise<Graph>;
+  diffRevisions(from: number | "baseline" | "last_seen", to: number | "head"): Promise<GraphDiff>;
+  getProposalDiff(id: string): Promise<ProposalDiff>;
+  createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult>;
+  decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult>;
+  editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation>;
+  refreshProposal(proposalId: string): Promise<RefreshProposalResult>;
+  getCursor(name?: string): Promise<CursorStatus>;
+  ackCursor(revisionSeq: number, name?: string): Promise<CursorStatus>;
 }
 
 export class NotFoundError extends Error {}
 export class ValidationError extends Error {}
+
+export class UnprocessableError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+export class ConflictError extends Error {
+  constructor(
+    message: string,
+    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT",
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}

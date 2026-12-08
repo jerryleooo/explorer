@@ -360,5 +360,6 @@ export async function exploreNextLayer(
     extraction,
     mergeCandidates: extraction.mergeCandidates,
     attachTo: { nodeId: node.id, edgeType },
+    inputKind: "explore_next",
   });
 }

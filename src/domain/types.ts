@@ -144,6 +144,7 @@ export interface Source {
   origin: SourceOrigin;
   name: string;
   content: string;
+  contentHash?: string | null;
   createdAt: string;
 }
 
@@ -162,7 +163,8 @@ export interface MergeCandidate {
   reason: string;
 }
 
-export type ProposalStatus = "open" | "accepted" | "discarded";
+export type ProposalStatus = "open" | "accepted" | "discarded" | "no_change";
+export type ProposalInputKind = "import" | "explore_next" | "patch";
 
 export interface Proposal {
   id: string;
@@ -173,6 +175,9 @@ export interface Proposal {
   domain: string;
   extractor: ExtractorInfo;
   mergeCandidates: MergeCandidate[];
+  baseRevisionSeq: number | null;
+  inputKind: ProposalInputKind;
+  operationCount?: number;
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -183,6 +188,9 @@ export interface ProposalView {
   graph: Graph;
   /** Long-term nodes named by merge candidates. */
   mergeTargets: ExplorationNode[];
+  operations: PatchOperation[];
+  head: number;
+  stale: boolean;
 }
 
 export interface NodeContent {
@@ -221,6 +229,7 @@ export type EventType = "created" | "updated" | "deleted" | "merged" | "accepted
 export interface GraphEvent {
   id: string;
   sessionId: string | null;
+  revisionId?: string | null;
   actorType: ActorType;
   eventType: EventType;
   entityType: EntityType;
@@ -292,6 +301,308 @@ export interface Extraction {
   extractor: ExtractorInfo;
 }
 
+export type RevisionKind = "baseline" | "manual" | "proposal";
+export type RevisionChangeEntityType = "node" | "edge" | "frontier" | "anchor";
+export type RevisionChangeKind = "baseline" | "created" | "updated" | "deleted" | "merged";
+
+export interface DiffSummary {
+  nodesAdded: number;
+  nodesChanged: number;
+  nodesRemoved: number;
+  nodesMerged: number;
+  edgesAdded: number;
+  linksBetweenExisting: number;
+  edgesChanged: number;
+  edgesRemoved: number;
+  frontierOpened: number;
+  frontierReopened: number;
+  frontierResolved: number;
+  frontierChanged: number;
+  sourcesAttached: number;
+}
+
+export interface GraphRevision {
+  id: string;
+  seq: number;
+  parentSeq: number | null;
+  baseSeq: number | null;
+  kind: RevisionKind;
+  actorType: ActorType;
+  proposalId: string | null;
+  sessionId: string | null;
+  historyComplete: boolean;
+  summary: DiffSummary;
+  createdAt: string;
+  label?: string;
+}
+
+export interface GraphRevisionChange {
+  id: string;
+  revisionId: string;
+  revisionSeq?: number;
+  ord: number;
+  opId: string | null;
+  entityType: RevisionChangeEntityType;
+  entityId: string;
+  changeKind: RevisionChangeKind;
+  before: unknown;
+  after: unknown;
+}
+
+export interface NodeSourceAnchor {
+  id: string;
+  nodeId: string;
+  sourceId: string;
+  anchor: SourceAnchor | null;
+  claimAttribution: ClaimAttribution;
+  revisionId: string | null;
+  createdAt: string;
+}
+
+export interface GraphCursor {
+  name: string;
+  revisionSeq: number;
+  updatedAt: string;
+}
+
+export type NodeKnowledge = Pick<
+  ExplorationNode,
+  "type" | "title" | "body" | "status" | "stopNote" | "confidence" | "domain" | "claimAttribution" | "sourceRefs"
+>;
+
+export type FrontierKnowledge = Pick<
+  FrontierState,
+  "potential" | "uncertainty" | "nextAction" | "blockedBy" | "reopenCondition"
+>;
+
+export type PatchOpStatus = "pending" | "accepted" | "rejected" | "conflict";
+
+export interface ConflictInfo {
+  opId: string;
+  entityId: string;
+  changedInSeq: number | null;
+  reason: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface OpDecision {
+  at: string;
+  editedFrom?: unknown;
+  reason?: string;
+  legacy?: boolean;
+}
+
+export type PatchOp =
+  | { kind: "add_node"; nodeId: string }
+  | { kind: "add_edge"; edgeId: string }
+  | { kind: "update_node"; nodeId: string; set: Partial<NodeKnowledge>; expect: Partial<NodeKnowledge> }
+  | { kind: "remove_node"; nodeId: string; expect: Partial<NodeKnowledge> }
+  | { kind: "update_edge"; edgeId: string; set: { type: EdgeType }; expect: { type: EdgeType } }
+  | { kind: "remove_edge"; edgeId: string; expect: { type: EdgeType } }
+  | { kind: "merge_nodes"; fromId: string; intoId: string }
+  | { kind: "attach_source"; nodeId: string; sourceId: string; anchor: SourceAnchor | null; claimAttribution: ClaimAttribution }
+  | { kind: "set_frontier"; nodeId: string; set: FrontierKnowledge; expect: FrontierKnowledge | null }
+  | { kind: "clear_frontier"; nodeId: string; expect: FrontierKnowledge }
+  | { kind: "set_status"; nodeId: string; status: NodeStatus; stopNote: string | null; expect: { status: NodeStatus } };
+
+export interface PatchOperation {
+  id: string;
+  proposalId: string;
+  ord: number;
+  op: PatchOp;
+  dependsOn: string[];
+  status: PatchOpStatus;
+  decision: OpDecision | null;
+  conflict?: ConflictInfo;
+  committedRevisionId: string | null;
+  committedRevisionSeq: number | null;
+  createdAt: string;
+}
+
+export interface FieldDiff {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface DiffEntryAttribution {
+  authorship: Authorship;
+  generationType: GenerationType;
+  provenance: Provenance;
+  claimAttribution?: ClaimAttribution;
+}
+
+export type FrontierTransitionKind = "opened" | "reopened" | "resolved" | "changed";
+
+export type DiffEntry =
+  | {
+      id: string;
+      kind: "node_added";
+      entityType: "node";
+      entityId: string;
+      after: ExplorationNode;
+      domain: string;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "node_changed";
+      entityType: "node";
+      entityId: string;
+      before: ExplorationNode;
+      after: ExplorationNode;
+      changes: FieldDiff[];
+      domainBefore: string;
+      domainAfter: string;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "node_removed";
+      entityType: "node";
+      entityId: string;
+      before: ExplorationNode;
+      domain: string;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "node_merged";
+      entityType: "node";
+      entityId: string;
+      before: ExplorationNode;
+      mergedIntoId: string;
+      intoBefore: ExplorationNode | null;
+      intoAfter: ExplorationNode | null;
+      repointedEdges: Array<{ edgeId: string; before: ExplorationEdge; after: ExplorationEdge }>;
+      droppedEdges: ExplorationEdge[];
+      domain: string;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "edge_added";
+      entityType: "edge";
+      entityId: string;
+      after: ExplorationEdge;
+      betweenExisting: boolean;
+      sourceId: string;
+      targetId: string;
+      sourceDomain: string | null;
+      targetDomain: string | null;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "edge_changed";
+      entityType: "edge";
+      entityId: string;
+      before: ExplorationEdge;
+      after: ExplorationEdge;
+      changes: FieldDiff[];
+      sourceId: string;
+      targetId: string;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "edge_removed";
+      entityType: "edge";
+      entityId: string;
+      before: ExplorationEdge;
+      sourceId: string;
+      targetId: string;
+      sourceDomain: string | null;
+      targetDomain: string | null;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution;
+    }
+  | {
+      id: string;
+      kind: "frontier_transition";
+      entityType: "frontier";
+      entityId: string;
+      nodeId: string;
+      transition: FrontierTransitionKind;
+      statusBefore: NodeStatus;
+      statusAfter: NodeStatus;
+      frontierBefore: FrontierState | null;
+      frontierAfter: FrontierState | null;
+      domain: string;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution | null;
+    }
+  | {
+      id: string;
+      kind: "source_attached";
+      entityType: "anchor";
+      entityId: string;
+      anchorId: string;
+      nodeId: string;
+      sourceId: string;
+      anchor: SourceAnchor | null;
+      claimAttribution: ClaimAttribution;
+      domain: string | null;
+      revisionSeqs: number[];
+      opId: string | null;
+      attribution: DiffEntryAttribution | null;
+    };
+
+export interface RevisionRef {
+  kind: "revision";
+  seq: number;
+  revisionId: string;
+  createdAt: string;
+  historyComplete: boolean;
+}
+
+export interface DraftRef {
+  kind: "draft";
+  proposalId: string;
+  baseSeq: number;
+  headSeq: number;
+}
+
+export interface GraphDiff {
+  from: RevisionRef;
+  to: RevisionRef | DraftRef;
+  historyComplete: boolean;
+  label: string;
+  summary: DiffSummary;
+  entries: DiffEntry[];
+}
+
+export type ProposalDiff =
+  | {
+      available: true;
+      proposalId: string;
+      status: ProposalStatus;
+      base: RevisionRef;
+      head: RevisionRef;
+      preview: GraphDiff;
+      committed: GraphDiff | null;
+    }
+  | {
+      available: false;
+      proposalId: string;
+      reason: string;
+    };
+
 export interface GraphExport extends Graph {
   version: 1;
   exportedAt: string;
@@ -299,4 +610,9 @@ export interface GraphExport extends Graph {
   revisions: NodeRevision[];
   sessions: ExplorationSession[];
   events: GraphEvent[];
+  graphRevisions: GraphRevision[];
+  revisionChanges: GraphRevisionChange[];
+  proposalOperations: PatchOperation[];
+  sourceAnchors: NodeSourceAnchor[];
+  cursors: GraphCursor[];
 }

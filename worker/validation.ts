@@ -1,8 +1,9 @@
-import { ValidationError } from "../src/domain/repository";
+import { UnprocessableError, ValidationError, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
+  GENERATION_TYPES,
   LEVELS,
   NODE_STATUSES,
   NODE_TYPES,
@@ -11,9 +12,12 @@ import {
   type ClaimAttribution,
   type EdgeType,
   type FrontierInput,
+  type FrontierKnowledge,
   type NewEdge,
   type NewNode,
   type NodePatch,
+  type PatchOp,
+  type SourceAnchor,
 } from "../src/domain/types";
 
 type Json = Record<string, unknown>;
@@ -163,4 +167,268 @@ export function parseExplore(body: unknown): { useAi: boolean } {
   if (body === undefined || body === null) return { useAi: false };
   const o = object(body);
   return { useAi: o.useAi === true };
+}
+
+export function parseNonNegativeInt(raw: string | undefined, field: string): number {
+  if (raw === undefined || !/^\d+$/.test(raw)) {
+    throw new UnprocessableError(`${field} must be a non-negative integer`, "INVALID_REVISION");
+  }
+  return Number.parseInt(raw, 10);
+}
+
+export function parseDiffFrom(raw: string | undefined): number | "baseline" | "last_seen" {
+  if (raw === undefined || raw === "baseline") return "baseline";
+  if (raw === "last_seen") return "last_seen";
+  return parseNonNegativeInt(raw, "from");
+}
+
+export function parseDiffTo(raw: string | undefined): number | "head" {
+  if (raw === undefined || raw === "head") return "head";
+  return parseNonNegativeInt(raw, "to");
+}
+
+export function parseAckCursor(body: unknown): { revisionSeq: number } {
+  const o = object(body);
+  if (typeof o.revisionSeq !== "number" || !Number.isInteger(o.revisionSeq) || o.revisionSeq < 0) {
+    throw new UnprocessableError("revisionSeq must be a non-negative integer", "INVALID_CURSOR");
+  }
+  return { revisionSeq: o.revisionSeq };
+}
+
+function parseAnchor(value: unknown): SourceAnchor | null {
+  if (value === null || value === undefined) return null;
+  const o = object(value);
+  if (typeof o.lineStart !== "number" || typeof o.lineEnd !== "number" || typeof o.quote !== "string") {
+    throw new ValidationError("anchor must have lineStart, lineEnd, quote");
+  }
+  return { lineStart: Math.trunc(o.lineStart), lineEnd: Math.trunc(o.lineEnd), quote: o.quote };
+}
+
+function parseFrontierKnowledge(value: unknown): FrontierKnowledge {
+  const o = object(value);
+  const level = (v: unknown, field: string) => (v === null || v === undefined ? null : oneOf(LEVELS, v, field));
+  return {
+    potential: level(o.potential, "potential"),
+    uncertainty: level(o.uncertainty, "uncertainty"),
+    nextAction: o.nextAction === undefined ? null : nullableStr(o.nextAction, "nextAction"),
+    blockedBy: o.blockedBy === undefined ? null : nullableStr(o.blockedBy, "blockedBy"),
+    reopenCondition: o.reopenCondition === undefined ? null : nullableStr(o.reopenCondition, "reopenCondition"),
+  };
+}
+
+function parsePatchOpInput(raw: unknown): NewPatchOpInput {
+  const o = object(raw);
+  const kind = str(o.kind, "op.kind");
+  const opId = o.opId === undefined ? undefined : str(o.opId, "op.opId");
+  const dependsOn =
+    o.dependsOn === undefined
+      ? undefined
+      : Array.isArray(o.dependsOn)
+        ? o.dependsOn.map((d) => str(d, "dependsOn[]"))
+        : (() => {
+            throw new ValidationError("dependsOn must be an array");
+          })();
+
+  switch (kind) {
+    case "add_node": {
+      const n = object(o.node);
+      return {
+        opId,
+        kind: "add_node",
+        dependsOn,
+        node: {
+          id: n.id === undefined ? undefined : str(n.id, "node.id"),
+          type: oneOf(NODE_TYPES, n.type, "node.type"),
+          title: str(n.title, "node.title"),
+          body: n.body === undefined ? undefined : str(n.body, "node.body"),
+          domain: n.domain === undefined ? undefined : str(n.domain, "node.domain"),
+          confidence: n.confidence === undefined ? undefined : nullableNum(n.confidence, "node.confidence"),
+          status: n.status === undefined ? undefined : oneOf(NODE_STATUSES, n.status, "node.status"),
+          stopNote: n.stopNote === undefined ? undefined : nullableStr(n.stopNote, "node.stopNote"),
+          generationType: n.generationType === undefined ? undefined : oneOf(GENERATION_TYPES, n.generationType, "node.generationType"),
+          anchor: parseAnchor(n.anchor),
+          claimAttribution: n.claimAttribution === undefined ? undefined : parseClaimAttribution(n.claimAttribution),
+          frontier: n.frontier === undefined || n.frontier === null ? null : parseFrontierKnowledge(n.frontier),
+          x: n.x === undefined ? undefined : nullableNum(n.x, "node.x"),
+          y: n.y === undefined ? undefined : nullableNum(n.y, "node.y"),
+        },
+      };
+    }
+    case "add_edge": {
+      const e = object(o.edge);
+      return {
+        opId,
+        kind: "add_edge",
+        dependsOn,
+        edge: {
+          id: e.id === undefined ? undefined : str(e.id, "edge.id"),
+          sourceId: str(e.sourceId, "edge.sourceId"),
+          targetId: str(e.targetId, "edge.targetId"),
+          type: oneOf(EDGE_TYPES, e.type, "edge.type"),
+          generationType: e.generationType === undefined ? undefined : oneOf(GENERATION_TYPES, e.generationType, "edge.generationType"),
+        },
+      };
+    }
+    case "update_node":
+      return {
+        opId,
+        kind: "update_node",
+        dependsOn,
+        nodeId: str(o.nodeId, "nodeId"),
+        set: object(o.set),
+        expect: o.expect === undefined ? undefined : object(o.expect),
+      };
+    case "remove_node":
+      return {
+        opId,
+        kind: "remove_node",
+        dependsOn,
+        nodeId: str(o.nodeId, "nodeId"),
+        expect: o.expect === undefined ? undefined : object(o.expect),
+      };
+    case "update_edge": {
+      const setObj = object(o.set);
+      const expectObj = o.expect === undefined ? undefined : object(o.expect);
+      return {
+        opId,
+        kind: "update_edge",
+        dependsOn,
+        edgeId: str(o.edgeId, "edgeId"),
+        set: { type: oneOf(EDGE_TYPES, setObj.type, "set.type") },
+        expect: expectObj ? { type: oneOf(EDGE_TYPES, expectObj.type, "expect.type") } : undefined,
+      };
+    }
+    case "remove_edge": {
+      const expectObj = o.expect === undefined ? undefined : object(o.expect);
+      return {
+        opId,
+        kind: "remove_edge",
+        dependsOn,
+        edgeId: str(o.edgeId, "edgeId"),
+        expect: expectObj ? { type: oneOf(EDGE_TYPES, expectObj.type, "expect.type") } : undefined,
+      };
+    }
+    case "merge_nodes":
+      return {
+        opId,
+        kind: "merge_nodes",
+        dependsOn,
+        fromId: str(o.fromId, "fromId"),
+        intoId: str(o.intoId, "intoId"),
+      };
+    case "attach_source":
+      return {
+        opId,
+        kind: "attach_source",
+        dependsOn,
+        nodeId: str(o.nodeId, "nodeId"),
+        sourceId: o.sourceId === undefined ? undefined : str(o.sourceId, "sourceId"),
+        anchor: parseAnchor(o.anchor),
+        claimAttribution: o.claimAttribution === undefined ? undefined : parseClaimAttribution(o.claimAttribution),
+      };
+    case "set_frontier":
+      return {
+        opId,
+        kind: "set_frontier",
+        dependsOn,
+        nodeId: str(o.nodeId, "nodeId"),
+        set: parseFrontierKnowledge(o.set),
+        expect: o.expect === undefined ? undefined : o.expect === null ? null : parseFrontierKnowledge(o.expect),
+      };
+    case "clear_frontier":
+      return {
+        opId,
+        kind: "clear_frontier",
+        dependsOn,
+        nodeId: str(o.nodeId, "nodeId"),
+        expect: o.expect === undefined ? undefined : parseFrontierKnowledge(o.expect),
+      };
+    case "set_status": {
+      const expectObj = o.expect === undefined ? undefined : object(o.expect);
+      return {
+        opId,
+        kind: "set_status",
+        dependsOn,
+        nodeId: str(o.nodeId, "nodeId"),
+        status: oneOf(NODE_STATUSES, o.status, "status"),
+        stopNote: o.stopNote === undefined ? null : nullableStr(o.stopNote, "stopNote"),
+        expect: expectObj ? { status: oneOf(NODE_STATUSES, expectObj.status, "expect.status") } : undefined,
+      };
+    }
+    default:
+      throw new ValidationError(`unknown patch operation kind: ${kind}`);
+  }
+}
+
+export function parsePatchProposal(body: unknown): NewPatchProposal {
+  const o = object(body);
+  if (!Array.isArray(o.operations)) throw new ValidationError("operations must be an array");
+  const operations = o.operations.map(parsePatchOpInput);
+  let source: NewPatchProposal["source"];
+  if (o.source !== undefined) {
+    const s = object(o.source);
+    source = {
+      kind: oneOf(SOURCE_KINDS, s.kind ?? "text", "source.kind"),
+      origin: s.origin === undefined ? "unknown" : oneOf(SOURCE_ORIGINS, s.origin, "source.origin"),
+      name: s.name === undefined ? "Patch" : str(s.name, "source.name"),
+      content: str(s.content, "source.content"),
+    };
+  }
+  return {
+    source,
+    sourceId: o.sourceId === undefined ? undefined : str(o.sourceId, "sourceId"),
+    domain: o.domain === undefined ? undefined : str(o.domain, "domain"),
+    inputKind: o.inputKind === undefined ? undefined : oneOf(["import", "explore_next", "patch"] as const, o.inputKind, "inputKind"),
+    producingClaimOrigin: o.producingClaimOrigin === undefined ? undefined : oneOf(CLAIM_ORIGINS, o.producingClaimOrigin, "producingClaimOrigin"),
+    operations,
+  };
+}
+
+export function parseDecideOperations(body: unknown): DecideOperationsInput {
+  const o = object(body);
+  let accept: string[] | "all" | undefined;
+  if (o.accept === "all") {
+    accept = "all";
+  } else if (o.accept !== undefined) {
+    if (!Array.isArray(o.accept)) throw new ValidationError("accept must be 'all' or an array of opIds");
+    accept = o.accept.map((id) => str(id, "accept[]"));
+  }
+  let reject: string[] | undefined;
+  if (o.reject !== undefined) {
+    if (!Array.isArray(o.reject)) throw new ValidationError("reject must be an array of opIds");
+    reject = o.reject.map((id) => str(id, "reject[]"));
+  }
+  return {
+    accept,
+    reject,
+    includeDependencies: o.includeDependencies === true,
+    idempotencyKey: o.idempotencyKey === undefined ? undefined : str(o.idempotencyKey, "idempotencyKey"),
+    reason: o.reason === undefined ? undefined : str(o.reason, "reason"),
+  };
+}
+
+export function parseEditOperation(body: unknown): EditOperationInput {
+  const o = object(body);
+  const res: EditOperationInput = {};
+  if (o.op !== undefined) res.op = object(o.op) as Partial<PatchOp>;
+  if (o.node !== undefined) {
+    const n = object(o.node);
+    const nodePatch: NonNullable<EditOperationInput["node"]> = {};
+    if (n.type !== undefined) nodePatch.type = oneOf(NODE_TYPES, n.type, "node.type");
+    if (n.title !== undefined) nodePatch.title = str(n.title, "node.title");
+    if (n.body !== undefined) nodePatch.body = str(n.body, "node.body");
+    if (n.status !== undefined) nodePatch.status = oneOf(NODE_STATUSES, n.status, "node.status");
+    if (n.stopNote !== undefined) nodePatch.stopNote = nullableStr(n.stopNote, "node.stopNote");
+    if (n.confidence !== undefined) nodePatch.confidence = nullableNum(n.confidence, "node.confidence");
+    if (n.domain !== undefined) nodePatch.domain = str(n.domain, "node.domain");
+    if (n.claimAttribution !== undefined) {
+      const ca = parseClaimAttribution(n.claimAttribution);
+      nodePatch.claimAttribution = { origin: ca.origin ?? "unknown", speaker: ca.speaker ?? null, evidence: ca.evidence ?? null };
+    }
+    res.node = nodePatch;
+  }
+  if (o.edge !== undefined) {
+    res.edge = { type: oneOf(EDGE_TYPES, object(o.edge).type, "edge.type") };
+  }
+  return res;
 }

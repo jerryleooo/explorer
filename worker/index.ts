@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { NotFoundError, ValidationError, type GraphRepository } from "../src/domain/repository";
+import { ConflictError, NotFoundError, UnprocessableError, ValidationError, type GraphRepository } from "../src/domain/repository";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
 import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
@@ -10,7 +10,12 @@ import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import {
   parseAcceptProposal,
+  parseAckCursor,
+  parseDecideOperations,
+  parseDiffFrom,
+  parseDiffTo,
   parseEdgeType,
+  parseEditOperation,
   parseExplore,
   parseFrontier,
   parseImport,
@@ -19,6 +24,8 @@ import {
   parseNewEdge,
   parseNewNode,
   parseNodePatch,
+  parseNonNegativeInt,
+  parsePatchProposal,
   parseTitle,
 } from "./validation";
 
@@ -41,6 +48,8 @@ app.use(async (c, next) => {
 
 app.onError((err, c) => {
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+  if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
+  if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
   if (err instanceof AgentaabError) return c.json({ error: err.message, code: err.code }, err.status >= 500 ? 502 : 422);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (isSchemaMigrationError(err)) {
@@ -70,7 +79,41 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 
 app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null }));
 
-app.get("/graph", async (c) => c.json(await c.var.repo.getGraph()));
+app.get("/graph", async (c) => {
+  const revParam = c.req.query("revision");
+  if (revParam !== undefined) {
+    const seq = parseNonNegativeInt(revParam, "revision");
+    return c.json(await c.var.repo.getGraphAt(seq));
+  }
+  return c.json(await c.var.repo.getGraph());
+});
+
+app.get("/revisions/head", async (c) => c.json(await c.var.repo.getHead()));
+app.get("/revisions", async (c) => {
+  const beforeSeqRaw = c.req.query("beforeSeq");
+  const limitRaw = c.req.query("limit");
+  const beforeSeq = beforeSeqRaw !== undefined ? parseNonNegativeInt(beforeSeqRaw, "beforeSeq") : undefined;
+  const limit = limitRaw !== undefined ? parseNonNegativeInt(limitRaw, "limit") : undefined;
+  return c.json(await c.var.repo.listGraphRevisions({ beforeSeq, limit }));
+});
+app.get("/revisions/:seq", async (c) => {
+  const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
+  return c.json(await c.var.repo.getGraphRevision(seq));
+});
+
+app.get("/diff", async (c) => {
+  const from = parseDiffFrom(c.req.query("from"));
+  const to = parseDiffTo(c.req.query("to"));
+  return c.json(await c.var.repo.diffRevisions(from, to));
+});
+
+app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
+app.post("/cursors/last_seen/ack", async (c) => {
+  const { revisionSeq } = parseAckCursor(await c.req.json());
+  return c.json(await c.var.repo.ackCursor(revisionSeq, "last_seen"));
+});
+
+app.post("/patches", async (c) => c.json(await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json())), 201));
 
 app.post("/nodes", async (c) => c.json(await c.var.repo.createNode(parseNewNode(await c.req.json())), 201));
 app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.param("id"), parseNodePatch(await c.req.json()))));
@@ -103,6 +146,14 @@ app.post("/imports", async (c) => {
 });
 app.get("/proposals", async (c) => c.json(await c.var.repo.listProposals()));
 app.get("/proposals/:id", async (c) => c.json(await c.var.repo.getProposal(c.req.param("id"))));
+app.get("/proposals/:id/diff", async (c) => c.json(await c.var.repo.getProposalDiff(c.req.param("id"))));
+app.patch("/proposals/:id/operations/:opId", async (c) =>
+  c.json(await c.var.repo.editOperation(c.req.param("id"), c.req.param("opId"), parseEditOperation(await c.req.json()))),
+);
+app.post("/proposals/:id/decisions", async (c) =>
+  c.json(await c.var.repo.decideOperations(c.req.param("id"), parseDecideOperations(await c.req.json()))),
+);
+app.post("/proposals/:id/refresh", async (c) => c.json(await c.var.repo.refreshProposal(c.req.param("id"))));
 app.post("/proposals/:id/accept", async (c) => {
   const nodeIds = parseAcceptProposal(await c.req.json().catch(() => undefined));
   return c.json(await c.var.repo.acceptProposal(c.req.param("id"), nodeIds));
@@ -131,4 +182,5 @@ app.get("/export", async (c) => {
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 
+export { app };
 export default app satisfies ExportedHandler<Env>;
