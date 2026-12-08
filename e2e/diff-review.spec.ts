@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { SMALL, seedSmall } from "../scripts/seed-diff-fixture.mjs";
+import { SMALL, createPatch, seedSmall } from "../scripts/seed-diff-fixture.mjs";
 import { currentChange, layer, lens, node, nodeIds, openInput, rows, settle, useApp } from "./helpers";
 
 const app = useApp((api) => seedSmall(api));
@@ -141,4 +141,35 @@ test("AC2 rejecting a prerequisite blocks its dependent, which creates no change
   // Needs #14: its preview still applies a dependent of a rejected operation.
   await expect(row(page, "node-removed", SMALL.titles.y)).toHaveCount(0);
   expect((await app.get("/graph")).nodes.some((n: any) => n.id === app.seed.ids.y)).toBe(true);
+});
+
+test("AC9 a comparison with only a blocked operation keeps its review list and shows no change badges", async ({ page }) => {
+  const opId = `${app.seed.run}-blocked-only`;
+  const patch = await createPatch(app.api, {
+    source: { kind: "markdown", origin: "external", name: `${opId}.md`, content: "stale status note" },
+    domain: SMALL.domain,
+    operations: [{ opId, kind: "set_status", nodeId: app.seed.ids.q, status: "parked", stopNote: "later" }],
+  });
+  // The node moves on before anyone reviews, so refreshing leaves nothing but a conflict.
+  expect((await app.api("PATCH", `/nodes/${app.seed.ids.q}`, { status: "blocked" })).status).toBe(200);
+  expect((await app.api("POST", `/proposals/${patch.proposal.id}/refresh`)).status).toBe(200);
+  const view = await app.get(`/comparisons/view?compare=input:${patch.proposal.id}`);
+  expect(view.layers.pending?.entries ?? []).toEqual([]);
+
+  const list = page.getByRole("list", { name: "Blocked review operations" });
+  const check = async () => {
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByTestId("visible-totals")).toContainText(/^0 changes/);
+    await expect(rows(page)).toHaveCount(0);
+    await expect(page.locator(".branch-changes, .offscreen-indicator")).toHaveCount(0);
+    await expect(review(page)).toBeVisible();
+  };
+  await openInput(page, app.url, patch.proposal.id);
+  await check();
+  await page.reload();
+  await check();
+  await list.getByRole("button").first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("operation-inspector")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("op")).toBe(opId);
 });

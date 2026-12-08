@@ -1,0 +1,31 @@
+{
+  "note": "Wall-clock milliseconds measured from the test driver against vite dev; regionSwitch includes the camera animation and settle polling.",
+  "fixture": {
+    "nodes": 1093,
+    "edges": 1096,
+    "domains": 5,
+    "levels": 12
+  },
+  "browser": "Chromium 159.0.8154.6 (headless)",
+  "os": "darwin 27.0.0",
+  "cpu": "Apple M6 x12",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "timingsMs": {
+    "loadToFirstRegionFocus": 315,
+    "regionSwitch": 305,
+    "lensToFull": 72,
+    "modeToBefore": 68,
+    "modeToAfter": 86,
+    "lensToChanges": 576
+  },
+  "renderedNodes": {
+    "context/diff": 19,
+    "full/diff": 1095,
+    "full/before": 1092,
+    "full/after": 1094,
+    "changes/diff": 12
+  }
+}

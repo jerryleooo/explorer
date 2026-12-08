@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { backToContext, beginRun, loadRun, type CameraContext } from "../../src/domain/mapCamera";
 import { parseViewState, serializeViewState } from "../../src/domain/viewState";
@@ -84,7 +84,9 @@ export function useRuns(sources: MutableRefObject<RunSources>, onRestore: (conte
       active.current = undefined;
       userMoved.current = false;
       restore.current = { x: context.x, y: context.y, zoom: context.zoom };
-      setRestoreSeq((n) => n + 1);
+      // Same transition as the navigation: an urgent update would remount the canvas
+      // being left, which would take the viewport meant for the one returned to.
+      startTransition(() => setRestoreSeq((n) => n + 1));
       const url = new URL(context.path, window.location.origin);
       const state = parseViewState(url.search);
       if (state.compare) state.sel = context.selection ? `${context.selection.kind}:${context.selection.id}` : undefined;

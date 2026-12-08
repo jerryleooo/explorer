@@ -293,7 +293,12 @@ export async function seedLarge(api, run = `l${Date.now().toString(36)}`) {
   const branchA = id(0, 11, 2);
   const branchB = id(3, 11, 20);
   const accepted = await createPatch(api, {
-    source: { kind: "markdown", origin: "external", name: `${run}-field-report.md`, content: "> Lab: 高温老化失效\n> Ops: relayer outage" },
+    source: {
+      kind: "markdown",
+      origin: "external",
+      name: `${run}-field-report.md`,
+      content: "> Lab: 高温老化失效\n> Ops: relayer outage\n> Ops: cross-domain settlement note\n> Lab: 旧结论已废弃",
+    },
     operations: [
       {
         opId: `${run}-acc-a`,
@@ -328,6 +333,9 @@ export async function seedLarge(api, run = `l${Date.now().toString(36)}`) {
       { opId: `${run}-acc-rm-edge`, kind: "remove_edge", edgeId: doomedEdge },
       { opId: `${run}-acc-rm`, kind: "remove_node", nodeId: doomed, dependsOn: [`${run}-acc-rm-edge`] },
       { opId: `${run}-acc-shared`, kind: "update_node", nodeId: shared, set: { title: LARGE_CHANGE_TITLES.sharedAfter } },
+      // Evidence next to the link-only and removal sites, so every region has a quote to read.
+      { opId: `${run}-acc-quote-cross`, kind: "attach_source", nodeId: id(3, 10, 22), anchor: { lineStart: 3, lineEnd: 3, quote: "> Ops: cross-domain settlement note" } },
+      { opId: `${run}-acc-quote-doomed`, kind: "attach_source", nodeId: id(3, 11, 24), anchor: { lineStart: 4, lineEnd: 4, quote: "> Lab: 旧结论已废弃" } },
       // Cross-domain edge.
       { opId: `${run}-acc-cross`, kind: "add_edge", edge: { id: `${run}-edge-cross`, sourceId: id(0, 10, 2), targetId: id(3, 10, 22), type: "similar_to" } },
     ],

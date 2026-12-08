@@ -571,8 +571,10 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
             onStepChange={step}
             onStepRegion={stepToRegion}
             onSelectBlocked={(opId) => {
-              const blocked = data.review.blockedReviewOps.find((b) => b.opId === opId);
-              const target = blocked?.entityId && model.nodeState.has(blocked.entityId) ? blocked.entityId : null;
+              // A conflicted operation names its entity on the operation, not in the preview's list.
+              const entityId =
+                data.review.blockedReviewOps.find((b) => b.opId === opId)?.entityId ?? ops.find((o) => o.op.id === opId)?.op.conflict?.entityId;
+              const target = entityId && model.nodeState.has(entityId) ? entityId : null;
               const ctx = target ? runs.start() : state.ctx;
               update({ op: opId, change: undefined, sel: undefined, ctx });
               if (target) {
@@ -624,7 +626,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               {hint && <p className="comparison-banner" role="status" data-testid="reveal-hint">{hint}</p>}
               <ComparisonNotices
                 view={view}
-                blockedCount={data.review.blockedReviewOps.length}
+                blockedCount={ops.filter((o) => o.blocked).length}
                 changeCount={viewChanges(view).length}
                 state={state}
                 update={update}

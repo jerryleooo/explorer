@@ -154,8 +154,10 @@ test("AC10 Back to Context returns to the run origin, also after a reload", asyn
 
 test("AC10 Back explains when the origin's selection no longer exists", async ({ page }) => {
   await openInput(page, app.url, app.seed.proposals.b2, "&lens=full");
-  const doomed = (await app.api("POST", "/nodes", { type: "finding", title: "临时节点 temporary", domain: SMALL.domain, x: 340, y: 330, parent: { nodeId: app.seed.ids.q, edgeType: "led_to" } })).body.node.id;
+  const doomed = (await app.api("POST", "/nodes", { type: "finding", title: "临时节点 temporary", domain: SMALL.domain, x: -340, y: 170, parent: { nodeId: app.seed.ids.q, edgeType: "led_to" } })).body.node.id;
   await page.reload();
+  await settle(page);
+  await page.getByRole("button", { name: "Fit View" }).click();
   await settle(page);
   await node(page, doomed).click();
   await backgroundPan(page);

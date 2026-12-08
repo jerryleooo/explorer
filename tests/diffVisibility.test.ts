@@ -89,4 +89,21 @@ describe("AC4: visibility partition", () => {
     expect(indicators.reduce((sum, i) => sum + i.count, 0)).toBe(model.changes.length);
     expect(indicators.every((i) => i.left >= 0 && i.left <= 800 && i.top >= 0)).toBe(true);
   });
+
+  it("AC8: pointers towards the same direction never cover each other", () => {
+    const regions = ["a", "b", "c", "d", "e"].map((id) => ({ id, changeIds: [id] }));
+    const visibility = new Map(regions.map((r) => [r.id, { state: "offscreen" as const }]));
+    const locations = new Map(regions.map((r) => [r.id, [r.id]]));
+    // All far below and to the right, so every pointer clamps into the same corner.
+    const positions = new Map(regions.map((r, i) => [r.id, { x: 20_000 + i, y: 20_000 + i }]));
+    const size = { width: 800, height: 600 };
+    const indicators = offscreenIndicators(regions, visibility, locations, positions, { x: 0, y: 0, ...size }, size);
+    for (const [i, a] of indicators.entries()) {
+      expect(a.top).toBeGreaterThanOrEqual(14);
+      expect(a.top).toBeLessThanOrEqual(size.height - 14);
+      expect(a.left).toBeGreaterThanOrEqual(94);
+      expect(a.left).toBeLessThanOrEqual(size.width - 94);
+      for (const b of indicators.slice(i + 1)) expect(Math.abs(a.top - b.top) >= 28 || Math.abs(a.left - b.left) >= 188).toBe(true);
+    }
+  });
 });

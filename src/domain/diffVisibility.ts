@@ -212,6 +212,10 @@ export function aggregateText(aggregate: Aggregate): string {
     .join(" · ");
 }
 
+/** Space one pointer takes on screen (its widest label plus a gap). */
+export const INDICATOR_WIDTH = 188;
+export const INDICATOR_HEIGHT = 28;
+
 export interface OffscreenIndicator {
   regionId: string;
   count: number;
@@ -258,12 +262,25 @@ export function offscreenIndicators(
       angle: Math.atan2(dy, dx),
     });
   }
-  // Keep pointers that land on the same spot from covering each other.
-  result.sort((a, b) => a.top - b.top || a.left - b.left);
-  for (let i = 1; i < result.length; i++) {
-    const previous = result[i - 1]!;
-    const current = result[i]!;
-    if (Math.abs(current.top - previous.top) < 28 && Math.abs(current.left - previous.left) < 90) current.top = previous.top + 28;
+  return separate(result, size);
+}
+
+/** Moves pointers that would cover each other to the nearest free row, whole and inside the canvas. */
+function separate(indicators: OffscreenIndicator[], size: { width: number; height: number }): OffscreenIndicator[] {
+  const clamp = (value: number, half: number, length: number) => Math.min(Math.max(value, half), Math.max(half, length - half));
+  const placed: OffscreenIndicator[] = [];
+  for (const item of [...indicators].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    const left = clamp(item.left, INDICATOR_WIDTH / 2, size.width);
+    const start = clamp(item.top, INDICATOR_HEIGHT / 2, size.height);
+    const free = (top: number) =>
+      top >= INDICATOR_HEIGHT / 2 &&
+      top <= size.height - INDICATOR_HEIGHT / 2 &&
+      placed.every((other) => Math.abs(other.top - top) >= INDICATOR_HEIGHT || Math.abs(other.left - left) >= INDICATOR_WIDTH);
+    let top = start;
+    for (let row = 1; !free(top) && row * INDICATOR_HEIGHT <= size.height; row++) {
+      top = free(start + row * INDICATOR_HEIGHT) ? start + row * INDICATOR_HEIGHT : start - row * INDICATOR_HEIGHT;
+    }
+    placed.push({ ...item, left, top: free(top) ? top : start });
   }
-  return result;
+  return placed;
 }
