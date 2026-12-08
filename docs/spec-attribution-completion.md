@@ -230,10 +230,27 @@ Verification runs locally only: `node:sqlite` tests plus local Wrangler D1 (`--p
 | **C6** | S4 | Analyst report "HBM supply will be constrained" (external) and personal note "HBM demand may be overestimated" (personal). Manual-merge external into personal without the flag, then with it. Exercise a conflicting merge candidate in ProposalPage | Without the flag: `409 ATTRIBUTION_CONFLICT` and the graph is unchanged. With the flag: `mixed`, basis `merge`, and both originals recoverable (events + #6 anchors). The candidate UI defaults to Keep separate, and Link as `contradicts` creates the edge with both nodes intact. A same-perspective merge behaves exactly as before | Test + local HTTP/UI output |
 | **C7** | S4 | "Make my own version" from the external analyst node | A new node with origin `personal` and basis `human`, linked `derived_from` beneath the original. The original's attribution, anchors and status are unchanged | Test + UI screenshot |
 
-When C1–C7 pass and are merged, #3 can be closed. Hosted agentaab verification of the AI extraction path stays tracked as "pending production" (§9) and does not block the closure.
+When C1–C7 pass locally and are merged, #3 can be closed. The closing comment lists the §9 production-only checks as "pending production". They run after the Access-protected deployment, which happens only once all issues pass acceptance.
 
-## 9. Authorization Limits & Pending-Production Items
+## 9. Production Premise, Authorization Limits & Pending-Production Items
 
+**Production premise (decided 2026-12-08).**
+- Production will be a new `explorer` Worker with its own D1 database.
+- Cloudflare Access in front of the Worker restricts every route (UI and `/api/*`) to Jerry's own identity.
+- It is deployed only after all Explorer issues pass acceptance. No resources exist or are created now.
+
+This design relies on that premise and adds no auth of its own:
+- "You" in UI copy and evidence (`Corrected by you`, `source reclassified by you`), and `actor: human` in events and #6 manual revisions, mean the single Access-authenticated owner. No per-user identity is stored or needed.
+- The `PATCH /api/sources/:id`, `PATCH /api/nodes/:id` and merge endpoints are owner-only by virtue of Access. They must not be reachable through any route that bypasses Access. Cross-workspace IDs still return `404` (the existing workspace scoping).
+- Local verification (C1–C7) runs without Access. Access itself is not part of this acceptance.
+
+**Limits:**
 - No production deployment, no remote D1 migration, no Cloudflare resource creation. `wrangler.jsonc` still has a placeholder `database_id`.
-- No publishing of `capability/extract-exploration-graph.json` to hosted agentaab and no paid or live LLM calls. The hosted AI path for #3 criteria 2–3 is verified only against local contract fixtures. It must be re-verified once a production target and capability publish are authorized.
+- Applying the S3 migration to the future production D1 is part of the deployment after all issues pass acceptance, not of this work.
+- No publishing of `capability/extract-exploration-graph.json` to hosted agentaab and no paid or live LLM calls.
+
+**Waiting on the production environment** (to be verified after deployment, behind Access):
+- (a) The hosted AI extraction path for #3 criteria 2–3 is so far verified only against local contract fixtures. It needs the updated capability published to agentaab.
+- (b) Remote D1 migrations `0003` → `0005` applied, with C3–C5 re-checked against the production D1.
+- (c) C2, C5 and C7 UI checks behind Access.
 - No change to canvas layout, sidebar architecture or visual theme beyond the controls listed above.
