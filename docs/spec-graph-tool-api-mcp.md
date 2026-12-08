@@ -2,9 +2,10 @@
 
 - **Issue:** [jerryleooo/explorer#21](https://github.com/jerryleooo/explorer/issues/21) (body confirmed 2026-12-08)
 - **Builds on:** [#20](https://github.com/jerryleooo/explorer/issues/20) — [`docs/spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (Graph Query Service, bounds, trust labels, `RevisionRef`); [#6](https://github.com/jerryleooo/explorer/issues/6) — [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (patch contract, validator, revisions); [#7](https://github.com/jerryleooo/explorer/issues/7) (human review)
-- **Coordinates with:** agentaab [#1473](https://github.com/jerryleooo/agentaab/issues/1473) (run-scoped read-only tools and delegation), [#1472](https://github.com/jerryleooo/agentaab/issues/1472) (structured results and validator repair loop), [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood, integration acceptance); Explorer #9 (product integration), #16/#17 (interchange)
+- **Coordinates with:** agentaab [#1473](https://github.com/jerryleooo/agentaab/issues/1473) (run-scoped read-only tools and delegation; contract in agentaab PR [#1477](https://github.com/jerryleooo/agentaab/pull/1477) @ `1a5cc1a7`, `docs/plans/2026-12-08-run-scoped-app-context-tools-1473-{spec,tech-design}.md`), [#1472](https://github.com/jerryleooo/agentaab/issues/1472) (structured results and validator repair loop), [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood, integration acceptance); Explorer #9 (product integration), #16/#17 (interchange)
 - **Authentication baseline:** #9's merged design §13.4 — Cloudflare Access ("Jerry only") in front of the Worker, Worker-side `Cf-Access-Jwt-Assertion` verification, separate `worker/dev.ts` dev entry. Its pending decision 1 ("inbound authentication for agentaab → #21 tools behind Access … chosen in #21's design") is answered in §3.3
-- **Status:** Design Review (Stage 1), revision 1 (draft prepared while #20 was in review; opened after #20 merged)
+- **Versioned contract:** `agentaab.run-tool-binding.v1` (agentaab side) ↔ `explorer-tools/v1` (this document). §4, §5.3, §7.1 and §10 are kept 1:1 with #1477 spec §2–§4; a change to either side is a `v2` (§10.3)
+- **Status:** Design Review (Stage 1), revision 2 (aligned with #1477 and Jerry's D1–D5 rulings of 2026-12-09; PR opened only after #20 merges)
 
 ## 1. Product Boundary & Goal
 
@@ -36,7 +37,7 @@ The tools are exposed twice, through one implementation: a versioned REST API an
 | Tools in single-agent runs | `single-agent-definition-v1`: tool kinds `mcp` (with `endpoint`) and `function`; limits `max_tool_calls`, `max_parallel_tool_calls` (≤ 8, #1016 closed) | Bounded tool-using runs exist |
 | Tool credentials | `runtimeAgentSkillExecution.ts` → `createRuntimeWorkspaceConnectionResolvers(env, { appSlug, appType })` → **creator workspace connection** credentials (`static_secret`, `bearer`, OAuth kinds) | **One credential per creator connection.** There is no per-End-User, per-run credential, and no trusted per-run injection of workspace scope or revision |
 | End-User delegated connectors | #1355 **open** | Not available |
-| Run-scoped application context tools | #1473 **open**, no linked PR | Not available |
+| Run-scoped application context tools | #1473 **open**; contract PR #1477 open (docs only, HEAD `1a5cc1a7`), implementation not started | Not available; contract agreed in §10 |
 | Strict structured results / validator repair | #1472 **open**, no linked PR | Not available |
 | Explorer dogfood | #1476 **open**, tracking only | Integration acceptance lives there |
 
@@ -66,7 +67,7 @@ The tools are exposed twice, through one implementation: a versioned REST API an
 | --- | --- |
 | **Principal** | The verified Access identity of a user who authorizes a run (§3) |
 | **Tool grant** | A server-side record that authorizes one agent run to call a set of tools on one workspace at one revision until an expiry. Presented as an opaque bearer token |
-| **Run binding** | The grant's association with exactly one agent run (`runRef`), checked on every call (§4.3) |
+| **Run binding** | The grant's association with exactly one agent run (`runRef`). For agentaab grants it is fixed **before any tool call**, either at mint (`prebound_run_id`) or by a one-time bind proof (`explicit_bind_proof`); there is no first-call binding (§4.3) |
 | **Tool call** | One invocation of one tool through REST or MCP, with one audit record |
 | **Candidate digest** | SHA-256 of the normalized patch submitted to `graph_validate_patch` (§5.6) |
 
@@ -98,39 +99,54 @@ interface WorkspaceAuthorizer {
 
 The middleware verifies the `Cf-Access-Jwt-Assertion` exactly as #9 §13.4 specifies (team issuer, team keys only, RS256, `aud`, `exp`/`nbf`), and #21 reuses it unchanged. #21 adds only the `service` case below.
 
-### 3.2 Production premise and route classes
+### 3.2 Production premise, Jerry's rulings and route classes
 
-**Decided by Jerry:** a new `explorer` Worker and D1 database behind Cloudflare Access that admits **only Jerry**; deployment only after every Explorer issue passes acceptance; no resources or credentials are created now. Everything in this section that goes beyond "only Jerry" is listed in §13 as pending Jerry's decision and is **off by default**.
+**Decided by Jerry:** a new `explorer` Worker and D1 database behind Cloudflare Access that admits **only Jerry**; deployment only after every Explorer issue passes acceptance; no resources or credentials are created now.
+
+**Rulings on D1–D5 (2026-12-09).** These replace the earlier pending-decision list; only the D3 parameters in §13 are still open.
+
+| # | Ruling | Effect on this design |
+| --- | --- | --- |
+| D1 | **Approved, test environment only.** Machine access by agentaab is allowed in the **isolated test environment** (§3.6) and **only on the tool routes**, with an Access service token **plus** a per-run grant, for the read-only tools and the side-effect-free `graph_validate_patch` | §3.3 applies to the test environment. **Production authorization is not widened this round:** the production Worker ships with the service caller disabled (§3.3, "Configuration") |
+| D2 | **Rejected.** No service token for desktop MCP clients | Desktop and stdio use Jerry's interactive `cloudflared` login (§3.4) |
+| D3 | **Approved in direction.** The isolated test environment for the live agentaab test | Domain, cost cap and Access creation method await Jerry's confirmation (§13). Until then: no resources, no credentials, no integration runs |
+| D4 | **Rejected.** Agents never mint their own grants; no non-browser conversation push; no general unattended access | Only Explorer server code (for its own runs) and Jerry (interactively) mint grants (§4.2). The service caller can bind and self-revoke a grant it already holds, never create one |
+| D5 | **Approved.** Settle the #1473 contract first, implement in parallel with #21 | §10 is the agreed contract, 1:1 with #1477 |
 
 | Routes | Edge (Access) | Worker check (always, not only the edge) | Then |
 | --- | --- | --- | --- |
-| Every existing and new `/api/*` route except the three tool routes, incl. `/api/v1/grants*` | The main Access application, policy "Jerry only" | User assertion, `aud` = main app tag, identity = Jerry (#9 §13.4) | Normal handling; grants are minted only here (§4.2) |
-| `GET /api/v1/tools`, `POST /api/v1/tools/:name`, `POST /mcp` | **Default:** covered by the same main application ("Jerry only"). **Only if Jerry approves D1 (§13):** a second Access application scoped to exactly these paths, policy = Jerry **or** the one agentaab service token | User assertion as above, **or** (D1 only) a service assertion per §3.3 | **Plus** a valid grant (§4.4). Neither assertion alone reads any data |
+| **Human routes:** every existing and new `/api/*` route except the tool routes below, incl. `POST /api/v1/grants`, `GET /api/v1/grants/:id`, `GET /api/v1/grants/:id/audit` | The main Access application, policy "Jerry only" | User assertion, `aud` = main app tag, identity = Jerry (#9 §13.4). A service assertion is always `403` | Normal handling; grants are minted only here or by Explorer server code (§4.2) |
+| **Tool routes:** `GET /api/v1/tools`, `POST /api/v1/tools/:name`, `POST /mcp`, `POST /api/v1/grants/:id/bind`, `POST /api/v1/grants/:id/revoke` | **Production:** the same main application ("Jerry only"); no service token. **Isolated test environment only (D1):** a second Access application scoped to exactly these paths, policy = Jerry **or** the one test service token | User assertion as above, **or** (test environment only) a service assertion per §3.3 | **Plus** a valid grant (§4.4). Neither assertion alone reads any data. `bind`/`revoke` act only on the grant whose bearer token is presented (§4.3) |
 
-Service assertions are rejected on every route outside the three tool routes, even if Access were misconfigured to forward one.
+`POST /api/v1/grants/:id/revoke` is in both classes: Jerry may revoke any of his grants with his user assertion; a service caller may revoke only the grant it presents (§4.3). Service assertions are rejected on every route outside the tool routes, even if Access were misconfigured to forward one.
 
-### 3.3 Machine access: Access service token (only if Jerry approves D1)
+### 3.3 Machine access: Access service token (isolated test environment only, D1)
 
-**Recommendation:** an Access service token limited to the tool paths, combined with #21's run-scoped grant. No Access bypass on any path (a bypass would leave the grant as the only check on an internet-facing route).
+An Access service token limited to the tool routes, combined with #21's run-scoped grant. No Access bypass on any path (a bypass would leave the grant as the only check on an internet-facing route). This matches #1477 spec §3.1.
 
 | Aspect | Design |
 | --- | --- |
-| **Issuance** | Jerry creates one service token ("agentaab → explorer tools") in Cloudflare Zero Trust, with an expiry (for example one year), and adds it to the tool-path application's policy with a Service Auth rule. The implementer creates nothing |
-| **Where the secret lives** | The client secret exists only in Cloudflare and in **agentaab**, as a creator workspace connection credential (`static_secret` headers `CF-Access-Client-Id` / `CF-Access-Client-Secret`), the mechanism agentaab already has (§1.1). It never reaches Explorer, the repository, prompts, tool results, audit rows or logs. Explorer stores only the **client ID** (not secret) in Worker configuration `ACCESS_SERVICE_CLIENT_IDS` |
-| **Worker-side verification** (never trust the edge alone) | Same verifier as #9 §13.4: team issuer, team keys only, RS256, `exp`/`nbf`. Additionally, for a service assertion: `aud` must equal the **tool-path application's** tag (`ACCESS_TOOLS_AUD`, configuration), the token must carry no user `email`, and its `common_name` must be in `ACCESS_SERVICE_CLIENT_IDS`. Request headers named `CF-Access-Client-*` are ignored by the Worker; only the signed assertion counts |
+| **Configuration** | The service caller is enabled only when both `ACCESS_TOOLS_AUD` and `ACCESS_SERVICE_CLIENT_IDS` are set. The production configuration leaves them **unset**, so every service assertion there is `403`. Enabling machine access in production would be a new decision by Jerry, not a configuration change by an implementer |
+| **Issuance** | After Jerry confirms the D3 parameters (§13), Jerry creates one service token ("agentaab → explorer tools, test") in Cloudflare Zero Trust with an expiry, and adds it to the test tool-path application's policy with a Service Auth rule. The implementer creates nothing |
+| **Where the secret lives** | Only in Cloudflare and in **agentaab**: an encrypted workspace tool connection with provider `cloudflare_access_service_token`, bound to the Explorer test origin and the path prefixes `/mcp`, `/api/v1/tools/`, `/api/v1/grants/` (#1477 spec §3.1). agentaab's released capability holds only a reference `edge_credential_ref`. The secret never reaches Explorer, the repository, prompts, tool results, audit rows, traces or logs. Explorer stores only the **client ID** (not secret) in `ACCESS_SERVICE_CLIENT_IDS` |
+| **Worker-side verification** (never trust the edge alone) | Same verifier as #9 §13.4: team issuer, team keys only, RS256, `exp`/`nbf`. Additionally, for a service assertion: `aud` must equal `ACCESS_TOOLS_AUD`, the token must carry no user `email`, its `common_name` must be in `ACCESS_SERVICE_CLIENT_IDS`, and the route must be a tool route. Request headers named `CF-Access-Client-*` are ignored by the Worker; only the signed assertion counts |
 | **Mapping to scope** | The service token identifies the **caller** (agentaab), never the data scope. Scope comes only from the grant (§4): workspace, Jerry as `principalId`, tools, revision, run, expiry. A service caller with no grant gets `401 TOKEN_MISSING` |
-| **Mapping to audit** | Every audit row records `caller_kind` (`user` / `service`) and `caller_id` (Jerry's identity or the service client ID) next to the grant and run IDs (§8), so each read is attributable to both the machine caller and the run Jerry authorized |
-| **Rotation** | Create a new token → add it to the policy → add its client ID to `ACCESS_SERVICE_CLIENT_IDS` → update the agentaab connection → verify one call → remove the old client ID and delete the old token. Both IDs are accepted only during that window. Cloudflare's expiry forces rotation at least yearly |
-| **Revocation** | Any one of: delete the token or remove it from the policy (edge), or remove its client ID from `ACCESS_SERVICE_CLIENT_IDS` (Worker), or revoke grants (§4.2). The first two stop all agentaab calls immediately; grants stop single runs |
+| **Mapping to audit** | Every audit row records `caller_kind` (`user` / `service`) and `caller_id` (Jerry's identity or the service client ID) next to the grant, run and tool-call IDs (§8), so each read is attributable to both the machine caller and the run Explorer started |
+| **Rotation** | Create a new token → add it to the policy → add its client ID to `ACCESS_SERVICE_CLIENT_IDS` → update the agentaab connection → verify one call → remove the old client ID and delete the old token. Both IDs are accepted only during that window. The token's expiry forces rotation |
+| **Revocation** | Any one of: delete the token or remove it from the policy (edge), remove its client ID from `ACCESS_SERVICE_CLIENT_IDS` (Worker), or revoke grants (§4.2). The first two stop all agentaab calls immediately (agentaab treats the edge `401`/`403` as fatal, #1477 spec §2.5); grants stop single runs. Tearing down the test environment deletes the token |
 
 ### 3.4 Desktop MCP clients and the local stdio bridge use the same checks
 
-- **Against production (after deployment):** the stdio bridge (§6.3) authenticates as **Jerry**, not as a machine: it obtains Jerry's Access user token through `cloudflared access login` / `cloudflared access token -app=<explorer URL>` (Jerry's interactive login, cached by `cloudflared`) and sends it with each request, so the Worker sees the same Jerry user assertion as the browser. It also sends a grant that Jerry minted (§4.2). This stays "only Jerry" and adds **no new credential**. A separate service token for desktop clients is **not** proposed; if wanted, it is decision D2 (§13).
+- **Against production (after deployment):** the stdio bridge (§6.3) authenticates as **Jerry**, not as a machine: it obtains Jerry's Access user token through `cloudflared access login` / `cloudflared access token -app=<explorer URL>` (Jerry's interactive login, cached by `cloudflared`) and sends it with each request, so the Worker sees the same Jerry user assertion as the browser. It also sends a grant that Jerry minted (§4.2). This stays "only Jerry" and adds **no new credential**. A service token for desktop clients was rejected (D2, §3.2).
 - **Locally:** the bridge talks to `pnpm dev`. Following #9 §13.4, the deployed entry `worker/index.ts` always mounts the Access middleware with no local switch; missing Access configuration gives `503 AUTH_NOT_CONFIGURED`. The dev entry `worker/dev.ts` supplies a fixed local Jerry identity and, for tests, a fixed local service caller and a two-user membership fixture; it is never in the production bundle (#9's bundle check). The grant checks, scope, budgets and audit run unchanged in both entries, so local tests exercise the same code path apart from JWT verification, which has its own tests (#9 §13.4 list plus the service-assertion cases in §11.3).
 
 ### 3.5 Multi-user
 
 Today there is one user and one workspace. The grant model already carries `principalId` and `workspaceId`, and every call re-checks `WorkspaceAuthorizer.canRead`, so adding users later changes the authorizer, not #21. The two-user acceptance tests (AC2) run in `worker/dev.ts` with a fixture authorizer backed by test membership rows; they prove isolation in code, not a production multi-user setup.
+
+### 3.6 Isolated test environment (D3, not created)
+
+The live agentaab test (AC4, #1476) runs only here, never against production. Shape, matching #1477 spec §5.2: a separate non-production Explorer Worker and D1 database holding only the synthetic #20 fixture; the main Access application ("Jerry only") plus the test tool-path application and its one service token (§3.3); Explorer's test origin in agentaab's trusted MCP origins. Its domain, cost cap and Access creation method are the only open items (§13). Until Jerry confirms them nothing is created, no credential exists and no integration run happens. The local slices (§12.2, 1–3) need none of it.
 
 ## 4. Tool Grants (Explorer-owned delegation)
 
@@ -138,45 +154,76 @@ Today there is one user and one workspace. The grant model already carries `prin
 
 ```ts
 interface ToolGrant {
-  id: string;                         // "grt_" + random
+  id: string;                         // "grt_" + random, matches ^grt_[A-Za-z0-9._-]{8,120}$ (#1477)
   workspaceId: string;
   principalId: string;                // the user who authorized the run
-  tools: ToolName[];                  // exact allowlist, subset of §5
-  revision: RevisionRef;              // { seq, revisionId } (#20 §12)
-  runRef: { issuer: "agentaab" | "local"; runId: string | null };  // §4.3
+  tools: ToolName[];                  // exact allowlist, subset of §5.1
+  revision: RevisionRef;              // { seq, revisionId } (#20 §12); the same shape as #1477 `revision`
+  runRef: {
+    issuer: "agentaab" | "local";
+    runId: string | null;             // agentaab: never usable while null (§4.3); local: always null
+    appSlug: string | null;           // agentaab: the capability Explorer starts; checked at bind
+  };
+  binding: null | {                   // only for explicit_bind_proof (§4.3)
+    clientRunId: string;              // ^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$, e.g. "crid_…"
+    proofHash: string | null;         // SHA-256 of the one-time bind secret; null after use
+    deadlineAt: string;               // ≤ createdAt + 60 s
+    boundAt: string | null;
+  };
   audience: "explorer-tools/v1";
-  limits: { maxCalls: number; maxResponseBytesTotal: number; maxCallMs: number };
+  limits: { maxCalls: number; maxResponseBytesTotal: number; maxCallMs: number; maxParallelCalls: number };  // §5.3
   createdAt: string; expiresAt: string;     // ≤ 15 minutes by default, hard max 60
   revokedAt: string | null;
   usage: { calls: number; responseBytes: number };
 }
 ```
 
-- **Token:** 256 random bits, base64url, prefixed `egt_`. Only its SHA-256 is stored. It is returned once, at mint time.
+- **Token:** 256 random bits, base64url, prefixed `egt_` (43 characters after the prefix, inside #1477's `^egt_[A-Za-z0-9_-]{32,256}$`). Only its SHA-256 is stored. It is returned once, at mint time.
 - **Opaque token instead of a JWT:** every call needs a database read anyway (revision checks, counters), and opaque tokens give immediate revocation, per-grant budgets and no signing-key management. The extra cost is one indexed D1 lookup per call, measured in §11.4.
+- **Scope digest:** `resource_scope_digest = "sha256:" + hex(SHA-256(canonicalJson({ audience, workspaceId, principalId })))`, computed at mint and handed to agentaab (§10.1). It is a correlation value agentaab may put in traces and compares on rebind; it is not a secret and not an authorization input. Explorer re-derives scope from the grant row on every call.
 
 ### 4.2 Minting
 
 | Who mints | How | When |
 | --- | --- | --- |
-| Explorer server, for its own agentaab invocations (#9 organize/ask turns) | Internal function `mintToolGrant`, called right before Explorer starts an agentaab run, with the turn's pinned base revision and the tool set that capability needs | Per run |
-| The authenticated user, for an external agent or desktop MCP client | `POST /api/v1/grants` (Access user identity, §3.2), body `{ tools, revision?, ttlSeconds? }`; `revision` defaults to head and is resolved and returned | On demand |
-| Local dev (`worker/dev.ts`) | `pnpm agent:grant:local -- --tools … --revision …` calls the dev Worker's grant route and prints a token for the local MCP client | Tests and local use |
+| Explorer server, for its own agentaab invocations (#9 organize/ask turns) | Internal function `mintToolGrant({ tools, revision, runRef, binding, limits, ttlSeconds })`, called by Explorer's server code with the turn's pinned base revision and the tool set the capability needs. Returns the token, grant ID, scope digest and, for `explicit_bind_proof`, the one-time bind secret. Explorer assembles the `tool_bindings` entry from these (§10.1) and keeps the token and bind secret only in memory for the outbound agentaab request | Per run; per rebind (§4.3) |
+| Jerry, for a desktop MCP client | `POST /api/v1/grants` (Access user identity, §3.2), body `{ tools, revision?, ttlSeconds? }`; `revision` defaults to head and is resolved and returned. Always `issuer = "local"` | On demand, interactively |
+| Local dev (`worker/dev.ts`) | `pnpm agent:grant:local -- --tools … --revision … [--issuer agentaab --mode prebound|bind-proof]` calls the dev Worker's grant route and prints the values a local test needs | Tests and local use |
 
-`POST /api/v1/grants/:id/revoke` revokes. Explorer also revokes a run's grant when it receives that run's terminal result (success, failure or cancel), so a finished run cannot keep reading.
+Nobody else mints: no tool route and no service caller can create a grant (D4). `POST /api/v1/grants/:id/revoke` revokes (§4.3). Explorer also revokes a run's grant when it receives that run's terminal result (success, failure, cancel, timeout), so a finished run cannot keep reading; agentaab does the same from its side (#1477 spec §4.2).
 
-### 4.3 Run binding and replay
+### 4.3 Run binding, revocation and replay (no `pending_binding` window)
 
-- A grant serves **one** run. For Explorer-started runs, `runRef.runId` is the agentaab run ID returned when the run is created. Until that ID is known, the grant is `pending_binding` and is bound by the first call that presents a run ID header (§4.4). Later calls with any other run ID are rejected with `GRANT_RUN_MISMATCH`.
-- Replaying a token in another run therefore fails, as long as the dispatcher sends the run ID header. That header must come from the trusted dispatcher, not from the model. Providing it is part of the agentaab #1473 contract (§10).
-- External clients (desktop MCP) have `runRef.issuer = "local"` and no run header. Their protection is a short expiry, a narrow tool list, the per-grant budget and explicit revocation.
+An earlier draft bound an agentaab grant on its first tool call. That left a window in which anyone holding a leaked token could bind it to a different run first. It is removed. **A tool route never accepts an agentaab grant whose `run_id` is null** (`403 GRANT_NOT_BOUND`), and nothing is ever bound implicitly. Every agentaab grant uses one of the two modes of #1477 spec §4.1:
+
+| Mode (`binding_proof.mode`) | Used for | Explorer side |
+| --- | --- | --- |
+| **`prebound_run_id`** | Durable agentaab runs (#1477 TD §4.2) | Explorer first creates the run with `tool_binding_mode: "deferred_grant"`; agentaab returns the run ID and holds the run in a not-queued waiting state for at most 60 s. Explorer then mints the grant **with `run_id` already set** and calls agentaab's `bind-tools`. The grant is usable only with that run ID; there is no unbound moment |
+| **`explicit_bind_proof`** | Synchronous runs (`chat-messages`, `completion-messages`) and single-request durable runs (#1477 TD §4.1) | Explorer mints the grant with `run_id = NULL`, a fresh `client_run_id`, a 256-bit one-time bind secret (`egb_…`, stored only as `bind_proof_hash`) and `bind_deadline_at ≤ created_at + 60 s`, and sends both in the same `tool_bindings` entry. Before the model's first turn, agentaab calls `POST /api/v1/grants/:id/bind` (below). Until that succeeds every tool route answers `403 GRANT_NOT_BOUND`, and the token alone cannot bind |
+
+**`POST /api/v1/grants/:id/bind`** (tool route; caller = the test service token in the isolated environment, or Jerry's user assertion in local tests):
+
+- Headers: `Authorization: Bearer egt_…`, `X-Agentaab-Run-Id`. Body: `{ run_id, client_run_id, bind_secret, app_slug }` (strict schema, ≤ 2 KB). `X-Agentaab-Run-Id` must equal `run_id`.
+- One atomic statement:
+  `UPDATE agent_tool_grants SET run_id = ?, bound_at = ?, bind_proof_hash = NULL WHERE id = ? AND token_hash = ? AND run_issuer = 'agentaab' AND run_id IS NULL AND bind_proof_hash = ? AND client_run_id = ? AND app_slug = ? AND revoked_at IS NULL AND expires_at > ? AND bind_deadline_at > ? RETURNING id`.
+  The proof is destroyed in the same statement, so it works at most once.
+- No row → a follow-up read of the grant (already authenticated by `id` + `token_hash`) picks the first matching code: `GRANT_REVOKED`, `GRANT_EXPIRED` (`401`); `run_issuer` not `agentaab` → `GRANT_BINDING_PROOF_INVALID` (`403`); `run_id` set → `GRANT_ALREADY_BOUND` (`409`); `GRANT_BINDING_EXPIRED` (deadline passed, `403`); otherwise `GRANT_BINDING_PROOF_INVALID` (`403`). An unknown token or a token that does not belong to `:id` is `401 TOKEN_INVALID`, the same as on tool routes. A failed bind changes nothing; the 60 s deadline bounds guessing, and the secret has 256 bits.
+- Success → `200 { bound: true, grant_id, run_id }`. Audited like a tool call (`tool = "grant.bind"`). agentaab drops the bind secret from memory (#1477 TD §4.1); Explorer drops its copy when the run request returns.
+
+**`POST /api/v1/grants/:id/revoke`:** Jerry may revoke any grant of his (user assertion). Any other caller must present the grant itself: `Authorization: Bearer egt_…` for that `:id` **and**, for a bound agentaab grant, `X-Agentaab-Run-Id` equal to its `run_id`. Idempotent: an already revoked or expired grant returns `200 { revoked: true }`. This is how agentaab self-revokes when a run ends (#1477 spec §4.2 item 4).
+
+**Rebind for durable runs (#1477 TD §4.2):** when a durable run's grant expires or is revoked, agentaab parks the run in `tool_binding:rebind`. Explorer, if it still wants the run to continue, mints a **new** grant for the same `run_id`, same workspace, principal, audience and revision, and a subset of the original tools, and submits it with `rebind-tools`. agentaab checks `(binding_id, tool_source, audience, resource_scope_digest, revision.seq, revision.revisionId)` are equal and the tool set is a subset; Explorer guarantees the same by construction and revokes the old grant if it is still active. `REVISION_MISMATCH`, `REVISION_UNAVAILABLE`, `GRANT_RUN_MISMATCH` and `WORKSPACE_FORBIDDEN` are terminal for the run and are never fixed by a rebind.
+
+**Replay.** A token presented with a different `X-Agentaab-Run-Id` than the grant's `run_id` gets `403 GRANT_RUN_MISMATCH`. For agentaab grants both `X-Agentaab-Run-Id` and `X-Agentaab-Tool-Call-Id` are **required** on every tool call (missing → `403 GRANT_RUN_MISMATCH` / `400 INVALID_ARGS`); they come from agentaab's trusted dispatcher, never from the model. agentaab's single bounded retry of a read-only call reuses the same tool-call ID (#1477 spec §2.5); Explorer counts it as another call against the budget and writes a second audit row with the same tool-call ID.
+
+**Local grants** (desktop MCP via Jerry's `cloudflared` login) have `runRef.issuer = "local"`, no run binding and no run headers. Their protection is Jerry's user assertion on every call, a short expiry, a narrow tool list, the per-grant budget and explicit revocation.
 
 ### 4.4 Request authentication
 
 - `Authorization: Bearer egt_…` only. Tokens in query strings, bodies or cookies are rejected (`401 TOKEN_LOCATION_INVALID`).
-- Checks, in order, fail closed: Access caller verified for the tool routes (§3.2) → token hash exists → not revoked → not expired → audience → tool in `tools` → run header matches the binding → per-grant budget (§7) → the workspace is still readable by the grant's `principalId` (`WorkspaceAuthorizer`, so removing a user's access stops their grants) → `revision.revisionId` still exists at `revision.seq` (#20 `REVISION_MISMATCH`).
-- Optional headers `X-Agentaab-Run-Id` and `X-Agentaab-Tool-Call-Id` are used for binding and audit correlation only.
-- Errors on this path return HTTP `401`/`403` with `WWW-Authenticate: Bearer error="invalid_token"` where applicable, and a code. They never say whether a token, grant or workspace exists beyond what the code requires.
+- Checks on tool calls, in order, fail closed: tool routes enabled (`AGENT_TOOLS_ENABLED`; off → `503 AGENT_API_DISABLED`) → Access caller verified for the tool routes (§3.2; no Access configuration → `503 AUTH_NOT_CONFIGURED`) → token hash exists → not revoked → not expired → audience → for `issuer = "agentaab"`: `run_id` not null (`GRANT_NOT_BOUND`) and run header equals it (`GRANT_RUN_MISMATCH`) → tool in `tools` → per-grant budget and parallelism (§7) → the workspace is still readable by the grant's `principalId` (`WorkspaceAuthorizer`, so removing a user's access stops their grants) → `revision.revisionId` still exists at `revision.seq` (§7.1).
+- `X-Agentaab-Run-Id` and `X-Agentaab-Tool-Call-Id` are used for binding checks and audit correlation only; they never widen scope.
+- Errors on this path return HTTP `401`/`403` with `WWW-Authenticate: Bearer error="invalid_token"` where applicable, and a code from §7.1. They never say whether a token, grant or workspace exists beyond what the code requires.
 
 ## 5. Tool Catalog (`src/agentTools/catalog.ts`)
 
@@ -212,6 +259,11 @@ P1 tools (`graph_find_similar`, `graph_get_frontiers`, `graph_get_history`, `gra
 | Calls per grant | 50 | 500 |
 | Response bytes per grant | 2 MB | 10 MB |
 | Time per call | 2 s | 10 s |
+| Concurrent calls per grant (`maxParallelCalls`) | 1 | 8 |
+| Grant lifetime (`expires_at − created_at`) | 15 min | 60 min |
+| Bind window (`explicit_bind_proof`) | 60 s | 60 s |
+
+These are the same numbers as #1477 spec §2.4; agentaab clamps its own limits to them and Explorer enforces them regardless of what agentaab sends.
 
 An oversized request gets `413 INPUT_TOO_LARGE` before parsing. Result sizes are bounded by #20's packing and limits. A final serialized-size check returns `RESULT_TOO_LARGE` (with a hint to lower `limit` or `maxChars`) instead of truncating JSON.
 
@@ -271,7 +323,7 @@ interface ValidatePatchResult {
 ### 6.2 Remote MCP endpoint (`worker/mcp.ts`)
 
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Anything else → JSON-RPC `-32601`.
-- Protocol versions: `2025-11-25` (what agentaab requires) and `2025-06-18`/`2025-03-26` for older clients. The server answers with the client's version when supported, else its latest.
+- Protocol versions: `2025-11-25` (what agentaab requires; #1477 fails closed on anything else, so for `2025-11-25` the server always answers `2025-11-25`) and `2025-06-18`/`2025-03-26` for older desktop clients. The server answers with the client's version when supported, else its latest.
 - Stateless: no `Mcp-Session-Id` is issued. Each POST carries the bearer token and is fully authorized. `GET /mcp` (server-sent stream) → `405`.
 - `tools/list` returns only the tools in the presenting grant. `tools/call` results: `structuredContent` = the tool output, `content` = one text block with the same JSON inside #20's data envelope, and `isError: true` with `{ code }` for tool-level errors.
 - `Origin` header: if present and not on the configured allowlist, reject (DNS-rebinding protection from the MCP spec). Browser clients are not a P0 use case.
@@ -291,14 +343,44 @@ MCP authorization-spec OAuth (protected-resource metadata, authorization server,
 | --- | --- |
 | `GET /api/v1/tools` | Catalog for the presenting grant (names, schemas, limits, version) |
 | `POST /api/v1/tools/:name` | Call a tool; body = tool input; response = tool output or `{ error, code }` |
-| `POST /api/v1/grants` | Mint a grant (authenticated user, §4.2) |
-| `GET /api/v1/grants/:id` | Grant metadata and usage (owner only; never the token) |
-| `POST /api/v1/grants/:id/revoke` | Revoke |
+| `POST /api/v1/grants` | Mint a `local` grant (Jerry's user assertion only, §4.2) |
+| `GET /api/v1/grants/:id` | Grant metadata and usage (Jerry only; never the token) |
+| `GET /api/v1/grants/:id/audit` | Returned refs per call (Jerry only, §8) |
+| `POST /api/v1/grants/:id/bind` | One-time bind for `explicit_bind_proof` (tool route, §4.3) |
+| `POST /api/v1/grants/:id/revoke` | Revoke (Jerry, or the holder of that grant, §4.3) |
 
 - Other methods on these routes → `405`.
 - **Budget enforcement** is one atomic statement per call before the tool runs: `UPDATE agent_tool_grants SET calls_used = calls_used + 1 WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND calls_used < max_calls RETURNING calls_used`. No row → `429 GRANT_BUDGET_EXHAUSTED` or `401 GRANT_EXPIRED`, decided by a follow-up read. Response bytes are added after the call. A call that would exceed the byte budget returns `RESULT_TOO_LARGE`.
 - Per-call time: #20 deadline plus a Worker-level timeout.
-- A simple per-grant rate limit (at most `max_parallel_tool_calls` concurrent calls, 8) is enforced with the same counter row. A global abuse rate limit is part of the deployment prerequisite (Cloudflare rate-limiting rules), not code.
+- Per-grant concurrency (at most the grant's `maxParallelCalls`, hard max 8) is enforced with the same counter row (`in_flight`), released in `finally`. A call over the cap gets `503 PARALLEL_LIMIT` with `Retry-After: 1` (not `GRANT_BUDGET_EXHAUSTED`, which would poison the binding); agentaab treats it as a transient upstream error. A global abuse rate limit is part of the deployment prerequisite (Cloudflare rate-limiting rules), not code.
+
+### 7.1 Error codes (`explorer-tools/v1`, 1:1 with #1477 spec §2.5)
+
+All errors use `{ error, code }` with IDs and numbers only. #20's internal codes are mapped at the tool boundary so agentaab sees exactly the enumerated set. Codes not in #1477's list fall into its opaque `run_tool_upstream_error` by design.
+
+| Code | HTTP | When | agentaab handling (#1477) |
+| --- | --- | --- | --- |
+| `AGENT_API_DISABLED` | 503 | Tool routes switched off | stop, fail closed |
+| `AUTH_NOT_CONFIGURED` | 503 | Deployed entry without Access configuration | stop, fail closed |
+| `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_LOCATION_INVALID` | 401 | No, unknown or misplaced bearer token | poison binding |
+| `GRANT_EXPIRED` / `GRANT_REVOKED` | 401 | Grant past `expires_at` / revoked | poison; durable may rebind |
+| `GRANT_NOT_BOUND` | 403 | agentaab grant with `run_id` null | poison, terminal |
+| `GRANT_RUN_MISMATCH` | 403 | Run header missing or ≠ `run_id` | poison, terminal |
+| `GRANT_BINDING_PROOF_INVALID` / `GRANT_BINDING_EXPIRED` | 403 | Bind: wrong proof, client run ID or app slug / deadline passed | fail before turn 1 |
+| `GRANT_ALREADY_BOUND` | 409 | Bind on a bound grant | fail before turn 1 |
+| `WORKSPACE_FORBIDDEN` | 403 | Principal lost read access | poison, terminal |
+| `TOOL_NOT_GRANTED` | 403 | Tool not in the grant | poison |
+| `REVISION_NOT_GRANTED` | 403 | Argument `revision` ≠ grant revision (#20) | poison |
+| `REVISION_MISMATCH` | 409 | `revisionId` at `seq` changed (#20) | terminal, never head fallback |
+| `REVISION_UNAVAILABLE` | 410 | #20 `REVISION_NOT_FOUND`, `REVISION_HISTORY_UNINITIALIZED` or `HISTORICAL_DELTA_TOO_LARGE`: the pinned revision can no longer be served. `error` names the #20 reason | terminal, never head fallback |
+| `GRANT_BUDGET_EXHAUSTED` | 429 | `maxCalls` or `maxResponseBytesTotal` used up | poison, stop |
+| `INVALID_ARGS` | 400 | Schema violation, unknown field (#20 `INVALID_QUERY`), missing tool-call ID | model may correct |
+| `CURSOR_INVALID` | 400 | #20 cursor check | model may correct |
+| `LIMIT_EXCEEDED` | 422 | A limit above its hard max, or #20 `BUDGET_TOO_SMALL` | model may correct |
+| `INPUT_TOO_LARGE` | 413 | Body over §5.3 | model may correct |
+| `RESULT_TOO_LARGE` | 422 | Serialized result or remaining byte budget exceeded | model may lower `limit` |
+| `TOOL_NOT_AVAILABLE` | 404 | Unknown, P1 or write tool name | model sees typed error |
+| `PARALLEL_LIMIT`, `SEARCH_INDEX_UNAVAILABLE` | 503 | Concurrency cap; #20 index building | opaque upstream error; one bounded retry |
 
 ## 8. Audit & Privacy
 
@@ -314,7 +396,9 @@ MCP authorization-spec OAuth (protected-resource metadata, authorization server,
 | --- | --- |
 | Model forges workspace, user, revision or tool in arguments | Strict schemas without those fields; scope from grant only (A1–A3) |
 | Token leaked into model context or traces | Token is only in the `Authorization` header set by Explorer or the trusted dispatcher; never in capability input, results, errors or audit (A5). agentaab must keep it out of provider messages and traces (#1473 contract) |
-| Token replay in another run | Run binding plus dispatcher run header (§4.3); short expiry; revoke on run end |
+| Token replay in another run | Run bound before any call (prebound or one-time bind proof); required dispatcher run header (§4.3); short expiry; revoke on run end |
+| Leaked token bound to an attacker's run | No implicit binding: unbound agentaab grants are unusable (`GRANT_NOT_BOUND`), binding needs the one-time 256-bit bind secret within 60 s, and the proof is destroyed on use (§4.3) |
+| Service token used beyond tools | Production has no service caller (D1); in the test environment it is limited to the tool routes at the edge and in the Worker, cannot mint grants, and reads nothing without a grant (§3.2, §3.3) |
 | Expired or revoked grant, user removed from workspace | Checked on every call; fail closed (§4.4) |
 | Cross-tenant reads by guessing IDs | #20 R1/R6: workspace-filtered SQL, unknown and foreign IDs indistinguishable, evidence only through refs visible at `r` |
 | Draft or unaccepted material | #20 reads accepted rows only; no draft scope in P0 |
@@ -325,27 +409,53 @@ MCP authorization-spec OAuth (protected-resource metadata, authorization server,
 | DNS rebinding / browser misuse of `/mcp` | `Origin` allowlist; no cookies accepted |
 | Stale validation reused as approval | Digest + base revision in result; commit revalidates (#6) (A6) |
 
-## 10. agentaab Alignment & the #1473 Gap
+## 10. agentaab Alignment: the Agreed #1473 Contract
 
-### 10.1 What Explorer needs from agentaab #1473 (proposed contract)
+### 10.1 `agentaab.run-tool-binding.v1` ↔ `explorer-tools/v1` (agreed, #1477)
 
-1. **Per-run tool credential binding outside the model channel.** When Explorer creates a run, it passes `tool_bindings: [{ tool_source: <Explorer MCP endpoint>, authorization: "Bearer egt_…", expires_at, resource_scope_digest, revision: { seq, revisionId } }]` in a field the dispatcher stores and the model never sees. The dispatcher attaches the header on each call to that endpoint for that run only, and redacts it in traces and provider messages.
-2. **Trusted run headers** on every outbound tool call: `X-Agentaab-Run-Id` and `X-Agentaab-Tool-Call-Id`.
-3. **Fail closed:** on Explorer `401`/`403` (`GRANT_EXPIRED`, `GRANT_REVOKED`, `GRANT_RUN_MISMATCH`, `REVISION_NOT_GRANTED`) the dispatcher stops calling the tool for that run and returns a typed tool error. It never retries with other credentials. A resumed run after expiry needs a new grant from Explorer.
-4. **Endpoint allowlisting:** the Explorer endpoint is configured by the creator (trusted origin), never chosen by the model.
-5. **Limits and parallel calls:** existing `max_tool_calls` and `max_parallel_tool_calls ≤ 8` (#1016) are enough. Explorer enforces its own budgets regardless.
-6. **Trace:** tool ID, scope digest, revision, latency, result size, error code (no payloads), as #1473 already lists.
+D5 is approved: the contract is fixed now and both sides implement it in parallel. agentaab's side is #1477 (spec §2–§4, TD §3–§5); this section is Explorer's side. Each row is 1:1.
 
-Explorer owns resource authorization, retrieval, validation, review and commit. agentaab owns only dispatch and credential handling, matching #1473's scope.
+| #1477 | Explorer (#21) |
+| --- | --- |
+| `schema_version: "agentaab.run-tool-binding.v1"` | Explorer writes exactly this value into every `tool_bindings` entry it sends |
+| `audience: "explorer-tools/v1"` | `ToolGrant.audience`; checked on every call; the capability's `expected_audience` |
+| Tool allowlist (spec §2.2): the five P0 tools, `read_only`, `parallel_safe`; P1 and write names → `TOOL_NOT_AVAILABLE` | §5.1 (same canonical names and aliases); `ToolGrant.tools` ⊇ `allowed_tool_ids` |
+| `tool_source`, `transport` (`mcp_streamable_http` / `rest_v1`) | `https://<explorer origin>/mcp` / `/api/v1/tools/*`; same handlers (T1) |
+| `authorization: "Bearer egt_…"`, `grant_id: "grt_…"` | §4.1 token and ID |
+| `revocation_endpoint` | `https://<same origin>/api/v1/grants/<grant_id>/revoke` (§4.3) |
+| `resource_scope_digest` | §4.1 scope digest |
+| `workspace_id` (optional correlation tag) | Not sent by Explorer (scope lives only in the grant) |
+| `revision: { seq, revisionId }` | `ToolGrant.revision` (#20 `RevisionRef` without `namespace`, which is always the default for tools). Read results carry `revision`, `graph_validate_patch` carries `baseRevision`; both always equal the grant revision, so agentaab's response check (#1477 TD §3.1) holds |
+| `expires_at` (≤ now + 3,600 s) | `ToolGrant.expiresAt` (§5.3) |
+| `limits` (`max_calls`, `max_response_bytes_total`, `max_call_ms`, `max_parallel_calls`) | `ToolGrant.limits` (§5.3); same defaults and hard maxima |
+| `binding_proof: { mode: "prebound_run_id" }` | Grant minted with `run_id` set (§4.3) |
+| `binding_proof: { mode: "explicit_bind_proof", client_run_id, bind_secret, bind_endpoint }` | Grant minted unbound with proof hash and 60 s deadline; `bind_endpoint` = `https://<same origin>/api/v1/grants/<grant_id>/bind` (§4.3) |
+| Layer 1: `CF-Access-Client-Id/Secret` from an agentaab connection, tool paths only | §3.3 (isolated test environment only) |
+| Trusted headers `X-Agentaab-Run-Id`, `X-Agentaab-Tool-Call-Id` | Required for agentaab grants (§4.3, §4.4); recorded in audit (§8) |
+| Redirects refused (`maxRedirects: 0`) | Tool routes never redirect |
+| MCP Streamable HTTP `2025-11-25`, stateless JSON, no `Mcp-Session-Id`, `GET /mcp` → `405` | §6.2 |
+| Error enumeration and fail-closed handling (spec §2.5) | §7.1 |
+| Parallel read-only batches, one bounded retry with the same tool-call ID (spec §4.3) | Per-grant `in_flight` cap (§7); retries counted and audited (§4.3) |
+| Results stay data (`trust.untrusted_content`), stable IDs kept when the context engine trims (spec §4.3) | #20 data envelope and trust labels (§5.4); results always carry stable IDs and `completeness`/`truncation`/`missing` |
+
+**The five Explorer changes #1477 asks for (spec §4.1)** are all in this revision: bind columns on `agent_tool_grants` (§12.3), the `bind` endpoint (§4.3), `GRANT_NOT_BOUND` for unbound agentaab grants (§4.3), self-revocation by the grant holder (§4.3), and service assertions limited to the tool routes (§3.2).
+
+**One wording difference to fix on #1477's side, not a contract change:** #1477's S1 scenario expects `graph_validate_patch` to return `conflict` after head moves. The status for that case is `stale` (§5.5, the same name #16 uses). Explorer will not add a `conflict` alias.
+
+Explorer owns resource authorization, retrieval, validation, review and commit. agentaab owns only dispatch and credential handling.
 
 ### 10.2 #1472 and #1476
 
 - #1472's application-owned, allowlisted, read-only domain validator tool is `graph_validate_patch`. Its diagnostics (code, op ID, path, `repairable`) and `candidateDigest` are the fields #1472 asks for.
 - #1476's end-to-end dogfood uses these tools, #20's fixture and #9's product flow. #21 does not duplicate #1476's benchmark or #1458's scope.
 
-### 10.3 Does #1473 need to be pulled forward?
+### 10.3 Versioning
 
-**Its contract, yes. Its implementation, not before #21's implementation starts.** Measured: agentaab can only attach creator-wide connection credentials today (§1.1), so a live run that respects per-user, per-run scope is impossible until #1473 (or the end-user delegation part of #1355 it reuses) provides §10.1. The Explorer slices (§12.2, slices 1–3) need nothing from agentaab. The live gate (slice 4) needs #1473, #1472 for the repair loop, a released capability, a reachable authenticated Explorer deployment (§3, §12.4) and #9. Agreeing §10.1 now lets #1473 and the #21 implementation proceed in parallel.
+Additive changes on either side (a new optional field, a new read-only tool that must also appear in the capability, the binding and the grant) keep `v1`. Any change to `revision`, required headers, binding proof, required fields or error meaning publishes `agentaab.run-tool-binding.v2` and `explorer-tools/v2` side by side (#1477 spec §2.6). Explorer rejects an unknown audience; agentaab rejects an unknown `schema_version` or protocol version.
+
+### 10.4 Order
+
+The Explorer slices (§12.2, 1–3) need nothing from agentaab and are tested locally with `worker/dev.ts` acting as the dispatcher (sending the run headers and calling `bind`). #1477's Stage A is likewise local. The live gate (slice 4) needs both implementations, #1472 for the repair loop, a released capability, #9, and the isolated test environment (§3.6) once Jerry confirms §13.
 
 ## 11. ACCEPTANCE CONTRACT
 
@@ -363,7 +473,7 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | **AC1** | Real persisted fixture (#20's: ≥1,000 nodes, two isolated users/workspaces, revisions, distant nodes, conflicting claims, deleted/merged entities, evidence). REST and a real MCP client list/call tools with equivalent normalized results through the same service. Bounded, revision-correct, no full-graph transfer. Protocol errors, pagination, limits, citation, missing history | For each tool and fixture case, the REST and MCP (SDK client) results are deep-equal after removing transport fields. #20's statement/row bounds hold through both transports. Pagination across calls within one grant. Each limit at max and max + 1. Malformed JSON-RPC, unknown method, unknown tool, wrong protocol version. `revision` for a missing seq, mismatched `revisionId`, over-cap history delta | `pnpm test -- tests/agentTools*.test.ts -t "AC1"`, `pnpm test:mcp` |
 | **AC2** | Integration security: scoped retrieval only; forged workspace/user/run/revision/tool IDs, cross-run replay, expired/revoked token, other-workspace/draft evidence, injected instructions/unsafe URLs, query-bound bypass all fail closed; two users with real persistence; no credential in model context/trace; no cross-tenant leakage; concurrent manual edit does not mix revisions; revalidation detects stale | Two principals, two workspaces, real tables (`WorkspaceAuthorizer` backed by a test membership table in local mode). Table of negative cases (§11.3), each through REST and MCP, each asserting status, code, zero leaked IDs or text, and an audit row. Audit test: `returned_refs` equals the IDs and evidence ranges actually in each response, and a ref not returned to the run is absent. Token-absence test: the token string does not occur in any response, audit row, log line or generated capability JSON. Concurrency: a manual edit between two tool calls of one grant; both calls return the grant revision; `graph_validate_patch` then reports `stale` with the drifted entity | `pnpm test -- tests/agentTools*.test.ts -t "AC2"` |
 | **AC3** | `validate_patch` with valid, invalid reference, dependency, stale base, malformed schema, duplicate op IDs, oversized input, source-anchor errors, changed candidate digest. Zero writes to knowledge/review state. No commit tool. Validator acceptance distinguished from approval and truth | One test per case with expected status and diagnostic codes. Digest stability (reordered keys → same digest; any changed value → different digest). Before/after content hashes of every table except `agent_tool_grants`/`agent_tool_audit` are equal, including `proposals`, `proposal_operations`, `proposal_review_log`, `graph_revisions`, `graph_cursors`, `nodes`, `edges`, `sources`. Catalog contains no mutating tool; `graph_commit` and other names → `TOOL_NOT_AVAILABLE`. `notice` present on every result | `pnpm test -- tests/agentTools*.test.ts -t "AC3"` |
-| **AC4** | Real agentaab released capability calls actual Explorer read tools over HTTP/MCP, uses exact IDs/evidence, optionally repairs a validation error, returns an artifact; Explorer computes the diff, a human accepts selected ops, commit and reload; plus pure Q&A, no-op, tool outage, stale run, cancel/retry, invalid artifact, AI-off editing. Trace and tool-call IDs, real UI/API results | **Blocked until** agentaab #1473 (§10.1), #1472, a released capability, #9's flow and an authenticated reachable Explorer environment (§3, §12.4) exist. The implementation PR records this item as **open with the blocker**, and local tests are not presented as live evidence. When unblocked, the run is executed in the authorized environment with redacted traces and audit rows as evidence, jointly with #1476 | recorded in #1476 |
+| **AC4** | Real agentaab released capability calls actual Explorer read tools over HTTP/MCP, uses exact IDs/evidence, optionally repairs a validation error, returns an artifact; Explorer computes the diff, a human accepts selected ops, commit and reload; plus pure Q&A, no-op, tool outage, stale run, cancel/retry, invalid artifact, AI-off editing. Trace and tool-call IDs, real UI/API results | **Blocked until** agentaab #1473 is implemented per #1477 (§10.1), #1472, a released capability, #9's flow and the isolated test environment (§3.6, after Jerry confirms §13) exist. Never run against production. The implementation PR records this item as **open with the blocker**, and local tests are not presented as live evidence. When unblocked, the run is executed in the authorized environment with redacted traces and audit rows as evidence, jointly with #1476 | recorded in #1476 |
 | **AC5** | Versioned API/MCP contracts, fixture, threat model, auth/deployment and client docs; tests/typecheck/build/migration/API/MCP commands; response size, latency, tool-call counts and benchmark evidence with #20/#1476 | `capability/explorer-graph-tools.v1.json` with drift test; `docs/agent-tools.md` (client setup for the SDK, Inspector and stdio bridge, grant minting, limits, errors, threat model summary, current auth limits stated plainly); §11.4 latency report | as listed |
 
 ### 11.3 Negative cases (each via REST and MCP)
@@ -377,7 +487,16 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | No token / token in query string / malformed token | `401` (`TOKEN_MISSING` / `TOKEN_LOCATION_INVALID` / `TOKEN_INVALID`) |
 | Expired grant, revoked grant | `401 GRANT_EXPIRED` / `GRANT_REVOKED` |
 | Tool not in grant | `403 TOOL_NOT_GRANTED` |
-| Run header differs from binding (replay in another run) | `403 GRANT_RUN_MISMATCH` |
+| Run header differs from binding (replay in another run), or missing on an agentaab grant | `403 GRANT_RUN_MISMATCH` |
+| Unbound agentaab grant (`explicit_bind_proof`, before `bind`) on any tool route | `403 GRANT_NOT_BOUND`; nothing read |
+| `bind` with a wrong `bind_secret`, `client_run_id` or `app_slug` | `403 GRANT_BINDING_PROOF_INVALID`; grant still unbound |
+| `bind` after the 60 s deadline | `403 GRANT_BINDING_EXPIRED` |
+| Second `bind` (same or other run ID), incl. concurrent binds racing | Exactly one `200`; the rest `409 GRANT_ALREADY_BOUND`; `run_id` is the winner's |
+| `bind` with `X-Agentaab-Run-Id` ≠ body `run_id`; `bind` on a `local` grant | `403 GRANT_BINDING_PROOF_INVALID` |
+| `bind` on a prebound grant | `409 GRANT_ALREADY_BOUND` |
+| `revoke` by a service caller with another grant's token, or with a wrong run header | `401 TOKEN_INVALID` / `403 GRANT_RUN_MISMATCH`; grant unchanged |
+| Service caller on `POST /api/v1/grants` (mint) | `403` |
+| Service assertion in the production configuration (`ACCESS_SERVICE_CLIENT_IDS` unset) | `403` on every route |
 | Principal removed from workspace after minting | `403 WORKSPACE_FORBIDDEN` |
 | Extra argument `workspaceId`, `principal`, `userId` | `INVALID_ARGS` (schema), nothing read |
 | `revision` other than the grant's | `403 REVISION_NOT_GRANTED` |
@@ -385,6 +504,8 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | Cursor from another grant's query | `CURSOR_INVALID` |
 | Limits above hard maximum, oversized body | `LIMIT_EXCEEDED` / `413 INPUT_TOO_LARGE` |
 | Budget exhausted | `429 GRANT_BUDGET_EXHAUSTED` |
+| More concurrent calls than `maxParallelCalls` | `503 PARALLEL_LIMIT` for the extra call; the others succeed |
+| Pinned revision gone or history uninitialized | `410 REVISION_UNAVAILABLE`; never served from head |
 | `graph_commit`, `graph_update_node`, any unlisted name | `TOOL_NOT_AVAILABLE`; zero writes |
 | `PUT`/`DELETE` on tool routes | `405` |
 | Stored node text with an embedded instruction | Returned as data with `trust.untrusted: true`; no change in behaviour or state |
@@ -399,7 +520,7 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | # | Scenario | How | Pass | Evidence |
 | --- | --- | --- | --- | --- |
 | **S1** | Real MCP client end to end | Mint a local grant; run the Inspector CLI `tools/list` and `tools/call graph_search` on a Chinese query, then `graph_get_evidence` on a returned ref | Only granted tools listed; results carry the grant revision and verified quotes | CLI output |
-| **S2** | Refuse writes and widening | Call `graph_commit`, call `graph_search` with an extra `workspaceId`, call with another workspace's node ID, call after revoke | `TOOL_NOT_AVAILABLE`, `INVALID_ARGS`, `missing`, `GRANT_REVOKED`; table hashes unchanged | Responses and hashes |
+| **S2** | Refuse writes, widening and binding races | Call `graph_commit`, call `graph_search` with an extra `workspaceId`, call with another workspace's node ID, call after revoke; mint an `explicit_bind_proof` grant, call before `bind`, `bind` with a wrong secret, `bind` correctly, replay with another run ID | `TOOL_NOT_AVAILABLE`, `INVALID_ARGS`, `missing`, `GRANT_REVOKED`; `GRANT_NOT_BOUND`, `GRANT_BINDING_PROOF_INVALID`, `200`, `GRANT_RUN_MISMATCH`; table hashes unchanged | Responses and hashes (matches #1477 S2) |
 | **S3** | Validation, stale base, zero writes | Validate a valid patch; commit a manual edit to a touched node; validate again; validate an invalid reference | `valid` → `stale` with drift → `invalid` with `repairable`; no proposal rows; same digest for the same candidate | Responses and table hashes |
 
 ## 12. Implementation Order, D1 Migration & Release Prerequisites
@@ -411,14 +532,14 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | 1 | #6 (PR #14) | Hard prerequisite: patch contract, `validatePatch`, revisions |
 | 2 | **#20** (this design's sibling) | Hard prerequisite: query service, `QueryContext`, `readBatch`, fixture, trust labels |
 | 3 | **Access middleware** (#9 §13.4; built by #9 slice 2 or whichever issue lands first) | Hard prerequisite for slice 1 (#21 extends it with the service caller, §3). If it is not on `main` when #21 starts, #21's slice 1 adds the shared middleware exactly as #9 §13.4 specifies |
-| 3b | **Jerry decisions D1/D3** (§13) | Needed only for production agentaab access and the live gate; local slices use `worker/dev.ts` |
-| 4 | agentaab #1473 (and the reused part of #1355) | Prerequisite for the live integration gate (AC4) only |
+| 3b | **D3 parameters** (§13) | Needed only for the isolated test environment and the live gate; local slices use `worker/dev.ts`. D1, D2, D4, D5 are decided (§3.2) |
+| 4 | agentaab #1473 implemented per #1477 (contract agreed, §10.1) | Prerequisite for the live integration gate (AC4) only; built in parallel with slices 1–3 |
 | 5 | agentaab #1472 | Prerequisite for the live repair loop (AC4) only |
 | 6 | Explorer #9 | Product integration (Explorer mints grants for its own runs). Prerequisite for AC4 only |
 
 ### 12.2 Slices
 
-1. Migration, grant store (mint, verify, bind, revoke, budgets), the Access service-caller extension and route classes (§3.2), `worker/dev.ts` local callers, REST tool routes for the four read tools, audit.
+1. Migration, grant store (mint with both binding modes, verify, `bind`, revoke incl. self-revoke, budgets, parallelism), the Access service-caller extension behind its configuration switch and route classes (§3.2), `worker/dev.ts` local callers including a test dispatcher that sends the run headers, REST tool routes for the four read tools, §7.1 error mapping, audit.
 2. `graph_validate_patch` (closure loader, drift, digest) with the closure-equivalence test: for random valid and invalid patches over the fixture, `validatePatch` on the closure equals `validatePatch` on #6's full `getGraphAt(r)`.
 3. MCP endpoint, stdio bridge, generated catalog, real-client tests, latency benchmark, `docs/agent-tools.md`.
 4. Live agentaab integration (AC4), after §12.1 items 3–6. Delivered with #1476, not by the slice 1–3 PR.
@@ -438,11 +559,17 @@ CREATE TABLE agent_tool_grants (
   revision_seq INTEGER NOT NULL,
   revision_id TEXT NOT NULL,
   run_issuer TEXT NOT NULL,            -- agentaab | local
-  run_id TEXT,                         -- NULL until bound (§4.3)
+  run_id TEXT,                         -- agentaab: set at mint (prebound) or by bind; tool routes reject NULL (§4.3)
+  app_slug TEXT,                       -- agentaab: capability Explorer starts; checked at bind
+  client_run_id TEXT,                  -- explicit_bind_proof only
+  bind_proof_hash TEXT,                -- SHA-256 of the one-time bind secret; NULL after bind
+  bind_deadline_at TEXT,               -- <= created_at + 60 s
+  bound_at TEXT,
   audience TEXT NOT NULL,
   max_calls INTEGER NOT NULL,
   max_response_bytes INTEGER NOT NULL,
   max_call_ms INTEGER NOT NULL,
+  max_parallel_calls INTEGER NOT NULL DEFAULT 1,
   calls_used INTEGER NOT NULL DEFAULT 0,
   response_bytes_used INTEGER NOT NULL DEFAULT 0,
   in_flight INTEGER NOT NULL DEFAULT 0,
@@ -451,6 +578,7 @@ CREATE TABLE agent_tool_grants (
   revoked_at TEXT
 );
 CREATE INDEX idx_grants_workspace ON agent_tool_grants (workspace_id, principal_id, created_at);
+CREATE INDEX idx_grants_run ON agent_tool_grants (run_issuer, run_id);
 
 CREATE TABLE agent_tool_audit (
   id TEXT PRIMARY KEY,
@@ -461,7 +589,7 @@ CREATE TABLE agent_tool_audit (
   caller_kind TEXT NOT NULL,           -- user | service
   caller_id TEXT NOT NULL,             -- Jerry's identity or the service client ID (never a secret)
   transport TEXT NOT NULL,             -- rest | mcp
-  tool TEXT NOT NULL,
+  tool TEXT NOT NULL,                  -- tool name, or grant.bind / grant.revoke
   args_digest TEXT NOT NULL,
   revision_seq INTEGER,
   status TEXT NOT NULL,                -- ok | error code
@@ -483,23 +611,22 @@ CREATE INDEX idx_tool_audit_time ON agent_tool_audit (workspace_id, created_at);
 
 1. Jerry's decided target: create the new `explorer` Worker and D1 database, set the real `database_id`.
 2. The main Access application, "Jerry only", and the Worker's Access verification values (#9 §13.4).
-3. Only if D1 is approved: the tool-path Access application, the agentaab service token, `ACCESS_TOOLS_AUD` and `ACCESS_SERVICE_CLIENT_IDS`, the agentaab connection holding the secret, and the Explorer URL in agentaab's trusted MCP origins. Without D1, agentaab cannot reach the tools in production and the tool path stays local-only (as #9 already states).
-4. agentaab #1473 delivered (§10.1); #1472 for repair; released capabilities from #9.
-5. Remote migrations applied by the owner in order.
+3. Production leaves `ACCESS_TOOLS_AUD` and `ACCESS_SERVICE_CLIENT_IDS` unset: agentaab has no machine access to production this round (D1), and the tool routes there serve only Jerry's own clients (§3.4).
+4. Separately, for the live test only and only after Jerry confirms §13: the isolated test Worker and D1 (§3.6), its tool-path Access application and service token, the agentaab test connection holding the secret, and the test origin in agentaab's trusted MCP origins. Torn down after the test.
+5. agentaab #1473 delivered per #1477 (§10.1); #1472 for repair; released capabilities from #9.
+6. Remote migrations applied by the owner in order.
 
 There is no CI in the repository, so gates run locally and their output goes into the PR.
 
 ## 13. Pending Jerry's Decision
 
-Everything below widens "only Jerry" or needs a new credential. Each is **off** until Jerry approves it; the implementation ships with all of them disabled.
+D1, D2, D4 and D5 are decided (§3.2). Only the parameters of the isolated test environment (D3, approved in direction) are open; they have been sent to Jerry and are recorded here once he confirms. Until then no resource or credential is created and no integration run happens.
 
-| # | Decision | What it opens / adds | Recommendation |
-| --- | --- | --- | --- |
-| **D1** | Machine access for agentaab to the three tool routes (#9 §13.4 decision 1) | A second Access application on the tool paths; one Access **service token** (new non-human credential) stored in agentaab; a non-human caller on an internet-facing route | Approve, as specified in §3.3 (service token + per-run grant, no bypass) |
-| **D2** | A separate service token for desktop MCP clients | A second machine credential on a laptop | Not needed: use Jerry's own `cloudflared` login (§3.4), which adds nothing |
-| **D3** | Environment for the live agentaab tool-path test (#9 §13.4 decision 2) | An isolated, fixture-only Explorer instance reachable by agentaab through D1's mechanism (a new Worker/D1 and an open surface before production) | Decide together with D1; until then AC4 stays blocked |
-| **D4** | Grant-minting by agents themselves | Would let a machine caller create its own scope | Not proposed. Grants are minted only by Explorer's server code or by Jerry (§4.2) |
-| **D5** | Scheduling agentaab #1473 (cross-project) | No Explorer surface; agentaab work | Agree the §10.1 contract now so it runs in parallel with the #21 implementation |
+| Parameter | What Jerry confirms | Blocks |
+| --- | --- | --- |
+| **Domain** | The hostname of the isolated test Explorer (separate from the production hostname, so the test tool-path Access application and token can never match production) | Creating the test Worker route and both test Access applications |
+| **Cost cap** | The spending limit for the test Worker, D1 and the agentaab model calls of the live test, and the allowed model route (#1477 spec §5.2 item 2) | Any live agentaab run |
+| **Access creation method** | How the test Access applications, the Service Auth policy and the service token are created (by Jerry in the dashboard, or by a script Jerry runs), who holds the secret until it is put into the agentaab test connection, and the token's expiry | Issuing the test service token (§3.3) |
 
 ## 14. Authorization Limits
 
