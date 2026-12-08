@@ -1295,11 +1295,12 @@ export class SqlGraphRepository implements GraphRepository {
         };
         statements.push(...this.insertNode(node, actor, session, null, ts));
         if (node.frontier) statements.push(this.insertFrontier(node.id, node.frontier, ts));
-        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, {
+        const addNodeOp: PatchOp = {
           kind: "add_node",
           nodeId,
           ...(opInput.possibleDuplicateOf ? { possibleDuplicateOf: opInput.possibleDuplicateOf } : {}),
-        }, dependsOn, "pending", null, ts));
+        };
+        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, addNodeOp, dependsOn, "pending", null, ts, originalOpPayload(addNodeOp, new Map([[node.id, node]]), new Map())));
       } else if (opInput.kind === "add_edge") {
         const spec = opInput.edge;
         const generationType = spec.generationType ?? "import";
@@ -1317,7 +1318,8 @@ export class SqlGraphRepository implements GraphRepository {
           approvedAt: null,
         };
         statements.push(...this.insertEdge(edge, edge.authorship === "ai" ? "ai" : "human", session, ts));
-        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, { kind: "add_edge", edgeId }, dependsOn, "pending", null, ts));
+        const addEdgeOp: PatchOp = { kind: "add_edge", edgeId };
+        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, addEdgeOp, dependsOn, "pending", null, ts, originalOpPayload(addEdgeOp, new Map(), new Map([[edge.id, edge]]))));
       } else if (opInput.kind === "attach_source") {
         const op: PatchOp = {
           kind: "attach_source",
@@ -1326,7 +1328,7 @@ export class SqlGraphRepository implements GraphRepository {
           anchor: opInput.anchor ?? null,
           claimAttribution: sanitizeClaimAttribution(opInput.claimAttribution, "import"),
         };
-        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, op, dependsOn, "pending", null, ts));
+        statements.push(this.insertProposalOpStmt(opId, proposalId, ord++, op, dependsOn, "pending", null, ts, JSON.stringify(op)));
       }
     }
 
@@ -1438,6 +1440,19 @@ export class SqlGraphRepository implements GraphRepository {
   }
 
   async createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult> {
+    if (input.idempotencyKey) {
+      const existing = await this.db.first<{ request_hash: string; response_body: string }>(
+        `SELECT request_hash, response_body FROM proposal_creation_requests WHERE workspace_id = ? AND idempotency_key = ?`,
+        [this.ws, input.idempotencyKey],
+      );
+      const requestHash = await sha256Hex(canonicalJson(creationRequest(input)));
+      if (existing) {
+        if (existing.request_hash !== requestHash) {
+          throw new UnprocessableError("idempotency key reused with a different request", "IDEMPOTENCY_KEY_REUSED");
+        }
+        return JSON.parse(existing.response_body) as PatchProposalResult;
+      }
+    }
     const head = await this.ensureBaseline();
     const ts = this.timestamp();
     const session = await this.getActiveSession();
@@ -1766,14 +1781,20 @@ export class SqlGraphRepository implements GraphRepository {
       statements.push(...this.insertEdge(edge, actor, session, ts));
     }
     for (const op of allOps) {
-      statements.push(this.insertProposalOpStmt(op.id, proposalId, op.ord, op.op, op.dependsOn, op.status, op.decision, ts));
+      statements.push(this.insertProposalOpStmt(op.id, proposalId, op.ord, op.op, op.dependsOn, op.status, op.decision, ts, originalOpPayload(op.op, draftNodes, draftEdges)));
     }
     statements.push(this.event(session, "human", "created", "proposal", proposalId, null, proposal, ts));
-    await this.db.batch(statements);
-
-    // Compute preview via the exact same applyPatch + computeGraphDiff path (§4.4)
     const preview = this.buildDraftPreview(proposal, head, head, acceptedGraph, allOps, draftNodes, draftEdges);
-    return { proposal, operations: allOps, preview };
+    const created = { proposal, operations: allOps, preview };
+    if (input.idempotencyKey) {
+      statements.push({
+        sql: `INSERT INTO proposal_creation_requests (workspace_id, idempotency_key, request_hash, proposal_id, response_status, response_body)
+              VALUES (?, ?, ?, ?, 201, ?)`,
+        params: [this.ws, input.idempotencyKey, await sha256Hex(canonicalJson(creationRequest(input))), proposalId, JSON.stringify(created)],
+      });
+    }
+    await this.db.batch(statements);
+    return created;
   }
 
   private buildDraftPreview(
@@ -1785,18 +1806,83 @@ export class SqlGraphRepository implements GraphRepository {
     draftNodes: ReadonlyMap<string, ExplorationNode>,
     draftEdges: ReadonlyMap<string, ExplorationEdge>,
   ): GraphDiff {
-    const pendingOps = allOps.filter((o) => o.status === "pending");
-    const applied = applyPatch(acceptedAtHead, pendingOps, draftNodes, draftEdges, {
+    const reviewBase = proposal.reviewBaseRevisionSeq ?? proposal.baseRevisionSeq ?? baseRev.seq;
+    const pending = allOps.filter((o) => o.status === "pending" || o.status === "conflict");
+    const blocked = headRev.seq > reviewBase
+      ? pending.filter((op) => op.status === "conflict").map((op) => ({
+          opId: op.id,
+          entityId: op.conflict?.entityId,
+          changedInSeq: op.conflict?.changedInSeq,
+          reason: op.conflict?.reason ?? "operation is in conflict",
+          before: op.conflict?.before,
+          after: op.conflict?.after,
+        }))
+      : [];
+    const blockedIds = new Set(blocked.map((b) => b.opId));
+    const approvable = pending.filter((op) => !blockedIds.has(op.id) && op.status === "pending");
+    const applied = applyPatch(acceptedAtHead, approvable, draftNodes, draftEdges, {
       ts: this.timestamp(),
       revisionId: `preview:${proposal.id}`,
       revisionSeq: headRev.seq + 1,
       newId: () => this.newId(),
     });
+    const reviewLogSeq = 0;
     return computeGraphDiff({
       from: toRevisionRef(headRev),
-      to: { kind: "draft", proposalId: proposal.id, baseSeq: baseRev.seq, headSeq: headRev.seq },
-      label: `Input: ${proposal.sourceName} (base rev ${baseRev.seq})`,
+      to: { kind: "draft", proposalId: proposal.id, baseSeq: reviewBase, headSeq: headRev.seq, reviewLogSeq, part: "pending", state: blocked.length ? "conflicted" : headRev.seq > reviewBase ? "rebasable" : "current" },
+      fromRef: `r${headRev.seq}`,
+      toRef: `d${proposal.id}.${reviewLogSeq}`,
+      label: `Input: ${proposal.sourceName} (base rev ${reviewBase})`,
       stateAtFrom: acceptedAtHead,
+      changes: applied.changes,
+      blocked,
+    });
+  }
+
+  private async buildProposedDiff(proposal: Proposal): Promise<GraphDiff> {
+    const inputBase = proposal.inputBaseRevisionSeq ?? proposal.baseRevisionSeq ?? 0;
+    const [baseRev, stateAtFrom, rows] = await Promise.all([
+      this.requireGraphRevision(inputBase),
+      this.getGraphAt(inputBase),
+      this.db.all<ProposalOperationRow>(
+        `SELECT * FROM proposal_operations WHERE workspace_id = ? AND proposal_id = ? ORDER BY ord`,
+        [this.ws, proposal.id],
+      ),
+    ]);
+    const draftNodes = new Map<string, ExplorationNode>();
+    const draftEdges = new Map<string, ExplorationEdge>();
+    const ops: PatchOperation[] = [];
+    for (const row of rows) {
+      const original = JSON.parse(row.original_payload || row.payload || "{}") as Record<string, unknown>;
+      const kind = (row.original_kind || row.kind) as PatchOp["kind"];
+      if (kind === "add_node" && original.node && typeof original.node === "object") {
+        const node = original.node as ExplorationNode;
+        draftNodes.set(node.id, node);
+      }
+      if (kind === "add_edge" && original.edge && typeof original.edge === "object") {
+        const edge = original.edge as ExplorationEdge;
+        draftEdges.set(edge.id, edge);
+      }
+      ops.push({
+        ...toPatchOperation({ ...row, kind, payload: row.original_payload || row.payload }),
+        status: "pending",
+      });
+    }
+    let n = 0;
+    const applied = applyPatch(stateAtFrom, ops, draftNodes, draftEdges, {
+      ts: proposal.createdAt,
+      revisionId: `proposed:${proposal.id}`,
+      revisionSeq: inputBase + 1,
+      newId: () => `proposed:${proposal.id}:${n++}`,
+    });
+    return computeGraphDiff({
+      from: toRevisionRef(baseRev),
+      to: { kind: "draft", proposalId: proposal.id, baseSeq: inputBase, headSeq: inputBase, part: "proposed", reviewLogSeq: 0 },
+      fromRef: `r${inputBase}`,
+      toRef: `d${proposal.id}.original`,
+      omitLiveFields: true,
+      label: `Input ${proposal.sourceName}: proposed vs rev ${inputBase}`,
+      stateAtFrom,
       changes: applied.changes,
     });
   }
@@ -1950,7 +2036,24 @@ export class SqlGraphRepository implements GraphRepository {
     const head = await this.ensureBaseline();
 
     // Step 2: Idempotent retry check before any validation/mutation (§4.4)
+    const decisionRequest = {
+      accept: input.accept ?? null,
+      reject: input.reject ?? null,
+      includeDependencies: Boolean(input.includeDependencies),
+      reason: input.reason ?? null,
+    };
+    const requestHash = await sha256Hex(canonicalJson(decisionRequest));
     if (input.idempotencyKey) {
+      const logged = await this.db.first<{ request_hash: string; result: string }>(
+        `SELECT request_hash, result FROM proposal_review_log WHERE workspace_id = ? AND idempotency_key = ?`,
+        [this.ws, input.idempotencyKey],
+      );
+      if (logged) {
+        if (logged.request_hash !== requestHash) {
+          throw new UnprocessableError("idempotency key reused with a different request", "IDEMPOTENCY_KEY_REUSED");
+        }
+        return { ...(JSON.parse(logged.result) as DecideOperationsResult), replayed: true };
+      }
       const existingRev = await this.db.first<GraphRevisionRow>(
         `SELECT * FROM graph_revisions WHERE workspace_id = ? AND idempotency_key = ?`,
         [this.ws, input.idempotencyKey],
@@ -2000,6 +2103,17 @@ export class SqlGraphRepository implements GraphRepository {
 
     const ts = this.timestamp();
     const session = await this.getActiveSession();
+    const reviewId = this.newId();
+    const reviewSeqRow = await this.db.first<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
+      [proposalId],
+    );
+    const reviewSeq = (reviewSeqRow?.seq ?? -1) + 1;
+    const reviewInsert = (result: unknown, revisionId: string | null): SqlStatement => ({
+      sql: `INSERT INTO proposal_review_log (id, workspace_id, proposal_id, seq, action, idempotency_key, request_hash, result, revision_id, created_at)
+            VALUES (?, ?, ?, ?, 'decide', ?, ?, ?, ?, ?)`,
+      params: [reviewId, this.ws, proposalId, reviewSeq, input.idempotencyKey ?? null, requestHash, JSON.stringify(result), revisionId, ts],
+    });
 
     // Reject-only path: no revision created (§4.4 step 6)
     if (requestedAcceptIds.length === 0 && rejectIds.length > 0) {
@@ -2029,8 +2143,10 @@ export class SqlGraphRepository implements GraphRepository {
         },
         this.event(session, "human", nextStatus === "discarded" ? "discarded" : "updated", "proposal", proposalId, proposal, nextProposal, ts),
       );
+      const rejectResult = { proposal: nextProposal, revision: null, rebased: false, replayed: false, rejectedDependents };
+      statements.push(reviewInsert(rejectResult, null));
       await this.db.batch(statements);
-      return { proposal: nextProposal, revision: null, rebased: false, replayed: false, rejectedDependents };
+      return rejectResult;
     }
 
     // Dependency closure check (§4.2)
@@ -2333,6 +2449,29 @@ export class SqlGraphRepository implements GraphRepository {
       statements.push(this.event(session, ev.actorType, ev.eventType, ev.entityType, ev.entityId, ev.before, ev.after, ts, revId));
     }
     statements.push(this.event(session, "human", allResolved ? "accepted" : "updated", "proposal", proposalId, proposal, nextProposal, ts, revId));
+    const committedRevision: GraphRevision = {
+      id: revId,
+      seq: nextSeq,
+      parentSeq: head.seq,
+      baseSeq,
+      kind: "proposal",
+      actorType: "human",
+      proposalId,
+      sessionId: session?.id ?? null,
+      historyComplete: true,
+      summary,
+      createdAt: ts,
+    };
+    const rejectedDependents = rejectIds.length > 0 ? findDependentOps(allOps, rejectSet) : [];
+    const acceptResult: DecideOperationsResult = {
+      proposal: nextProposal,
+      revision: committedRevision,
+      rebased,
+      replayed: false,
+      ...(depCheck.includedDependencies.length > 0 ? { includedDependencies: depCheck.includedDependencies } : {}),
+      ...(rejectedDependents.length > 0 ? { rejectedDependents } : {}),
+    };
+    statements.push(reviewInsert(acceptResult, revId));
 
     try {
       await this.db.batch(statements);
@@ -2354,29 +2493,7 @@ export class SqlGraphRepository implements GraphRepository {
       throw err;
     }
 
-    const committedRevision: GraphRevision = {
-      id: revId,
-      seq: nextSeq,
-      parentSeq: head.seq,
-      baseSeq,
-      kind: "proposal",
-      actorType: "human",
-      proposalId,
-      sessionId: session?.id ?? null,
-      historyComplete: true,
-      summary,
-      createdAt: ts,
-    };
-
-    const rejectedDependents = rejectIds.length > 0 ? findDependentOps(allOps, rejectSet) : [];
-    return {
-      proposal: nextProposal,
-      revision: committedRevision,
-      rebased,
-      replayed: false,
-      ...(depCheck.includedDependencies.length > 0 ? { includedDependencies: depCheck.includedDependencies } : {}),
-      ...(rejectedDependents.length > 0 ? { rejectedDependents } : {}),
-    };
+    return acceptResult;
   }
 
   async editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation> {
@@ -2572,9 +2689,26 @@ export class SqlGraphRepository implements GraphRepository {
     }
 
     const updatedProposal: Proposal = { ...proposal, baseRevisionSeq: head.seq, reviewBaseRevisionSeq: head.seq };
+    const reviewSeqRow = await this.db.first<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
+      [proposalId],
+    );
     statements.push(
       { sql: `UPDATE proposals SET base_revision_seq = ?, review_base_revision_seq = ? WHERE id = ?`, params: [head.seq, head.seq, proposalId] },
       this.event(session, "human", "updated", "proposal", proposalId, { baseRevisionSeq: prevBase }, { baseRevisionSeq: head.seq }, ts),
+      {
+        sql: `INSERT INTO proposal_review_log (id, workspace_id, proposal_id, seq, action, idempotency_key, request_hash, result, revision_id, created_at)
+              VALUES (?, ?, ?, ?, 'refresh', NULL, ?, ?, NULL, ?)`,
+        params: [
+          this.newId(),
+          this.ws,
+          proposalId,
+          (reviewSeqRow?.seq ?? -1) + 1,
+          await sha256Hex(canonicalJson({ action: "refresh", head: head.seq })),
+          JSON.stringify({ head: head.seq, reviewBase: prevBase }),
+          ts,
+        ],
+      },
     );
     await this.db.batch(statements);
 
@@ -2958,8 +3092,8 @@ export class SqlGraphRepository implements GraphRepository {
 
   async getProposalDiff(id: string): Promise<ProposalDiff> {
     const rawProposal = await this.requireProposal(id);
-    if (rawProposal.baseRevisionSeq === null && rawProposal.status !== "open") {
-      return { available: false, proposalId: id, reason: "pre-revision input" };
+    if ((rawProposal.inputBaseRevisionSeq ?? rawProposal.baseRevisionSeq) === null && rawProposal.status !== "open") {
+      return { available: false, proposalId: id, reason: "pre_revision_input" };
     }
 
     const head = await this.ensureBaseline();
@@ -3010,18 +3144,49 @@ export class SqlGraphRepository implements GraphRepository {
       }
       changeRows.sort((a, b) => (a.revision_seq ?? 0) - (b.revision_seq ?? 0) || a.ord - b.ord);
       const stateAtBase = await this.getGraphAt(baseSeq);
+      const ownChanges = changeRows.map(toGraphRevisionChange);
+      const segments = [];
+      for (const rev of propRevs) {
+        const prevGraph = await this.getGraphAt(rev.seq - 1);
+        const segmentChanges = ownChanges.filter((c) => c.revisionId === rev.id);
+        segments.push({
+          seq: rev.seq,
+          revisionId: rev.id,
+          entries: computeGraphDiff({
+            from: { ...toRevisionRef(rev), seq: rev.seq - 1 },
+            to: toRevisionRef(rev),
+            label: `Rev ${rev.seq - 1} → ${rev.seq}`,
+            stateAtFrom: prevGraph,
+            changes: segmentChanges,
+          }).entries,
+        });
+      }
+      const ownIds = new Set(revIds);
+      const foreign = (await this.loadChangesInRange(propRevs[0]!.seq - 1, head.seq)).filter((c) => !ownIds.has(c.revisionId));
+      const firstSeq = propRevs[0]!.seq;
+      const lastSeq = lastPropRev.seq;
+      const net = computeGraphDiff({
+        from: toRevisionRef(baseRev),
+        to: toRevisionRef(lastPropRev),
+        label: `Input: ${proposal.sourceName} (rev ${baseSeq} → ${lastPropRev.seq})`,
+        stateAtFrom: stateAtBase,
+        changes: ownChanges,
+      });
+      for (const entry of net.entries) {
+        const related = foreign.filter((c) => c.entityType === entry.entityType && c.entityId === entry.entityId);
+        const between = related.filter((c) => (c.revisionSeq ?? 0) > firstSeq && (c.revisionSeq ?? 0) < lastSeq);
+        const after = related.filter((c) => (c.revisionSeq ?? 0) > lastSeq);
+        if (between.length) entry.interleavedChanges = between.map((c) => ({ seq: c.revisionSeq ?? 0, revisionChangeId: c.id, fields: [] }));
+        if (after.length) entry.supersededBy = after.map((c) => ({ seq: c.revisionSeq ?? 0, revisionChangeId: c.id, fields: [] }));
+      }
       committed = {
-        ...computeGraphDiff({
-          from: toRevisionRef(baseRev),
-          to: toRevisionRef(lastPropRev),
-          label: `Input: ${proposal.sourceName} (rev ${baseSeq} → ${lastPropRev.seq})`,
-          stateAtFrom: stateAtBase,
-          changes: changeRows.map(toGraphRevisionChange),
-        }),
-        segments: [],
-        interleavedRevisionSeqs: [],
+        ...net,
+        segments,
+        interleavedRevisionSeqs: [...new Set(foreign.map((c) => c.revisionSeq ?? 0).filter((seq) => seq > firstSeq && seq < lastSeq))].sort((a, b) => a - b),
       };
     }
+
+    const proposed = await this.buildProposedDiff(proposal);
 
     const inputBaseSeq = proposal.inputBaseRevisionSeq ?? proposal.baseRevisionSeq ?? baseRev.seq;
     return {
@@ -3035,7 +3200,7 @@ export class SqlGraphRepository implements GraphRepository {
       resultRevisionSeqs: propRevRows.map((r) => r.seq),
       inputPatchHash: proposal.inputPatchHash ?? null,
       historyComplete: baseRev.historyComplete,
-      proposed: preview,
+      proposed,
       pending: preview,
       base: toRevisionRef(baseRev),
       head: toRevisionRef(head),
@@ -3322,8 +3487,8 @@ export class SqlGraphRepository implements GraphRepository {
 
   private insertRevisionChangeStmt(ch: GraphRevisionChange): SqlStatement {
     return {
-      sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, ord, op_id, entity_type, entity_id, change_kind, before, after)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, ord, op_id, entity_type, entity_id, change_kind, cause, before, after)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         ch.id,
         this.ws,
@@ -3333,6 +3498,7 @@ export class SqlGraphRepository implements GraphRepository {
         ch.entityType,
         ch.entityId,
         ch.changeKind,
+        ch.cause == null ? null : JSON.stringify(ch.cause),
         ch.before == null ? null : JSON.stringify(ch.before),
         ch.after == null ? null : JSON.stringify(ch.after),
       ],
@@ -3348,6 +3514,7 @@ export class SqlGraphRepository implements GraphRepository {
     status: PatchOperation["status"],
     decision: PatchOperation["decision"],
     ts: string,
+    originalPayload?: string,
   ): SqlStatement {
     const { payload, expect } = serializePatchOp(op);
     return {
@@ -3361,7 +3528,7 @@ export class SqlGraphRepository implements GraphRepository {
         op.kind,
         payload,
         op.kind,
-        payload,
+        originalPayload ?? payload,
         expect,
         JSON.stringify(dependsOn),
         status,
@@ -3603,6 +3770,39 @@ function recaptureExpect(op: PatchOp, acceptedGraph: Graph): PatchOp {
     default:
       return op;
   }
+}
+
+function creationRequest(input: NewPatchProposal): unknown {
+  const { idempotencyKey: _key, ...rest } = input;
+  return { endpoint: "POST /api/patches", ...rest };
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function originalOpPayload(
+  op: PatchOp,
+  nodes: ReadonlyMap<string, ExplorationNode>,
+  edges: ReadonlyMap<string, ExplorationEdge>,
+): string {
+  if (op.kind === "add_node") {
+    return JSON.stringify({ ...op, node: nodes.get(op.nodeId) ?? null });
+  }
+  if (op.kind === "add_edge") {
+    return JSON.stringify({ ...op, edge: edges.get(op.edgeId) ?? null });
+  }
+  return JSON.stringify(op);
 }
 
 async function legacyAcceptKey(proposalId: string, nodeIds: string[] | undefined): Promise<string> {

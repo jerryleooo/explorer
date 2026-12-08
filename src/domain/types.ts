@@ -570,6 +570,8 @@ export interface DiffEntry {
   mergeTerminal?: MergeTerminal;
   repointedEdgeChangeIds?: string[];
   movedAnchorChangeIds?: string[];
+  interleavedChanges?: Array<{ seq: number; revisionChangeId: string; fields: string[] }>;
+  supersededBy?: Array<{ seq: number; revisionChangeId: string; fields: string[] }>;
 }
 
 export interface BlockedOp {

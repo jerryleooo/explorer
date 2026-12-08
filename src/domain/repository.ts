@@ -164,6 +164,7 @@ export interface NewPatchProposal {
   producingClaimOrigin?: ClaimAttribution["origin"];
   operations: NewPatchOpInput[];
   mergeCandidates?: MergeCandidate[];
+  idempotencyKey?: string;
 }
 
 export interface PatchProposalResult {
@@ -288,7 +289,7 @@ export class UnprocessableError extends Error {
 export class ConflictError extends Error {
   constructor(
     message: string,
-    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT",
+    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "ALREADY_DECIDED",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

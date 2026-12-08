@@ -69,12 +69,12 @@ describe("AC6: migration 0001-0003 seeded -> 0004 preserves all data and establi
     expect(graph.edges.map((e) => e.id)).toEqual(["acc-edge"]);
     expect(graph.nodes.find((n) => n.id === "acc-h")?.frontier?.nextAction).toBe("Validate legacy hypothesis");
 
-    // Legacy accepted proposal reports { available: false, reason: "pre-revision input" }
+    // Legacy accepted proposal reports { available: false, reason: "pre_revision_input" }
     const legacyAcceptedDiff = await repo.getProposalDiff("prop-accepted");
     expect(legacyAcceptedDiff).toEqual({
       available: false,
       proposalId: "prop-accepted",
-      reason: "pre-revision input",
+      reason: "pre_revision_input",
     });
 
     // Legacy open proposal synthesizes operations with the SAME stable draft IDs and stays reviewable

@@ -176,6 +176,7 @@ export interface GraphRevisionChangeRow {
   entity_type: string;
   entity_id: string;
   change_kind: string;
+  cause: string | null;
   before: string | null;
   after: string | null;
 }
@@ -187,6 +188,8 @@ export interface ProposalOperationRow {
   ord: number;
   kind: string;
   payload: string;
+  original_kind?: string | null;
+  original_payload?: string | null;
   expect: string;
   depends_on: string;
   status: string;
@@ -439,6 +442,7 @@ export function toGraphRevisionChange(row: GraphRevisionChangeRow): GraphRevisio
     entityType: row.entity_type as RevisionChangeEntityType,
     entityId: row.entity_id,
     changeKind: row.change_kind as RevisionChangeKind,
+    ...(row.cause ? { cause: JSON.parse(row.cause) } : {}),
     before: row.before == null ? null : JSON.parse(row.before),
     after: row.after == null ? null : JSON.parse(row.after),
   };

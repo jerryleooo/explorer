@@ -381,6 +381,7 @@ export function parsePatchProposal(body: unknown): NewPatchProposal {
     inputKind: o.inputKind === undefined ? undefined : oneOf(["import", "explore_next", "patch"] as const, o.inputKind, "inputKind"),
     producingClaimOrigin: o.producingClaimOrigin === undefined ? undefined : oneOf(CLAIM_ORIGINS, o.producingClaimOrigin, "producingClaimOrigin"),
     operations,
+    idempotencyKey: o.idempotencyKey === undefined ? undefined : str(o.idempotencyKey, "idempotencyKey"),
   };
 }
 

@@ -680,6 +680,7 @@ export function applyPatch(
     changeKind: GraphRevisionChange["changeKind"],
     before: unknown,
     after: unknown,
+    cause?: unknown,
   ) => {
     changes.push({
       id: ctx.newId(),
@@ -690,6 +691,7 @@ export function applyPatch(
       entityType,
       entityId,
       changeKind,
+      ...(cause === undefined ? {} : { cause }),
       before: before == null ? null : structuredClone(before),
       after: after == null ? null : structuredClone(after),
     });
@@ -819,13 +821,13 @@ export function applyPatch(
             edges.delete(e.id);
             updatedEdges.delete(e.id);
             deletedEdgeIds.add(e.id);
-            pushChange(item.id, "edge", e.id, "deleted", e, null);
+            pushChange(item.id, "edge", e.id, "deleted", e, null, { mergedInto: op.intoId });
             events.push({ actorType: "human", eventType: "deleted", entityType: "edge", entityId: e.id, before: e, after: null });
           } else {
             kept.add(edgeKey(moved));
             edges.set(e.id, moved);
             updatedEdges.set(e.id, moved);
-            pushChange(item.id, "edge", e.id, "updated", e, moved);
+            pushChange(item.id, "edge", e.id, "updated", e, moved, { mergedInto: op.intoId });
             events.push({ actorType: "human", eventType: "updated", entityType: "edge", entityId: e.id, before: e, after: moved });
           }
         }
@@ -868,7 +870,7 @@ export function applyPatch(
         deletedNodeIds.add(op.fromId);
 
         if (fromWasAccepted) {
-          pushChange(item.id, "node", op.fromId, "merged", from, { mergedInto: op.intoId });
+          pushChange(item.id, "node", op.fromId, "merged", from, { mergedInto: op.intoId }, { mergedInto: op.intoId });
         }
         pushChange(item.id, "node", op.intoId, "updated", into, merged);
         events.push({ actorType: "human", eventType: "merged", entityType: "node", entityId: op.fromId, before: from, after: { mergedInto: op.intoId } });
