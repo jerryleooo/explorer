@@ -32,6 +32,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
+  comparisonView: (query: string) => request<import("../src/domain/comparisonView").ComparisonView>("GET", `/comparisons/view?${query}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
   deleteNode: (id: string) => request<void>("DELETE", `/nodes/${id}`),

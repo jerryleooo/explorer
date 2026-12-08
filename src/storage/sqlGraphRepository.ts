@@ -1,3 +1,5 @@
+import { assembleInputComparison, assembleRevisionComparison, parseCompare } from "../domain/comparisonView";
+import type { ComparisonView } from "../domain/comparisonView";
 import type { DiffProjection, TimeResolution } from "../domain/canonicalDiff";
 import {
   computeGraphDiff,
@@ -3207,6 +3209,57 @@ export class SqlGraphRepository implements GraphRepository {
       preview,
       committed,
     };
+  }
+
+  async getComparisonView(query: { compare: string; layer?: "all" | "accepted" | "pending"; part?: "original"; segment?: number }): Promise<ComparisonView | { available: false; reason: string }> {
+    const head = await this.ensureBaseline();
+    const spec = parseCompare(query.compare);
+    if (spec.kind === "input") {
+      const diff = await this.getProposalDiff(spec.proposalId);
+      if (!diff.available) return diff;
+      const seqs = new Set<number>([diff.inputBaseSeq, diff.headSeq, ...(diff.resultRevisionSeqs ?? [])]);
+      if (query.segment !== undefined) seqs.add(query.segment).add(query.segment - 1);
+      const graphs = new Map<number, Graph>();
+      for (const seq of seqs) graphs.set(seq, await this.getGraphAt(seq));
+      const { draftNodes, draftEdges } = await this.loadDraftMaps(spec.proposalId);
+      const ops = (await this.ensureProposalOperations(await this.requireProposal(spec.proposalId))).operations;
+      const pendingOps = ops.filter((op) => op.status === "pending");
+      const pendingAfter = applyPatch(graphs.get(diff.headSeq) ?? graphs.get(diff.inputBaseSeq)!, pendingOps, draftNodes, draftEdges, {
+        ts: this.timestamp(),
+        revisionId: `compare:${spec.proposalId}`,
+        revisionSeq: diff.headSeq + 1,
+        newId: () => this.newId(),
+      }).nextGraph;
+      return assembleInputComparison({
+        diff,
+        graphs,
+        pendingAfter,
+        layer: query.layer,
+        part: query.part,
+        segment: query.segment,
+        emptySummary: emptyDiffSummary(),
+      });
+    }
+    const cursor = spec.kind === "last_seen" ? await this.getCursor("last_seen") : null;
+    const fromSeq = spec.kind === "last_seen" ? cursor!.revisionSeq : spec.from;
+    const toSeq = spec.kind === "last_seen" ? head.seq : spec.to;
+    const [before, after, diff] = await Promise.all([
+      this.getGraphAt(fromSeq),
+      this.getGraphAt(toSeq),
+      this.diffRevisions(fromSeq, toSeq),
+    ]);
+    return assembleRevisionComparison({
+      kind: spec.kind === "last_seen" ? "since-last-seen" : "revisions",
+      fromSeq,
+      toSeq,
+      before,
+      after,
+      entries: diff.entries,
+      totalSummary: diff.totalSummary,
+      historyComplete: diff.historyComplete,
+      label: spec.kind === "last_seen" ? `Since last seen (rev ${fromSeq} → ${toSeq})` : diff.label,
+      headSeq: head.seq,
+    });
   }
 
   async getCursor(name = "last_seen"): Promise<CursorStatus> {

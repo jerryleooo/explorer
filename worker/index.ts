@@ -133,6 +133,19 @@ app.get("/diff", async (c) => {
   return c.json(await c.var.repo.diffRevisions(from, to, parseDiffProjection(c)));
 });
 
+app.get("/comparisons/view", async (c) => {
+  const compare = c.req.query("compare");
+  if (!compare) throw new ValidationError("compare is required");
+  const layer = c.req.query("layer");
+  const part = c.req.query("part");
+  const segmentRaw = c.req.query("segment");
+  return c.json(await c.var.repo.getComparisonView({
+    compare,
+    layer: layer === "accepted" || layer === "pending" || layer === "all" ? layer : undefined,
+    part: part === "original" ? "original" : undefined,
+    segment: segmentRaw === undefined ? undefined : parseNonNegativeInt(segmentRaw, "segment"),
+  }));
+});
 app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
 app.post("/cursors/last_seen/ack", async (c) => {
   const { revisionSeq } = parseAckCursor(await c.req.json());

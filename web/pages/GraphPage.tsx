@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ancestorPath, focusView } from "../../src/domain/graph";
 import { NODE_TYPES, type NodeType } from "../../src/domain/types";
 import { api } from "../api";
+import { DiffPanel } from "../components/DiffPanel";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { ImportPanel } from "../components/ImportPanel";
 import { MapSidebar } from "../components/MapSidebar";
@@ -176,6 +177,7 @@ export function GraphPage() {
 
   return (
     <>
+      <DiffPanel />
       <Workspace
         graph={graph}
         selection={selection}
