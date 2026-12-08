@@ -44,7 +44,8 @@ export function useReview(proposalId: string | null, ops: ReviewOp[], onDone: (m
         if (e instanceof ApiError && e.code === "DEPENDENCY_REQUIRED") {
           const missing = (e.details.missing as Array<{ opId: string }> | undefined) ?? [];
           setDependencies({ accept: requested, missing: [...new Set(missing.map((m) => m.opId))] });
-        } else if (e instanceof ApiError && (e.code === "STALE_CONFLICT" || e.code === "HEAD_MOVED")) {
+        } else if (e instanceof ApiError && e.status === 409) {
+          // STALE_CONFLICT, HEAD_MOVED or a concurrent decision: reload and let the reviewer look again.
           setConflict({ message: e.message, items: (e.details.conflicts as ReviewConflict["items"] | undefined) ?? [] });
           await onDone("");
         } else if (e instanceof ApiError) {

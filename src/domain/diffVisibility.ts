@@ -117,6 +117,25 @@ export function shownAncestor(graph: Graph, id: string, shown: ReadonlySet<strin
 }
 
 /**
+ * Focus-view nodes that must stay drawn whatever the lens or domain says, because
+ * changes are collapsed beneath them: without them there is nowhere to put the badge.
+ */
+export function badgeHosts(input: Pick<VisibilityInput, "changes" | "locations" | "union" | "drawn" | "focus">): Set<string> {
+  const hosts = new Set<string>();
+  if (!input.focus) return hosts;
+  const focus = input.focus;
+  const candidates = new Set(input.drawn.nodes.filter((n) => focus.has(n.id)).map((n) => n.id));
+  for (const { change } of input.changes) {
+    for (const id of input.locations.get(change.changeId) ?? []) {
+      if (focus.has(id)) continue;
+      const host = shownAncestor(input.union, id, candidates);
+      if (host) hosts.add(host);
+    }
+  }
+  return hosts;
+}
+
+/**
  * Classifies every change exactly once, so
  * total = visible + offscreen + collapsed + filtered over unique changeIds.
  */

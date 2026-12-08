@@ -1216,6 +1216,9 @@ ol.plain {
 .blocked-row {
   border: 3px double var(--muted);
 }
+.blocked-row.plain-op {
+  border: 1px dashed var(--border);
+}
 .change-row .glyph,
 .blocked-row .glyph {
   font-weight: 700;

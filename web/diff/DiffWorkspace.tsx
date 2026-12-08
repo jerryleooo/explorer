@@ -6,6 +6,7 @@ import { modeGraph, targetOf, viewChanges } from "../../src/domain/diffView";
 import {
   CARD_HEIGHT,
   CARD_WIDTH,
+  badgeHosts,
   collapsedAggregates,
   computeVisibility,
   elidedConnections,
@@ -134,10 +135,13 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     [model, domain],
   );
   const lensSet = useMemo(() => (model ? lensNodes(model, lens) : new Set<string>()), [model, lens]);
-  const scope = useMemo(
-    () => ({ drawn, lens: lensSet, focus: focus?.visible ?? null, domain: domainSet, revealed }),
-    [drawn, lensSet, focus, domainSet, revealed],
-  );
+  const scope = useMemo(() => {
+    const within = focus?.visible ?? null;
+    const hosts = model ? badgeHosts({ changes: model.changes, locations: model.locations, union: model.union, drawn, focus: within }) : [];
+    // The focused node anchors the view even when nothing about it changed.
+    const kept = new Set([...revealed, ...hosts, ...(within && nodeId ? [nodeId] : [])]);
+    return { drawn, lens: lensSet, focus: within, domain: domainSet, revealed: kept };
+  }, [model, drawn, lensSet, focus, domainSet, revealed, nodeId]);
   const shown = useMemo(() => shownNodeIds(scope), [scope]);
   const visibility = useMemo(
     () => (model ? computeVisibility({ ...scope, changes: model.changes, locations: model.locations, union: model.union, positions, viewport: rect }) : new Map()),

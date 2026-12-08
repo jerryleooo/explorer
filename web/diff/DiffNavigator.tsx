@@ -37,6 +37,9 @@ export function DiffNavigator(props: {
   const byId = new Map(model.changes.map((c) => [c.change.changeId, c]));
   const approvable = new Set(ops.filter((o) => !o.blocked).map((o) => o.op.id));
   const blocked = ops.filter((o) => o.blocked);
+  // An operation the preview folds into another change (or leaves without one) must still be selectable.
+  const listed = new Set(model.changes.filter((c) => c.layer === "pending").flatMap((c) => c.change.opIds));
+  const unlisted = model.changes.some((c) => c.layer === "pending") ? ops.filter((o) => !o.blocked && !listed.has(o.op.id)) : [];
   const list = useRef<HTMLDivElement>(null);
   const order = regions.flatMap((r) => r.changeIds);
   const tabbable = currentChange && order.includes(currentChange) ? currentChange : order[0];
@@ -171,6 +174,22 @@ export function DiffNavigator(props: {
           </div>
         )}
       </div>
+
+      {unlisted.length > 0 && (
+        <div className="sidebar-section">
+          <div className="sidebar-title">Operations without their own change · {unlisted.length}</div>
+          <ul className="plain" aria-label="Operations without their own change">
+            {unlisted.map(({ op, label }) => (
+              <li key={op.id}>
+                <label className="blocked-row plain-op" data-op-id={op.id}>
+                  <input type="checkbox" checked={selectedOps.has(op.id)} onChange={() => props.onToggleOps([op.id])} />
+                  <span className="grow">{label}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {props.awaiting.length > 0 && (
         <div className="sidebar-section">

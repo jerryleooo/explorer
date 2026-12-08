@@ -41,7 +41,9 @@ function quotesOf(change: DiffEntry): Quote[] {
     });
   }
   const seen = new Set<string>();
-  const unique = found.filter((q) => {
+  // Draft previews can leave an anchor's source id empty; the entry's own provenance names it.
+  const sourced = found.map((q) => (q.sourceId ? q : { ...q, sourceId: provenance?.sourceId ?? "" })).filter((q) => q.sourceId);
+  const unique = sourced.filter((q) => {
     const key = `${q.sourceId}|${q.lineStart}|${q.quote}`;
     if (seen.has(key)) return false;
     seen.add(key);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { seedSmall } from "../scripts/seed-diff-fixture.mjs";
 import { groupChanges } from "../src/domain/diffRegions";
 import { buildDiffView, modeGraph } from "../src/domain/diffView";
-import { collapsedAggregates, computeVisibility, lensNodes, offscreenIndicators, visibilityTotals, type Lens } from "../src/domain/diffVisibility";
+import { badgeHosts, collapsedAggregates, shownNodeIds, computeVisibility, lensNodes, offscreenIndicators, visibilityTotals, type Lens } from "../src/domain/diffVisibility";
 import { focusView } from "../src/domain/graph";
 import { apiHarness } from "./fixtures/apiHarness";
 
@@ -38,6 +38,21 @@ describe("AC4: visibility partition", () => {
         }
       }
     }
+  });
+
+  it("AC9: a lens never filters away the node that carries a collapsed branch's badge", async () => {
+    const { seed, model } = await setup();
+    // Focused on the unchanged root with everything below collapsed.
+    const focus = focusView(model.union, seed.ids.u1, { depth: 0, expanded: new Set(), collapsed: new Set() }).visible;
+    const base = { changes: model.changes, locations: model.locations, union: model.union, drawn: model.union, focus };
+    expect(badgeHosts(base).size).toBe(0);
+    const branch = focusView(model.union, seed.ids.q, { depth: 2, expanded: new Set(), collapsed: new Set([seed.ids.q]) }).visible;
+    const hosts = badgeHosts({ ...base, focus: branch });
+    expect(hosts.has(seed.ids.q)).toBe(true);
+    const scope = { drawn: model.union, lens: lensNodes(model, "changes"), focus: branch, domain: null, revealed: hosts };
+    expect(shownNodeIds(scope).has(seed.ids.q)).toBe(true);
+    const visibility = computeVisibility({ ...base, ...scope });
+    expect(visibilityTotals(visibility).collapsed).toBeGreaterThan(0);
   });
 
   it("AC9: changes under a collapsed node aggregate to unique ids and reveal clears them", async () => {
