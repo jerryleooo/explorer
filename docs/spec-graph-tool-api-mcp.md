@@ -98,29 +98,35 @@ interface WorkspaceAuthorizer {
 
 The middleware verifies the `Cf-Access-Jwt-Assertion` exactly as #9 §13.4 specifies (team issuer, team keys only, RS256, `aud`, `exp`/`nbf`), and #21 reuses it unchanged. #21 adds only the `service` case below.
 
-### 3.2 Route classes
+### 3.2 Production premise and route classes
 
-| Routes | Edge (Access policy) | Worker check | Then |
+**Decided by Jerry:** a new `explorer` Worker and D1 database behind Cloudflare Access that admits **only Jerry**; deployment only after every Explorer issue passes acceptance; no resources or credentials are created now. Everything in this section that goes beyond "only Jerry" is listed in §13 as pending Jerry's decision and is **off by default**.
+
+| Routes | Edge (Access) | Worker check (always, not only the edge) | Then |
 | --- | --- | --- | --- |
-| `POST /api/v1/grants`, `GET /api/v1/grants/:id`, `POST /api/v1/grants/:id/revoke` | Existing "Jerry only" user policy | `VerifiedCaller.kind = "user"` and the allowed identity | Mint/inspect/revoke (§4.2) |
-| `GET /api/v1/tools`, `POST /api/v1/tools/:name`, `POST /mcp` | A **separate Access application on exactly these paths**, whose policy allows only the configured agentaab service token (and Jerry's user identity, for desktop clients) | `VerifiedCaller` is that service token's client ID or the allowed user | **Plus** a valid grant (§4.4). A service-token caller without a grant gets nothing |
+| Every existing and new `/api/*` route except the three tool routes, incl. `/api/v1/grants*` | The main Access application, policy "Jerry only" | User assertion, `aud` = main app tag, identity = Jerry (#9 §13.4) | Normal handling; grants are minted only here (§4.2) |
+| `GET /api/v1/tools`, `POST /api/v1/tools/:name`, `POST /mcp` | **Default:** covered by the same main application ("Jerry only"). **Only if Jerry approves D1 (§13):** a second Access application scoped to exactly these paths, policy = Jerry **or** the one agentaab service token | User assertion as above, **or** (D1 only) a service assertion per §3.3 | **Plus** a valid grant (§4.4). Neither assertion alone reads any data |
 
-All other `/api/*` routes keep the #9 policy and never accept a service token.
+Service assertions are rejected on every route outside the three tool routes, even if Access were misconfigured to forward one.
 
-### 3.3 Recommendation for #9's pending decision 1 (agentaab → tools behind Access)
+### 3.3 Machine access: Access service token (only if Jerry approves D1)
 
-**Use a Cloudflare Access service token limited to the tool paths, combined with #21's run-scoped grant. Do not bypass Access on any path.**
+**Recommendation:** an Access service token limited to the tool paths, combined with #21's run-scoped grant. No Access bypass on any path (a bypass would leave the grant as the only check on an internet-facing route).
 
-- The service token (`CF-Access-Client-Id` / `CF-Access-Client-Secret` headers) is a **static, creator-level** credential. agentaab already supports exactly this as a creator workspace connection credential (`static_secret` headers, §1.1). It only gets a caller to the door: on its own it authorizes no data, because every tool route also requires a grant that Explorer minted for one run, one workspace, one revision and a tool list.
-- The grant (`Authorization: Bearer egt_…`) is the per-run credential that agentaab cannot carry today without the model seeing it. That is the #1473 gap (§10).
-- A bypass would expose the tool routes to the internet with the grant as the only check. The service-token option keeps an edge layer, lets the owner revoke all agent access in one place, and keeps the rest of `/api` "Jerry only".
-- Cost: it adds one non-human caller and one new credential, which is why it remains the owner's decision (§13). The owner creates the service token and the Access application; the implementer creates nothing.
+| Aspect | Design |
+| --- | --- |
+| **Issuance** | Jerry creates one service token ("agentaab → explorer tools") in Cloudflare Zero Trust, with an expiry (for example one year), and adds it to the tool-path application's policy with a Service Auth rule. The implementer creates nothing |
+| **Where the secret lives** | The client secret exists only in Cloudflare and in **agentaab**, as a creator workspace connection credential (`static_secret` headers `CF-Access-Client-Id` / `CF-Access-Client-Secret`), the mechanism agentaab already has (§1.1). It never reaches Explorer, the repository, prompts, tool results, audit rows or logs. Explorer stores only the **client ID** (not secret) in Worker configuration `ACCESS_SERVICE_CLIENT_IDS` |
+| **Worker-side verification** (never trust the edge alone) | Same verifier as #9 §13.4: team issuer, team keys only, RS256, `exp`/`nbf`. Additionally, for a service assertion: `aud` must equal the **tool-path application's** tag (`ACCESS_TOOLS_AUD`, configuration), the token must carry no user `email`, and its `common_name` must be in `ACCESS_SERVICE_CLIENT_IDS`. Request headers named `CF-Access-Client-*` are ignored by the Worker; only the signed assertion counts |
+| **Mapping to scope** | The service token identifies the **caller** (agentaab), never the data scope. Scope comes only from the grant (§4): workspace, Jerry as `principalId`, tools, revision, run, expiry. A service caller with no grant gets `401 TOKEN_MISSING` |
+| **Mapping to audit** | Every audit row records `caller_kind` (`user` / `service`) and `caller_id` (Jerry's identity or the service client ID) next to the grant and run IDs (§8), so each read is attributable to both the machine caller and the run Jerry authorized |
+| **Rotation** | Create a new token → add it to the policy → add its client ID to `ACCESS_SERVICE_CLIENT_IDS` → update the agentaab connection → verify one call → remove the old client ID and delete the old token. Both IDs are accepted only during that window. Cloudflare's expiry forces rotation at least yearly |
+| **Revocation** | Any one of: delete the token or remove it from the policy (edge), or remove its client ID from `ACCESS_SERVICE_CLIENT_IDS` (Worker), or revoke grants (§4.2). The first two stop all agentaab calls immediately; grants stop single runs |
 
-### 3.4 Local and test modes (no flag in the deployed Worker)
+### 3.4 Desktop MCP clients and the local stdio bridge use the same checks
 
-- Following #9 §13.4, the deployed entry `worker/index.ts` always mounts the Access middleware and has no local switch. Missing Access configuration makes the tool and grant routes fail with `503 AUTH_NOT_CONFIGURED`, like every other `/api` route.
-- The dev entry `worker/dev.ts` composes the same app with a fixed local-identity adapter. For #21 it additionally provides a **fixed local service caller** and a two-user membership fixture for tests. It is selected only by the dev harness, and #9's bundle check (production bundle must not import `worker/dev.ts`) covers it.
-- Local MCP clients therefore talk to `pnpm dev` (`worker/dev.ts`) with a locally minted grant (§4.2). That is how the local acceptance tests and the real MCP client tests run (§11).
+- **Against production (after deployment):** the stdio bridge (§6.3) authenticates as **Jerry**, not as a machine: it obtains Jerry's Access user token through `cloudflared access login` / `cloudflared access token -app=<explorer URL>` (Jerry's interactive login, cached by `cloudflared`) and sends it with each request, so the Worker sees the same Jerry user assertion as the browser. It also sends a grant that Jerry minted (§4.2). This stays "only Jerry" and adds **no new credential**. A separate service token for desktop clients is **not** proposed; if wanted, it is decision D2 (§13).
+- **Locally:** the bridge talks to `pnpm dev`. Following #9 §13.4, the deployed entry `worker/index.ts` always mounts the Access middleware with no local switch; missing Access configuration gives `503 AUTH_NOT_CONFIGURED`. The dev entry `worker/dev.ts` supplies a fixed local Jerry identity and, for tests, a fixed local service caller and a two-user membership fixture; it is never in the production bundle (#9's bundle check). The grant checks, scope, budgets and audit run unchanged in both entries, so local tests exercise the same code path apart from JWT verification, which has its own tests (#9 §13.4 list plus the service-assertion cases in §11.3).
 
 ### 3.5 Multi-user
 
@@ -273,7 +279,7 @@ interface ValidatePatchResult {
 
 ### 6.3 Local stdio bridge (`scripts/explorer-mcp-stdio.mjs`, `pnpm mcp:stdio`)
 
-A small process that speaks MCP over stdio to a desktop client and forwards each request to a local or configured Explorer `/mcp` URL with the token from `EXPLORER_TOOL_TOKEN`. It has **no database access and no tool logic**, so there is one implementation and one authorization path. Its trust boundary is the local OS user. It refuses non-HTTPS URLs except `localhost`.
+A small process that speaks MCP over stdio to a desktop client and forwards each request to Explorer's `/mcp`: `pnpm dev` locally, or the production URL after deployment. It sends the grant from `EXPLORER_TOOL_TOKEN` and, for production, Jerry's Access user token from `cloudflared` (§3.4). It has **no database access and no tool logic**, so there is one implementation and one authorization path. Its trust boundary is the local OS user. It refuses non-HTTPS URLs except `localhost`, and never writes either token to disk or logs.
 
 ### 6.4 Later (P1)
 
@@ -296,7 +302,7 @@ MCP authorization-spec OAuth (protected-resource metadata, authorization server,
 
 ## 8. Audit & Privacy
 
-- One `agent_tool_audit` row per call: grant ID, run ID, tool-call ID, transport, tool, SHA-256 of the canonical arguments, resolved revision, status/code, response bytes, latency, timestamp.
+- One `agent_tool_audit` row per call: caller kind and caller ID (§3.3), grant ID, run ID, tool-call ID, transport, tool, SHA-256 of the canonical arguments, resolved revision, status/code, response bytes, latency, timestamp.
 - **Returned references, not content.** For read tools the row also stores `returned_refs`: the node, edge, anchor and source IDs in the result, and for evidence the exact `(nodeId, anchorId, sourceId, lineStart, lineEnd)` of each excerpt as returned (after truncation). #9 needs exactly this: its C5 ID scope and its Q&A evidence set accept only IDs and line ranges that #21's audit shows were returned **to that run** at the pinned revision (#9 §5.2, §6.1). `GET /api/v1/grants/:id/audit` (Access user only, and an internal repository method for #9) returns them. The list is bounded by the call's result limits (at most 200 nodes, 600 edges, 60 evidence ranges).
 - Never stored: argument text, result text, tokens, IP addresses.
 - Retention: 30 days, deleted in the mint path (at most 500 rows per mint, no cron). #9 copies what it needs into the turn manifest when the turn completes, so it does not depend on audit retention. #16 exports exclude audit rows (operational data, not knowledge).
@@ -365,7 +371,9 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | Case | Expected |
 | --- | --- |
 | Access service caller with no grant token; service caller on `/api/v1/grants` or any non-tool route | `401 TOKEN_MISSING`; `403` (route class, §3.2) |
-| Assertion valid but not the configured service token or user | `403` |
+| Service assertion whose `common_name` is not in `ACCESS_SERVICE_CLIENT_IDS`, whose `aud` is the main app's, or that carries an `email`; a user assertion for another identity | `403` |
+| Service assertion on any non-tool route (incl. `/api/v1/grants`) | `403` |
+| Only `CF-Access-Client-Id/Secret` headers, no signed assertion | `401` (headers ignored by the Worker) |
 | No token / token in query string / malformed token | `401` (`TOKEN_MISSING` / `TOKEN_LOCATION_INVALID` / `TOKEN_INVALID`) |
 | Expired grant, revoked grant | `401 GRANT_EXPIRED` / `GRANT_REVOKED` |
 | Tool not in grant | `403 TOOL_NOT_GRANTED` |
@@ -403,7 +411,7 @@ Explorer owns resource authorization, retrieval, validation, review and commit. 
 | 1 | #6 (PR #14) | Hard prerequisite: patch contract, `validatePatch`, revisions |
 | 2 | **#20** (this design's sibling) | Hard prerequisite: query service, `QueryContext`, `readBatch`, fixture, trust labels |
 | 3 | **Access middleware** (#9 §13.4; built by #9 slice 2 or whichever issue lands first) | Hard prerequisite for slice 1 (#21 extends it with the service caller, §3). If it is not on `main` when #21 starts, #21's slice 1 adds the shared middleware exactly as #9 §13.4 specifies |
-| 3b | **Owner decision §3.3** (service token for tool paths) | Needed for **release** only; local slices use `worker/dev.ts` |
+| 3b | **Jerry decisions D1/D3** (§13) | Needed only for production agentaab access and the live gate; local slices use `worker/dev.ts` |
 | 4 | agentaab #1473 (and the reused part of #1355) | Prerequisite for the live integration gate (AC4) only |
 | 5 | agentaab #1472 | Prerequisite for the live repair loop (AC4) only |
 | 6 | Explorer #9 | Product integration (Explorer mints grants for its own runs). Prerequisite for AC4 only |
@@ -450,6 +458,8 @@ CREATE TABLE agent_tool_audit (
   workspace_id TEXT NOT NULL,
   run_id TEXT,
   tool_call_id TEXT,
+  caller_kind TEXT NOT NULL,           -- user | service
+  caller_id TEXT NOT NULL,             -- Jerry's identity or the service client ID (never a secret)
   transport TEXT NOT NULL,             -- rest | mcp
   tool TEXT NOT NULL,
   args_digest TEXT NOT NULL,
@@ -469,21 +479,27 @@ CREATE INDEX idx_tool_audit_time ON agent_tool_audit (workspace_id, created_at);
 - **Verification:** `pnpm db:migrate:local` fresh and upgraded; `tests/agentToolsMigration.test.ts`.
 - **Rollback:** no down file (Wrangler D1 has none). Older code ignores both tables. The PR documents, without running it, `DROP TABLE agent_tool_audit; DROP TABLE agent_tool_grants;` and their indexes. Dropping them revokes every outstanding grant, which is the safe direction.
 
-### 12.4 Release prerequisites (not part of #21 and not assumed to exist)
+### 12.4 Release prerequisites (owner actions after acceptance; none is created now)
 
-1. **Production environment:** the owner decides the target and creates the Worker and D1 database (none exist; `database_id` is a placeholder).
-2. **Access** for `/api/*` (#9 §13.4) plus, if the owner accepts §3.3, a second Access application on the tool paths with a service token for agentaab. Until configured, the deployed Worker returns `503 AUTH_NOT_CONFIGURED` on every agent route.
-3. TLS endpoint reachable from agentaab, added to agentaab's trusted MCP origins by the owner; global rate-limit rule.
+1. Jerry's decided target: create the new `explorer` Worker and D1 database, set the real `database_id`.
+2. The main Access application, "Jerry only", and the Worker's Access verification values (#9 §13.4).
+3. Only if D1 is approved: the tool-path Access application, the agentaab service token, `ACCESS_TOOLS_AUD` and `ACCESS_SERVICE_CLIENT_IDS`, the agentaab connection holding the secret, and the Explorer URL in agentaab's trusted MCP origins. Without D1, agentaab cannot reach the tools in production and the tool path stays local-only (as #9 already states).
 4. agentaab #1473 delivered (§10.1); #1472 for repair; released capabilities from #9.
 5. Remote migrations applied by the owner in order.
 
 There is no CI in the repository, so gates run locally and their output goes into the PR.
 
-## 13. Decisions Needed from the Owner
+## 13. Pending Jerry's Decision
 
-1. **Inbound agent authentication (#9 §13.4 decision 1):** approve §3.3 — an Access service token limited to the tool paths plus #21's per-run grant, no bypass. This adds one non-human caller and one credential that the owner creates.
-2. **Production target** for Explorer (already asked separately).
-3. **Scheduling agentaab #1473** (§10.3): agree the §10.1 contract now so it can run in parallel with the #21 implementation.
+Everything below widens "only Jerry" or needs a new credential. Each is **off** until Jerry approves it; the implementation ships with all of them disabled.
+
+| # | Decision | What it opens / adds | Recommendation |
+| --- | --- | --- | --- |
+| **D1** | Machine access for agentaab to the three tool routes (#9 §13.4 decision 1) | A second Access application on the tool paths; one Access **service token** (new non-human credential) stored in agentaab; a non-human caller on an internet-facing route | Approve, as specified in §3.3 (service token + per-run grant, no bypass) |
+| **D2** | A separate service token for desktop MCP clients | A second machine credential on a laptop | Not needed: use Jerry's own `cloudflared` login (§3.4), which adds nothing |
+| **D3** | Environment for the live agentaab tool-path test (#9 §13.4 decision 2) | An isolated, fixture-only Explorer instance reachable by agentaab through D1's mechanism (a new Worker/D1 and an open surface before production) | Decide together with D1; until then AC4 stays blocked |
+| **D4** | Grant-minting by agents themselves | Would let a machine caller create its own scope | Not proposed. Grants are minted only by Explorer's server code or by Jerry (§4.2) |
+| **D5** | Scheduling agentaab #1473 (cross-project) | No Explorer surface; agentaab work | Agree the §10.1 contract now so it runs in parallel with the #21 implementation |
 
 ## 14. Authorization Limits
 
