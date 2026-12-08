@@ -47,6 +47,7 @@ export interface NewProposal {
   /** Optional existing node to attach root extracted nodes under (e.g. "Explore next layer"). */
   attachTo?: { nodeId: string; edgeType: EdgeType };
   inputKind?: ProposalInputKind;
+  idempotencyKey?: string;
 }
 
 export interface NewDraftNodeSpec {
@@ -243,7 +244,7 @@ export interface GraphRepository {
   getProposal(id: string): Promise<ProposalView>;
   listProposals(): Promise<Proposal[]>;
   /** Merges all (or selected) draft nodes into the long-term graph; approval is recorded, authorship is untouched. */
-  acceptProposal(id: string, nodeIds?: string[]): Promise<Proposal>;
+  acceptProposal(id: string, nodeIds?: string[]): Promise<Proposal & { replayed?: boolean }>;
   discardProposal(id: string): Promise<Proposal>;
   resolveMergeCandidate(proposalId: string, proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep"): Promise<ProposalView>;
   getSource(id: string): Promise<Source>;

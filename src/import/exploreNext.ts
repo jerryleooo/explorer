@@ -322,6 +322,7 @@ export async function exploreNextLayer(
   repo: GraphRepository,
   nodeId: string,
   aiExtractor?: GraphExtractor | null,
+  idempotencyKey?: string,
 ): Promise<Proposal> {
   const node = await repo.getNode(nodeId);
   if (!node) throw new NotFoundError(`node ${nodeId} not found`);
@@ -361,5 +362,6 @@ export async function exploreNextLayer(
     mergeCandidates: extraction.mergeCandidates,
     attachTo: { nodeId: node.id, edgeType },
     inputKind: "explore_next",
+    idempotencyKey,
   });
 }

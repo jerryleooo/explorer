@@ -4,6 +4,32 @@ import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
 import { NodeSqliteDatabase } from "./nodeSqlite";
 
+describe("I11: committed attribution ignores foreign writes", () => {
+  it("reports only this input's field writes and lists the interleaved revision", async () => {
+    const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    const created = await repo.createPatchProposal({
+      operations: [
+        { opId: "title", kind: "update_node", nodeId: seed.h.id, set: { title: "B" } },
+        { opId: "conf", kind: "update_node", nodeId: seed.h.id, set: { confidence: 0.7 } },
+      ],
+    });
+    await repo.decideOperations(created.proposal.id, { accept: ["title"], idempotencyKey: "i11-title" });
+    await repo.updateNode(seed.h.id, { title: "C" });
+    await repo.refreshProposal(created.proposal.id);
+    await repo.decideOperations(created.proposal.id, { accept: ["conf"], idempotencyKey: "i11-conf" });
+    const diff = await repo.getProposalDiff(created.proposal.id);
+    expect(diff.available).toBe(true);
+    if (!diff.available || !diff.committed) return;
+    const entry = diff.committed.entries.find((item) => item.entityId === seed.h.id);
+    expect(entry?.fields.find((field) => field.field === "title")).toMatchObject({ before: seed.h.title, after: "B", composed: true });
+    expect(entry?.fields.find((field) => field.field === "confidence")).toMatchObject({ after: 0.7, composed: true });
+    expect(JSON.stringify(entry)).not.toContain('"after":"C"');
+    expect(entry?.interleavedChanges?.some((change) => change.fields.includes("title"))).toBe(true);
+    expect(diff.committed.segments).toHaveLength(2);
+  });
+});
+
 describe("round-3 contract gaps", () => {
   it("keeps proposed immutable after an edit and records a creation replay", async () => {
     const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });

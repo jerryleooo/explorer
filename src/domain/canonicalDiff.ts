@@ -761,6 +761,11 @@ export function composeCommitted(input: {
     if (kind === "changed" && fields.length === 0) continue;
     const fromRef = `r${seqOf(first) - 1}`;
     const toRef = `r${seqOf(last)}`;
+    const firstOwn = seqOf(first);
+    const lastOwn = seqOf(last);
+    const related = input.foreignChanges.filter((row) => row.entityType === entityType && row.entityId === entityId);
+    const between = related.filter((row) => seqOf(row) > firstOwn && seqOf(row) < lastOwn);
+    const after = related.filter((row) => seqOf(row) > lastOwn);
     entries.push({
       changeId: changeIdFor(entityType, entityId, fromRef, toRef),
       entityKey: key,
@@ -768,13 +773,15 @@ export function composeCommitted(input: {
       entityId,
       kind,
       facets: {},
-      fields: fields.map((f) => ({ field: f.field, before: f.before, after: f.after })),
+      fields,
       before: null,
       after: null,
       revisionChangeIds: rows.map((r) => r.id),
       transitions: transitionsOf(rows),
       opIds: opIdsOf(rows),
       attribution: null,
+      ...(between.length ? { interleavedChanges: between.map((row) => ({ seq: seqOf(row), revisionChangeId: row.id, fields: fieldsFrom(row.before, row.after).map((f) => f.field) })) } : {}),
+      ...(after.length ? { supersededBy: after.map((row) => ({ seq: seqOf(row), revisionChangeId: row.id, fields: fieldsFrom(row.before, row.after).map((f) => f.field) })) } : {}),
     });
   }
   const firstSeq = input.segments[0]?.seq ?? input.from.seq;

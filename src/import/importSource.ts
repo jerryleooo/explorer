@@ -9,6 +9,7 @@ export interface ImportRequest {
   name: string;
   content: string;
   domain?: string;
+  idempotencyKey?: string;
 }
 
 export const MAX_SOURCE_CHARS = 400_000;
@@ -36,5 +37,6 @@ export async function importSource(repo: GraphRepository, extractor: GraphExtrac
     extraction,
     mergeCandidates: [...byKey.values()],
     inputKind: "import",
+    idempotencyKey: request.idempotencyKey,
   });
 }
