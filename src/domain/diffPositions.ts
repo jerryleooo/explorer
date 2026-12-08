@@ -26,6 +26,16 @@ function coords(node: ExplorationNode | undefined): Point | null {
   return node && node.x != null && node.y != null ? { x: node.x, y: node.y } : null;
 }
 
+/** The fallback layout ignores recorded coordinates, so move down until no card is covered. */
+function freeSpot(start: Point, taken: readonly Point[]): Point {
+  let { y } = start;
+  for (;;) {
+    const hit = taken.find((p) => Math.abs(p.x - start.x) < CARD_WIDTH && Math.abs(p.y - y) < CARD_HEIGHT);
+    if (!hit) return { x: start.x, y };
+    y = hit.y + CARD_HEIGHT + 28;
+  }
+}
+
 export interface PositionInput {
   union: Graph;
   before: Graph;
@@ -52,8 +62,10 @@ export function resolvePositions(input: PositionInput): { positions: Map<string,
   }
   if (unplaced.length) {
     const fallback = fallbackLayout(input.union);
-    for (const id of unplaced) {
-      const point = fallback.get(id)!;
+    const taken = [...positions.values()];
+    for (const id of unplaced.sort((a, b) => a.localeCompare(b))) {
+      const point = freeSpot(fallback.get(id)!, taken);
+      taken.push(point);
       positions.set(id, point);
       cache.set(id, point);
     }

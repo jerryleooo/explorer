@@ -49,4 +49,13 @@ describe("AC4: positions and coordinate time", () => {
     for (const [id, point] of first.positions) expect(grown.positions.get(id)).toEqual(point);
     expect(grown.positions.has("zz-new")).toBe(true);
   });
+
+  it("AC4: a node without coordinates is never placed over one that has them", async () => {
+    const { view, model } = await setup();
+    const input = { union: model.union, before: view.before, after: view.after, coordinateTime: "live" as const };
+    const points = [...resolvePositions(input).positions.values()];
+    for (const [i, a] of points.entries()) {
+      for (const b of points.slice(i + 1)) expect(Math.abs(a.x - b.x) >= 240 || Math.abs(a.y - b.y) >= 92).toBe(true);
+    }
+  });
 });

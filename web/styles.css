@@ -1141,6 +1141,9 @@ ol.plain {
 .comparison-hint,
 .comparison-banner,
 .comparison-empty,
+.whats-changed > :first-child {
+  margin-top: 0;
+}
 .whats-changed-chip {
   margin: 0;
   padding: 4px 12px;
