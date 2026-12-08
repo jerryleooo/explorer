@@ -595,6 +595,9 @@ export interface BlockedOp {
   reason: string;
   before?: unknown;
   after?: unknown;
+  /** Set when the operation is blocked only because of what it depends on. */
+  code?: "rejected_dependency" | "blocked_dependency";
+  dependencyOpIds?: string[];
 }
 
 export interface RevisionRef {

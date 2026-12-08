@@ -1917,23 +1917,31 @@ export class SqlGraphRepository implements GraphRepository {
     const block = (entry: BlockedOp) => {
       if (!blocked.has(entry.opId)) blocked.set(entry.opId, entry);
     };
+    const blockDependents = (code: NonNullable<BlockedOp["code"]>, prerequisites: ReadonlySet<string>) => {
+      const dependents = new Set(findDependentOps(operations, prerequisites));
+      for (const op of operations.filter((o) => dependents.has(o.id))) {
+        const dependencyOpIds = op.dependsOn.filter((id) => prerequisites.has(id) || dependents.has(id));
+        const state = code === "rejected_dependency" ? "were rejected or depend on a rejected one" : "cannot be accepted yet";
+        block({ opId: op.id, code, dependencyOpIds, reason: `depends on operations that ${state}: ${dependencyOpIds.join(", ")}` });
+      }
+    };
+    // First: unlike a stale conflict, a rejected prerequisite is not repaired by refreshing.
+    blockDependents("rejected_dependency", new Set(operations.filter((o) => o.status === "rejected").map((o) => o.id)));
     for (const op of active) {
       if (op.status === "conflict") block({ ...(op.conflict ?? { reason: "operation is in conflict" }), opId: op.id });
     }
     conflicts.forEach(block);
     for (const error of invalid) block({ opId: error.opId, reason: error.message });
-    const conflicted = blocked.size > 0;
-    const unavailable = new Set([...blocked.keys(), ...operations.filter((o) => o.status === "rejected").map((o) => o.id)]);
-    for (const opId of findDependentOps(operations, unavailable)) {
-      block({ opId, reason: "depends on an operation that cannot be accepted" });
-    }
+    const conflicted = conflicts.length > 0 || invalid.length > 0 || active.some((op) => op.status === "conflict");
+    blockDependents("blocked_dependency", new Set(blocked.keys()));
 
+    let changeCount = 0;
     const applied = applyPatch(
       context.graph,
       active.filter((op) => op.status === "pending" && !blocked.has(op.id)),
       context.draftNodes,
       context.draftEdges,
-      { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => this.newId(), anchors: context.anchors },
+      { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors },
     );
     return computeGraphDiff({
       from: toRevisionRef(head),

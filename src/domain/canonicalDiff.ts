@@ -560,7 +560,8 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
   const byKey = new Map(built.map((b) => [b.entry.entityKey, b.entry]));
   for (const item of built) {
     if (item.entry.kind !== "merged" || item.entry.entityType !== "node") continue;
-    const chain = mergeChain(item.entry.entityId, groups, toSeq);
+    // Rows of a draft are numbered as the revision they would create, one past its base.
+    const chain = mergeChain(item.entry.entityId, groups, opts.to.kind === "draft" ? toSeq + 1 : toSeq);
     if (chain.length === 0) continue;
     const terminalId = chain[chain.length - 1]!.intoId;
     const terminalKey = `node:${terminalId}`;
