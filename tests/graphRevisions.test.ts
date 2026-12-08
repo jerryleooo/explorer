@@ -505,9 +505,43 @@ for (const driver of DRIVERS) {
         const outcomes = [accepted, rejected];
         expect(outcomes.filter((item) => item.status === "fulfilled")).toHaveLength(1);
         const loser = outcomes.find((item) => item.status === "rejected") as PromiseRejectedResult;
-        expect(loser.reason).toSatisfy((err: unknown) => err instanceof ConflictError && (err.code === "REVIEW_CONFLICT" || err.code === "HEAD_MOVED"));
+        expect(loser.reason).toSatisfy((err: unknown) => err instanceof ConflictError && err.code === "REVIEW_CONFLICT");
         const rows = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
         expect(rows[0]!.c).toBe(1);
+        const op = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposal_operations WHERE id = ?`, ["race-op"]);
+        expect(["accepted", "rejected"]).toContain(op[0]!.status);
+      });
+
+      it("AC5: reject versus reject of the same op yields one review row and REVIEW_CONFLICT", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal({
+          operations: [{ opId: "rej-op", kind: "update_node", nodeId: seed.h.id, set: { body: "reject race" } }],
+        });
+        let arrived = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        ctx.setBeforeBatch(async () => {
+          arrived++;
+          if (arrived === 2) release();
+          await gate;
+        });
+        const [left, right] = await Promise.allSettled([
+          repo.decideOperations(created.proposal.id, { reject: ["rej-op"], idempotencyKey: "rej-a" }),
+          repo.decideOperations(created.proposal.id, { reject: ["rej-op"], idempotencyKey: "rej-b" }),
+        ]);
+        ctx.setBeforeBatch(undefined);
+        const outcomes = [left, right];
+        expect(outcomes.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+        const loser = outcomes.find((item) => item.status === "rejected") as PromiseRejectedResult;
+        expect(loser.reason).toSatisfy((err: unknown) => err instanceof ConflictError && err.code === "REVIEW_CONFLICT");
+        const rows = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
+        expect(rows[0]!.c).toBe(1);
+        const events = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM session_events WHERE entity_id = ? AND event_type = 'discarded'`, [created.proposal.id]);
+        expect(events[0]!.c).toBeLessThanOrEqual(1);
       });
     });
 

@@ -2253,7 +2253,7 @@ export class SqlGraphRepository implements GraphRepository {
       for (const rid of rejectIds) {
         const dec = { at: ts, ...(input.reason ? { reason: input.reason } : {}) };
         statements.push({
-          sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE id = ? AND workspace_id = ?`,
+          sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
           params: [JSON.stringify(dec), rid, this.ws],
         });
       }
@@ -2274,7 +2274,12 @@ export class SqlGraphRepository implements GraphRepository {
             `SELECT request_hash, result FROM proposal_review_log WHERE workspace_id = ? AND idempotency_key = ?`,
             [this.ws, input.idempotencyKey],
           );
-          if (logged && logged.request_hash === requestHash) return { ...(JSON.parse(logged.result) as DecideOperationsResult), replayed: true };
+          if (logged) {
+            if (logged.request_hash !== requestHash) {
+              throw new UnprocessableError("idempotency key reused with a different request", "IDEMPOTENCY_KEY_REUSED");
+            }
+            return { ...(JSON.parse(logged.result) as DecideOperationsResult), replayed: true };
+          }
         }
         if (isUniqueConstraintError(err)) {
           throw new ConflictError("proposal review changed concurrently", "REVIEW_CONFLICT", { reviewSeq });
@@ -2569,14 +2574,14 @@ export class SqlGraphRepository implements GraphRepository {
       const prev = byId.get(opId)?.decision;
       const dec = { ...(prev ?? {}), at: ts };
       statements.push({
-        sql: `UPDATE proposal_operations SET status = 'accepted', decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ?`,
+        sql: `UPDATE proposal_operations SET status = 'accepted', decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
         params: [JSON.stringify(dec), revId, opId, this.ws],
       });
     }
     for (const opId of rejectIds) {
       const dec = { at: ts, ...(input.reason ? { reason: input.reason } : {}) };
       statements.push({
-        sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE id = ? AND workspace_id = ?`,
+        sql: `UPDATE proposal_operations SET status = 'rejected', decision = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
         params: [JSON.stringify(dec), opId, this.ws],
       });
     }
