@@ -539,14 +539,19 @@ CREATE INDEX IF NOT EXISTS idx_anchors_ws_node ON node_source_anchors (workspace
   - **Manual schema reversal (only if ever required):** `DROP` the three tables and the five indexes. Wrangler's migration ledger still records the migration as applied, so `pnpm db:migrate:*` will **not** recreate them on roll-forward. Recovery is to re-execute the migration file manually (`wrangler d1 execute <db> --file migrations/000N_graph_search_index.sql`), which is safe because every statement is `IF NOT EXISTS`, then run `ensureRetrievalReady`. Dropping loses only derived data.
   - Resetting `.wrangler/state` is **for local fixture databases only**; it deletes all local canonical data.
 
-### 14.4 Release prerequisites (not part of #20 and not assumed to exist)
+### 14.4 Production target and release prerequisites
 
-Checked on 2026-12-09 and consistent with #9 §13.4:
+**Decided by Jerry (design premise):** production is a **new `explorer` Worker with a new D1 database**, behind **Cloudflare Access that admits only Jerry**. Deployment happens only after every Explorer issue has passed acceptance. **No resource is created now**: no Worker, D1 database, Access application, policy or credential.
 
-- No `explorer` Worker, D1 database or Access application exists. `wrangler.jsonc` has a placeholder `database_id`.
-- `/api/*` has no authentication in code yet. The decided target is Cloudflare Access ("Jerry only") with Worker-side assertion verification (#9 §13.4), built by #9 slice 2 or whichever issue reaches `main` first. #20's endpoints sit behind it.
+State on 2026-12-09:
+
+- No `explorer` Worker, D1 database or Access application exists; `wrangler.jsonc` has a placeholder `database_id`.
+- `/api/*` has no authentication in code yet. The Worker-side `Cf-Access-Jwt-Assertion` verification is specified in #9 §13.4 and built by #9 slice 2 or whichever issue reaches `main` first. #20's endpoints (§10.2) sit behind it and add **no open surface beyond "Jerry only"** and **no new credential**. Agent access to retrieval goes only through #21, whose machine-access decisions are listed there.
 - No `.github/workflows`, so no CI and no automatic deployment; gates run locally.
-- The owner creates resources, applies remote migrations in order and runs `ensureRetrievalReady` per workspace (or lets the first commit do it). Deployment happens only after acceptance of all Explorer issues (#9 §13.4).
+
+At release (owner actions, after acceptance): create the Worker, D1 database and Access application; set the real `database_id` and the Access verification values; apply remote migrations in order; run `ensureRetrievalReady` per workspace (or let the first commit do it).
+
+**Pending Jerry's decision for #20: none.** #20 needs no access beyond Jerry's own Access identity.
 
 ## 15. Authorization Limits
 
