@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ConflictError, UnprocessableError } from "../src/domain/repository";
+import { exploreNextLayer } from "../src/import/exploreNext";
 import { conflictingClaimToPatchOps } from "../src/import/extractionToPatch";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
 import { importSource } from "../src/import/importSource";
@@ -705,6 +706,325 @@ for (const driver of DRIVERS) {
           code: "IDEMPOTENCY_KEY_REUSED",
         });
         expect((await run.state()).logs).toBe(1);
+      });
+    });
+
+    describe("AC5: retries, injected failures and keyed submissions (§11.2 f–n)", () => {
+      const NOW = () => new Date("2026-12-08T10:00:00.000Z");
+      const TABLES = [
+        "graph_revisions",
+        "graph_revision_changes",
+        "proposal_review_log",
+        "proposal_creation_requests",
+        "proposals",
+        "sources",
+        "nodes",
+        "edges",
+        "node_source_anchors",
+        "session_events",
+        "graph_cursors",
+      ];
+
+      async function setup() {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: NOW });
+        const seed = await seedGraphA(repo);
+        /** Row counts plus op statuses: anything a partial write would disturb. */
+        const fingerprint = async () => {
+          const counts: Record<string, unknown> = {};
+          for (const table of TABLES) counts[table] = (await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table}`))[0]!.c;
+          counts.ops = await ctx.queryAll(`SELECT id, status FROM proposal_operations ORDER BY id`);
+          return counts;
+        };
+        return { ctx, repo, seed, fingerprint };
+      }
+
+      /** Fails the n-th batch statement for every n until the batch is short enough to succeed. */
+      async function failEveryStatement(run: Awaited<ReturnType<typeof setup>>, attempt: () => Promise<unknown>) {
+        const before = await run.fingerprint();
+        for (let n = 1; ; n++) {
+          run.ctx.setFailAt(n);
+          try {
+            await attempt();
+            run.ctx.setFailAt(null);
+            return n - 1;
+          } catch (err) {
+            run.ctx.setFailAt(null);
+            expect((err as Error).message).toContain("INJECTED_WRITE_FAILURE");
+            expect(await run.fingerprint()).toEqual(before);
+          }
+        }
+      }
+
+      it.each(["accept", "reject"] as const)("(f, g, h) %s: no partial write at any statement, one success, then replay", async (action) => {
+        const run = await setup();
+        const created = await run.repo.createPatchProposal(buildInputBPatch(run.seed));
+        const input = action === "accept" ? { accept: "all" as const, idempotencyKey: "k" } : { reject: ["op-edge-q-e1"], idempotencyKey: "k" };
+        const statements = await failEveryStatement(run, () => run.repo.decideOperations(created.proposal.id, input));
+        expect(statements).toBeGreaterThan(1);
+        const after = await run.fingerprint();
+        expect((await run.repo.decideOperations(created.proposal.id, input)).replayed).toBe(true);
+        expect(await run.fingerprint()).toEqual(after);
+        await expect(run.repo.decideOperations(created.proposal.id, { reject: ["op-update-h"], idempotencyKey: "k" })).rejects.toMatchObject({
+          code: "IDEMPOTENCY_KEY_REUSED",
+        });
+        expect(await run.fingerprint()).toEqual(after);
+      });
+
+      it.each(["one node", "everything", "discard"] as const)("(i) legacy %s: an unchanged retry after a lost response replays", async (mode) => {
+        const run = await setup();
+        const created = await run.repo.createPatchProposal(buildInputBPatch(run.seed));
+        const send = () =>
+          mode === "discard"
+            ? run.repo.discardProposal(created.proposal.id)
+            : run.repo.acceptProposal(created.proposal.id, mode === "one node" ? ["node-e2-stable"] : undefined);
+        const { replayed: first, ...original } = await send();
+        expect(first).toBeFalsy();
+        const after = await run.fingerprint();
+        const { replayed, ...again } = await send();
+        expect(replayed).toBe(true);
+        expect(again).toEqual(original);
+        expect(await run.fingerprint()).toEqual(after);
+        if (mode === "one node") {
+          await expect(run.repo.acceptProposal(created.proposal.id, ["node-e2-stable", "unknown-x"])).rejects.toMatchObject({ code: "ALREADY_DECIDED" });
+        }
+      });
+
+      it("(j) a legacy accept refused as stale writes nothing, then commits once after refresh with the same body", async () => {
+        const run = await setup();
+        const created = await run.repo.createPatchProposal({
+          operations: [{ opId: "stale-h", kind: "update_node", nodeId: run.seed.h.id, set: { body: "from the draft" } }],
+        });
+        await run.repo.updateNode(run.seed.h.id, { body: "edited by hand" });
+        const before = await run.fingerprint();
+        await expect(run.repo.acceptProposal(created.proposal.id)).rejects.toMatchObject({ code: "STALE_CONFLICT" });
+        expect(await run.fingerprint()).toEqual(before);
+        await run.repo.refreshProposal(created.proposal.id, { idempotencyKey: "r" });
+        const accepted = await run.repo.acceptProposal(created.proposal.id);
+        expect(accepted.replayed).toBeFalsy();
+        expect((await run.repo.getNode(run.seed.h.id))?.body).toBe("from the draft");
+      });
+
+      it.each(["changes", "no_change"] as const)("(k) creation with %s: a retry returns the original response after the graph moves", async (mode) => {
+        const run = await setup();
+        const request = mode === "changes" ? { ...buildInputBPatch(run.seed), idempotencyKey: "create" } : { operations: [], idempotencyKey: "create" };
+        const { replayed: first, ...original } = await run.repo.createPatchProposal(structuredClone(request));
+        expect(first).toBeFalsy();
+        if (mode === "changes") await run.repo.acceptProposal(original.proposal.id);
+        await run.repo.createNode({ type: "question", title: "head moves" });
+        const before = await run.fingerprint();
+        const { replayed, ...again } = await run.ctx.reopen().createPatchProposal(structuredClone(request));
+        expect(replayed).toBe(true);
+        expect(again).toEqual(JSON.parse(JSON.stringify(original)));
+        expect(await run.fingerprint()).toEqual(before);
+      });
+
+      it.each(["identical", "different"] as const)("(l) concurrent creations with one key and %s bodies persist exactly once", async (mode) => {
+        const run = await setup();
+        let arrived = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        run.ctx.setBeforeBatch(async () => {
+          if (++arrived === 2) release();
+          await gate;
+        });
+        const body = (title: string) => ({
+          operations: [{ opId: `op-${title}`, kind: "add_node" as const, node: { id: `node-${title}`, type: "question" as const, title } }],
+          idempotencyKey: "shared",
+        });
+        const proposalsBefore = (await run.fingerprint()).proposals as number;
+        const outcomes = await Promise.allSettled([
+          run.repo.createPatchProposal(body("one")),
+          run.repo.createPatchProposal(body(mode === "identical" ? "one" : "two")),
+        ]);
+        run.ctx.setBeforeBatch(undefined);
+        expect((await run.fingerprint()).proposals).toBe(proposalsBefore + 1);
+        const done = outcomes.flatMap((o) => (o.status === "fulfilled" ? [o.value] : []));
+        if (mode === "identical") {
+          expect(done).toHaveLength(2);
+          expect(done[0]!.proposal.id).toBe(done[1]!.proposal.id);
+        } else {
+          expect(done).toHaveLength(1);
+          const lost = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
+          expect(lost.reason).toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+          await expect(run.repo.createPatchProposal(body("three"))).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+        }
+        const fresh = await run.repo.createPatchProposal({ ...body("one"), operations: [], idempotencyKey: "another" });
+        expect(fresh.proposal.id).not.toBe(done[0]!.proposal.id);
+      });
+
+      it("(m) a failure at any creation statement, receipt included, leaves nothing behind", async () => {
+        const run = await setup();
+        const request = { ...buildInputBPatch(run.seed), idempotencyKey: "faulty" };
+        const statements = await failEveryStatement(run, () => run.repo.createPatchProposal(structuredClone(request)));
+        expect(statements).toBeGreaterThan(5);
+        expect((await run.repo.createPatchProposal(structuredClone(request))).replayed).toBe(true);
+      });
+
+      it("(n) keyed import and explore replay without another extraction; unkeyed callers still work", async () => {
+        const run = await setup();
+        let calls = 0;
+        const heuristic = new HeuristicExtractor();
+        const extractor = {
+          extract: (input: Parameters<HeuristicExtractor["extract"]>[0]) => {
+            calls++;
+            return heuristic.extract(input);
+          },
+        };
+        const request = { kind: "markdown" as const, name: "n.md", content: "Q: Is replay safe?", idempotencyKey: "imp" };
+        const imported = await importSource(run.repo, extractor, request);
+        const after = await run.fingerprint();
+        expect(await importSource(run.repo, extractor, request)).toMatchObject({ id: imported.id, replayed: true });
+        expect(calls).toBe(1);
+        expect(await run.fingerprint()).toEqual(after);
+        await expect(importSource(run.repo, extractor, { ...request, content: "Q: changed?" })).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+
+        const explored = await exploreNextLayer(run.repo, run.seed.q.id, null, { idempotencyKey: "exp" });
+        const afterExplore = await run.fingerprint();
+        expect(await exploreNextLayer(run.repo, run.seed.q.id, null, { idempotencyKey: "exp" })).toMatchObject({ id: explored.id, replayed: true });
+        expect(await run.fingerprint()).toEqual(afterExplore);
+        await expect(exploreNextLayer(run.repo, run.seed.h.id, null, { idempotencyKey: "exp" })).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+
+        const unkeyed = await importSource(run.repo, extractor, { kind: "markdown", name: "u.md", content: "Q: unkeyed?" });
+        expect(unkeyed.replayed).toBeFalsy();
+      });
+    });
+
+    describe("AC6: the original proposal is immutable and committed results are attributed only to it", () => {
+      const NOW = () => new Date("2026-12-08T10:00:00.000Z");
+
+      it("AC6: `proposed` is byte-identical after each of the nine later activities (I10)", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: NOW });
+        const seed = await seedGraphA(repo);
+        const patch = buildInputBPatch(seed);
+        patch.operations.push({ opId: "op-add-dup", kind: "add_node", node: { id: "node-dup", type: "hypothesis", title: "Packaging limits HBM" } });
+        patch.mergeCandidates = [{ proposedNodeId: "node-dup", existingNodeId: seed.h.id, likelihood: 0.8, reason: "same idea" }];
+        const { proposal } = await repo.createPatchProposal(patch);
+        const id = proposal.id;
+
+        const read = async (from = repo) => {
+          const diff = await from.getProposalDiff(id);
+          if (!diff.available) throw new Error("diff unavailable");
+          return diff;
+        };
+        const payloads = () => ctx.queryAll<{ id: string; ord: number; original_kind: string; original_payload: string }>(
+          `SELECT id, ord, original_kind, original_payload FROM proposal_operations WHERE proposal_id = ? ORDER BY ord`,
+          [id],
+        );
+        const original = await read();
+        const snapshot = JSON.stringify(original.proposed);
+        const sealed = await payloads();
+        expect(original.proposed!.entries.every((e) => e.changeId.endsWith(`@r${original.inputBaseSeq}..d${id}.original`))).toBe(true);
+
+        const check = async (step: string, from = repo) => {
+          const now = await read(from);
+          expect(JSON.stringify(now.proposed), step).toBe(snapshot);
+          expect(now.inputBaseSeq, step).toBe(original.inputBaseSeq);
+          expect(now.inputPatchHash, step).toBe(original.inputPatchHash);
+          expect(await payloads(), step).toEqual(sealed);
+          const logSeq = (await ctx.queryAll<{ seq: number }>(`SELECT COALESCE(MAX(seq), 0) AS seq FROM proposal_review_log WHERE proposal_id = ?`, [id]))[0]!.seq;
+          for (const pending of now.pending!.entries) {
+            expect(pending.changeId, step).toBe(`${pending.entityKey}@r${now.headSeq}..d${id}.${logSeq}`);
+          }
+        };
+        const canonical = (v: unknown): string =>
+          Array.isArray(v)
+            ? `[${v.map(canonical).join(",")}]`
+            : v && typeof v === "object"
+              ? `{${Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}`
+              : JSON.stringify(v);
+        const material = sealed.map((r) => ({ opId: r.id, ord: r.ord, originalKind: r.original_kind, originalPayload: JSON.parse(r.original_payload) as unknown }));
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(material)));
+        expect(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")).toBe(original.inputPatchHash);
+
+        await repo.editOperation(id, "op-add-e2", { node: { title: "Edited title", body: "Edited body" }, idempotencyKey: "s1" });
+        await check("1 edit add_node");
+        await repo.editOperation(id, "op-edge-q-e1", { edge: { sourceId: seed.h.id, targetId: seed.q.id }, idempotencyKey: "s2" });
+        await check("2 edit add_edge endpoints");
+        await repo.editOperation(id, "op-attach-e1", { op: { anchor: { lineStart: 1, lineEnd: 2, quote: "re-cut quote" } }, idempotencyKey: "s3" });
+        await check("3 edit attach_source anchor");
+        await repo.resolveMergeCandidate(id, "node-dup", seed.h.id, "merge");
+        await check("4 merge-candidate rewrite");
+        await repo.decideOperations(id, { accept: ["op-add-e2"], idempotencyKey: "s5" });
+        await check("5 partial accept");
+        await repo.updateNode("node-e2-stable", { title: "Manual rename" });
+        await repo.deleteNode("node-e2-stable");
+        await check("6 manual edit and delete");
+        await repo.refreshProposal(id, { idempotencyKey: "s7" });
+        await check("7 refresh");
+        const open = (await repo.getProposal(id)).operations.filter((o) => o.status === "pending" || o.status === "conflict");
+        await repo.decideOperations(id, { reject: open.map((o) => o.id), idempotencyKey: "s8" });
+        expect((await repo.getProposal(id)).operations.filter((o) => o.status === "pending")).toHaveLength(0);
+        await check("8 finish review");
+        await check("9 reload", ctx.reopen());
+      });
+
+      it.each(["foreign edit", "foreign revert", "second own title write"] as const)("AC6: committed with a %s (I11)", async (variant) => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: NOW });
+        const { node: h } = await repo.createNode({ type: "hypothesis", title: "A", claimAttribution: { origin: "personal", speaker: null, evidence: null } });
+        const { proposal } = await repo.createPatchProposal({
+          operations: [
+            { opId: "t", kind: "update_node", nodeId: h.id, set: { title: "B" } },
+            { opId: "c", kind: "update_node", nodeId: h.id, set: { confidence: 0.7 } },
+          ],
+        });
+        const first = (await repo.decideOperations(proposal.id, { accept: ["t"], idempotencyKey: "r5" })).revision!;
+        await repo.updateNode(h.id, { title: variant === "foreign revert" ? "A" : "C" });
+        const foreignSeq = (await repo.getHead()).seq;
+        if (variant === "second own title write") {
+          await repo.editOperation(proposal.id, "c", { op: { set: { confidence: 0.7, title: "D" } }, idempotencyKey: "edit-c" });
+        }
+        await repo.refreshProposal(proposal.id, { idempotencyKey: "refresh" });
+        const second = (await repo.decideOperations(proposal.id, { accept: ["c"], idempotencyKey: "r7" })).revision!;
+
+        const diff = await repo.getProposalDiff(proposal.id);
+        if (!diff.available) throw new Error("diff unavailable");
+        const committed = diff.committed!;
+        const entry = committed.entries.find((e) => e.entityKey === `node:${h.id}`)!;
+        const field = (name: string) => entry.fields.find((f) => f.field === name);
+        expect(field("confidence")).toMatchObject({ before: null, after: 0.7, composed: true });
+        if (variant === "second own title write") {
+          expect(field("title")).toMatchObject({
+            composed: false,
+            segments: [
+              { seq: first.seq, before: "A", after: "B" },
+              { seq: second.seq, before: "C", after: "D" },
+            ],
+          });
+        } else {
+          expect(field("title")).toMatchObject({ before: "A", after: "B", composed: true });
+          expect(entry.after).toMatchObject({ title: "B", attributed: true });
+        }
+        expect(entry.before).toMatchObject({ title: "A" });
+        expect(entry.interleavedChanges?.map((c) => c.seq)).toEqual([foreignSeq]);
+        expect(committed.interleavedRevisionSeqs).toEqual([foreignSeq]);
+        expect(committed.to).toMatchObject({ seq: second.seq });
+        for (const segment of committed.segments) {
+          expect(segment.entries).toEqual((await repo.diffRevisions(segment.seq - 1, segment.seq)).entries);
+        }
+        const ownRevisionIds = new Set([first.id, second.id]);
+        const rows = await ctx.queryAll<{ id: string; revision_id: string }>(`SELECT id, revision_id FROM graph_revision_changes`);
+        for (const changeId of committed.entries.flatMap((e) => e.revisionChangeIds)) {
+          expect(ownRevisionIds.has(rows.find((r) => r.id === changeId)!.revision_id)).toBe(true);
+        }
+      });
+
+      it("AC6: a later manual revert is listed as supersededBy without cancelling the committed change", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: NOW });
+        const { node: h } = await repo.createNode({ type: "hypothesis", title: "A" });
+        const { proposal } = await repo.createPatchProposal({ operations: [{ opId: "t", kind: "update_node", nodeId: h.id, set: { title: "B" } }] });
+        await repo.decideOperations(proposal.id, { accept: "all", idempotencyKey: "own" });
+        await repo.updateNode(h.id, { title: "A" });
+        const diff = await repo.getProposalDiff(proposal.id);
+        if (!diff.available) throw new Error("diff unavailable");
+        const [entry] = diff.committed!.entries;
+        expect(entry!.fields).toMatchObject([{ field: "title", before: "A", after: "B" }]);
+        expect(entry!.supersededBy?.map((c) => c.seq)).toEqual([(await repo.getHead()).seq]);
       });
     });
 
