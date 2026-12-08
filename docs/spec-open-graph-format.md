@@ -1,0 +1,589 @@
+# Spec & TD: Open Graph Format & Import/Export — Versioned Interchange, Lossless Workspace Archive, Reviewed Imports
+
+- **Issue:** [jerryleooo/explorer#16](https://github.com/jerryleooo/explorer/issues/16) (body confirmed 2026-12-08)
+- **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) (portable SQLite/D1, recoverable knowledge)
+- **Builds on (merged designs):** [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (#6: revisions, change rows, typed patch, review/commit), [`docs/spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md) (#7: Diff Workspace review), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) (#3: source origin, claim attribution, anchors)
+- **In-flight implementation it depends on:** PR #14 (#6 implementation, draft at the time of writing) and PR #19 (#7 implementation, draft). This design follows the **merged #6/#7 designs**; §11 lists what must hold in #14 before #16 implementation starts.
+- **Built on by (extension points only, not designed here):** #17 Graph DSL & Patch DSL, #18 Git interoperability, #21 Graph Tool API (read-only `validate_patch`, pinned revisions)
+- **Working name:** Explorer Graph Format (**EGF**). Names and file extensions are provisional (issue non-goal).
+- **Status:** Design Review (Stage 1)
+
+## 1. Product Boundary & Goal
+
+Explorer knowledge must be **portable and independently recoverable**: a user can take their graph out, keep it, inspect it with ordinary tools, and bring it back without Explorer's database, UI, renderer or any AI service.
+
+Today (`main` @ `9c38d80`):
+
+- `GraphExport` (`version: 1`) in `src/domain/types.ts`, `exportAll()` in `SqlGraphRepository`, `GET /api/export` and the header link **Export JSON** (`web/App.tsx`) dump the accepted graph, sources, node revisions, sessions and events. There is **no schema, no import, no checksum, no draft/proposal data**, and once #6 lands it gains revision tables additively (#6 §3.4) but stays `version: 1`.
+- Text/Markdown import (`POST /api/imports`) is extraction, not lossless structured import.
+- IDs are `crypto.randomUUID()` and every table has a **global** `id` primary key plus an application-level `workspace_id` (always `"default"`; there is no workspace selection and **no API authentication**).
+
+**Goal of #16:**
+
+1. **An open, versioned interchange contract** — JSON Schemas, a written specification, examples, a validator and deterministic serialization — independent of UI, DB and hosted AI. It defines three artifact kinds:
+   - **Graph Snapshot** — the accepted graph at a revision, whole or a scoped subgraph with explicit boundary references;
+   - **Graph Patch** — typed operations against a base revision, using the #6 patch contract; **never self-authorizing**;
+   - **Workspace Archive** — the complete supported current and historical state of a workspace, lossless for every persisted field that the current schema level supports.
+2. **Restore** an archive into an explicitly authorized **empty** workspace, preserving IDs, revisions, change history, proposals and review decisions as historical records.
+3. **Reviewed import** of a Snapshot, Patch or Archive into a **non-empty** workspace: always compiled to a #6 draft proposal, previewed as an actual semantic diff in the #7 Diff Workspace, and applied only by explicit #6 decisions. No silent overwrite, no duplicate-by-title, no fabricated history, no deletion by omission.
+4. **Treat every artifact as untrusted input**: bounded size and expansion, strict schema validation, version negotiation, referential and history integrity checks, path-safe archive handling, no code execution and no network fetches.
+5. **Real import/export UI, API and a portable library/CLI** with dry-run validation, error details and atomic publication. Structured import needs no AI and no credentials.
+
+**Binding product decisions** (from #6/#7 and the issue):
+
+- Every non-manual mutation (AI, import, external patch) is a reviewed draft; only explicit human decisions commit it. Imported authorship, approval flags or declarations never authorize anything.
+- Manual graphical editing remains first-class and direct; nobody needs AI, DSL or import to edit.
+- One canonical graph/revision history. Interchange is a **view and a transport**, never a second source of truth or a new database.
+
+## 2. Core Concepts
+
+| Concept | Definition |
+| --- | --- |
+| **Artifact** | One EGF document: a Snapshot or Patch (single JSON document) or an Archive (manifest + record files, ZIP or directory form) |
+| **Envelope** | The common header of every artifact: `format`, `formatVersion`, `kind`, `namespace`, `features`, `requires`, `generator`, `extensions` (§4.1) |
+| **Namespace** | A stable UUID identifying one workspace lineage. Entity IDs are unique within a namespace. Minted lazily per workspace, stored in `workspaces` (§8) |
+| **RevisionRef** | `{ namespace, seq, revisionId }` — a pinned accepted revision. `seq` alone is not an identity across databases; `revisionId` detects divergence |
+| **Lineage** | An artifact is **same-lineage** when its `namespace` equals the target's namespace, else **foreign** |
+| **Profile** | What an artifact claims to contain: `lossless` (Archive; every supported field) or `knowledge` (Snapshot/Patch; knowledge + attribution + optional layout) |
+| **Loss report** | Machine-readable list of everything an operation could not carry: unknown optional fields dropped, unavailable features, approvals not transferred, history not merged, unresolved boundary refs |
+| **Interchange job** | Durable record of one restore or import attempt: digest, status, report, staging id, resulting proposal (§8) |
+| **External reference** | `provenance.interchange = { namespace, externalId, artifactDigest, jobId }` on entities created by a foreign import; makes re-import idempotent (§7.3) |
+| **Content digest** | `sha256:` of the canonical (JCS) serialization of an artifact's content, excluding volatile envelope fields (§4.3) |
+
+**Invariants (in addition to #6 I1–I11 and #7 W1–W7):**
+
+- **F1 – Import never commits.** Validation, dry-run, job creation and proposal creation write zero accepted rows, zero revisions and never move `last_seen`. Only #6 decisions commit (#6 I2).
+- **F2 – Restore is all-or-nothing.** A restore either publishes the complete validated archive into the target in one atomic batch or leaves the target byte-for-byte unchanged (§6.4).
+- **F3 – No authority from content.** `approvedByHuman`, `approvedAt`, op `status`/`decision`, review-log rows, `actorType` and authorship in an artifact are **historical metadata** at best. On reviewed import they are never applied; on restore they are restored as history and labelled unverified (§6.5).
+- **F4 – No deletion by omission.** An entity absent from a Snapshot is never removed. Only an explicit `remove_*` op in a Patch, reviewed and accepted, removes anything.
+- **F5 – Distinct claims stay distinct.** Import uses #6's strict proposition-equivalence rule (#6 §4.1) and conflicting-claim rule (#6 §4.3). Same title is never "same node".
+- **F6 – Lossless or labelled.** Every persisted column is either carried by the Archive codec or listed in the exclusion table (§5.4); a test enforces this against the live schema (§12).
+- **F7 – Deterministic output.** Exporting the same revision/scope with the same options yields byte-identical content files; only the envelope `generatedAt` may differ, and it can be omitted (§4.3).
+- **F8 – Bounded, non-executing input.** No artifact field is ever evaluated, fetched, followed or executed (§9).
+
+## 3. Scope & Non-Goals
+
+| Area | In #16 (P0) | Deferred / elsewhere |
+| --- | --- | --- |
+| Format | Envelope, 3 kinds, JSON Schemas generated from one zod source, spec doc, examples, conformance fixtures, version policy, legacy v1 reader | Textual DSL encoding (**#17**); Git repository layout and sync (**#18**); JSON Canvas/GraphML/Markdown/Mermaid adapters with loss reports (later) |
+| Export | Snapshot at any accepted revision (whole or scoped), Archive of the workspace, legacy `GET /api/export` unchanged | Scheduled/automatic backups (#18) |
+| Restore | Archive → empty workspace, staged + atomically published, verified by re-export digest | Restore into a workspace in the **same database as the source** while IDs collide (needs composite keys; §10) |
+| Reviewed import | Snapshot / Patch / Archive-head into non-empty workspace → #6 proposal → #7 review | Merging another lineage's **history** (only its head knowledge is proposed) |
+| Validation | Dry-run endpoint + library function; typed diagnostics with JSON Pointer paths | Line/column diagnostics for DSL (#17 extends the diagnostic shape) |
+| Agents | Pure, side-effect-free `validatePatchArtifact` usable by #21 | The #21 REST/MCP tool surface and auth |
+| UI | Export menu (Snapshot / Archive / legacy JSON) with sensitive-data warning; Import dialog with validation preview → #7 Diff Workspace; Restore only on an empty workspace | Visual redesign |
+
+**Non-goals (issue):** textual DSL, Git synchronization, plugin marketplace, mandatory graph DB, full version branching, a new storage engine, AI in the import path.
+
+## 4. The Format
+
+### 4.1 Envelope (all kinds)
+
+```jsonc
+{
+  "format": "explorer-graph",            // constant; identifies EGF
+  "formatVersion": "1.0",                // MAJOR.MINOR (§4.5)
+  "kind": "snapshot" | "patch" | "archive-manifest",
+  "profile": "knowledge" | "lossless",
+  "namespace": "6f1c…-uuid",             // lineage of every ID inside (§2)
+  "features": ["layout", "frontier", "anchors"],   // optional features this artifact uses
+  "requires": [],                        // features a reader MUST understand or reject (§4.5)
+  "generator": { "name": "explorer", "version": "<git sha or semver>", "schemaLevel": "0005" },
+  "generatedAt": "2026-12-08T10:00:00.000Z",       // optional, volatile, excluded from contentDigest
+  "contentDigest": "sha256:…",            // over canonical content (§4.3)
+  "extensions": { }                      // reserved: keys are reverse-DNS or issue-scoped ("dev.explorer.dsl"), §4.6
+}
+```
+
+- All text is UTF-8 JSON. Strings are preserved **exactly** (no Unicode normalization on write or read); lone surrogates and invalid UTF-8 are rejected.
+- Timestamps are RFC 3339 UTC with milliseconds, as persisted today.
+- IDs are opaque strings, 1–128 chars, `[A-Za-z0-9._:-]`. Existing UUIDs qualify. Temp IDs (Patch only) start with `$` (§4.2.2).
+- Numbers: `confidence` in `[0,1]` or `null`; `x`/`y` finite or `null`; `seq` non-negative safe integers.
+
+### 4.2 Artifact kinds
+
+#### 4.2.1 Graph Snapshot (`kind: "snapshot"`, `profile: "knowledge"`)
+
+```jsonc
+{
+  …envelope,
+  "revision": { "namespace": "…", "seq": 12, "revisionId": "…", "historyComplete": true },
+  "scope": null | { "rootNodeIds": ["…"], "depth": 2, "domains": ["chips"], "edgeTypes": null },
+  "nodes":     [ NodeRecord ],      // knowledge projection + attribution + optional layout
+  "edges":     [ EdgeRecord ],      // only edges whose both endpoints are in `nodes` …
+  "boundary":  [ BoundaryRef ],     // … plus edges crossing the scope, with a stub of the outside endpoint
+  "frontiers": [ FrontierRecord ],
+  "anchors":   [ AnchorRecord ],    // node_source_anchors at that revision (incl. primary anchors as stated on nodes)
+  "sources":   [ SourceRecord ]     // every source referenced by nodes/anchors, with full content + sha256
+}
+```
+
+- **NodeRecord** = `{ id, type, title, body, status, stopNote, confidence, domain, sourceRefs, claimAttribution, attribution: { authorship, generationType, provenance, approvedByHuman, approvedAt }, createdAt, updatedAt, layout?: { x, y, pinned } }`. `provenance.anchor` (primary anchor) and `mergedCount` stay inside `provenance` exactly as persisted (#3).
+- **EdgeRecord** = `{ id, sourceId, targetId, type, metadata, attribution, createdAt }`. Parallel edges are distinct records by `id`.
+- **FrontierRecord** = `{ nodeId, potential, uncertainty, nextAction, blockedBy, reopenCondition, lastExploredAt, authorship, generationType, approvedByHuman, createdAt }`.
+- **AnchorRecord** = `{ id, nodeId, sourceId, lineStart, lineEnd, quote, claimAttribution, createdAt }`.
+- **SourceRecord** = `{ id, kind, origin, name, content, contentHash, createdAt }`. `contentHash` = `sha256:` of the UTF-8 bytes of `content`; the validator recomputes it.
+- **BoundaryRef** = `{ edge: EdgeRecord, outside: { nodeId, type, title, domain, side: "source"|"target" } }`. Stubs are context, never imported as nodes.
+- Historical snapshots come from #6 `graphAt(seq)`; anchors from #6 replay (#6 §3.2). Layout at a historical revision is the #6 snapshot hint (`capturedAtSeq` semantics, #6 §5.4) and is labelled as such via `features: ["layout:historical-hint"]`.
+- Only the **accepted** graph is exported in a Snapshot; drafts appear only in Archives.
+
+#### 4.2.2 Graph Patch (`kind: "patch"`, `profile: "knowledge"`)
+
+```jsonc
+{
+  …envelope,
+  "base": { "namespace": "…", "seq": 12, "revisionId": "…" },   // REQUIRED; the revision the author saw
+  "sources": [ SourceRecord ],                                    // sources referenced by new nodes/anchors
+  "operations": [
+    { "opId": "op1", "dependsOn": [], "op": { "kind": "add_node", "nodeId": "$e2", "node": DraftNodeRecord } },
+    { "opId": "op2", "dependsOn": ["op1"], "op": { "kind": "add_edge", "edgeId": "$x", "sourceId": "$e2", "targetId": "n_H", "type": "supports" } },
+    { "opId": "op3", "dependsOn": [], "op": { "kind": "update_node", "nodeId": "n_H", "set": { "confidence": 0.7 }, "expect": { "confidence": 0.5 } } }
+  ]
+}
+```
+
+- `op` is exactly the **#6 `PatchOp` union** (#6 §3.5): `add_node`, `add_edge`, `update_node`, `remove_node`, `update_edge`, `remove_edge`, `merge_nodes`, `attach_source`, `set_frontier`, `clear_frontier`, `set_status`. Payloads are **self-contained** like #6 `original_payload`. The schema is generated from the same zod definitions #6 uses for `POST /api/patches` validation, so there is one authority (§4.4).
+- **Canonical vs temp IDs.** A reference is either canonical (an ID in `base.namespace`) or a temp ID (`$name`, unique within the patch) introduced by an `add_*` op of the same patch. Temp IDs are minted into real IDs at import (#6 I5). A canonical ID that does not resolve is a diagnostic, never a silent creation.
+- **Absent vs null.** In `set`/`expect`, an absent key means "not touched / not asserted"; an explicit `null` means "set to null" / "expect null" and is allowed only on nullable fields (`stopNote`, `confidence`, frontier fields, `claimAttribution.speaker/evidence`).
+- **Forbidden in a Patch** (schema-rejected, diagnostic `FORGED_APPROVAL`): `status`, `decision`, `committedRevisionId`, `approvedByHuman`, `approvedAt`, any review-log content. Attribution on `add_*` payloads may declare `authorship`/`generationType`, but `approvedByHuman` is always forced to `false` by the importer (#6 I1, F3).
+- No implicit deletion (F4); `remove_node` must be accompanied by explicit `remove_edge` ops for incident edges or they are auto-generated as dependent ops exactly as #6 §4.2 specifies.
+
+#### 4.2.3 Workspace Archive (`kind: "archive-manifest"`, `profile: "lossless"`)
+
+An Archive is a **set of files**: one `manifest.json` (the envelope) plus JSONL record files and source blobs. It has two equivalent encodings: a ZIP file (`.egf.zip`) and a plain directory (the same relative paths; this is the form #18 will commit to Git).
+
+```
+manifest.json
+graph/nodes.jsonl            graph/edges.jsonl          graph/frontiers.jsonl     graph/anchors.jsonl
+history/revisions.jsonl      history/revision-changes.jsonl
+proposals/proposals.jsonl    proposals/operations.jsonl proposals/review-log.jsonl
+sources/sources.jsonl        sources/blobs/<sha256-hex>.txt
+audit/node-revisions.jsonl   audit/events.jsonl         audit/sessions.jsonl
+state/cursors.jsonl
+```
+
+- `graph/*` hold **every** row of the workspace, accepted *and* draft (`proposalId` is a field), so open proposals restore exactly.
+- `history/*` hold all #6 `graph_revisions` and `graph_revision_changes` (full `before`/`after` JSON, `cause`, `opId`).
+- `proposals/*` hold proposals (incl. `inputBaseRevisionSeq`, `inputBaseKind`, `reviewBaseRevisionSeq`, `inputPatchHash`, `inputKind`, `extractor`, `mergeCandidates`), operations (current **and** `original*` payloads, `expect`, `dependsOn`, `status`, `conflict`, `decision`, `committedRevisionId`) and the review log (incl. `requestHash`, `result`).
+- `sources/sources.jsonl` holds metadata (`id`, `kind`, `origin`, `name`, `contentHash`, `createdAt`); content lives in `sources/blobs/<hex>.txt` (deduplicated by hash). "Original source bytes" today means the UTF-8 text Explorer stored; binary attachments are not implemented and are listed under `unavailable` (§5.4).
+- `audit/*` carry legacy `node_revisions`, `session_events` (with `revisionId`) and `exploration_sessions` unchanged.
+- `state/cursors.jsonl` carries `graph_cursors` (`last_seen`).
+
+`manifest.json` adds to the envelope:
+
+```jsonc
+{
+  "head": { "namespace": "…", "seq": 42, "revisionId": "…" },
+  "baseline": { "seq": 0, "historyComplete": false, "createdAt": "…" },
+  "entries": [ { "path": "graph/nodes.jsonl", "record": "node", "count": 1234, "bytes": 456789, "sha256": "…" } ],
+  "counts": { "nodes": 1234, "draftNodes": 12, "edges": 3456, "revisions": 43, "proposals": 7, "sources": 20 },
+  "exclusions": [ { "data": "proposal_creation_requests", "reason": "idempotency cache; derived" } ],
+  "unavailable": [ { "feature": "conversations", "reason": "not implemented (#9)" }, { "feature": "binary-attachments", "reason": "not implemented" } ],
+  "contentDigest": "sha256:…"
+}
+```
+
+- Each JSONL line is one record in canonical JSON (§4.3); lines end with `\n`; files are sorted by the record's sort key (nodes/edges/anchors/sources by `id`; revisions by `seq`; changes by `(seq, ord)`; proposals by `(createdAt, id)`; operations by `(proposalId, ord)`; review log by `(proposalId, seq)`; events by `(timestamp, id)`).
+- `contentDigest` = `sha256` of the canonical JSON array `[[path, sha256], …]` sorted by path. A restored workspace re-exported must reproduce the same `contentDigest` (§6.4 step 7).
+
+### 4.3 Canonical serialization & digests
+
+- **Canonical JSON** = RFC 8785 (JCS): lexicographically sorted object keys, ECMAScript number formatting, minimal escaping, no insignificant whitespace. Used for every digest and every JSONL line.
+- **Pretty form** (Snapshot/Patch files meant for humans) = the same key order with 2-space indentation and a trailing newline. Parsing the pretty form and re-canonicalizing yields the canonical form.
+- Arrays with set semantics are sorted by the record sort key on write; readers accept any order and the validator reports nothing for order. Arrays with order semantics (`operations`, `dependsOn` as written, `sourceRefs`) are preserved.
+- `contentDigest` for Snapshot/Patch = `sha256(JCS(artifact without generatedAt and contentDigest))`. Readers recompute it; a mismatch is `DIGEST_MISMATCH` (hard error).
+- `generatedAt` is optional; `export --deterministic` (CLI) and `?deterministic=1` (API) omit it so repeat exports are byte-identical (F7; needed by #18).
+
+### 4.4 Schemas: one authority
+
+- `src/interchange/schema.ts` defines the format with **zod** (already a dependency). The #6 `PatchOp` zod definitions are imported, not copied.
+- `pnpm schemas:generate` writes JSON Schema (draft 2020-12) via `z.toJSONSchema` to `schemas/egf/1.0/{envelope,snapshot,patch,archive-manifest,records}.schema.json`. These files are the published contract.
+- A test regenerates them and fails if the checked-in files differ, so docs, runtime and schema cannot drift. Runtime validation uses zod directly (no `ajv`/`new Function`, which Workers forbid).
+- `docs/egf/README.md` (written in the implementation PR) is the human spec: field tables, version policy, examples under `docs/egf/examples/` (bilingual Chinese/English, cycles, parallel edges, conflicting claims, multiple anchors), legacy mapping and limitations.
+
+### 4.5 Versioning & negotiation
+
+- `formatVersion = MAJOR.MINOR`. This design defines **1.0**.
+- **MINOR** may only add optional fields, optional features, new `kind`s or new optional op kinds behind a feature name. **MAJOR** changes anything else (renames, semantics, removing fields, making optional required).
+- Reader rules:
+  1. `format` must be `explorer-graph`, else `UNSUPPORTED_FORMAT` (or legacy v1 detection, §4.7).
+  2. Higher MAJOR than supported → `UNSUPPORTED_VERSION` (reject).
+  3. Any entry in `requires` the reader does not implement → `UNSUPPORTED_REQUIRED_FEATURE` (reject). Writers put a feature in `requires` whenever dropping it would change meaning (e.g. a new op kind).
+  4. Higher MINOR with only optional unknowns: fields belonging to features listed in `features` but unknown to the reader are dropped **with a loss report entry**. Unknown fields not covered by a declared feature → `UNKNOWN_FIELD` (reject). Schemas are otherwise strict (`additionalProperties: false`).
+  5. **Restore requires zero loss**: any loss-report entry other than `unavailable` features the archive itself declares aborts restore (`LOSSY_RESTORE_REFUSED`). Reviewed import may proceed with the loss report shown in the preview.
+- `GET /api/interchange/capabilities` returns `{ formats: [{ format, versions: ["1.0"], kinds, features }], legacy: [{ version: 1 }], limits }` so clients (#17 CLI, #18 adapter, #21 agents) can negotiate before upload.
+- Writers always emit the highest version they support unless asked for a lower compatible one (`?formatVersion=1.0`).
+
+### 4.6 Extension points (reserved, not designed here)
+
+| Consumer | Reserved now | Contract they can rely on |
+| --- | --- | --- |
+| **#17 DSL** | `extensions["dev.explorer.dsl"]`; artifacts may carry `encoding: "json"` (default) — a DSL is another encoding of the *same* Snapshot/Patch objects; diagnostic `location` may carry `{ line, column }` in addition to `path` | DSL text compiles to an EGF Snapshot/Patch object, then goes through the same `validateArtifact`/`compilePatch` and the same import path. No second authority. Field matrix = the `knowledge` profile here |
+| **#18 Git** | Directory form of the Archive (§4.2.3); deterministic mode (§4.3); `manifest.exportBase: RevisionRef` for "exported at" checkpoints; `extensions["dev.explorer.git"]` | Byte-stable files per revision, stable sort keys, RevisionRef for three-way import (§7.2), restore and reviewed import as the only ways back in |
+| **#21 Tool API** | `RevisionRef`; `validatePatchArtifact()` (§7.5) as a pure function; diagnostic code registry (§9.3); `candidateDigest` | Read-only validation against a pinned revision, typed bounded diagnostics, no writes; Explorer revalidates at commit (#6) |
+
+Extension values are opaque to the core reader: preserved verbatim in Snapshot/Patch round trips when the reader does not understand them, never interpreted, never executed, size-bounded like everything else.
+
+### 4.7 Legacy `GraphExport v1`
+
+- Detected by top-level `version: 1` and no `format`.
+- **Mapping:** `nodes/edges` → Snapshot records (accepted rows only; draft rows in v1 do not exist because `getGraph()` excludes them); `sources` → SourceRecords (hash computed on read); `revisions`/`sessions`/`events` → legacy audit.
+- **Reviewed import:** treated as a foreign or same-lineage Snapshot without a revision (`revision: null`) → two-way compile (§7.2). Loss report: `legacy_v1_no_revision_history`.
+- **Restore into empty workspace:** allowed as a **legacy restore**: accepted rows, sources, sessions, node revisions and events are restored with their IDs; #6 then creates a `baseline` with `historyComplete = false` (the same label as a migrated workspace, #6 §3.3). No graph revisions are fabricated.
+- After #6 lands, `GET /api/export` keeps emitting v1 with the additive #6 keys (#6 §3.4); the v1 reader ignores those keys and the loss report says so (users wanting history use the Archive).
+
+## 5. Export
+
+### 5.1 Snapshot export
+
+`GET /api/interchange/snapshot?revision=<seq|head>&root=<nodeId>&depth=<0..5>&domain=<d>&layout=0|1&deterministic=0|1`
+
+1. Resolve `revision` through #6 (`head` → concrete seq; unknown → `422`; pre-baseline in a migrated workspace → #6 `pre_migration_history`).
+2. Load `graphAt(seq)` and anchors at `seq` (#6 replay). Never read draft rows.
+3. Apply scope: nodes reachable from `root` within `depth` hops (either direction, all or listed edge types), intersected with `domain` if given. Edges with both endpoints in scope → `edges`; with exactly one → `boundary` with an outside stub at that revision.
+4. Collect referenced sources (`sourceRefs`, `provenance.sourceId`, anchors). Sources are immutable rows, so content at any revision is the stored content.
+5. Serialize canonically, compute `contentDigest`, respond with `Content-Disposition: attachment; filename="explorer-snapshot-r<seq>.egf.json"`.
+
+Reads only. The only write it can cause is #6's existing lazy `ensureBaseline()` on first revision-aware access.
+
+### 5.2 Archive export
+
+`GET /api/interchange/archive?layout=1&deterministic=0|1` → `application/zip`.
+
+- Reads every table listed in §5.4 for the workspace at one consistent read point: read `head` first, read all rows, re-read `head`; if it moved, retry (max 3) or return `409 HEAD_MOVED` (no torn archive).
+- Streams JSONL entries into a ZIP (store or deflate). Hashes are computed while writing; the manifest is written last but placed in the central directory so readers find it first.
+- API size cap (§9.1). Larger workspaces use the CLI against a local database.
+
+### 5.3 Sensitive-data warning
+
+Export UI shows, before download: *"This file contains the full text of every imported source, all drafts and review history. Anyone with the file can read it. It contains no passwords or API keys."* Archive export requires ticking this acknowledgement; the API requires `?acknowledgeSensitive=1` for archives (a deliberate-intent guard, not authentication).
+
+### 5.4 Coverage & exclusions (F6)
+
+| Persisted data | Archive | Snapshot | Notes |
+| --- | --- | --- | --- |
+| `nodes` (all columns incl. `x/y/pinned`, claim columns) | yes | accepted, knowledge + attribution (+ layout if `layout=1`) | |
+| `edges` (incl. `metadata`) | yes | accepted | |
+| `frontiers` | yes | accepted | |
+| `node_source_anchors` (#6) | yes | at revision | |
+| `sources` (incl. `origin`, `content_hash`) | yes, content as blob | referenced only | `content_hash` NULL on legacy rows is computed on export; restore writes the stored value back (NULL stays NULL) and the record carries both |
+| `graph_revisions`, `graph_revision_changes` (#6) | yes | — | `summary` is exported but treated as a cache: restore recomputes and verifies it |
+| `proposals`, `proposal_operations`, `proposal_review_log` (#6) | yes | — | |
+| `graph_cursors` (#6) | yes | — | |
+| `node_revisions`, `session_events`, `exploration_sessions` | yes | — | |
+| `workspaces.namespace` (§8) | yes (envelope `namespace`) | yes | |
+| `proposal_creation_requests` (#6) | **excluded** | — | idempotency cache holding serialized responses; not knowledge. Restored workspaces start with empty receipts; replays of pre-restore keys become fresh requests |
+| `interchange_jobs`, `interchange_publications` (§8) | **excluded** | — | operational log of this database |
+| Secrets, env bindings, agentaab tokens | never stored in DB; never exported | — | |
+| Conversations / Q&A (#9), view state (#7 URL/`sessionStorage`), binary attachments | `unavailable` | — | extend the format (MINOR + feature) when the owning feature ships |
+
+The conformance test (§12, `interchangeCoverage.test.ts`) reads `PRAGMA table_info` for every table after all migrations and fails if a column is neither mapped by the archive codec nor listed in this table's exclusions. A future migration therefore cannot silently make archives lossy.
+
+## 6. Restore (Archive → empty workspace)
+
+### 6.1 Target & authorization
+
+- **API:** `POST /api/interchange/restores` restores into the request's workspace (today always `"default"`). It requires the workspace to be **empty**: no rows in any workspace-scoped table except an untouched fresh #6 baseline (`seq 0`, `kind = baseline`, `history_complete = 1`, zero change rows) and its `last_seen` cursor. Otherwise `409 WORKSPACE_NOT_EMPTY` (reviewed import is the path for non-empty workspaces).
+- The body must include `confirm: "restore-into-empty-workspace"` and an `idempotencyKey`.
+- **CLI:** `egf restore <archive> --db <sqlite file> --workspace <id>` for local databases (§7.6).
+- **Authorization prerequisite:** the API currently has **no authentication**. Restore and import endpoints ship behind the same middleware as every other mutating route; exposing them on a deployed instance is blocked by the release prerequisite in §13 (production environment & auth). Locally they are as protected as the rest of the dev API.
+- **ID collision limit (P0):** table primary keys are global, so an archive cannot be restored into a database that already contains rows with the same IDs **in any workspace** (e.g. the same database it was exported from). This returns `409 ID_COLLISION` with a count only (no IDs, no workspace names leaked). Restore into a separate database (another local SQLite file, another D1) is the supported path; §10 records the composite-key follow-up.
+
+### 6.2 Validation (before any write)
+
+Streaming, bounded parse (§9.1), then:
+
+1. Manifest: envelope rules (§4.5), entry list, no duplicate/unsafe paths, every listed entry present and no unlisted entries (`UNEXPECTED_ENTRY`), per-entry `sha256`, byte and record counts, `contentDigest`.
+2. Records: schema per record type; enum values; ID syntax; duplicate IDs per type (`DUPLICATE_ID`).
+3. Referential integrity: edges → nodes; anchors → nodes & sources; frontiers → nodes; nodes `proposalId` → proposals; operations → proposals; `committedRevisionId` → revisions; change rows → revisions; source blobs exist and hash-match `contentHash`; `sourceRefs` → sources; events/revisions `sessionId` → sessions (or null).
+4. **Revision chain:** `seq` dense from 0; exactly one baseline at `seq 0`; `parentSeq = seq − 1` for non-baseline; `createdAt` non-decreasing; one net change row per `(revision, entityType, entityId)`; `(revision, ord)` unique.
+5. **History replay check:** `replay(baseline, changes up to head)` equals the accepted rows in `graph/*` under the #6 knowledge projection plus attribution — i.e. the history really produces the current graph (`HISTORY_MISMATCH` otherwise). Layout (`x/y/pinned`) is excluded from this comparison because layout writes create no revisions (#6 I4).
+6. **Proposal consistency:** recompute each `inputPatchHash` from `original*` payloads (#6 I10); an op `accepted` must have `committedRevisionId` and at least one change row with its `opId` in that revision; a revision of `kind = proposal` must reference a proposal; draft rows exist exactly for the materialized `add_*` ops of open proposals; review-log `seq` dense per proposal.
+7. Summaries: recompute each revision `summary` from its change rows; mismatch → `SUMMARY_MISMATCH` (cache must be faithful).
+
+Any error → `422 { code, errors: Diagnostic[] }`. Validation runs before the job row exists, so nothing is written.
+
+### 6.3 Staging
+
+A job row is created (`status = staging`) with `staging_workspace_id = "__egf_staging__:" + jobId`. All records are inserted under the staging workspace id in **chunked batches** (≤ 100 bound parameters per statement, as #6 §4.4). No query in the app ever selects a staging workspace, so staged rows are invisible. Inserts go in FK order: sessions, sources, proposals, nodes, edges, frontiers, anchors, revisions, changes, operations, review log, node revisions, events, cursors. A primary-key collision here is the `ID_COLLISION` signal (§6.1): staging is aborted and cleaned.
+
+### 6.4 Atomic publication
+
+One `db.batch()` (atomic on D1 and local SQLite):
+
+1. **Emptiness guard:** `INSERT INTO interchange_publications (job_id, target_workspace_id, guard, published_at) VALUES (?, ?, (SELECT 1 WHERE <target still empty>), ?)`. `guard` is `NOT NULL`, so if the target gained any row since validation the subquery yields NULL, the insert fails and the **whole batch rolls back**. `target_workspace_id` is `UNIQUE`, so two concurrent restores cannot both publish.
+2. Delete the target's fresh empty baseline revision and its `last_seen` cursor (only the shape allowed in §6.1).
+3. `UPDATE <table> SET workspace_id = :target WHERE workspace_id = :staging` for every workspace-scoped table.
+4. Upsert `workspaces (workspace_id = target, namespace = archive namespace, origin = 'restored', restored_from = {jobId, contentDigest, generator, archiveHead})`.
+5. Mark the job `published`.
+
+After the batch: **verify** by exporting the target in deterministic mode and comparing `contentDigest` with the archive's (excluding `exclusions`). A mismatch marks the job `published_unverified` and is reported as an error to the caller (the data is complete but the bug must be visible; the test suite requires `verified`).
+
+Failure before or in publication → delete staged rows in chunked batches, job `failed` with diagnostics. A job left in `staging` (crash) is cleaned by the next job start for any staging older than 1 hour. Target is unchanged in all failure paths (F2).
+
+### 6.5 Restored approvals & actors
+
+- Restored `approvedByHuman`, `decision`, review log and `actorType` are **historical records** of the source workspace. They grant nothing: restored **open** proposals remain `pending`/`conflict` and need new decisions; restored accepted state is simply the restored head.
+- The workspace carries `origin = 'restored'`; the revision list/API shows *"History restored from archive <digest> on <date>; not independently verified"* on revisions `≤ archiveHead.seq` (#7 history panel shows this label).
+- **Actors:** today actors are typed only (`human`/`ai`), with no user IDs, so the mapping is identity. When #21 introduces principals, the archive gains an `actors` feature and restore maps external principals to local ones explicitly (unknown → `external:<id>` label, never a local user).
+
+### 6.6 Idempotency
+
+`POST /api/interchange/restores` with the same `idempotencyKey` and same archive digest replays the job result; a different digest → `422 IDEMPOTENCY_KEY_REUSED`. The key is reserved when the job row is created at staging: a retry while that job is `staging` gets `409 JOB_IN_PROGRESS`; when a job ends `failed`, its cleanup batch sets `idempotency_key = NULL`, so a retry after a failure is a fresh attempt (only successes keep keys, as in #6 §4.1.1). Restoring the same archive again into the now non-empty workspace → `409 WORKSPACE_NOT_EMPTY` (use reviewed import, which yields `no_change`).
+
+## 7. Reviewed Import (into a non-empty workspace)
+
+### 7.1 Flow
+
+`POST /api/interchange/imports` with `{ artifact | upload, idempotencyKey, options: { layout: "keep"|"ignore" } }`:
+
+1. Envelope negotiation, bounded parse, schema and integrity validation (the same validators as §6.2 steps 1–3 for archives; Snapshot/Patch schema + digest + references within the artifact).
+2. **Compile** the artifact into #6 typed ops against the current accepted head (§7.2/§7.3) — a pure function `compileImport(artifact, acceptedHead, ctx)` returning `{ ops, diagnostics, lossReport, sources }`.
+3. If any diagnostic is an error → `422` with all diagnostics; no writes.
+4. Create the proposal through #6 `createPatchProposal` (`input_kind = 'interchange'`, a new string value of the existing TEXT column), in #6's single creation batch, plus the `interchange_jobs` row. The proposal's source is a synthetic `sources` row of kind `interchange` whose content is the canonical manifest/envelope summary (bounded, not the whole artifact); the artifact's own `sources` become `sources` rows (deduplicated by `content_hash`, #6 §4.1) referenced by ops.
+5. Zero effective ops → `status = no_change` (#6 §4.1 step 5); the job records `no_change` and the UI says *"Nothing new in this file."*
+6. Response: `201 { job, proposal, preview: pending diff, lossReport }`. The UI navigates to `/map?view=diff&compare=input:<proposalId>` (#7). Review, partial accept, conflicts, refresh and discard are entirely #6/#7.
+
+No accepted row, revision or cursor is written by any step (F1).
+
+### 7.2 Compiling a Snapshot
+
+For each record, resolve the **local identity** (§7.3), then:
+
+| Situation | Ops |
+| --- | --- |
+| Entity has no local identity | `add_node` / `add_edge` / `set_frontier` / `attach_source` with a freshly minted ID (foreign) or the artifact ID (same lineage, if globally unused; else minted and mapped). Edges depend on their endpoint `add_node`s |
+| Local entity exists, knowledge projection equal | nothing (idempotent) |
+| Local entity exists, differs, **three-way** possible (same lineage, `revision.revisionId` exists locally) | Diff artifact vs `graphAt(artifact.revision)` per field. Only fields the artifact changed become `update_node`/`update_edge`/`set_status`/`set_frontier` ops, with `expect` = value at the artifact's revision. #6 then marks them `conflict` if head changed that field since (#6 §4.2/§4.5). Local changes made since the export are never reverted |
+| Local entity exists, differs, **two-way** (foreign, unknown/diverged revision, or legacy v1) | Never an overwrite of a claim: apply #6 §4.3 — a different `title`/`body`/`claimAttribution` becomes a separate `add_node` (the imported claim, with attribution and anchors) + `add_edge contradicts`-or-`similar_to` (choose `similar_to` unless the artifact itself asserts `contradicts`), carrying `possibleDuplicateOf`. Non-claim fields (`status`, `confidence`, frontier, `domain`) become `update_*`/`set_status`/`set_frontier` ops with `expect` = current head value, shown for review — unless #6 §4.3 rejects them (different claim origin/speaker), in which case the value is carried only on the separate imported claim node |
+| Entity in the local graph but absent from the Snapshot | nothing (F4) |
+| Boundary ref | if the outside node resolves locally, the edge is compiled like any edge; otherwise skipped and listed in the loss report (`unresolved_boundary`) |
+| Same title, different claim | separate `add_node` with advisory `possibleDuplicateOf` (#6 strict equivalence, F5) |
+| Anchors | `attach_source` unless an anchor with the same node, source `content_hash`, lines and quote already exists |
+
+Attribution: declared `authorship`, `generationType`, `claimAttribution` and `provenance` are preserved as content metadata (subject to #3 `sanitizeClaimAttribution`, so AI content can never be labelled personal); `approvedByHuman`/`approvedAt` are **reset** to `false`/`null` and the loss report lists `approval_not_transferred` (F3). Layout is applied as the draft node's initial `x/y` only if `layout = keep`; it never creates or blocks knowledge ops.
+
+### 7.3 Identity resolution & idempotent re-import
+
+- **Same lineage:** artifact IDs are local IDs. A canonical ID that exists locally with a different entity type → `ID_TYPE_CONFLICT` (error). A canonical ID used as a *reference* (endpoint, merge target) that does not exist locally → `UNKNOWN_REFERENCE`.
+- **Foreign lineage:** artifact IDs are never used as local IDs. Each created entity gets a minted ID and `provenance.interchange = { namespace, externalId, artifactDigest, jobId }` (nodes and edges; anchors are deduplicated by content as in §7.2). On re-import, an accepted entity whose `provenance.interchange.{namespace, externalId}` matches resolves to that local ID, so the second import of the same file compiles to zero ops → `no_change`.
+- **Pending duplicates:** if an open proposal already has a draft with the same `(namespace, externalId)` (or, same lineage, the same ID), the entity is skipped with info `ALREADY_PENDING { proposalId }`. Re-importing while the first import is still under review therefore creates no duplicates. A rejected draft no longer matches, so the entity can be proposed again with a new minted ID.
+- **Job idempotency:** same `idempotencyKey` + same request hash (artifact `contentDigest` + options) → replay the stored `201`; different → `422 IDEMPOTENCY_KEY_REUSED`. Imports reuse #6's keyed creation protocol (§4.1.1, `proposal_creation_requests`) unchanged; the `interchange_jobs` row is inserted in the same #6 creation batch with the same key, so both commit or neither does.
+- Lookup cost: P0 scans the accepted graph's provenance JSON once per import (O(n), fine at the ≥1,000-node fixture). An index table is a measured follow-up (§10).
+
+### 7.4 Compiling a Patch and an Archive
+
+- **Patch, same lineage:** ops pass through after temp-ID minting and reference checks. `base` is recorded on the job as the **declared base**; #6 sets `input_base = head` at creation and validates every `expect` against head, so a stale declared base surfaces as `conflict` ops in the #7 review (not silently rebased). If `base.revisionId` is unknown locally, diagnostic warning `BASE_REVISION_UNKNOWN` is shown and `expect` is authoritative.
+- **Patch, foreign lineage:** references must resolve through §7.3 external references; unresolved canonical references → `UNKNOWN_REFERENCE` (error). `add_*` ops get `provenance.interchange`.
+- **Archive into a non-empty workspace:** only its accepted head is compiled, as a Snapshot (§7.2). History, drafts and review log are **not** merged (no fabricated history); loss report `history_not_merged`, `drafts_not_merged`.
+- All compiled ops go through #6 `validatePatch` at creation (dependency closure, no orphans, domain rules). A dependency on an op that #6 rejects is reported per op.
+
+### 7.5 `validatePatchArtifact` (for #21 and the dry-run endpoint)
+
+`validatePatchArtifact(artifact, { acceptedGraphAt(revision), head, namespace, limits })` → `{ status: "valid" | "invalid" | "stale" | "unsupported", diagnostics: Diagnostic[], candidateDigest, compiledAgainst: RevisionRef }`:
+
+- Pure: reads an accepted graph at a pinned revision, **writes nothing** (no job, no proposal, no source, no cursor, no baseline creation — callers must pass an already-resolved revision).
+- `candidateDigest = sha256(JCS({ base, normalizedOps }))` after temp-ID normalization (temp IDs renamed `$1…$n` in op order) so equal patches have equal digests.
+- `stale` = every op is schema-valid and resolvable but at least one `expect` fails at `compiledAgainst` head ≠ `base`.
+- It never claims approval or truth. Commit-time revalidation remains #6's job.
+
+`POST /api/interchange/validate` exposes the same function for any artifact kind (plus archive integrity checks) as a dry run: `200 { valid, kind, formatVersion, counts, diagnostics, lossReport, preview?: DiffSummary }`. The `preview` summary is computed in memory with #6 `applyPatch` (no proposal is created).
+
+### 7.6 Portable library & CLI
+
+- `src/interchange/` is a **pure library** (no Workers, no D1, no fetch): `schema.ts`, `canonical.ts` (JCS + sha256 via WebCrypto), `snapshot.ts`, `archive.ts` (ZIP read/write with the §9.2 safety rules; `fflate` is the suggested dependency), `validate.ts`, `compile.ts`, `legacyV1.ts`, `diagnostics.ts`. It depends on `src/domain` types and #6 pure functions only.
+- `scripts/egf.ts` (run with `node scripts/egf.ts …`; Node ≥ 22.6 strips types) wraps the library with `NodeSqliteDatabase` and `SqlGraphRepository`:
+  - `egf validate <file>` — dry run, prints diagnostics, exit 1 on error;
+  - `egf export snapshot|archive --db <file> [--workspace default] [--revision n] [--root id --depth d] [--deterministic] -o <path>`;
+  - `egf restore <archive> --db <file> --workspace <id>`;
+  - `egf import <artifact> --db <file>` — creates the draft proposal and prints its ID; never decides;
+  - `egf schemas` — prints the JSON Schema paths and version.
+- The CLI never talks to a remote database or the network.
+
+## 8. Data Model & Migration
+
+**Migration `migrations/0005_interchange.sql`** (number = next free after #6's `0004`; renumber at implementation time if another migration lands first). Additive only; portable SQLite/D1 subset (no triggers, no enum `CHECK`s, no JSON1).
+
+```sql
+-- Stable lineage namespace per workspace (minted lazily as a UUID on first export/import/restore).
+CREATE TABLE workspaces (
+  workspace_id TEXT PRIMARY KEY,
+  namespace TEXT NOT NULL UNIQUE,
+  origin TEXT NOT NULL DEFAULT 'native',   -- native | restored
+  restored_from TEXT,                      -- JSON { jobId, contentDigest, generator, archiveHead } when origin = restored
+  created_at TEXT NOT NULL
+);
+
+-- One row per restore or reviewed-import attempt (validation-only dry runs write nothing).
+CREATE TABLE interchange_jobs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  kind TEXT NOT NULL,                      -- restore | import
+  status TEXT NOT NULL,                    -- staging | published | published_unverified | proposal_created | no_change | failed
+  artifact_kind TEXT NOT NULL,             -- snapshot | patch | archive | legacy_v1
+  format_version TEXT NOT NULL,
+  artifact_digest TEXT NOT NULL,
+  artifact_namespace TEXT,
+  declared_base TEXT,                      -- JSON RevisionRef (patch/snapshot)
+  idempotency_key TEXT,
+  request_hash TEXT NOT NULL,
+  staging_workspace_id TEXT,
+  proposal_id TEXT REFERENCES proposals (id),
+  report TEXT NOT NULL DEFAULT '{}',       -- JSON { counts, diagnostics (bounded), lossReport }
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  UNIQUE (workspace_id, idempotency_key)
+);
+CREATE INDEX idx_interchange_jobs_status ON interchange_jobs (status, created_at);
+
+-- Restore publication guard: guard NOT NULL makes the publish batch fail atomically if the target is no longer empty.
+CREATE TABLE interchange_publications (
+  job_id TEXT PRIMARY KEY REFERENCES interchange_jobs (id),
+  target_workspace_id TEXT NOT NULL UNIQUE,
+  guard INTEGER NOT NULL,
+  published_at TEXT NOT NULL
+);
+```
+
+- `proposals.input_kind` gains the value `interchange`; `sources.kind` gains `interchange` (both TEXT; code-level enums `SOURCE_KINDS` and the #6 input kind are extended).
+- `Provenance` gains optional `interchange?: { namespace; externalId; artifactDigest; jobId }` (JSON in the existing `provenance` columns; no DDL).
+- **Rollback:** code rollback is safe — older code never reads these tables or values. A `interchange`-kind source/proposal is displayed by older UI as an unknown kind (string) and is still reviewable through #6. Schema rollback (only if required): `DROP TABLE interchange_publications; DROP TABLE interchange_jobs; DROP TABLE workspaces;` — this loses namespaces, so later imports of earlier exports are treated as foreign lineage (no data corruption). D1 has no down migrations; rollback DDL is applied manually with `wrangler d1 execute` and is not authorized by this design.
+
+## 9. Untrusted Input
+
+### 9.1 Limits (defaults; one `limits.ts`, reported by `/capabilities`)
+
+| Limit | API (Worker) | CLI (local) |
+| --- | --- | --- |
+| Snapshot/Patch request body | 10 MiB | 256 MiB |
+| Archive compressed upload | 25 MiB | 1 GiB |
+| Archive total uncompressed | 100 MiB | 4 GiB |
+| Single archive entry uncompressed | 25 MiB | 1 GiB |
+| Entries in archive | 64 (fixed layout + blobs ≤ `sources` limit) | same rule |
+| Compression ratio per entry / total | ≤ 50:1 | ≤ 200:1 |
+| Nodes / edges / anchors / revisions / change rows | 50k / 200k / 200k / 100k / 1M | 10× |
+| Operations per Patch | 5,000 | 50,000 |
+| Sources / single source content | 2,000 / 400,000 chars (`MAX_SOURCE_CHARS`) | same / same |
+| JSON nesting depth | 32 | 32 |
+| String fields | existing domain limits (title 280, quote 600, speaker 120, evidence 240); body 100k | same |
+| JSONL line length | 2 MiB | 64 MiB |
+
+Limits are enforced **while streaming** (counting bytes, records and inflated bytes), so a bomb fails before it is materialized. Exceeding any limit → `413 LIMIT_EXCEEDED { limit, max }`. The Worker reads uploads with a hard byte cap before parsing.
+
+### 9.2 Archive safety
+
+- Reject: absolute paths, `..` segments, backslashes, drive letters, NUL, paths not in the fixed layout, duplicate names (incl. case-folded), directories with content outside the layout, symlink/hardlink/device entries (Unix mode bits in external attributes), encrypted entries, multi-disk archives, ZIP64 sizes beyond limits, local/central header mismatches, data-descriptor size mismatches, trailing data before/after the central directory.
+- Never extract to disk in the Worker. The CLI's directory form reads only the fixed relative paths under the given root, resolves real paths and refuses anything that escapes the root or is a symlink.
+- No field is a URL to fetch, a path to read, a template, or code. Strings that look like instructions are data. `extensions` are opaque and bounded.
+
+### 9.3 Diagnostics
+
+```ts
+interface Diagnostic {
+  code: string;                 // registry below; stable across versions
+  severity: "error" | "warning" | "info";
+  path: string;                 // JSON Pointer into the artifact, or "<entry path>#<line>/<pointer>" for archives
+  opId?: string;
+  entity?: { type: "node" | "edge" | "frontier" | "anchor" | "source" | "revision" | "proposal" | "operation"; id: string };
+  message: string;              // human text; never echoes more than 120 chars of artifact content
+  location?: { line: number; column: number };   // reserved for #17
+}
+```
+
+Codes (initial registry): `UNSUPPORTED_FORMAT`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_REQUIRED_FEATURE`, `UNKNOWN_FIELD`, `SCHEMA_INVALID`, `INVALID_ENUM`, `INVALID_ID`, `DUPLICATE_ID`, `DUPLICATE_OP_ID`, `UNKNOWN_REFERENCE`, `ID_TYPE_CONFLICT`, `ID_COLLISION`, `DEPENDENCY_REQUIRED`, `DEPENDENCY_CYCLE`, `EXPECT_MISMATCH`, `BASE_REVISION_UNKNOWN`, `FORGED_APPROVAL`, `DIGEST_MISMATCH`, `HASH_MISMATCH`, `HISTORY_MISMATCH`, `SUMMARY_MISMATCH`, `REVISION_CHAIN_BROKEN`, `PROPOSAL_INCONSISTENT`, `UNSAFE_PATH`, `UNEXPECTED_ENTRY`, `LIMIT_EXCEEDED`, `INVALID_UTF8`, `LOSSY_RESTORE_REFUSED`, `WORKSPACE_NOT_EMPTY`, `ALREADY_PENDING` (info), `APPROVAL_NOT_TRANSFERRED` (info), `UNRESOLVED_BOUNDARY` (warning).
+
+Error responses never reveal whether an ID exists in another workspace (`UNKNOWN_REFERENCE` for both), never include more than 200 diagnostics (with `truncated: true, total`), and never echo source content.
+
+## 10. Risks & Mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Global primary keys block same-database restore | P0 restores into a separate database (`ID_COLLISION`, §6.1); documented. Follow-up: composite `(workspace_id, id)` keys or per-workspace databases, decided with #21 multi-tenancy |
+| Archive becomes lossy when a later migration adds a column | Coverage test against `PRAGMA table_info` (F6) |
+| Large restore exceeds D1 batch/time limits | Staging in chunked batches; publication is a handful of `UPDATE … WHERE workspace_id` statements; API size caps; scale test at the #6 ≥1,000-node fixture plus a 20k-entity archive on local SQLite |
+| Forged history in an archive | Internal consistency checks (§6.2) + "restored, unverified" labelling (§6.5); restore is an explicit owner action into an empty workspace; signatures are a future `requires` feature |
+| Import silently overwrites a personal claim | Two-way compile never updates claim fields across lineages; #6 §4.3 rule; everything is reviewed in #7 |
+| Duplicate nodes on re-import | External references + `ALREADY_PENDING` (§7.3); acceptance test re-imports twice |
+| Provenance scan cost on large graphs | O(n) per import; add an index table after measuring |
+| #14 contract drifts from the merged #6 design | §11 gate: #16 implementation starts from merged #6 code and adapts names; format names are EGF's own, mapped in `src/interchange/` |
+| Workers ZIP handling / memory | Streaming inflate with counters; API caps; CLI for big archives |
+| Sensitive content leaves via export | Explicit acknowledgement; no secrets stored; exclusions listed in the manifest |
+
+## 11. Implementation Order & Dependencies
+
+1. **#6 implementation (PR #14) merged** — required: `graph_revisions`, `graph_revision_changes`, `node_source_anchors`, `proposal_operations` with immutable `original_*`, `proposal_review_log`, `graph_cursors`, `graphAt`, `applyPatch`, `validatePatch`, `createPatchProposal` with keyed creation, `proposals.input_kind`. **Before starting #16, check on merged `main`:** (a) operation rows store **self-contained** original payloads (#6 I10) — the #14 draft's `PatchOp` `add_node`/`add_edge` variants carry only IDs; if that persists, the archive must export the materialized draft rows *and* `original_payload` as stored, and the Patch kind must still require full content for `add_*`; (b) the field naming (`review_base_revision_seq` vs a `baseSeq` alias) — the format uses the merged #6 design names and maps. Report any gap on #14/#6 instead of re-deciding #6 semantics here.
+2. **#16 Phase A — format & export (no UI dependency):** `src/interchange` library, schemas + generation test, canonical serialization, Snapshot/Archive export endpoints, `/capabilities`, `/validate`, legacy v1 reader, CLI `validate/export`, migration 0005 + `workspaces` namespace.
+3. **#16 Phase B — restore:** staging, publication guard, verification, CLI/API restore.
+4. **#16 Phase C — reviewed import:** compile (Snapshot/Patch/Archive-head), external refs, `interchange` proposals via #6. API usable without #7; the UI review path requires **#7 implementation (PR #19) merged** — until then the import dialog links to the existing `/proposals/:id` page, which can only review additions (documented limitation; acceptance requires #7).
+5. **UI:** Export menu (replaces the single header link; legacy JSON stays), Import dialog (file → `/validate` preview with counts, diagnostics, loss report → Create review → #7), Restore entry on an empty workspace.
+
+Each phase may be its own PR in the order above; all of them are CodingAda's implementation scope.
+
+## 12. ACCEPTANCE CONTRACT
+
+### 12.1 Global gates (all must pass; outputs pasted in the implementation PR)
+
+| Check | Command |
+| --- | --- |
+| Types | `pnpm typecheck` |
+| Tests | `pnpm test` (all files, no `.skip`/`.only`) |
+| Build | `pnpm build` |
+| Schemas up to date | `pnpm schemas:generate && git diff --exit-code schemas/` |
+| Migration | `pnpm db:migrate:local` applies `0005_interchange.sql` on a fresh local state **and** on a state migrated to 0004 with data |
+| Local API smoke | `pnpm dev`, then `node scripts/smoke-interchange.mjs http://localhost:5173` (AC1–AC5 over HTTP against local D1; exits non-zero on failure; no remote calls) |
+| Browser E2E | `pnpm test:e2e -- interchange` (if #7's E2E harness has landed; otherwise a recorded manual run with screenshots, see AC5) |
+
+**New test files** (repository suites parameterized over `NodeSqliteDatabase` and `D1SqlDatabase(d1Shim)` as in #6):
+
+| File | Covers |
+| --- | --- |
+| `tests/interchangeSchema.test.ts` | schema generation parity, strictness, version/feature negotiation, legacy v1 detection |
+| `tests/interchangeCanonical.test.ts` | JCS, digests, deterministic export, Unicode exactness |
+| `tests/interchangeCoverage.test.ts` | every column mapped or excluded (F6) |
+| `tests/interchangeExport.test.ts` | snapshot at revisions, scope/boundary, archive layout |
+| `tests/interchangeRestore.test.ts` | AC1, staging/publication/failure injection |
+| `tests/interchangeImport.test.ts` | AC2 |
+| `tests/interchangeSecurity.test.ts` | AC3 |
+| `tests/interchangeApi.test.ts` | Hono routes via `app.request` |
+
+**Fixture Graph F** (`tests/fixtures/graphF.ts`, built through real repository calls, no direct SQL): Chinese and English titles/bodies with quotes, newlines and emoji; ≥2 domains with cross-domain edges; a cycle (A→B→C→A) and a node with two parents; parallel edges of different types between the same pair; conflicting claims (personal vs external `contradicts`); evidence anchors from two sources; frontier states open/parked/reopened; a merge and a deletion in history; manual edits across ≥6 revisions; one proposal partially accepted and one still open with a conflict op; layout on some nodes; an ended session.
+
+### 12.2 Mapping to issue #16 acceptance criteria
+
+**AC1 — Lossless export → restore into a separate empty workspace.**
+Done when: archive of Graph F restored into a **separate database** (fresh local SQLite / second d1Shim) yields: deterministic re-export `contentDigest` equal to the source's; deep-equal rows for every table in §5.4 (except exclusions); identical IDs; source blobs and hashes; `GET /api/diff` for three revision pairs (adjacent, non-adjacent, baseline→head) equal between source and target; per-input `proposed`/`pending`/`committed` diffs equal; the open proposal still `pending` with its conflict op and needs a fresh decision; `origin = restored` label present; source database byte-identical before/after export (dump compare after the lazy baseline exists). A manually created and edited graph with **no AI credentials configured** is included. Exclusions/unavailable features listed in the manifest match §5.4.
+Verified by: `pnpm test -- tests/interchangeRestore.test.ts -t "AC1"`, smoke step AC1.
+
+**AC2 — Revisions, scopes, idempotent and conflicting reviewed import.**
+Done when: snapshots at two revisions contain exactly `graphAt(seq)` entities and anchors; a scoped subgraph has correct `edges` and `boundary` stubs; re-importing the same archive/snapshot/patch twice yields `no_change` (or `ALREADY_PENDING` while the first is open) with zero duplicate nodes; a foreign snapshot with conflicting IDs, same titles with distinct claims, and a stale-base patch into the non-empty Graph F produces a proposal whose #7/#6 pending preview shows the exact semantic changes (separate claim nodes with `possibleDuplicateOf`, `conflict` ops for stale `expect`); **no accepted row, revision or cursor changes until a decision**; partial selection commits only the chosen ops plus dependencies; a failure injected in the creation batch leaves zero rows.
+Verified by: `pnpm test -- tests/interchangeImport.test.ts -t "AC2"`, smoke step AC2.
+
+**AC3 — Untrusted input is rejected without leaks or partial writes.**
+Done when each of these returns its diagnostic code and the database dump is unchanged: malformed JSON, unsupported major version, unknown required feature, unknown field, broken references, revision-chain break, history replay mismatch, forged approval in a Patch, forged accepted op without change rows in an Archive, cross-workspace reference (indistinguishable from unknown), path traversal / absolute path / symlink entry / duplicate entry, zip bomb (ratio and total), oversized body, hash and digest mismatch, invalid UTF-8; no export contains a field outside the schema; no import requires a derived index; restore with a concurrent write to the target loses the guard and leaves the target unchanged.
+Verified by: `pnpm test -- tests/interchangeSecurity.test.ts -t "AC3"`.
+
+**AC4 — Format contract.**
+Done when: published schemas validate every file in `docs/egf/examples/`; snapshot → parse → serialize round-trips byte-identically; legacy v1 export from current `main` imports (reviewed) and legacy-restores with `historyComplete: false`; `/capabilities` reports versions and limits; `validatePatchArtifact` returns identical `candidateDigest` for equivalent patches and writes nothing (dump compare).
+Verified by: `pnpm test -- tests/interchangeSchema.test.ts tests/interchangeCanonical.test.ts -t "AC4"`.
+
+**AC5 — Real browser/API workflow.**
+Done when, on a local dev server with local D1: create and edit a graph by hand → Export Archive (acknowledge warning) → restore into a fresh local database via CLI and open it → map identical; Export Snapshot of a subgraph → edit it externally (add a node, change a confidence) → Import → validation preview → #7 Diff Workspace shows the changes → accept one op, reject the other → map shows exactly the accepted change. Commands, screenshots and outputs attached to the PR.
+
+### 12.3 Independent acceptance pilot scenarios
+
+The independent Codex reviewer runs these against the implementation PR HEAD in an isolated local environment (local D1 via `pnpm dev`, temporary SQLite files; no remote resources):
+
+| # | Scenario | How | Pass condition | Evidence |
+| --- | --- | --- | --- | --- |
+| P1 | Lossless round trip | Seed Graph F via `scripts/smoke-interchange.mjs --seed`; `egf export archive --deterministic`; `egf restore` into a new file; re-export | equal `contentDigest`; `egf validate` clean | command output, both digests |
+| P2 | Reviewed import, no writes before decision | Import a modified snapshot over HTTP; dump DB; accept a subset via #6 decisions | dump unchanged until decision; exactly one new revision containing only selected ops | before/after dumps, revision detail JSON |
+| P3 | Hostile archive (failure path) | Upload the provided `tests/fixtures/hostile/*.egf.zip` set | each rejected with the expected code; DB dump unchanged | response bodies, dump hash |
+| P4 | Re-import idempotency | Import the same file twice (before and after acceptance) | `ALREADY_PENDING` then `no_change`; node count unchanged | API responses, counts |
+
+## 13. Deployment Prerequisites & Authorization Limits
+
+- **Production environment and authentication are release prerequisites, not assumptions.** The current Cloudflare account has **no Explorer Worker and no D1 database**; `wrangler.jsonc` `database_id` is a placeholder; the API has **no authentication**. Restore/import/export endpoints must not be exposed on any deployed instance until Jerry decides the production target and an authentication/authorization layer exists (tracked with #21). Implementation and verification are **local only**.
+- **No production deployment, no remote D1 migration** (`pnpm deploy`, `pnpm db:migrate:remote` not authorized), no Cloudflare resource creation, no production writes.
+- **No changes to `.github/workflows`** (the repository currently has none; adding CI needs separate authorization).
+- **No paid/live LLM calls and no agentaab publishing**; the import path uses no AI.
+- **No DSL (#17), Git (#18) or Tool API/MCP (#21) implementation** here; only the extension points in §4.6.
