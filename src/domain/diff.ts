@@ -173,6 +173,22 @@ export function edgeAttributionMeta(edge: ExplorationEdge): DiffEntryAttribution
 
 /** Rebuilds the accepted graph state at the end of the given ordered change stream (starting from baseline). */
 /** One net row per entity per revision: first `before`, last `after`. */
+/** Every operation that wrote a change row; a row combining several lists them in its `cause`. */
+export function contributingOpIds(change: GraphRevisionChange): string[] {
+  const combined = (change.cause as { opIds?: string[] } | null | undefined)?.opIds;
+  return combined ?? (change.opId ? [change.opId] : []);
+}
+
+/** The operations behind a row's `status` / `stopNote` change, which a frontier entry shows. */
+export function statusOpIds(change: GraphRevisionChange): string[] {
+  const combined = (change.cause as { statusOpIds?: string[] } | null | undefined)?.statusOpIds;
+  if (combined) return combined;
+  const before = change.before as Partial<ExplorationNode> | null;
+  const after = change.after as Partial<ExplorationNode> | null;
+  const wrote = before && after && (before.status !== after.status || before.stopNote !== after.stopNote);
+  return wrote ? contributingOpIds(change) : [];
+}
+
 export function coalesceChanges(changes: readonly GraphRevisionChange[]): GraphRevisionChange[] {
   const byEntity = new Map<string, GraphRevisionChange>();
   for (const change of changes) {
@@ -183,7 +199,12 @@ export function coalesceChanges(changes: readonly GraphRevisionChange[]): GraphR
       continue;
     }
     const gone = change.changeKind === "deleted" || change.changeKind === "merged";
-    const cause = change.cause ?? first.cause;
+    const opIds = [...new Set([...contributingOpIds(first), ...contributingOpIds(change)])];
+    const byStatus = change.entityType === "node" ? [...new Set([...statusOpIds(first), ...statusOpIds(change)])] : [];
+    const own = change.cause ?? first.cause;
+    const cause = opIds.length > 1
+      ? { ...(own as object | undefined), opIds, ...(byStatus.length ? { statusOpIds: byStatus } : {}) }
+      : own;
     byEntity.set(key, {
       ...change,
       id: first.id,

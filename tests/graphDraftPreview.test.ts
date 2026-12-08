@@ -70,6 +70,32 @@ describe.each(DRIVERS)("[%s] draft previews (§4.5, §6)", (_name, makeDb) => {
     expect(moved.blocked).toMatchObject(expected);
   });
 
+  it("an entry lists every operation behind it, before and after commit", async () => {
+    const run = await setup();
+    const { proposal } = await run.repo.createPatchProposal({
+      operations: [
+        { opId: "u", kind: "update_node", nodeId: run.b, set: { title: "renamed" } },
+        { opId: "m", kind: "merge_nodes", fromId: run.a, intoId: run.b },
+        { opId: "s", kind: "set_status", nodeId: run.c, status: "parked" },
+        { opId: "f", kind: "set_frontier", nodeId: run.c, set: { potential: "high", uncertainty: null, nextAction: "look", blockedBy: null, reopenCondition: null } },
+      ],
+    });
+    const opsOf = (part: GraphDiff | undefined, key: string) => [...(part?.entries.find((e) => e.entityKey === key)?.opIds ?? [])].sort();
+    const expectAll = (part: GraphDiff | undefined) => {
+      expect(opsOf(part, `node:${run.b}`)).toEqual(["m", "u"]);
+      expect(opsOf(part, `frontier:${run.c}`)).toEqual(["f", "s"]);
+    };
+
+    const before = await run.diffOf(proposal.id);
+    expectAll(before.pending);
+    expectAll(before.proposed);
+
+    await run.repo.decideOperations(proposal.id, { accept: "all", idempotencyKey: "all" });
+    const after = await run.diffOf(proposal.id);
+    expectAll(after.committed as GraphDiff);
+    expectAll(after.committed?.segments[0] as unknown as GraphDiff);
+  });
+
   it("a dependent of a stale operation is blocked_dependency", async () => {
     const run = await setup();
     const { proposal } = await run.repo.createPatchProposal({

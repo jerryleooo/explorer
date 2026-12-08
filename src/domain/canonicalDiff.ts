@@ -5,8 +5,7 @@ import {
   frontierKnowledge,
   nodeAttributionMeta,
   nodeKnowledge,
-  edgeAttributionMeta,
-} from "./diff";
+  edgeAttributionMeta, contributingOpIds, statusOpIds } from "./diff";
 import type {
   AnchorLocator,
   AnchorRef,
@@ -354,7 +353,7 @@ function transitionsOf(list: readonly GraphRevisionChange[]): DiffTransition[] {
 }
 
 function opIdsOf(list: readonly GraphRevisionChange[]): string[] {
-  return [...new Set(list.map((c) => c.opId).filter((id): id is string => Boolean(id)))];
+  return [...new Set(list.flatMap(contributingOpIds))];
 }
 
 function groupChanges(changes: readonly GraphRevisionChange[]): Map<string, GraphRevisionChange[]> {
@@ -454,7 +453,7 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
         after: nodeAfter ? frontierLocator(nodeAfter, afterF ?? nodeAfter.frontier) : null,
         revisionChangeIds: list.map((c) => c.id),
         transitions: transitionsOf(list),
-        opIds: opIdsOf(list),
+        opIds: [...new Set([...opIdsOf(list), ...(groups.get(`node:${entityId}`) ?? []).flatMap(statusOpIds)])],
         attribution: (nodeAfter ?? nodeBefore) ? nodeAttributionMeta((nodeAfter ?? nodeBefore)!) : null,
       },
     });
@@ -906,7 +905,7 @@ export function composeCommitted(input: {
       after,
       revisionChangeIds: rows.map((r) => r.id),
       transitions: transitionsOf(rows),
-      opIds: opIdsOf(rows),
+      opIds: entityType === "frontier" ? [...new Set([...opIdsOf(rows), ...ownNodeRows.flatMap(statusOpIds)])] : opIdsOf(rows),
       attribution,
       ...(between.length ? { interleavedChanges: refs(between) } : {}),
       ...(later.length ? { supersededBy: refs(later) } : {}),

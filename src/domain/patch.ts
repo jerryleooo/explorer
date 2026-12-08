@@ -1,4 +1,4 @@
-import { coalesceChanges, deepEqual, frontierKnowledge, nodeKnowledge } from "./diff";
+import { coalesceChanges, contributingOpIds, deepEqual, frontierKnowledge, nodeKnowledge } from "./diff";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
@@ -659,7 +659,8 @@ export function detectConflicts(input: DetectConflictsInput): { conflicts: Confl
     const hits = new Map<string, ConflictInfo>();
     for (const change of input.changes) {
       const seq = change.revisionSeq ?? input.headSeq;
-      if (seq <= since || (change.opId && dependencies.has(change.opId))) continue;
+      const writers = contributingOpIds(change);
+      if (seq <= since || (writers.length > 0 && writers.every((id) => dependencies.has(id)))) continue;
       if (!changeAffectsOp(item.op, change, input.draftEdges)) continue;
       const key = `${change.entityType}:${change.entityId}`;
       const earlier = hits.get(key);
