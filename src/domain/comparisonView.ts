@@ -1,9 +1,13 @@
-import type { BlockedOp, DiffEntry, DiffSummary, Graph, ProposalDiff } from "./types";
+import { summarizeEntries } from "./canonicalDiff";
+import { ValidationError } from "./repository";
+import type { BlockedOp, DiffEntry, DiffSummary, Graph, ProposalDiff, ProposalStatus } from "./types";
 
 export interface ChangeSet {
   entries: DiffEntry[];
   totalSummary: DiffSummary;
 }
+
+export type ComparisonLayer = "all" | "accepted" | "pending";
 
 export interface ComparisonView {
   comparison: {
@@ -17,6 +21,9 @@ export interface ComparisonView {
     resultRevisionSeqs?: number[];
     otherRevisionSeqs?: number[];
     historyComplete: boolean;
+    /** Accepted head when the view was assembled; lets the UI say "head moved". */
+    headSeq: number;
+    inputStatus?: ProposalStatus;
   };
   before: Graph;
   after: Graph;
@@ -30,122 +37,144 @@ export interface ComparisonView {
   coordinateTime: "live" | { seq: number };
 }
 
-export type ComparisonQuery = {
-  compare: { kind: "input"; proposalId: string } | { kind: "last_seen" } | { kind: "revisions"; from: number; to: number };
-  layer?: "all" | "accepted" | "pending";
+export interface ComparisonQuery {
+  compare: string;
+  layer?: ComparisonLayer;
   part?: "original";
   segment?: number;
-};
+  /** Pinned bounds of an already-resolved last_seen comparison. */
+  from?: number;
+  to?: number;
+}
 
-export function parseCompare(raw: string): ComparisonQuery["compare"] {
+export type CompareSpec =
+  | { kind: "input"; proposalId: string }
+  | { kind: "last_seen" }
+  | { kind: "revisions"; from: number; to: number };
+
+export function parseCompare(raw: string): CompareSpec {
   if (raw === "last_seen") return { kind: "last_seen" };
-  if (raw.startsWith("input:")) return { kind: "input", proposalId: raw.slice("input:".length) };
+  if (raw.startsWith("input:") && raw.length > "input:".length) return { kind: "input", proposalId: raw.slice("input:".length) };
   const rev = /^rev:(\d+)\.\.(\d+)$/.exec(raw);
-  if (!rev) throw new Error(`unknown compare spec: ${raw}`);
+  if (!rev) throw new ValidationError(`unknown compare spec: ${raw}`);
   return { kind: "revisions", from: Number(rev[1]), to: Number(rev[2]) };
 }
 
-function setOf(entries: DiffEntry[] | undefined, summary: DiffSummary | undefined, empty: DiffSummary): ChangeSet {
-  return { entries: entries ?? [], totalSummary: summary ?? empty };
+function changeSet(entries: DiffEntry[] | undefined, totalSummary?: DiffSummary): ChangeSet {
+  const list = entries ?? [];
+  return { entries: list, totalSummary: totalSummary ?? summarizeEntries(list) };
+}
+
+/** Revisions inside the canvas interval that this input did not make. */
+function foreignSeqs(fromSeq: number, toSeq: number, own: readonly number[]): number[] {
+  const mine = new Set(own);
+  const out: number[] = [];
+  for (let seq = fromSeq + 1; seq <= toSeq; seq++) if (!mine.has(seq)) out.push(seq);
+  return out;
 }
 
 export function assembleInputComparison(input: {
   diff: Extract<ProposalDiff, { available: true }>;
   graphs: ReadonlyMap<number, Graph>;
+  /** #6 effective pending projection on the current head. */
   pendingAfter?: Graph;
-  layer?: "all" | "accepted" | "pending";
+  /** #6 original patch projection on the recorded input base. */
+  originalAfter?: Graph;
+  layer?: ComparisonLayer;
   part?: "original";
   segment?: number;
-  emptySummary: DiffSummary;
 }): ComparisonView {
   const { diff } = input;
-  const before = input.graphs.get(diff.inputBaseSeq);
-  if (!before) throw new Error(`missing graph at input base ${diff.inputBaseSeq}`);
-  const resultSeq = diff.resultRevisionSeqs.at(-1);
-  const acceptedAfter = input.graphs.get(resultSeq ?? diff.inputBaseSeq) ?? before;
-  const pending = diff.pending;
-  const hasPending = (pending?.entries.length ?? 0) > 0 || (pending?.blocked?.length ?? 0) > 0;
-  const layer = input.layer ?? "all";
+  const graphAt = (seq: number): Graph => {
+    const graph = input.graphs.get(seq);
+    if (!graph) throw new Error(`missing graph at revision ${seq}`);
+    return graph;
+  };
+  const base = diff.inputBaseSeq;
+  const head = diff.headSeq;
+  const results = diff.resultRevisionSeqs;
+  const resultSeq = results.at(-1) ?? base;
+  const shared = {
+    kind: "input" as const,
+    recordedBaseSeq: base,
+    reviewBaseSeq: diff.reviewBaseSeq,
+    resultRevisionSeqs: results,
+    historyComplete: diff.historyComplete,
+    headSeq: head,
+    inputStatus: diff.status,
+  };
 
   if (input.part === "original") {
+    if (!input.originalAfter) throw new Error("missing original projection");
     return {
-      comparison: {
-        kind: "input",
-        label: `Originally proposed on rev ${diff.inputBaseSeq}`,
-        recordedBaseSeq: diff.inputBaseSeq,
-        beforeSeq: diff.inputBaseSeq,
-        contextSeq: diff.inputBaseSeq,
-        afterKind: "draft",
-        reviewBaseSeq: diff.reviewBaseSeq,
-        resultRevisionSeqs: diff.resultRevisionSeqs,
-        historyComplete: diff.historyComplete,
-      },
-      before,
-      after: before,
-      layers: {
-        accepted: setOf([], input.emptySummary, input.emptySummary),
-        original: setOf(diff.proposed?.entries, diff.proposed?.totalSummary, input.emptySummary),
-      },
+      comparison: { ...shared, label: `Originally proposed on rev ${base}`, beforeSeq: base, contextSeq: base, afterKind: "draft" },
+      before: graphAt(base),
+      after: input.originalAfter,
+      layers: { accepted: changeSet([]), original: changeSet(diff.proposed?.entries, diff.proposed?.totalSummary) },
       blockedReviewOps: [],
-      coordinateTime: { seq: diff.inputBaseSeq },
+      coordinateTime: { seq: base },
     };
   }
 
   if (input.segment !== undefined) {
     const segment = diff.committed?.segments.find((item) => item.seq === input.segment);
-    const graphBefore = input.graphs.get(input.segment - 1) ?? before;
-    const graphAfter = input.graphs.get(input.segment) ?? acceptedAfter;
+    if (!segment) throw new ValidationError(`revision ${input.segment} was not committed from this input`);
+    const entries = changeSet(segment.entries);
     return {
       comparison: {
-        kind: "input",
-        label: `Commit rev ${input.segment}`,
-        recordedBaseSeq: diff.inputBaseSeq,
-        beforeSeq: input.segment - 1,
-        contextSeq: input.segment,
+        ...shared,
+        label: `Input commit rev ${segment.seq} (rev ${segment.seq - 1} → ${segment.seq})`,
+        beforeSeq: segment.seq - 1,
+        contextSeq: segment.seq,
         afterKind: "accepted",
-        resultRevisionSeqs: diff.resultRevisionSeqs,
-        historyComplete: diff.historyComplete,
       },
-      before: graphBefore,
-      after: graphAfter,
-      layers: {
-        accepted: setOf(segment?.entries, undefined, input.emptySummary),
-        segment: setOf(segment?.entries, undefined, input.emptySummary),
-      },
+      before: graphAt(segment.seq - 1),
+      after: graphAt(segment.seq),
+      layers: { accepted: entries, segment: entries },
       blockedReviewOps: [],
-      coordinateTime: { seq: input.segment },
+      coordinateTime: { seq: segment.seq },
     };
   }
 
-  const accepted = setOf(diff.committed?.entries, diff.committed?.totalSummary, input.emptySummary);
-  const pendingSet = setOf(diff.pending?.entries, diff.pending?.totalSummary, input.emptySummary);
-  const useDraft = layer !== "accepted" && hasPending;
+  const layer = input.layer ?? "all";
+  const unresolved = diff.status === "open";
+  const accepted = changeSet(diff.committed?.entries, diff.committed?.totalSummary);
+  const pending = changeSet(diff.pending?.entries, diff.pending?.totalSummary);
+  const blocked = unresolved ? (diff.pending?.blocked ?? []) : [];
+  const draft = layer !== "accepted" && unresolved;
+  const beforeSeq = layer === "pending" ? head : base;
+  const contextSeq = draft || layer === "pending" ? head : resultSeq;
+
+  const acceptedLabel = results.length ? `Accepted at rev ${resultSeq}` : `Nothing accepted (rev ${base})`;
+  const label =
+    layer === "pending"
+      ? `Pending review on rev ${head} · review base rev ${diff.reviewBaseSeq} · recorded input base rev ${base}`
+      : draft
+        ? `Recorded base rev ${base} → Draft on rev ${head} · proposed (draft)`
+        : `Recorded base rev ${base} → ${acceptedLabel}`;
+
   return {
     comparison: {
-      kind: "input",
-      label: useDraft ? `Draft on rev ${diff.headSeq}` : `Accepted at rev ${resultSeq ?? diff.inputBaseSeq}`,
-      recordedBaseSeq: diff.inputBaseSeq,
-      beforeSeq: layer === "pending" ? diff.headSeq : diff.inputBaseSeq,
-      contextSeq: useDraft ? diff.headSeq : (resultSeq ?? diff.inputBaseSeq),
-      afterKind: useDraft ? "draft" : "accepted",
-      reviewBaseSeq: diff.reviewBaseSeq,
-      resultRevisionSeqs: diff.resultRevisionSeqs,
-      otherRevisionSeqs: diff.committed?.interleavedRevisionSeqs,
-      historyComplete: diff.historyComplete,
+      ...shared,
+      label,
+      beforeSeq,
+      contextSeq,
+      afterKind: draft ? "draft" : "accepted",
+      otherRevisionSeqs: layer === "pending" ? [] : foreignSeqs(base, contextSeq, results),
     },
-    before: layer === "pending" ? (input.graphs.get(diff.headSeq) ?? before) : before,
-    after: useDraft ? (input.pendingAfter ?? acceptedAfter) : acceptedAfter,
+    before: graphAt(beforeSeq),
+    after: draft ? (input.pendingAfter ?? graphAt(head)) : graphAt(contextSeq),
     layers: {
-      accepted: layer === "pending" ? setOf([], input.emptySummary, input.emptySummary) : accepted,
-      ...(layer === "accepted" ? {} : { pending: pendingSet }),
+      accepted: layer === "pending" ? changeSet([]) : accepted,
+      ...(layer === "accepted" ? {} : { pending: unresolved ? pending : changeSet([]) }),
     },
-    blockedReviewOps: diff.pending?.blocked ?? [],
-    coordinateTime: useDraft || (resultSeq ?? diff.inputBaseSeq) === diff.headSeq ? "live" : { seq: resultSeq ?? diff.inputBaseSeq },
+    blockedReviewOps: layer === "accepted" ? [] : blocked,
+    coordinateTime: draft || contextSeq === head ? "live" : { seq: contextSeq },
   };
 }
 
 export function assembleRevisionComparison(input: {
-  kind?: "since-last-seen" | "revisions";
+  kind: "since-last-seen" | "revisions";
   fromSeq: number;
   toSeq: number;
   before: Graph;
@@ -156,19 +185,22 @@ export function assembleRevisionComparison(input: {
   label: string;
   headSeq: number;
 }): ComparisonView {
+  // An explicit revision range has fixed coordinates even when its target is head.
+  const live = input.kind === "since-last-seen" && input.toSeq === input.headSeq;
   return {
     comparison: {
-      kind: input.kind ?? "revisions",
+      kind: input.kind,
       label: input.label,
       beforeSeq: input.fromSeq,
       contextSeq: input.toSeq,
       afterKind: "accepted",
       historyComplete: input.historyComplete,
+      headSeq: input.headSeq,
     },
     before: input.before,
     after: input.after,
     layers: { accepted: { entries: input.entries, totalSummary: input.totalSummary } },
     blockedReviewOps: [],
-    coordinateTime: input.toSeq === input.headSeq ? "live" : { seq: input.toSeq },
+    coordinateTime: live ? "live" : { seq: input.toSeq },
   };
 }

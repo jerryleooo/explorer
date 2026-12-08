@@ -139,7 +139,11 @@ app.get("/comparisons/view", async (c) => {
   const layer = c.req.query("layer");
   const part = c.req.query("part");
   const segmentRaw = c.req.query("segment");
+  const fromRaw = c.req.query("from");
+  const toRaw = c.req.query("to");
   return c.json(await c.var.repo.getComparisonView({
+    from: fromRaw === undefined ? undefined : parseNonNegativeInt(fromRaw, "from"),
+    to: toRaw === undefined ? undefined : parseNonNegativeInt(toRaw, "to"),
     compare,
     layer: layer === "accepted" || layer === "pending" || layer === "all" ? layer : undefined,
     part: part === "original" ? "original" : undefined,
