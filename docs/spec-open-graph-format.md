@@ -286,7 +286,7 @@ The conformance test (§12, `interchangeCoverage.test.ts`) reads `PRAGMA table_i
 - **API:** `POST /api/interchange/restores` restores into the request's workspace (today always `"default"`). It requires the workspace to be **empty**: no rows in any workspace-scoped table except an untouched fresh #6 baseline (`seq 0`, `kind = baseline`, `history_complete = 1`, zero change rows) and its `last_seen` cursor. Otherwise `409 WORKSPACE_NOT_EMPTY` (reviewed import is the path for non-empty workspaces).
 - The body must include `confirm: "restore-into-empty-workspace"` and an `idempotencyKey`.
 - **CLI:** `egf restore <archive> --db <sqlite file> --workspace <id>` for local databases (§7.6).
-- **Authorization prerequisite:** the API currently has **no authentication**. Restore and import endpoints ship behind the same middleware as every other mutating route; exposing them on a deployed instance is blocked by the release prerequisite in §13 (production environment & auth). Locally they are as protected as the rest of the dev API.
+- **Authorization:** in production every `/api/*` route, including restore/import/export, sits behind Cloudflare Access limited to Jerry's identity (§13.1); the Worker additionally verifies the Access JWT. There is no separate app-level user model in #16. Locally (dev server, CLI on a local file) there is no auth, as today.
 - **ID collision limit (P0):** table primary keys are global, so an archive cannot be restored into a database that already contains rows with the same IDs **in any workspace** (e.g. the same database it was exported from). This returns `409 ID_COLLISION` with a count only (no IDs, no workspace names leaked). Restore into a separate database (another local SQLite file, another D1) is the supported path; §10 records the composite-key follow-up.
 
 ### 6.2 Validation (before any write)
@@ -582,7 +582,25 @@ The independent Codex reviewer runs these against the implementation PR HEAD in 
 
 ## 13. Deployment Prerequisites & Authorization Limits
 
-- **Production environment and authentication are release prerequisites, not assumptions.** The current Cloudflare account has **no Explorer Worker and no D1 database**; `wrangler.jsonc` `database_id` is a placeholder; the API has **no authentication**. Restore/import/export endpoints must not be exposed on any deployed instance until Jerry decides the production target and an authentication/authorization layer exists (tracked with #21). Implementation and verification are **local only**.
+### 13.1 Production target (decided by Jerry, 2026-12-08)
+
+- **Target:** a new `explorer` Cloudflare Worker + D1 database, protected by **Cloudflare Access with a policy that admits only Jerry**. Deployment happens only **after all Explorer issues pass acceptance**; until then nothing is created. Today the Cloudflare account has **no Explorer Worker and no D1**, and `wrangler.jsonc` `database_id` is a placeholder. This design creates no resources and no credentials.
+- **Browser (UI export/import/restore):** Jerry signs in through Access; requests carry the `CF_Authorization` cookie and Access injects `Cf-Access-Jwt-Assertion`. The Worker middleware (shared by all routes, implemented with the deployment work, not by #16) verifies that JWT against the Access team's public keys, audience (`AUD` tag) and Jerry's email, and fails closed (`401`) if the header is missing or invalid — so a request that bypasses Access (e.g. the `workers.dev` hostname, which must be disabled) gets nothing. Team domain, AUD and allowed email are non-secret configuration (`vars`), not credentials.
+- **Non-browser clients within "only Jerry":**
+  - **CLI on local files (`egf validate|export|import|restore --db <file>`):** no network, no auth needed. This is the primary path for large archives and for #18 Git workflows.
+  - **CLI/scripts against the production API:** use Jerry's **own Access identity** via `cloudflared access login https://<explorer host>` (interactive browser login as Jerry) and then `cloudflared access curl …` or the obtained user token in the `cf-access-token` header. Same identity, same policy, short-lived token; no new credential type. An optional `egf --remote <url>` mode (P1, after deployment) sends that user token only when passed explicitly via `--access-token-file`; it never stores, logs or embeds tokens in artifacts, and it never launches a browser or `cloudflared` itself.
+- **Import/restore against production is still reviewed/guarded exactly as locally:** remote import creates a draft proposal only; remote restore only into an empty workspace. There is no remote "commit" verb.
+
+### 13.2 Pending Jerry's decision (not designed as available)
+
+These open surface beyond "only Jerry, through Access" or need new credentials; #16 implements none of them:
+
+1. **Access service token** for unattended automation (scheduled backups, CI, agents) calling production export/import — a new long-lived credential (`CF-Access-Client-Id/Secret`) and a non-human Access policy.
+2. **Direct D1 access for backup** (`wrangler d1 export` / restoring with `wrangler d1 execute`) — needs a Cloudflare API token with D1 rights and bypasses the app's validation; the supported recovery path is the EGF archive.
+3. **Any public or shared export link**, or access for identities other than Jerry.
+
+### 13.3 Authorization limits for this work
+
 - **No production deployment, no remote D1 migration** (`pnpm deploy`, `pnpm db:migrate:remote` not authorized), no Cloudflare resource creation, no production writes.
 - **No changes to `.github/workflows`** (the repository currently has none; adding CI needs separate authorization).
 - **No paid/live LLM calls and no agentaab publishing**; the import path uses no AI.
