@@ -114,15 +114,40 @@ describe("I11: committed attribution ignores foreign writes", () => {
 });
 
 describe("manual merge re-points anchors", () => {
-  it("moves an attached anchor onto the survivor and records mergedInto", async () => {
-    const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });
+  it("moves an attached anchor onto the survivor and materializes the primary quote", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
     const seed = await seedGraphA(repo);
+    const attached = await repo.createPatchProposal({
+      operations: [{
+        opId: "extra-anchor",
+        kind: "attach_source",
+        nodeId: seed.e1.id,
+        sourceId: seed.sourceE1.id,
+        anchor: { lineStart: 4, lineEnd: 4, quote: "extra attached quote" },
+        claimAttribution: { origin: "external", speaker: "SemiAnalysis", evidence: "extra" },
+      }],
+    });
+    await repo.decideOperations(attached.proposal.id, { accept: "all", idempotencyKey: "extra-anchor-ok" });
+    const extraId = (await db.all<{ id: string }>(
+      `SELECT id FROM node_source_anchors WHERE node_id = ? AND quote = ?`,
+      [seed.e1.id, "extra attached quote"],
+    ))[0]!.id;
     await repo.mergeNodes(seed.e1.id, seed.h.id);
-    const anchors = await repo.exportAll();
-    expect(anchors.sourceAnchors.some((anchor) => anchor.nodeId === seed.h.id)).toBe(true);
-    expect(anchors.sourceAnchors.some((anchor) => anchor.nodeId === seed.e1.id)).toBe(false);
-    const diff = await repo.diffRevisions(seed.headSeq, "head");
-    expect(diff.entries.some((entry) => entry.entityType === "anchor" && entry.transitions.some((hop) => JSON.stringify(hop.cause).includes(seed.h.id)))).toBe(true);
+    const moved = await db.all<{ node_id: string; quote: string }>(`SELECT node_id, quote FROM node_source_anchors WHERE id = ?`, [extraId]);
+    expect(moved[0]).toEqual({ node_id: seed.h.id, quote: "extra attached quote" });
+    const mergeRev = await db.all<{ id: string }>(`SELECT id FROM graph_revisions ORDER BY seq DESC LIMIT 1`);
+    const changes = await db.all<{ entity_id: string; change_kind: string; cause: string; quote: string | null }>(
+      `SELECT entity_id, change_kind, cause, json_extract(after, '$.anchor.quote') AS quote
+       FROM graph_revision_changes WHERE revision_id = ? AND entity_type = 'anchor' ORDER BY change_kind, entity_id`,
+      [mergeRev[0]!.id],
+    );
+    const updated = changes.find((row) => row.change_kind === "updated" && row.entity_id === extraId);
+    const created = changes.find((row) => row.change_kind === "created" && row.quote === seed.e1.provenance.anchor?.quote);
+    expect(updated).toMatchObject({ cause: JSON.stringify({ mergedInto: seed.h.id }) });
+    expect(created?.entity_id).toBeTruthy();
+    expect(created?.entity_id).not.toBe(extraId);
+    expect(created).toMatchObject({ cause: JSON.stringify({ mergedInto: seed.h.id }) });
   });
 });
 

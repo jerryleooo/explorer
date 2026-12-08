@@ -129,6 +129,8 @@ export interface RepositoryOptions {
   workspaceId?: string;
   now?: () => Date;
   newId?: () => string;
+  /** Test hook after op status is validated and the review slot is already captured. */
+  beforeDecisionCommit?: () => Promise<void>;
 }
 
 /** GraphRepository over any SQLite-dialect database (D1 in web mode, local SQLite in tests/desktop). */
@@ -136,6 +138,7 @@ export class SqlGraphRepository implements GraphRepository {
   private readonly ws: string;
   private readonly now: () => Date;
   private readonly newId: () => string;
+  private readonly beforeDecisionCommit?: () => Promise<void>;
   private revisionSchemaCache: boolean | null = null;
 
   constructor(
@@ -145,6 +148,18 @@ export class SqlGraphRepository implements GraphRepository {
     this.ws = options.workspaceId ?? "default";
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => crypto.randomUUID());
+    this.beforeDecisionCommit = options.beforeDecisionCommit;
+  }
+
+  private async reviewConflict(proposalId: string, reviewSeq: number): Promise<never> {
+    const ops = await this.db.all<{ id: string; status: string }>(
+      `SELECT id, status FROM proposal_operations WHERE workspace_id = ? AND proposal_id = ? ORDER BY ord`,
+      [this.ws, proposalId],
+    );
+    throw new ConflictError("proposal review changed concurrently", "REVIEW_CONFLICT", {
+      reviewSeq,
+      operations: ops.map((op) => ({ opId: op.id, status: op.status })),
+    });
   }
 
   private async hasRevisionSchema(): Promise<boolean> {
@@ -2185,6 +2200,14 @@ export class SqlGraphRepository implements GraphRepository {
       }
     }
 
+    // Capture the review slot before reading op status. A reject that commits after this
+    // read collides with the slot. A reject that commits before the status read is visible
+    // as a terminal op. Do not read MAX(seq) again after pending has been observed.
+    const reviewSeqRow = await this.db.first<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
+      [proposalId],
+    );
+    const reviewSeq = (reviewSeqRow?.seq ?? -1) + 1;
     const rawProposal = await this.requireOpenProposal(proposalId);
     const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
     const byId = new Map(allOps.map((o) => [o.id, o]));
@@ -2222,14 +2245,10 @@ export class SqlGraphRepository implements GraphRepository {
       throw new ValidationError("select at least one operation to accept or reject");
     }
 
+    if (this.beforeDecisionCommit) await this.beforeDecisionCommit();
     const ts = this.timestamp();
     const session = await this.getActiveSession();
     const reviewId = this.newId();
-    const reviewSeqRow = await this.db.first<{ seq: number }>(
-      `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
-      [proposalId],
-    );
-    const reviewSeq = (reviewSeqRow?.seq ?? -1) + 1;
     const reviewInsert = (result: unknown, revisionId: string | null): SqlStatement => ({
       sql: `INSERT INTO proposal_review_log (id, workspace_id, proposal_id, seq, action, idempotency_key, request_hash, result, revision_id, created_at)
             VALUES (?, ?, ?, ?, 'decide', ?, ?, ?, ?, ?)`,
@@ -2282,7 +2301,7 @@ export class SqlGraphRepository implements GraphRepository {
           }
         }
         if (isUniqueConstraintError(err)) {
-          throw new ConflictError("proposal review changed concurrently", "REVIEW_CONFLICT", { reviewSeq });
+          await this.reviewConflict(proposalId, reviewSeq);
         }
         throw err;
       }
@@ -2660,7 +2679,7 @@ export class SqlGraphRepository implements GraphRepository {
           [proposalId, reviewSeq],
         );
         if (taken) {
-          throw new ConflictError("proposal review changed concurrently", "REVIEW_CONFLICT", { reviewSeq });
+          await this.reviewConflict(proposalId, reviewSeq);
         }
         throw new ConflictError("graph head moved concurrently; refresh and re-review", "HEAD_MOVED", { expectedHead: head.seq });
       }
