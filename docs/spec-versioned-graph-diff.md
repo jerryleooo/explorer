@@ -70,6 +70,7 @@ Confirmed product decisions (Jerry, 2026-12-08) are binding here:
 | **Patch / operation** | A typed operation in a proposal, with a stable `opId`, `dependsOn`, preconditions (`expect`) and a decision status | `proposal_operations` |
 | **Original input patch** | The ordered operations exactly as proposed at input time. Each one is **self-contained**: `add_node` / `add_edge` / `attach_source` carry the full entity content. Written once and never updated | `proposal_operations.original_payload`, sealed by `proposals.input_patch_hash` |
 | **Materialization** | The mutable working copy that review acts on: the current `payload` plus the draft rows it materializes (`nodes` / `edges` / `node_source_anchors` with `proposal_id` set). Edits change it, and acceptance turns its rows into accepted rows | `proposal_operations.payload` + draft rows |
+| **Creation receipt** | Durable result of a keyed proposal submission, including successful no-op submissions | `proposal_creation_requests` |
 | **Review log** | Ordered, idempotent record of every review mutation of a proposal (decide, edit, refresh). This is the proposal-level concurrency guard | `proposal_review_log` |
 | **Head** | `MAX(seq)` for the workspace | derived |
 | **Last-seen cursor** | The accepted revision the user last explicitly acknowledged. Separate from the input base, the result revisions and the last commit | `graph_cursors` (`name = 'last_seen'`) |
@@ -162,6 +163,17 @@ CREATE TABLE proposal_operations (
   UNIQUE (proposal_id, ord)
 );
 CREATE INDEX idx_operations_proposal ON proposal_operations (proposal_id, status);
+
+-- Durable creation receipt. Key scope is shared by creation endpoints within a workspace.
+CREATE TABLE proposal_creation_requests (
+  workspace_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  proposal_id TEXT NOT NULL REFERENCES proposals (id),
+  response_status INTEGER NOT NULL,
+  response_body TEXT NOT NULL,        -- serialized successful creation response
+  PRIMARY KEY (workspace_id, idempotency_key)
+);
 
 -- Ordered, idempotent proposal review mutations (decide / edit / refresh). UNIQUE(proposal_id, seq) is the review CAS.
 CREATE TABLE proposal_review_log (
@@ -324,7 +336,8 @@ Extractors keep returning an `Extraction`, so the agentaab contract is unchanged
 2. **Duplicate-claim normalization (strict proposition equivalence, no fabricated deltas).** An extracted node is treated as *the same claim* as an accepted node only when **all** of these hold:
    - same `type`;
    - equal normalized title **and** equal normalized body (NFKC, case-folded, whitespace-collapsed, trailing punctuation stripped);
-   - same `claimAttribution.origin` **and** same `speaker` (`null` = `null`).
+   - same `claimAttribution.origin` **and** same `speaker` (`null` = `null`);
+   - equal validated `confidence` (exact numeric equality, with `null` equal only to `null`) **and** equal `status` enum. Compare the values that would be persisted for the draft after sanitization and defaults. Both are knowledge fields (§5.1), so an attachment alone would lose a difference in either.
 
    If it is the same claim:
    - a new source or anchor becomes one `attach_source` op on the existing node;
@@ -343,7 +356,17 @@ Extractors keep returning an `Extraction`, so the agentaab contract is unchanged
 - materialized draft rows for `add_node` / `add_edge` / `attach_source`, written from the self-contained payloads (draft semantics are unchanged, so `GET /api/graph` still excludes them);
 - the operation rows, with `original_kind = kind` and `original_payload = payload` (full content);
 - `proposals.input_patch_hash` over the original ops;
-- a `created` proposal event.
+- a `created` proposal event;
+- for keyed submissions, the creation receipt with the original response (§4.1.1).
+
+#### 4.1.1 Durable creation and replay
+
+`POST /api/patches` requires a client-supplied, nonempty `idempotencyKey` in the body. Existing import and explore endpoints can opt into the same protocol with the `Idempotency-Key` header. Each client reuses its key for retries of one submission and picks a fresh key for a new submission, even for identical input. Unkeyed import and explore requests keep their existing behavior, including content dedupe and recording separate submissions.
+
+1. Authenticate and authorize the workspace, then parse the request and compute the SHA-256 of canonical JSON containing the endpoint identity, path parameters and all submitted creation inputs (including the explicit base, if supplied, and any source or extraction options). Exclude the key itself. Sort object keys, preserve array order, and represent uploaded bytes by their SHA-256 digest. Omit server-derived values such as current head, generated IDs, timestamps, defaults that depend on state, and extraction output.
+2. Look up `(workspace_id, idempotency_key)` before head-dependent validation, extraction or ID allocation. A matching hash returns the stored status and body, including the original proposal, preview (where applicable) and IDs, with `Idempotency-Replayed: true`. A different hash returns `422 IDEMPOTENCY_KEY_REUSED`. Neither path writes anything. The client can GET the proposal for its current state.
+3. On a miss, validate and prepare the proposal at its recorded base. Precompute its creation response, then insert the receipt in the same atomic batch as the source, proposal, draft rows, ops, hashes and creation event. Use a plain unique insert after the proposal row exists. The same batch applies to `no_change` results. Only committed successes reserve keys. Keep the receipt for the lifetime of the proposal, including after acceptance or discard.
+4. If preparation fails after the initial lookup, or if the batch fails, look up the receipt again. A concurrent winner may have committed even if the losing batch failed at another statement before it reached the receipt insert. Apply the same hash check and replay rule if a receipt exists. Otherwise surface the failure. A failed batch is fully rolled back, and the failed attempt does not reserve a key. Concurrent keyed imports/explores may run extraction more than once, but only a winning batch persists a submission. Lazy workspace baseline initialization (§3.3) is independent of the creation batch; creation itself writes no accepted revision.
 
 ### 4.2 Validation (at creation, on edit, on refresh and again at commit)
 
@@ -381,11 +404,12 @@ D1 has no interactive transactions, but `db.batch()` is atomic: any failing stat
 | --- | --- | --- |
 | Commit CAS | `graph_revisions UNIQUE (workspace_id, seq)` with `seq = headRead + 1` | Accepted graph: no lost update or interleaved apply between two commits (manual or proposal) |
 | Review CAS | `proposal_review_log UNIQUE (proposal_id, seq)` with `seq = lastReviewSeqRead + 1` | Proposal state: two decide/edit/refresh calls on the same proposal (accept vs reject, reject vs reject, edit vs accept) cannot both apply. Covers **reject-only** decisions that create no revision |
-| Idempotency | `proposal_review_log UNIQUE (workspace_id, idempotency_key)` | Retries of any review mutation, including reject-only |
+| Creation idempotency | `proposal_creation_requests PRIMARY KEY (workspace_id, idempotency_key)` | One persisted submission and replayable response per creation key (§4.1.1) |
+| Review idempotency | `proposal_review_log UNIQUE (workspace_id, idempotency_key)` | Retries of any review mutation, including reject-only |
 
 **Request identity (stable across retries).** A retry must carry the same key as the original request, whatever happened in between:
 
-- **New endpoints** (`decisions`, `refresh`, op `PATCH`, `POST /api/patches`): the client supplies `idempotencyKey` and reuses it for every retry of one intent.
+- **Review endpoints** (`decisions`, `refresh`, op `PATCH`): the client supplies `idempotencyKey` and reuses it for every retry of one intent. Creation uses its own key scope and protocol (§4.1.1).
 - **Legacy endpoints** (`accept`, `discard`), whose callers send no key: the server uses the `Idempotency-Key` header when present. Otherwise it derives the key **only from the request itself**:
   - `legacy-accept:<proposalId>:<sha256(canonical sorted unique nodeIds, or "*" when nodeIds is omitted)>`;
   - `legacy-discard:<proposalId>`.
@@ -442,7 +466,7 @@ In addition, op updates are written as `UPDATE … WHERE id = ? AND status IN ('
 
 Conflict ops can only be committed after an explicit edit or an explicit re-selection following refresh. Drafts are never silently merged.
 
-**Preview states.** The pending preview always states its bounds, `{ reviewBaseSeq, headSeq }`, and a `state`:
+**Preview states.** The pending preview always states its bounds, `{ reviewBaseSeq, headSeq, reviewLogSeq }`, and a `state`:
 
 | State | When | Preview content | Approvable |
 | --- | --- | --- | --- |
@@ -513,11 +537,14 @@ A conflicted op is never shown as an approvable change.
 
 ```
 changeId = "<entityType>:<entityId>@<fromRef>..<toRef>"
-  fromRef/toRef = "r<seq>" for accepted revisions, "d<proposalId>.<reviewLogSeq>" for a draft preview state
+  accepted: fromRef = "r<fromSeq>", toRef = "r<toSeq>"
+  proposed: fromRef = "r<inputBaseSeq>", toRef = "d<proposalId>.original"
+  pending:  fromRef = "r<headSeq>", toRef = "d<proposalId>.<reviewLogSeq>"
 ```
 
 - Deterministic and readable. Equal for every call, page and filter of the same comparison (I9). There is one entry per `(entityType, entityId)` per comparison, so a change cannot appear twice.
 - Changing the bounds changes the ID by design, because a different comparison has a different net change. Each entry also includes `entityKey = "<entityType>:<entityId>"` and `revisionChangeIds` (the underlying `graph_revision_changes.id`s, `"<revisionId>:<ord>"`), which are stable across all comparisons. #7 uses `entityKey` to follow one entity across comparisons, and `changeId` to dedupe within one.
+- The original reference is fixed at creation (or legacy backfill). The pending reference changes when the review log advances, and its accepted-side reference changes when the preview head moves. Before any review mutation, use review-log sequence zero.
 - Draft entries use the draft entity IDs, which are the same IDs the entities keep after acceptance (I5). An entry from a draft preview and the corresponding committed entry therefore share `entityKey`.
 
 ### 5.4 Two-Sided Locators (spatial navigation)
@@ -531,11 +558,11 @@ interface NodeLocator {
   claimAttribution: ClaimAttribution; provenance: Provenance; anchors: AnchorRef[];
   context: { parentIds: string[]; childIds: string[]; incidentEdgeIds: string[] }; // at that revision, bounded (≤ 20 each + counts)
   position: { x: number; y: number; capturedAtSeq: number } | null;               // last layout snapshotted at or before that revision
-  existsAtHead: boolean;
+  existsAtHead?: boolean;                                                       // omitted from immutable proposed locators
 }
 interface EdgeLocator {
   edgeId: string; type: EdgeType; attribution: Attribution;
-  source: NodeRef; target: NodeRef;    // NodeRef = { nodeId, title, domain, position, existsAtHead } at that revision
+  source: NodeRef; target: NodeRef;    // NodeRef = { nodeId, title, domain, position, existsAtHead? } at that revision
 }
 interface AnchorLocator { anchorId: string; nodeId: string; sourceId: string; lineStart: number | null; lineEnd: number | null; quote: string | null; claimAttribution: ClaimAttribution }
 interface FrontierLocator { nodeId: string; frontier: FrontierKnowledge | null; status: NodeStatus }
@@ -606,7 +633,7 @@ interface GraphDiff {
 | `GET /api/diff?from=&to=` | Diff between **any** two accepted revisions | `from`/`to`: `<seq>` \| `baseline` \| `last_seen` \| `head`, or `fromTime`/`toTime` (§5.6). Plus `domain`, `kinds`, `entityTypes`, `limit`, `cursor`. `422` if `from > to` or a seq is unknown |
 | `GET /api/cursors/last_seen` | Persisted last-seen cursor | `{ revisionSeq, updatedAt, head }`. **No read, filter, page or diff call advances it** |
 | `POST /api/cursors/last_seen/ack` | Explicit acknowledgement | body `{ revisionSeq }`. Must be ≤ head and ≥ the current value (forward-only), else `422` |
-| `POST /api/patches` | Create a draft proposal from a typed patch | `201 { proposal, preview }`. Zero effective ops → `no_change`. Never commits |
+| `POST /api/patches` | Create a draft proposal from a typed patch | `201 { proposal, preview }`. Requires body `idempotencyKey`; matches replay the original `201`, mismatches return `422 IDEMPOTENCY_KEY_REUSED` (§4.1.1). Zero effective ops → `no_change`. Never commits |
 | `GET /api/proposals/:id` | Existing view, extended | `+ operations, inputBaseRevisionSeq, inputBaseKind, reviewBaseRevisionSeq, resultRevisionSeqs, head, stale` |
 | `GET /api/proposals/:id/diff?part=` | Per-input comparison; `part` = `proposed` \| `pending` \| `committed` \| `all` (default) | See below |
 | `PATCH /api/proposals/:id/operations/:opId` | Edit a pending/conflict op | review CAS + `idempotencyKey`. Re-validated. Updates `payload` and its draft rows in one batch, and records `editedFrom`. `original_payload` / `input_patch_hash` are never written (I10) |
@@ -622,8 +649,8 @@ Each part has explicit, distinct bounds:
 
 | Part | Meaning | Notes |
 | --- | --- | --- |
-| `proposed` | `graphAt(inputBase)` → `applyPatch(graphAt(inputBase), original ops)`. The original ops are the ops in `ord` order, each with `original_kind` + `original_payload` | What the input originally proposed. It reads **only** the immutable replay and the self-contained original payloads, never draft rows, `payload` or accepted rows (I10). It is unaffected by edits, merge-candidate rewrites, refresh, decisions, acceptance, later manual edits or deletion of the accepted entities, and reload. The response echoes `inputPatchHash` |
-| `pending` | review preview (§4.5) | `state`, `blocked` |
+| `proposed` | `graphAt(inputBase)` → `applyPatch(graphAt(inputBase), original ops)`. The original ops are the ops in `ord` order, each with `original_kind` + `original_payload` | What the input originally proposed. It reads **only** the immutable replay and the self-contained original payloads, never draft rows, `payload` or accepted rows (I10). It is unaffected by edits, merge-candidate rewrites, refresh, decisions, acceptance, later manual edits or deletion of the accepted entities, and reload. The response echoes `inputPatchHash` and uses `r<inputBaseSeq>..d<proposalId>.original`. Both sides derive locator context from the original comparison graphs and use only position snapshots at or before the input base. Omit live fields such as `existsAtHead` (including nested endpoint refs) and current review/head metadata from the proposed part |
+| `pending` | review preview (§4.5) | `r<headSeq>..d<proposalId>.<reviewLogSeq>`, `state`, `blocked` |
 | `committed` | proposal-only composition of this input's own change rows (below) | `segments` are always exact. The composed `entries` never attribute another revision's write to this input (I11) |
 
 **`committed` algorithm.** Let *R* be this proposal's result revisions, in `seq` order. Every row of a revision in *R* is caused by this proposal, because a revision has exactly one `proposal_id`. Rows of any other revision are **foreign**.
@@ -652,7 +679,7 @@ Worked example (AC6): P1 changes `H.title` A→B at r5. A manual edit changes `H
 - If r6 had instead reverted B→A, P1 would still show `title: A→B`. The revert does not cancel P1's change, and r6 appears as `supersededBy`.
 - If r7 had also set the title C→D, the title chain would be broken: `composed: false` with segments `[A→B @r5, C→D @r7]`.
 
-Bounds labels are `{ inputBaseSeq, resultRevisionSeqs, reviewBaseSeq, headSeq }`. Legacy resolved proposals return `{ available: false, reason: "pre_revision_input" }`.
+The `all` envelope includes `{ inputBaseSeq, resultRevisionSeqs, reviewBaseSeq, headSeq }`. The standalone `proposed` response and the nested `proposed` part carry only their immutable bounds. Legacy resolved proposals return `{ available: false, reason: "pre_revision_input" }`.
 
 ### 6.2 Errors & Repository Port
 
@@ -670,6 +697,7 @@ D1 and SQLite share `SqlGraphRepository`, and no binding leaks into the domain.
 1. **Import (`POST /api/imports`).**
    - `importSource` reads `head` and the accepted graph, then runs the extractor (agentaab or heuristic, unchanged).
    - The extraction then goes through `sanitizeExtraction`, `extractionToPatch` (§4.1) and `createProposal`.
+   - Import and explore support optional keyed creation replay (§4.1.1).
    - The response is the `Proposal` plus `inputBaseRevisionSeq`, an `operations` count and `status` (`open` or `no_change`).
    - `ImportPanel` keeps navigating to `/proposals/:id`. A `no_change` result shows a one-line notice instead (no redesign).
 2. **Explore next (`POST /api/nodes/:id/explore`).** Uses the same adapter with `attachTo`: `add_node` ops plus `add_edge` from the accepted parent. The AI path still goes through agentaab only.
@@ -826,11 +854,15 @@ Verified by:
 Done when:
 
 - **Identical reimport.** Re-importing the same content (structural extractor and agentaab fixture extractor) gives `no_change`, 0 ops, no new revision and no new `sources` row.
-- **Equivalent claim from a new source.** A claim with the same type, title, body, origin and speaker from a new source becomes exactly one `attach_source` op. After acceptance the node count is unchanged and the new anchor row exists.
+- **Equivalent claim from a new source.** A claim with the same type, normalized title and body, origin, speaker, confidence and status from a new source becomes exactly one `attach_source` op. After acceptance the node count is unchanged and the new anchor row exists.
 - **Distinct claims stay separate.** None of the following become `attach_source`; each stays a separate `add_node` with `possibleDuplicateOf`:
   - same title with a **different body**;
   - same text with a **different speaker**;
-  - same text with a **different origin**.
+  - same text with a **different origin**;
+  - a claim differing **only in confidence**, including a `null` vs numeric case;
+  - a claim differing **only in status**.
+
+  Verify the draft retains the differing confidence or status and the accepted claim remains unchanged.
 - **Contradictory external claim.** An external patch `update_node` on personal H → `422`. The adapter turns the same input into `add_node` (external) + a `contradicts` edge, and after acceptance H's title, body and `claimAttribution` are unchanged.
 
 Verified by:
@@ -872,6 +904,10 @@ Done when each scenario behaves as stated:
 | (h) Fault driver throws at the N-th statement for every N, for accept and for reject-only | revision, change, review-log, op-status, entity, anchor and event row counts all unchanged; a later retry succeeds exactly once |
 | (i) **Legacy endpoint, lost response.** `POST /api/proposals/:id/accept` with `{ nodeIds: [E2] }` (no key header) commits, and the driver discards the response. The caller retries the **unchanged** body. The same is done for body-less accept-all and for `discard` | the retry returns `200` with the same proposal view and `replayed: true`. Revision, review-log, op-status and event counts are unchanged, and there is no `409`. A different body naming E2 (`{ nodeIds: [E2, X] }`) → `409 ALREADY_DECIDED` |
 | (j) Legacy accept that first fails with `409 STALE_CONFLICT`, then succeeds after refresh with the same body | the failed attempt wrote no review-log row. The second attempt commits once, and is not treated as a replay |
+| (k) **Creation, lost response.** Drop the successful `POST /api/patches` response, edit or accept the proposal, then retry with the same key and body using a new repository instance | Replay returns the original `201` body and IDs with `Idempotency-Replayed: true`, even after head moves. The retry changes no source, proposal, draft, op, event, receipt, revision or cursor rows. Repeat with a `no_change` proposal |
+| (l) **Creation, concurrent requests.** Barrier both requests after the same-key lookup misses | For identical bodies, both return the same `201` body and exactly one creation batch persists. With different bodies, one returns `201` and the other returns `422 IDEMPOTENCY_KEY_REUSED`, with no loser rows. A subsequent mismatched retry also returns `422`. The same body under a fresh key records a separate submission |
+| (m) **Creation, injected failure.** Fail each statement in the atomic batch in turn, including the receipt insert, on an initialized workspace | No source, proposal, draft, op, event or receipt from the failed attempt survives. Accepted revisions and the cursor remain unchanged. The same key can then succeed once and replay |
+| (n) **Keyed import and explore.** Replay each successful submission with the unchanged header and request, then change an input (or explore's node path) under that key | Same original status/body and IDs on replay, without another extractor call or write. Changed input returns `422 IDEMPOTENCY_KEY_REUSED`. Unkeyed callers continue to work |
 
 Verified by:
 
@@ -899,9 +935,10 @@ Done when:
   5. partially accept;
   6. manually edit, and then delete, an accepted node that B1 added;
   7. refresh;
-  8. reload with a new repository instance.
+  8. decide the remaining operations to finish review;
+  9. reload with a new repository instance.
 
-  After **each** step, `proposed` is byte-identical to the snapshot and the recomputed `input_patch_hash` matches. An SQL check also confirms that `original_payload` is unchanged for every op.
+  After **each** step, assert the exact ordered `changeId` list and byte-for-byte `proposed` response match the original snapshot. Check that each ID ends in `@r<inputBaseSeq>..d<proposalId>.original` and the recomputed `input_patch_hash` matches. While a pending entry still exists, assert that it shares the original `entityKey` and uses the current head and review-log sequence in its distinct ID. An SQL check also confirms that `original_payload` is unchanged for every op.
 - **`committed` attributes only B1 (I11).**
   - (a) r5 sets `H.title` A→B, manual r6 sets `H.title` B→C, r7 sets `H.confidence`. B1 shows `title A→B` and `confidence`, never C. r6 appears only in `interleavedChanges` and `interleavedRevisionSeqs`.
   - (b) Variant where r6 reverts B→A: B1 still shows `title A→B`, and r6 appears in `supersededBy`.
