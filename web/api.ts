@@ -17,6 +17,15 @@ import type {
   SourceOrigin,
 } from "../src/domain/types";
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
@@ -24,8 +33,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? `${res.status} ${res.statusText}`);
+    const payload = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
+    throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, payload?.code);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
@@ -50,6 +59,7 @@ export const api = {
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),
   acceptProposal: (id: string, nodeIds?: string[]) =>
     request<Proposal>("POST", `/proposals/${id}/accept`, nodeIds ? { nodeIds } : undefined),
+  refreshProposal: (id: string) => request<unknown>("POST", `/proposals/${id}/refresh`, { idempotencyKey: crypto.randomUUID() }),
   discardProposal: (id: string) => request<Proposal>("POST", `/proposals/${id}/discard`),
   resolveMerge: (id: string, proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep") =>
     request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, { proposedNodeId, existingNodeId, decision }),

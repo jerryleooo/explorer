@@ -14,6 +14,10 @@ export interface D1ShimOptions {
   skipMigrations?: boolean;
 }
 
+function assertBindable(params: SqlValue[]): void {
+  if (params.length > 100) throw new Error(`D1_ERROR: too many SQL variables (${params.length} > 100)`);
+}
+
 class ShimPreparedStatement {
   readonly sql: string;
   readonly params: SqlValue[];
@@ -32,6 +36,7 @@ class ShimPreparedStatement {
   }
 
   async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+    assertBindable(this.params);
     const row = this.db.prepare(this.sql).get(...this.params) as Record<string, unknown> | undefined;
     if (!row) return null;
     if (colName !== undefined) return (row[colName] as T) ?? null;
@@ -39,6 +44,7 @@ class ShimPreparedStatement {
   }
 
   async all<T = Record<string, unknown>>(): Promise<{ results: T[]; success: true; meta: Record<string, unknown> }> {
+    assertBindable(this.params);
     const results = this.db.prepare(this.sql).all(...this.params) as T[];
     return { results, success: true, meta: {} };
   }
@@ -92,9 +98,7 @@ export class D1Shim {
       const results: Array<{ results: T[]; success: true; meta: Record<string, unknown> }> = [];
       for (let i = 0; i < statements.length; i++) {
         const s = statements[i]!;
-        if (s.params.length > 100) {
-          throw new Error(`D1_ERROR: too many SQL variables (${s.params.length} > 100)`);
-        }
+        assertBindable(s.params);
         if (failAt != null && i + 1 === failAt) {
           throw new Error(`INJECTED_WRITE_FAILURE at statement ${i + 1}`);
         }

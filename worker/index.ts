@@ -128,7 +128,9 @@ app.get("/diff", async (c) => {
     const bounds = await c.var.repo.resolveTimeRange(fromTime, toTime);
     if (!bounds.available) return c.json(bounds);
     const diff = await c.var.repo.diffRevisions(bounds.fromSeq ?? bounds.seq, bounds.toSeq ?? bounds.seq, parseDiffProjection(c));
-    return c.json({ ...diff, ...bounds, empty: bounds.empty ?? diff.entries.length === 0 });
+    // A later page is pinned to the first page's revisions by its cursor.
+    const pinned = { fromSeq: diff.from.seq, toSeq: diff.to.kind === "revision" ? diff.to.seq : diff.from.seq };
+    return c.json({ ...diff, ...bounds, ...pinned, empty: pinned.fromSeq === pinned.toSeq });
   }
   const from = parseDiffFrom(c.req.query("from"));
   const to = parseDiffTo(c.req.query("to"));

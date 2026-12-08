@@ -507,11 +507,15 @@ export interface EdgeLocator {
   attribution: DiffEntryAttribution;
   source: NodeRef;
   target: NodeRef;
+  attributed?: boolean;
 }
 
 export interface AnchorLocator {
   anchorId: string;
   nodeId: string;
+  /** Domain of the anchored node, so domain filters can match evidence. */
+  domain: string;
+  attributed?: boolean;
   sourceId: string;
   lineStart: number | null;
   lineEnd: number | null;
@@ -521,6 +525,8 @@ export interface AnchorLocator {
 
 export interface FrontierLocator {
   nodeId: string;
+  domain: string;
+  attributed?: boolean;
   frontier: FrontierKnowledge | null;
   status: NodeStatus;
 }

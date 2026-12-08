@@ -942,13 +942,13 @@ export function applyPatch(
             edges.delete(e.id);
             updatedEdges.delete(e.id);
             deletedEdgeIds.add(e.id);
-            pushChange(item.id, "edge", e.id, "deleted", e, null, { mergedInto: op.intoId });
+            pushChange(item.id, "edge", e.id, "deleted", e, null, { mergedFrom: op.fromId, mergedInto: op.intoId });
             events.push({ actorType: "human", eventType: "deleted", entityType: "edge", entityId: e.id, before: e, after: null });
           } else {
             kept.add(edgeKey(moved));
             edges.set(e.id, moved);
             updatedEdges.set(e.id, moved);
-            pushChange(item.id, "edge", e.id, "updated", e, moved, { mergedInto: op.intoId });
+            pushChange(item.id, "edge", e.id, "updated", e, moved, { mergedFrom: op.fromId, mergedInto: op.intoId });
             events.push({ actorType: "human", eventType: "updated", entityType: "edge", entityId: e.id, before: e, after: moved });
           }
         }
@@ -991,14 +991,14 @@ export function applyPatch(
         deletedNodeIds.add(op.fromId);
 
         if (fromWasAccepted) {
-          pushChange(item.id, "node", op.fromId, "merged", from, { mergedInto: op.intoId }, { mergedInto: op.intoId });
+          pushChange(item.id, "node", op.fromId, "merged", from, { mergedInto: op.intoId }, { mergedFrom: op.fromId, mergedInto: op.intoId });
           for (let i = 0; i < liveAnchors.length; i++) {
             const anchor = liveAnchors[i]!;
             if (anchor.nodeId !== op.fromId) continue;
             const moved = { ...anchor, nodeId: op.intoId };
             liveAnchors[i] = moved;
             anchorsUpdated.push(moved);
-            pushChange(item.id, "anchor", anchor.id, "updated", anchor, moved, { mergedInto: op.intoId });
+            pushChange(item.id, "anchor", anchor.id, "updated", anchor, moved, { mergedFrom: op.fromId, mergedInto: op.intoId });
           }
           if (from.provenance.anchor) {
             const materialized: NodeSourceAnchor = {
@@ -1012,7 +1012,7 @@ export function applyPatch(
             };
             liveAnchors.push(materialized);
             anchorsAdded.push(materialized);
-            pushChange(item.id, "anchor", materialized.id, "created", null, materialized, { mergedInto: op.intoId });
+            pushChange(item.id, "anchor", materialized.id, "created", null, materialized, { mergedFrom: op.fromId, mergedInto: op.intoId });
           }
         }
         pushChange(item.id, "node", op.intoId, "updated", into, merged);
