@@ -2192,7 +2192,21 @@ export class SqlGraphRepository implements GraphRepository {
       );
       const rejectResult = { proposal: nextProposal, revision: null, rebased: false, replayed: false, rejectedDependents };
       statements.push(reviewInsert(rejectResult, null));
-      await this.db.batch(statements);
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (isUniqueConstraintError(err) && input.idempotencyKey) {
+          const logged = await this.db.first<{ request_hash: string; result: string }>(
+            `SELECT request_hash, result FROM proposal_review_log WHERE workspace_id = ? AND idempotency_key = ?`,
+            [this.ws, input.idempotencyKey],
+          );
+          if (logged && logged.request_hash === requestHash) return { ...(JSON.parse(logged.result) as DecideOperationsResult), replayed: true };
+        }
+        if (isUniqueConstraintError(err)) {
+          throw new ConflictError("proposal review changed concurrently", "REVIEW_CONFLICT", { reviewSeq });
+        }
+        throw err;
+      }
       return rejectResult;
     }
 
@@ -2543,6 +2557,16 @@ export class SqlGraphRepository implements GraphRepository {
       if (isUniqueConstraintError(err)) {
         // Check if this was a concurrent duplicate idempotency key
         if (input.idempotencyKey) {
+          const logged = await this.db.first<{ request_hash: string; result: string }>(
+            `SELECT request_hash, result FROM proposal_review_log WHERE workspace_id = ? AND idempotency_key = ?`,
+            [this.ws, input.idempotencyKey],
+          );
+          if (logged) {
+            if (logged.request_hash !== requestHash) {
+              throw new UnprocessableError("idempotency key reused with a different request", "IDEMPOTENCY_KEY_REUSED");
+            }
+            return { ...(JSON.parse(logged.result) as DecideOperationsResult), replayed: true };
+          }
           const existingRev = await this.db.first<GraphRevisionRow>(
             `SELECT * FROM graph_revisions WHERE workspace_id = ? AND idempotency_key = ?`,
             [this.ws, input.idempotencyKey],
@@ -2551,6 +2575,13 @@ export class SqlGraphRepository implements GraphRepository {
             const freshProposal = await this.requireProposal(proposalId);
             return { proposal: freshProposal, revision: toGraphRevision(existingRev), rebased: false, replayed: true };
           }
+        }
+        const taken = await this.db.first<{ seq: number }>(
+          `SELECT seq FROM proposal_review_log WHERE proposal_id = ? AND seq = ?`,
+          [proposalId, reviewSeq],
+        );
+        if (taken) {
+          throw new ConflictError("proposal review changed concurrently", "REVIEW_CONFLICT", { reviewSeq });
         }
         throw new ConflictError("graph head moved concurrently; refresh and re-review", "HEAD_MOVED", { expectedHead: head.seq });
       }

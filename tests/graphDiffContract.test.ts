@@ -4,6 +4,46 @@ import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
 import { NodeSqliteDatabase } from "./nodeSqlite";
 
+describe("I10: proposed is a pure function of the original patch", () => {
+  it("stays byte-identical after edit, partial accept, manual delete, refresh and reload", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    const created = await repo.createPatchProposal(buildInputBPatch(seed, "i10-e2", "i10-e2-h", "i10-q-e1"));
+    const first = await repo.getProposalDiff(created.proposal.id);
+    expect(first.available).toBe(true);
+    if (!first.available || !first.proposed) return;
+    const snapshot = JSON.stringify(first.proposed);
+    const ids = first.proposed.entries.map((entry) => entry.changeId);
+    expect(ids.every((id) => id.endsWith(`@r${first.inputBaseSeq}..d${created.proposal.id}.original`))).toBe(true);
+    const originals = async () =>
+      db.all<{ original_payload: string }>(
+        `SELECT original_payload FROM proposal_operations WHERE proposal_id = ? ORDER BY ord`,
+        [created.proposal.id],
+      );
+    const sealed = JSON.stringify(await originals());
+
+    const addNode = created.operations.find((op) => op.op.kind === "add_node")!;
+    await repo.editOperation(created.proposal.id, addNode.id, { node: { title: "Edited title", body: "Edited body" } });
+    await repo.decideOperations(created.proposal.id, { accept: ["op-add-e2"], includeDependencies: true, idempotencyKey: "i10-partial" });
+    await repo.updateNode("i10-e2", { title: "Manual edit" });
+    await repo.deleteNode("i10-e2");
+    await repo.refreshProposal(created.proposal.id);
+    const remaining = (await repo.getProposal(created.proposal.id)).operations.filter((op) => op.status === "pending" || op.status === "conflict");
+    if (remaining.length) {
+      await repo.decideOperations(created.proposal.id, { accept: remaining.map((op) => op.id), idempotencyKey: "i10-rest" }).catch(() => undefined);
+    }
+    const reloaded = new SqlGraphRepository(db, { now: () => new Date("2026-12-08T12:00:00.000Z") });
+    const after = await reloaded.getProposalDiff(created.proposal.id);
+    expect(after.available).toBe(true);
+    if (!after.available) return;
+    expect(JSON.stringify(after.proposed)).toBe(snapshot);
+    expect(after.inputPatchHash).toBe(first.inputPatchHash);
+    expect(after.inputBaseSeq).toBe(first.inputBaseSeq);
+    expect(JSON.stringify(await originals())).toBe(sealed);
+  });
+});
+
 describe("I11: committed attribution ignores foreign writes", () => {
   it("reports only this input's field writes and lists the interleaved revision", async () => {
     const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });
@@ -27,6 +67,49 @@ describe("I11: committed attribution ignores foreign writes", () => {
     expect(JSON.stringify(entry)).not.toContain('"after":"C"');
     expect(entry?.interleavedChanges?.some((change) => change.fields.includes("title"))).toBe(true);
     expect(diff.committed.segments).toHaveLength(2);
+    expect(diff.committed.segments[0]?.entries.length).toBeGreaterThan(0);
+  });
+
+  it("splits a title chain when a later proposal write follows a foreign edit", async () => {
+    const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    const created = await repo.createPatchProposal({
+      operations: [
+        { opId: "title-b", kind: "update_node", nodeId: seed.h.id, set: { title: "B" } },
+        { opId: "title-d", kind: "update_node", nodeId: seed.h.id, set: { title: "D" } },
+      ],
+    });
+    await repo.decideOperations(created.proposal.id, { accept: ["title-b"], idempotencyKey: "chain-b" });
+    await repo.updateNode(seed.h.id, { title: "C" });
+    await repo.refreshProposal(created.proposal.id);
+    await repo.decideOperations(created.proposal.id, { accept: ["title-d"], idempotencyKey: "chain-d" });
+    const diff = await repo.getProposalDiff(created.proposal.id);
+    expect(diff.available).toBe(true);
+    if (!diff.available || !diff.committed) return;
+    const title = diff.committed.entries.find((entry) => entry.entityId === seed.h.id)?.fields.find((field) => field.field === "title");
+    expect(title).toMatchObject({
+      composed: false,
+      segments: [
+        { before: seed.h.title, after: "B" },
+        { before: "C", after: "D" },
+      ],
+    });
+  });
+
+  it("keeps a superseded title when a later manual edit reverts it", async () => {
+    const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    const created = await repo.createPatchProposal({
+      operations: [{ opId: "title-b", kind: "update_node", nodeId: seed.h.id, set: { title: "B" } }],
+    });
+    await repo.decideOperations(created.proposal.id, { accept: "all", idempotencyKey: "super-b" });
+    await repo.updateNode(seed.h.id, { title: seed.h.title });
+    const diff = await repo.getProposalDiff(created.proposal.id);
+    expect(diff.available).toBe(true);
+    if (!diff.available || !diff.committed) return;
+    const entry = diff.committed.entries.find((item) => item.entityId === seed.h.id);
+    expect(entry?.fields.find((field) => field.field === "title")).toMatchObject({ before: seed.h.title, after: "B", composed: true });
+    expect(entry?.supersededBy?.some((change) => change.fields.includes("title"))).toBe(true);
   });
 });
 
