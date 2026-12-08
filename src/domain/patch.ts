@@ -1,4 +1,4 @@
-import { deepEqual, frontierKnowledge, nodeKnowledge } from "./diff";
+import { coalesceChanges, deepEqual, frontierKnowledge, nodeKnowledge } from "./diff";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
@@ -8,6 +8,7 @@ import {
   type ActorType,
   type ClaimAttribution,
   type ClaimOrigin,
+  type ConflictInfo,
   type EntityType,
   type EventType,
   type ExplorationEdge,
@@ -33,6 +34,7 @@ export interface ValidatePatchOptions {
   validSourceIds?: ReadonlySet<string>;
   /** Claim origin of the producing input (AI/external); prevents silent overwrite of conflicting claims (§4.3). */
   producingClaimOrigin?: ClaimOrigin;
+  producingSpeaker?: string | null;
   /** True when a human explicitly edits/approves an op. */
   isHumanEdit?: boolean;
   /** Skip expect precondition checks (e.g., during refresh before re-capturing). */
@@ -132,6 +134,33 @@ function matchesPartialExpect(actual: Record<string, unknown>, expect: Record<st
   return null;
 }
 
+function invalidNodeFields(set: Record<string, unknown>): Array<[string, string]> {
+  const isText = (v: unknown) => typeof v === "string";
+  const isNullableText = (v: unknown) => v === null || typeof v === "string";
+  const rules: Record<string, [(v: unknown) => boolean, string]> = {
+    type: [(v) => NODE_TYPES.includes(v as never), "invalid node type"],
+    title: [(v) => typeof v === "string" && v.trim() !== "", "title cannot be empty"],
+    body: [isText, "body must be a string"],
+    domain: [isText, "domain must be a string"],
+    status: [(v) => NODE_STATUSES.includes(v as never), "invalid status"],
+    stopNote: [isNullableText, "stopNote must be a string or null"],
+    confidence: [(v) => v === null || (typeof v === "number" && v >= 0 && v <= 1), "confidence must be between 0 and 1"],
+    claimAttribution: [
+      (v) => {
+        const a = v as ClaimAttribution | null;
+        return !!a && CLAIM_ORIGINS.includes(a.origin) && isNullableText(a.speaker) && isNullableText(a.evidence);
+      },
+      "invalid claim attribution",
+    ],
+    sourceRefs: [(v) => Array.isArray(v) && v.every(isText), "sourceRefs must be an array of strings"],
+  };
+  return Object.entries(set).flatMap(([field, value]): Array<[string, string]> => {
+    const rule = rules[field];
+    if (!rule) return [[field, `unknown node field ${field}`]];
+    return value === undefined || rule[0](value) ? [] : [[field, rule[1]]];
+  });
+}
+
 /**
  * Pure validation of a list of patch operations against the accepted graph and draft rows.
  * Collects all per-op errors without throwing on the first problem.
@@ -147,6 +176,13 @@ export function validatePatch(
   const acceptedNodes = new Map(acceptedGraph.nodes.map((n) => [n.id, n]));
   const acceptedEdges = new Map(acceptedGraph.edges.map((e) => [e.id, e]));
   const opsById = new Map(ops.map((o) => [o.id, o]));
+  const acceptedEdgesByKey = new Map(acceptedGraph.edges.map((e) => [edgeKey(e), e]));
+  // §4.3: an input may not rewrite a claim that someone else holds.
+  const overwritesOtherClaim = (target: ExplorationNode) =>
+    !options.isHumanEdit &&
+    options.producingClaimOrigin !== undefined &&
+    (options.producingClaimOrigin !== target.claimAttribution.origin ||
+      (options.producingSpeaker ?? null) !== (target.claimAttribution.speaker ?? null));
 
   // Map draft nodeId -> add_node opId
   const addNodeOpByNodeId = new Map<string, string>();
@@ -223,6 +259,10 @@ export function validatePatch(
         if (draft.sourceId === draft.targetId) {
           errors.push({ opId: item.id, code: "INVALID_EDGE", message: "an edge cannot connect a node to itself" });
         }
+        const twin = acceptedEdgesByKey.get(edgeKey(draft));
+        if (twin && twin.id !== draft.id && !removeEdgeOpByEdgeId.has(twin.id)) {
+          errors.push({ opId: item.id, code: "PRECONDITION_FAILED", message: `an identical edge ${twin.id} already exists` });
+        }
         for (const endpointId of [draft.sourceId, draft.targetId]) {
           if (acceptedNodes.has(endpointId)) continue;
           const creatorOpId = addNodeOpByNodeId.get(endpointId);
@@ -249,27 +289,10 @@ export function validatePatch(
           errors.push({ opId: item.id, code: "DANGLING_REFERENCE", message: `accepted node ${op.nodeId} not found` });
           break;
         }
-        if (op.set.type !== undefined && !NODE_TYPES.includes(op.set.type)) {
-          errors.push({ opId: item.id, code: "INVALID_FIELD", field: "type", message: `invalid node type ${op.set.type}` });
-        }
-        if (op.set.title !== undefined && !op.set.title.trim()) {
-          errors.push({ opId: item.id, code: "INVALID_FIELD", field: "title", message: "title cannot be empty" });
-        }
-        if (op.set.status !== undefined && !NODE_STATUSES.includes(op.set.status)) {
-          errors.push({ opId: item.id, code: "INVALID_FIELD", field: "status", message: `invalid status ${op.set.status}` });
-        }
-        if (op.set.confidence !== undefined && op.set.confidence !== null && (op.set.confidence < 0 || op.set.confidence > 1 || !Number.isFinite(op.set.confidence))) {
-          errors.push({ opId: item.id, code: "INVALID_FIELD", field: "confidence", message: "confidence must be between 0 and 1" });
-        }
-        if (op.set.claimAttribution !== undefined && !CLAIM_ORIGINS.includes(op.set.claimAttribution.origin)) {
-          errors.push({ opId: item.id, code: "INVALID_FIELD", field: "claimAttribution", message: "invalid claim origin" });
-        }
+        const invalid = invalidNodeFields(op.set as Record<string, unknown>);
+        for (const [field, message] of invalid) errors.push({ opId: item.id, code: "INVALID_FIELD", field, message });
         // §4.3 Conflicting claims guard
-        if (
-          !options.isHumanEdit &&
-          options.producingClaimOrigin &&
-          options.producingClaimOrigin !== target.claimAttribution.origin
-        ) {
+        if (overwritesOtherClaim(target)) {
           const mutatesProtected =
             op.set.title !== undefined ||
             op.set.body !== undefined ||
@@ -454,11 +477,7 @@ export function validatePatch(
         if (!NODE_STATUSES.includes(op.status)) {
           errors.push({ opId: item.id, code: "INVALID_FIELD", field: "status", message: `invalid status ${op.status}` });
         }
-        if (
-          !options.isHumanEdit &&
-          options.producingClaimOrigin &&
-          options.producingClaimOrigin !== target.claimAttribution.origin
-        ) {
+        if (overwritesOtherClaim(target)) {
           errors.push({
             opId: item.id,
             code: "CONFLICTING_CLAIM_ORIGIN",
@@ -554,43 +573,127 @@ export function findDependentOps(allOps: readonly PatchOperation[], rejectedIds:
   return [...dependents];
 }
 
-/** Returns all entity IDs read or written by a patch operation (for staleness/conflict checks). */
-export function entitiesTouchedByOp(
-  op: PatchOp,
-  draftEdges: ReadonlyMap<string, ExplorationEdge>,
-): Set<string> {
-  const ids = new Set<string>();
+/** Whether a committed change touches something `op` reads or writes (§4.4 step 4). */
+export function changeAffectsOp(op: PatchOp, change: GraphRevisionChange, draftEdges: ReadonlyMap<string, ExplorationEdge>): boolean {
+  const { entityType: type, entityId: id } = change;
+  const snapshots = [change.before, change.after].filter(Boolean) as Array<Partial<ExplorationEdge & NodeSourceAnchor>>;
+  const node = (nodeId: string) => type === "node" && id === nodeId;
+  const nodeOrFrontier = (nodeId: string) => (type === "node" || type === "frontier") && id === nodeId;
+  const hangsOff = (nodeId: string) =>
+    (type === "edge" && snapshots.some((s) => s.sourceId === nodeId || s.targetId === nodeId)) ||
+    (type === "anchor" && snapshots.some((s) => s.nodeId === nodeId));
   switch (op.kind) {
     case "add_node":
-      ids.add(op.nodeId);
-      break;
+      return nodeOrFrontier(op.nodeId);
     case "add_edge": {
-      ids.add(op.edgeId);
-      const e = draftEdges.get(op.edgeId);
-      if (e) {
-        ids.add(e.sourceId);
-        ids.add(e.targetId);
-      }
-      break;
+      const draft = draftEdges.get(op.edgeId);
+      return (type === "edge" && id === op.edgeId) || (!!draft && (node(draft.sourceId) || node(draft.targetId)));
     }
     case "update_node":
-    case "remove_node":
+    case "set_status":
+      return node(op.nodeId);
     case "attach_source":
+      return node(op.nodeId) || (type === "anchor" && id === op.anchorId);
     case "set_frontier":
     case "clear_frontier":
-    case "set_status":
-      ids.add(op.nodeId);
-      break;
+      return nodeOrFrontier(op.nodeId);
     case "update_edge":
     case "remove_edge":
-      ids.add(op.edgeId);
-      break;
+      return type === "edge" && id === op.edgeId;
+    case "remove_node":
+      return nodeOrFrontier(op.nodeId) || hangsOff(op.nodeId);
     case "merge_nodes":
-      ids.add(op.fromId);
-      ids.add(op.intoId);
-      break;
+      return nodeOrFrontier(op.fromId) || nodeOrFrontier(op.intoId) || hangsOff(op.fromId);
   }
-  return ids;
+}
+
+function primaryTarget(op: PatchOp): { entityType: GraphRevisionChange["entityType"]; entityId: string } {
+  switch (op.kind) {
+    case "add_edge":
+    case "update_edge":
+    case "remove_edge":
+      return { entityType: "edge", entityId: op.edgeId };
+    case "set_frontier":
+    case "clear_frontier":
+      return { entityType: "frontier", entityId: op.nodeId };
+    case "merge_nodes":
+      return { entityType: "node", entityId: op.fromId };
+    default:
+      return { entityType: "node", entityId: op.nodeId };
+  }
+}
+
+export interface DetectConflictsInput {
+  selected: readonly PatchOperation[];
+  allOps: readonly PatchOperation[];
+  graph: Graph;
+  draftNodes: ReadonlyMap<string, ExplorationNode>;
+  draftEdges: ReadonlyMap<string, ExplorationEdge>;
+  /** Changes committed after the review base, in (seq, ord) order. */
+  changes: readonly GraphRevisionChange[];
+  reviewBaseSeq: number;
+  headSeq: number;
+  validSourceIds?: ReadonlySet<string>;
+}
+
+/** The one conflict rule shared by decide, refresh and the pending preview. */
+export function detectConflicts(input: DetectConflictsInput): { conflicts: ConflictInfo[]; invalid: PatchValidationError[] } {
+  const byId = new Map(input.allOps.map((o) => [o.id, o]));
+  const conflicts: ConflictInfo[] = [];
+  const invalid: PatchValidationError[] = [];
+  const { errors } = validatePatch(input.allOps, input.graph, input.draftNodes, input.draftEdges, {
+    validSourceIds: input.validSourceIds,
+    isHumanEdit: true,
+  });
+
+  for (const item of input.selected) {
+    // Rows written by an op this one builds on are not foreign changes.
+    const dependencies = new Set<string>();
+    const queue = [...item.dependsOn];
+    for (let dep = queue.pop(); dep !== undefined; dep = queue.pop()) {
+      if (dependencies.has(dep)) continue;
+      dependencies.add(dep);
+      queue.push(...(byId.get(dep)?.dependsOn ?? []));
+    }
+    const since = Math.max(input.reviewBaseSeq, item.decision?.reviewedSeq ?? 0);
+    const hits = new Map<string, ConflictInfo>();
+    for (const change of input.changes) {
+      const seq = change.revisionSeq ?? input.headSeq;
+      if (seq <= since || (change.opId && dependencies.has(change.opId))) continue;
+      if (!changeAffectsOp(item.op, change, input.draftEdges)) continue;
+      const key = `${change.entityType}:${change.entityId}`;
+      const earlier = hits.get(key);
+      if (earlier) {
+        earlier.after = change.after;
+        continue;
+      }
+      hits.set(key, {
+        opId: item.id,
+        entityType: change.entityType,
+        entityId: change.entityId,
+        changedInSeq: seq,
+        reason: `${change.entityType} ${change.entityId} changed in revision ${seq}`,
+        before: change.before,
+        after: change.after,
+      });
+    }
+    for (const error of errors.filter((e) => e.opId === item.id)) {
+      if (!["PRECONDITION_FAILED", "DANGLING_REFERENCE", "ORPHAN_EDGE"].includes(error.code)) {
+        invalid.push(error);
+      } else if (hits.size === 0) {
+        hits.set(error.code, {
+          opId: item.id,
+          ...primaryTarget(item.op),
+          changedInSeq: input.headSeq,
+          reason: error.message,
+          before: null,
+          after: null,
+        });
+      }
+    }
+    conflicts.push(...hits.values());
+  }
+  return { conflicts, invalid };
 }
 
 export interface ApplyPatchContext {
@@ -624,6 +727,11 @@ export interface PatchMutationRecord {
     before: unknown;
     after: unknown;
   }>;
+}
+
+/** Anchor row that preserves a merged node's primary evidence. A node is merged away at most once. */
+export function mergedAnchorId(fromId: string): string {
+  return `merged-${fromId}`;
 }
 
 /** Topologically sorts selected ops respecting dependsOn and falling back to ord. */
@@ -894,7 +1002,7 @@ export function applyPatch(
           }
           if (from.provenance.anchor) {
             const materialized: NodeSourceAnchor = {
-              id: ctx.newId(),
+              id: mergedAnchorId(op.fromId),
               nodeId: op.intoId,
               sourceId: from.provenance.sourceId ?? "",
               anchor: from.provenance.anchor,
@@ -917,7 +1025,7 @@ export function applyPatch(
         const before = nodes.get(op.nodeId);
         if (!before) break;
         const anchorRow: NodeSourceAnchor = {
-          id: ctx.newId(),
+          id: op.anchorId,
           nodeId: op.nodeId,
           sourceId: op.sourceId,
           anchor: op.anchor,
@@ -1007,7 +1115,7 @@ export function applyPatch(
       nodes: [...nodes.values()],
       edges: [...edges.values()],
     },
-    changes,
+    changes: coalesceChanges(changes),
     anchorsAdded,
     anchorsUpdated,
     anchorsDeleted,

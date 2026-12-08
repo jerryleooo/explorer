@@ -7,19 +7,16 @@ CREATE TABLE graph_revisions (
   workspace_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
   parent_seq INTEGER,
-  base_seq INTEGER,
   review_base_seq INTEGER,
   review_log_id TEXT,
   kind TEXT NOT NULL,
   actor_type TEXT NOT NULL,
   proposal_id TEXT REFERENCES proposals (id),
   session_id TEXT,
-  idempotency_key TEXT,
   history_complete INTEGER NOT NULL DEFAULT 1,
   summary TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
-  UNIQUE (workspace_id, seq),
-  UNIQUE (workspace_id, idempotency_key)
+  UNIQUE (workspace_id, seq)
 );
 CREATE INDEX idx_revisions_proposal ON graph_revisions (proposal_id);
 CREATE INDEX idx_revisions_time ON graph_revisions (workspace_id, created_at, seq);
@@ -28,6 +25,7 @@ CREATE TABLE graph_revision_changes (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
   revision_id TEXT NOT NULL REFERENCES graph_revisions (id),
+  seq INTEGER NOT NULL,
   ord INTEGER NOT NULL,
   op_id TEXT,
   entity_type TEXT NOT NULL,
@@ -36,9 +34,11 @@ CREATE TABLE graph_revision_changes (
   cause TEXT,
   before TEXT,
   after TEXT,
-  UNIQUE (revision_id, ord)
+  UNIQUE (revision_id, ord),
+  UNIQUE (revision_id, entity_type, entity_id)
 );
-CREATE INDEX idx_revision_changes_entity ON graph_revision_changes (workspace_id, entity_id);
+CREATE INDEX idx_revision_changes_entity ON graph_revision_changes (workspace_id, entity_type, entity_id, seq);
+CREATE INDEX idx_revision_changes_range ON graph_revision_changes (workspace_id, seq);
 
 CREATE TABLE proposal_operations (
   id TEXT PRIMARY KEY,
@@ -47,8 +47,8 @@ CREATE TABLE proposal_operations (
   ord INTEGER NOT NULL,
   kind TEXT NOT NULL,
   payload TEXT NOT NULL,
-  original_kind TEXT NOT NULL DEFAULT '',
-  original_payload TEXT NOT NULL DEFAULT '{}',
+  original_kind TEXT NOT NULL,
+  original_payload TEXT NOT NULL,
   expect TEXT NOT NULL DEFAULT '{}',
   conflict TEXT,
   depends_on TEXT NOT NULL DEFAULT '[]',
@@ -63,6 +63,7 @@ CREATE INDEX idx_operations_proposal ON proposal_operations (proposal_id, status
 CREATE TABLE node_source_anchors (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
+  proposal_id TEXT REFERENCES proposals (id),
   node_id TEXT NOT NULL,
   source_id TEXT NOT NULL REFERENCES sources (id),
   line_start INTEGER,
@@ -74,7 +75,7 @@ CREATE TABLE node_source_anchors (
   revision_id TEXT REFERENCES graph_revisions (id),
   created_at TEXT NOT NULL
 );
-CREATE INDEX idx_anchors_node ON node_source_anchors (node_id);
+CREATE INDEX idx_anchors_node ON node_source_anchors (workspace_id, node_id);
 
 CREATE TABLE graph_cursors (
   workspace_id TEXT NOT NULL,

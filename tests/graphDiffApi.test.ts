@@ -34,7 +34,7 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
     const graphBefore = await req("GET", "/graph");
     const headBefore = await req("GET", "/revisions/head");
 
-    const created = await req("POST", "/patches", buildInputBPatch(seed));
+    const created = await req("POST", "/patches", { ...buildInputBPatch(seed), idempotencyKey: "api-ac1-input" });
     expect(created.status).toBe(201);
     const proposalId = (created.body.proposal as { id: string }).id;
 
@@ -63,7 +63,7 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
   it("AC2: POST /api/proposals/:id/decisions enforces 422 DEPENDENCY_REQUIRED, commits selection, and exposes GET /api/graph?revision & GET /api/diff", async () => {
     const { repo, req } = makeApiHarness();
     const seed = await seedGraphA(repo);
-    const created = await req("POST", "/patches", buildInputBPatch(seed, "api-e2", "api-e2-h", "api-q-e1"));
+    const created = await req("POST", "/patches", { ...buildInputBPatch(seed, "api-e2", "api-e2-h", "api-q-e1"), idempotencyKey: "api-ac2-input" });
     const proposalId = (created.body.proposal as { id: string }).id;
 
     const missingDep = await req("POST", `/proposals/${proposalId}/decisions`, {
@@ -105,9 +105,11 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
 
     const p1 = await req("POST", "/patches", {
       operations: [{ opId: "p1-h", kind: "update_node", nodeId: seed.h.id, set: { body: "First update" } }],
+      idempotencyKey: "http-p1-input",
     });
     const p2 = await req("POST", "/patches", {
       operations: [{ opId: "p2-h", kind: "update_node", nodeId: seed.h.id, set: { body: "Second update" } }],
+      idempotencyKey: "http-p2-input",
     });
     const p1Id = (p1.body.proposal as { id: string }).id;
     const p2Id = (p2.body.proposal as { id: string }).id;
@@ -126,12 +128,16 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
     expect(conflict.body.code).toBe("STALE_CONFLICT");
 
     // Refresh P2 -> op marked conflict -> edit op -> commit cleanly
-    const refreshed = await req("POST", `/proposals/${p2Id}/refresh`);
+    const unkeyed = await req("POST", `/proposals/${p2Id}/refresh`);
+    expect(unkeyed.status).toBe(422);
+    expect(unkeyed.body.code).toBe("IDEMPOTENCY_KEY_REQUIRED");
+    const refreshed = await req("POST", `/proposals/${p2Id}/refresh`, { idempotencyKey: "http-p2-refresh" });
     expect(refreshed.status).toBe(200);
     expect((refreshed.body.conflicts as unknown[]).length).toBe(1);
 
     const edited = await req("PATCH", `/proposals/${p2Id}/operations/p2-h`, {
       op: { set: { body: "Merged human resolution" } },
+      idempotencyKey: "http-p2-edit",
     });
     expect(edited.status).toBe(200);
 

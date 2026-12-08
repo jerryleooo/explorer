@@ -36,6 +36,7 @@ import {
   type RevisionChangeKind,
   type RevisionKind,
   type RevisionRef,
+  type ReviewLogEntry,
   type Source,
   type SourceKind,
 } from "../domain/types";
@@ -155,12 +156,11 @@ export interface GraphRevisionRow {
   workspace_id: string;
   seq: number;
   parent_seq: number | null;
-  base_seq: number | null;
+  review_base_seq: number | null;
   kind: string;
   actor_type: string;
   proposal_id: string | null;
   session_id: string | null;
-  idempotency_key: string | null;
   history_complete: number;
   summary: string;
   created_at: string;
@@ -193,10 +193,37 @@ export interface ProposalOperationRow {
   expect: string;
   depends_on: string;
   status: string;
+  conflict: string | null;
   decision: string | null;
   committed_revision_id: string | null;
   committed_revision_seq?: number | null;
   created_at: string;
+}
+
+export interface ReviewLogRow {
+  id: string;
+  proposal_id: string;
+  seq: number;
+  action: string;
+  idempotency_key: string | null;
+  request_hash: string;
+  result: string;
+  revision_id: string | null;
+  created_at: string;
+}
+
+export function toReviewLogEntry(row: ReviewLogRow): ReviewLogEntry {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    seq: row.seq,
+    action: row.action,
+    idempotencyKey: row.idempotency_key,
+    requestHash: row.request_hash,
+    result: JSON.parse(row.result) as unknown,
+    revisionId: row.revision_id,
+    createdAt: row.created_at,
+  };
 }
 
 export interface NodeSourceAnchorRow {
@@ -410,7 +437,7 @@ export function toGraphRevision(row: GraphRevisionRow): GraphRevision {
     id: row.id,
     seq: row.seq,
     parentSeq: row.parent_seq,
-    baseSeq: row.base_seq,
+    reviewBaseSeq: row.review_base_seq,
     kind,
     actorType: row.actor_type as ActorType,
     proposalId: row.proposal_id,
@@ -490,20 +517,15 @@ export function toPatchOperation(row: ProposalOperationRow): PatchOperation {
         expect: expect as { status: NodeStatus },
       };
       break;
-    default:
-      op = { kind, ...payload } as PatchOp;
+    default: {
+      // add_* payloads also carry the full draft content, which is not part of the op view.
+      const { node: _node, edge: _edge, ...rest } = payload;
+      op = { kind, ...rest } as PatchOp;
       break;
+    }
   }
-  const decision = row.decision ? (JSON.parse(row.decision) as OpDecision & { conflict?: PatchOperation["conflict"] }) : null;
-  const conflict = decision?.conflict;
-  const cleanDecision: OpDecision | null = decision
-    ? {
-        at: decision.at,
-        ...(decision.editedFrom !== undefined ? { editedFrom: decision.editedFrom } : {}),
-        ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
-        ...(decision.legacy !== undefined ? { legacy: decision.legacy } : {}),
-      }
-    : null;
+  const decision = row.decision ? (JSON.parse(row.decision) as OpDecision) : null;
+  const conflict = row.conflict ? (JSON.parse(row.conflict) as PatchOperation["conflict"]) : undefined;
   return {
     id: row.id,
     proposalId: row.proposal_id,
@@ -511,7 +533,7 @@ export function toPatchOperation(row: ProposalOperationRow): PatchOperation {
     op,
     dependsOn: JSON.parse(row.depends_on) as string[],
     status: row.status as PatchOpStatus,
-    decision: cleanDecision,
+    decision,
     ...(conflict ? { conflict } : {}),
     committedRevisionId: row.committed_revision_id,
     committedRevisionSeq: row.committed_revision_seq ?? null,
@@ -553,6 +575,7 @@ export function serializePatchOp(op: PatchOp): { payload: string; expect: string
     case "attach_source":
       return {
         payload: JSON.stringify({
+          anchorId: op.anchorId,
           nodeId: op.nodeId,
           sourceId: op.sourceId,
           anchor: op.anchor,

@@ -403,7 +403,7 @@ for (const driver of DRIVERS) {
         // (b) Non-overlapping P3 commits with rebased: true
         const r3 = await repo.decideOperations(p3.proposal.id, { accept: "all", idempotencyKey: "k-p3" });
         expect(r3.rebased).toBe(true);
-        expect(r3.revision!.baseSeq).toBe(seed.headSeq);
+        expect(r3.revision!.reviewBaseSeq).toBe(seed.headSeq);
         expect(r3.revision!.parentSeq).toBe(r2.revision!.seq);
 
         // (d) Idempotent retry with same idempotencyKey -> replayed: true, revision count unchanged

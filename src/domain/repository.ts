@@ -24,6 +24,7 @@ import type {
   NodeKnowledge,
   NodePatch,
   NodeRevision,
+  NodeSourceAnchor,
   NodeStatus,
   NodeType,
   PatchOp,
@@ -47,6 +48,16 @@ export interface NewProposal {
   /** Optional existing node to attach root extracted nodes under (e.g. "Explore next layer"). */
   attachTo?: { nodeId: string; edgeType: EdgeType };
   inputKind?: ProposalInputKind;
+  receipt?: CreationReceipt;
+}
+
+/** Identity of a keyed submission, written in the same batch as the proposal (§4.1.1). */
+export interface CreationReceipt {
+  key: string;
+  hash: string;
+}
+
+export interface ReviewOptions {
   idempotencyKey?: string;
 }
 
@@ -163,6 +174,7 @@ export interface NewPatchProposal {
   extractor?: ExtractorInfo;
   /** Producing claim origin for conflict guard (e.g. external/ai cannot overwrite personal nodes). */
   producingClaimOrigin?: ClaimAttribution["origin"];
+  producingSpeaker?: string | null;
   operations: NewPatchOpInput[];
   mergeCandidates?: MergeCandidate[];
   idempotencyKey?: string;
@@ -194,7 +206,7 @@ export interface DecideOperationsResult {
 export interface EditOperationInput {
   op?: Partial<PatchOp>;
   node?: Partial<Pick<ExplorationNode, "type" | "title" | "body" | "status" | "stopNote" | "confidence" | "domain" | "claimAttribution">>;
-  edge?: { type: EdgeType };
+  edge?: { type?: EdgeType; sourceId?: string; targetId?: string };
   idempotencyKey?: string;
 }
 
@@ -202,6 +214,7 @@ export interface RefreshProposalResult {
   proposal: Proposal;
   operations: PatchOperation[];
   head: number;
+  previousReviewBaseSeq: number;
   conflicts: ConflictInfo[];
 }
 
@@ -242,12 +255,24 @@ export interface GraphRepository {
   clearFrontier(nodeId: string): Promise<ExplorationNode>;
 
   createProposal(input: NewProposal): Promise<Proposal>;
+  /** Runs `create` once per key: a retry or a concurrent duplicate gets the stored response with `replayed`. */
+  withCreationKey<T extends object>(
+    key: string | undefined,
+    request: unknown,
+    create: (receipt: CreationReceipt | undefined) => Promise<T>,
+  ): Promise<T & { replayed?: boolean }>;
   getProposal(id: string): Promise<ProposalView>;
   listProposals(): Promise<Proposal[]>;
   /** Merges all (or selected) draft nodes into the long-term graph; approval is recorded, authorship is untouched. */
-  acceptProposal(id: string, nodeIds?: string[]): Promise<Proposal & { replayed?: boolean }>;
-  discardProposal(id: string): Promise<Proposal>;
-  resolveMergeCandidate(proposalId: string, proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep"): Promise<ProposalView>;
+  acceptProposal(id: string, nodeIds?: string[], options?: ReviewOptions): Promise<Proposal & { replayed?: boolean }>;
+  discardProposal(id: string, options?: ReviewOptions): Promise<Proposal & { replayed?: boolean }>;
+  resolveMergeCandidate(
+    proposalId: string,
+    proposedNodeId: string,
+    existingNodeId: string,
+    decision: "merge" | "keep",
+    options?: ReviewOptions,
+  ): Promise<ProposalView>;
   getSource(id: string): Promise<Source>;
   listSources(): Promise<Source[]>;
 
@@ -262,15 +287,15 @@ export interface GraphRepository {
   getHead(): Promise<{ seq: number; revision: GraphRevision }>;
   listGraphRevisions(opts?: { beforeSeq?: number; limit?: number }): Promise<GraphRevision[]>;
   getGraphRevision(seq: number): Promise<GraphRevisionDetail>;
-  getGraphAt(seq: number): Promise<Graph>;
+  getGraphAt(seq: number): Promise<Graph & { anchors: NodeSourceAnchor[] }>;
   diffRevisions(from: number | "baseline" | "last_seen", to: number | "head", opts?: DiffProjection): Promise<GraphDiff>;
   resolveRevisionAt(time: string): Promise<TimeResolution>;
   resolveTimeRange(fromTime: string, toTime: string): Promise<TimeResolution & { fromSeq?: number; toSeq?: number; fromTime: string; toTime: string; rule: "half-open"; empty?: boolean }>;
   getProposalDiff(id: string): Promise<ProposalDiff>;
-  createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult>;
+  createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult & { replayed?: boolean }>;
   decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult>;
   editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation>;
-  refreshProposal(proposalId: string): Promise<RefreshProposalResult>;
+  refreshProposal(proposalId: string, options?: ReviewOptions): Promise<RefreshProposalResult & { replayed?: boolean }>;
   getCursor(name?: string): Promise<CursorStatus>;
   ackCursor(revisionSeq: number, name?: string): Promise<CursorStatus>;
 }

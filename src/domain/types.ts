@@ -196,6 +196,7 @@ export interface ProposalView {
   operations: PatchOperation[];
   head: number;
   stale: boolean;
+  conflictCount: number;
 }
 
 export interface NodeContent {
@@ -334,7 +335,7 @@ export interface GraphRevision {
   id: string;
   seq: number;
   parentSeq: number | null;
-  baseSeq: number | null;
+  reviewBaseSeq: number | null;
   kind: RevisionKind;
   actorType: ActorType;
   proposalId: string | null;
@@ -389,6 +390,7 @@ export type PatchOpStatus = "pending" | "accepted" | "rejected" | "conflict";
 
 export interface ConflictInfo {
   opId: string;
+  entityType: RevisionChangeEntityType;
   entityId: string;
   changedInSeq: number | null;
   reason: string;
@@ -398,6 +400,9 @@ export interface ConflictInfo {
 
 export interface OpDecision {
   at: string;
+  reviewLogId?: string;
+  /** Head seen by an explicit edit of this op; changes up to it no longer conflict with it. */
+  reviewedSeq?: number;
   editedFrom?: unknown;
   reason?: string;
   legacy?: boolean;
@@ -411,7 +416,7 @@ export type PatchOp =
   | { kind: "update_edge"; edgeId: string; set: { type: EdgeType }; expect: { type: EdgeType } }
   | { kind: "remove_edge"; edgeId: string; expect: { type: EdgeType } }
   | { kind: "merge_nodes"; fromId: string; intoId: string }
-  | { kind: "attach_source"; nodeId: string; sourceId: string; anchor: SourceAnchor | null; claimAttribution: ClaimAttribution }
+  | { kind: "attach_source"; anchorId: string; nodeId: string; sourceId: string; anchor: SourceAnchor | null; claimAttribution: ClaimAttribution }
   | { kind: "set_frontier"; nodeId: string; set: FrontierKnowledge; expect: FrontierKnowledge | null }
   | { kind: "clear_frontier"; nodeId: string; expect: FrontierKnowledge }
   | { kind: "set_status"; nodeId: string; status: NodeStatus; stopNote: string | null; expect: { status: NodeStatus } };
@@ -664,6 +669,18 @@ export type ProposalDiff =
       reason: string;
     };
 
+export interface ReviewLogEntry {
+  id: string;
+  proposalId: string;
+  seq: number;
+  action: string;
+  idempotencyKey: string | null;
+  requestHash: string;
+  result: unknown;
+  revisionId: string | null;
+  createdAt: string;
+}
+
 export interface GraphExport extends Graph {
   version: 1;
   exportedAt: string;
@@ -674,7 +691,7 @@ export interface GraphExport extends Graph {
   graphRevisions: GraphRevision[];
   revisionChanges: GraphRevisionChange[];
   proposalOperations: PatchOperation[];
-  proposalReviewLog: unknown[];
+  proposalReviewLog: ReviewLogEntry[];
   sourceAnchors: NodeSourceAnchor[];
   cursors: GraphCursor[];
 }
