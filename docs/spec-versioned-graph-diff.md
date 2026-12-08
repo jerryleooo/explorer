@@ -4,7 +4,7 @@
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) (proposed diffs, timeline, portable SQLite/D1)
 - **Attribution principles:** [jerryleooo/explorer#3](https://github.com/jerryleooo/explorer/issues/3), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md)
 - **Built on by:** #7 (Graph Diff workspace UI), #8 (natural exploration map / layout), #9 (conversation-driven ingestion)
-- **Status:** Design Review (Stage 1, review round 2)
+- **Status:** Design Review (Stage 1, review round 3)
 
 ## 1. Product Boundary & Goal
 
@@ -27,6 +27,7 @@ Today (`main` @ `1645637`):
 1. **Knowledge commits.** Every accepted knowledge change produces exactly one durable, ordered, graph-wide **revision** (`seq` = 0, 1, 2, …). The revision is written atomically with its change records and audit events.
 2. **Typed, validated patches.** AI and import flows (`import`, `explore-next`, and later #9) produce a **draft patch**.
    - Each patch has operations with stable IDs, an **immutable input base revision**, a separate mutable review base, source refs/anchors, provenance and dependencies.
+   - The patch as originally proposed is stored as an **immutable, self-contained snapshot** (full entity content for every added node, edge and anchor). It is kept apart from the mutable, editable draft rows, so the original proposal can always be rebuilt exactly.
    - Every operation needs an explicit human decision before it is applied: one at a time, a selection, or accept all. Nothing is applied automatically.
 3. **Semantic diff.** Diffs are computed from **actual recorded state transitions**, never supplied by an LLM.
    - They cover: added, changed, removed, merged, new links, cross-domain moves, frontier/status transitions and source attachments.
@@ -41,7 +42,7 @@ Today (`main` @ `1645637`):
    - the current revision and the revision list/detail;
    - diffs between **any two** accepted revisions (adjacent or not);
    - the accepted graph at a revision;
-   - per-input diffs (proposed, pending, committed) against the input's recorded pre-input revision;
+   - per-input diffs (proposed, pending, committed) against the input's recorded pre-input revision. The committed part attributes **only this input's own changes**, even when other commits touch the same entities in between;
    - a since-last-visit diff against a persisted **last-seen cursor** that only moves on explicit acknowledgement;
    - deterministic **timestamp → revision boundary** resolution for week/month/custom ranges, with an explicit **unavailable-history** result for pre-migration gaps.
 6. **Safe migration.** Existing databases keep all nodes, sources, drafts and audit history. The first revision on a migrated workspace is a clearly labelled **baseline** that never claims history it cannot prove.
@@ -67,6 +68,9 @@ Confirmed product decisions (Jerry, 2026-12-08) are binding here:
 | **Review base** | The head the current operations were last validated against. Moves only on refresh | `proposals.review_base_revision_seq` |
 | **Result revisions** | Revisions committed from this input (zero, one, or several after partial acceptance) | `graph_revisions.proposal_id` |
 | **Patch / operation** | A typed operation in a proposal, with a stable `opId`, `dependsOn`, preconditions (`expect`) and a decision status | `proposal_operations` |
+| **Original input patch** | The ordered operations exactly as proposed at input time. Each one is **self-contained**: `add_node` / `add_edge` / `attach_source` carry the full entity content. Written once and never updated | `proposal_operations.original_payload`, sealed by `proposals.input_patch_hash` |
+| **Materialization** | The mutable working copy that review acts on: the current `payload` plus the draft rows it materializes (`nodes` / `edges` / `node_source_anchors` with `proposal_id` set). Edits change it, and acceptance turns its rows into accepted rows | `proposal_operations.payload` + draft rows |
+| **Creation receipt** | Durable result of a keyed proposal submission, including successful no-op submissions | `proposal_creation_requests` |
 | **Review log** | Ordered, idempotent record of every review mutation of a proposal (decide, edit, refresh). This is the proposal-level concurrency guard | `proposal_review_log` |
 | **Head** | `MAX(seq)` for the workspace | derived |
 | **Last-seen cursor** | The accepted revision the user last explicitly acknowledged. Separate from the input base, the result revisions and the last commit | `graph_cursors` (`name = 'last_seen'`) |
@@ -84,6 +88,8 @@ Confirmed product decisions (Jerry, 2026-12-08) are binding here:
 - **I7 – Proposal review is at-most-once.** Each operation moves from `pending`/`conflict` to a terminal decision at most once. Every review mutation takes a unique review-log slot (§4.4).
 - **I8 – Input base is immutable.** `input_base_revision_seq` is written once, when the proposal is created.
 - **I9 – Diff is canonical.** For a given `(from, to)` pair, the entry set, change IDs and summary are a pure function of the persisted change records. They are identical across calls, pages, filters and UI state.
+- **I10 – The original input patch is immutable.** `original_payload` and `input_patch_hash` are written only in the proposal-creation batch, or once in the legacy backfill batch. No edit, refresh, merge-candidate rewrite, decision or acceptance statement may write them. `proposed` (§6.1) is computed only from `graphAt(input_base)` and `original_payload`; it never reads draft rows, `payload` or accepted rows.
+- **I11 – Per-input attribution.** The `committed` part of a per-input diff is built only from change rows whose revision has `proposal_id` = this input. A field that no proposal row changed never appears, and no single before/after value ever spans a write made by another revision to the same field (§6.1).
 
 ## 3. Data Model, Migration & Legacy Compatibility
 
@@ -136,15 +142,17 @@ CREATE TABLE graph_revision_changes (
 CREATE INDEX idx_revision_changes_entity ON graph_revision_changes (workspace_id, entity_type, entity_id, seq);
 CREATE INDEX idx_revision_changes_range ON graph_revision_changes (workspace_id, seq);
 
--- Typed draft patch operations; add_node/add_edge ops reference their materialized draft rows by stable id.
+-- Typed draft patch operations. Every payload is self-contained (add_* ops carry full entity content);
+-- draft rows are a materialization of `payload`, never the source of `original_payload`.
 CREATE TABLE proposal_operations (
   id TEXT PRIMARY KEY,                -- opId, stable
   workspace_id TEXT NOT NULL,
   proposal_id TEXT NOT NULL REFERENCES proposals (id),
   ord INTEGER NOT NULL,
-  kind TEXT NOT NULL,
-  payload TEXT NOT NULL,              -- current (possibly edited) payload
-  original_payload TEXT NOT NULL,     -- payload as proposed at input time (never changes)
+  kind TEXT NOT NULL,                 -- current kind (a merge-candidate decision may rewrite add_node → merge_nodes/attach_source)
+  payload TEXT NOT NULL,              -- current (possibly edited) self-contained payload; kept in sync with draft rows
+  original_kind TEXT NOT NULL,        -- kind as proposed at input time (never changes)
+  original_payload TEXT NOT NULL,     -- full self-contained payload as proposed at input time (never changes, I10)
   expect TEXT NOT NULL DEFAULT '{}',  -- preconditions at review base
   depends_on TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'pending',  -- pending | conflict | accepted | rejected
@@ -155,6 +163,17 @@ CREATE TABLE proposal_operations (
   UNIQUE (proposal_id, ord)
 );
 CREATE INDEX idx_operations_proposal ON proposal_operations (proposal_id, status);
+
+-- Durable creation receipt. Key scope is shared by creation endpoints within a workspace.
+CREATE TABLE proposal_creation_requests (
+  workspace_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  proposal_id TEXT NOT NULL REFERENCES proposals (id),
+  response_status INTEGER NOT NULL,
+  response_body TEXT NOT NULL,        -- serialized successful creation response
+  PRIMARY KEY (workspace_id, idempotency_key)
+);
 
 -- Ordered, idempotent proposal review mutations (decide / edit / refresh). UNIQUE(proposal_id, seq) is the review CAS.
 CREATE TABLE proposal_review_log (
@@ -201,6 +220,7 @@ CREATE TABLE graph_cursors (
 ALTER TABLE proposals ADD COLUMN input_base_revision_seq INTEGER;   -- immutable; NULL = legacy (pre-0004) proposal
 ALTER TABLE proposals ADD COLUMN input_base_kind TEXT NOT NULL DEFAULT 'recorded';  -- recorded | migrated_baseline
 ALTER TABLE proposals ADD COLUMN review_base_revision_seq INTEGER;  -- mutable; moved only by refresh
+ALTER TABLE proposals ADD COLUMN input_patch_hash TEXT;             -- SHA-256 of canonical JSON [(opId, ord, original_kind, original_payload)…]; written once (I10)
 ALTER TABLE proposals ADD COLUMN input_kind TEXT NOT NULL DEFAULT 'import';  -- import | explore_next | patch
 ALTER TABLE sources ADD COLUMN content_hash TEXT;                   -- SHA-256 of normalized content; NULL on legacy rows
 ALTER TABLE session_events ADD COLUMN revision_id TEXT;             -- links audit events to their commit
@@ -248,7 +268,7 @@ The baseline cannot be created in SQL because `workspace_id` is application-leve
 | --- | --- |
 | Accepted nodes/edges/frontiers | Unchanged rows, captured in the baseline snapshot |
 | Sources | `content_hash = NULL`. Computed lazily the first time duplicate detection compares against the source |
-| **Open** proposals (draft rows, `input_base_revision_seq NULL`) | On first access, one batch (`proposal_review_log.action = legacy_backfill`) synthesizes `add_node` / `add_edge` ops from the existing draft rows, with the same IDs, `original_payload = payload` and `input_base_kind = 'migrated_baseline'`. Both input and review base are set to the baseline seq. Every per-input diff for these drafts reports `historyComplete: false` and the label *"Submitted before revision tracking; compared against migration baseline"*. Draft content, anchors, attribution and `merge_candidates` are untouched |
+| **Open** proposals (draft rows, `input_base_revision_seq NULL`) | On first access, one batch (`proposal_review_log.action = legacy_backfill`) synthesizes self-contained `add_node` / `add_edge` ops from the existing draft rows. They keep the same IDs. `original_payload` is a full snapshot of those rows **at backfill time**, `input_patch_hash` is sealed in the same batch, and `input_base_kind = 'migrated_baseline'`. Any change to the drafts before 0004 cannot be reconstructed, which is covered by `historyComplete: false`. Both input and review base are set to the baseline seq. Every per-input diff for these drafts reports `historyComplete: false` and the label *"Submitted before revision tracking; compared against migration baseline"*. Draft content, anchors, attribution and `merge_candidates` are untouched |
 | Accepted / discarded proposals | Untouched. Per-input diff returns `{ available: false, reason: "pre_revision_input" }` and never a fabricated diff |
 | `session_events`, `node_revisions` | Untouched and still exported. New events carry `revision_id` |
 | `GET /api/export` | Stays `version: 1` and adds `graphRevisions`, `revisionChanges`, `proposalOperations`, `proposalReviewLog`, `sourceAnchors` and `cursors`. The existing key `revisions` (node revisions) keeps its meaning |
@@ -264,8 +284,8 @@ interface GraphRevision {
 }
 
 type PatchOp =
-  | { kind: "add_node"; nodeId: string }                                   // content lives on the draft row
-  | { kind: "add_edge"; edgeId: string }                                   // endpoints may be accepted or draft nodes
+  | { kind: "add_node"; nodeId: string; node: DraftNodeSnapshot }          // full content; the draft row materializes it
+  | { kind: "add_edge"; edgeId: string; sourceId: string; targetId: string; type: EdgeType; attribution: Attribution } // endpoints may be accepted or draft nodes
   | { kind: "update_node"; nodeId: string; set: Partial<NodeKnowledge>; expect: Partial<NodeKnowledge> }  // incl. domain moves
   | { kind: "remove_node"; nodeId: string; expect: Partial<NodeKnowledge> } // incident edges/anchors removed explicitly
   | { kind: "update_edge"; edgeId: string; set: { type: EdgeType }; expect: { type: EdgeType } }
@@ -277,9 +297,25 @@ type PatchOp =
   | { kind: "set_status"; nodeId: string; status: NodeStatus; stopNote: string | null; expect: { status: NodeStatus } };
 ```
 
+`DraftNodeSnapshot` holds everything needed to rebuild the node without its draft row:
+
+- the knowledge projection (§5.1): `type`, `title`, `body`, `status`, `stopNote`, `confidence`, `domain`, `claimAttribution`, `sourceRefs` and the primary anchor;
+- attribution: `authorship`, `generationType`, `provenance`;
+- an optional initial frontier;
+- the initial layout hint `x`/`y`, which is not knowledge.
+
+`attach_source` already carries its full anchor content.
+
+**Original vs materialized.** At creation, `payload = original_payload` and the draft rows are written from `payload`. Afterwards:
+
+- An op edit (`PATCH …/operations/:opId`) or a merge-candidate rewrite changes `payload`, `kind` and the matching draft rows **in one batch**. `original_payload` and `original_kind` are never in the `SET` list.
+- Acceptance turns draft rows into accepted rows. Later manual edits or deletes change those rows. None of this reaches `original_payload`.
+- `sources` rows are immutable once written, so a `sourceId` in an original payload always resolves.
+
 `Proposal` gains:
 
 - `inputBaseRevisionSeq` and `inputBaseKind`;
+- `inputPatchHash`;
 - `reviewBaseRevisionSeq`;
 - `resultRevisionSeqs: number[]`;
 - `inputKind`;
@@ -300,7 +336,8 @@ Extractors keep returning an `Extraction`, so the agentaab contract is unchanged
 2. **Duplicate-claim normalization (strict proposition equivalence, no fabricated deltas).** An extracted node is treated as *the same claim* as an accepted node only when **all** of these hold:
    - same `type`;
    - equal normalized title **and** equal normalized body (NFKC, case-folded, whitespace-collapsed, trailing punctuation stripped);
-   - same `claimAttribution.origin` **and** same `speaker` (`null` = `null`).
+   - same `claimAttribution.origin` **and** same `speaker` (`null` = `null`);
+   - equal validated `confidence` (exact numeric equality, with `null` equal only to `null`) **and** equal `status` enum. Compare the values that would be persisted for the draft after sanitization and defaults. Both are knowledge fields (§5.1), so an attachment alone would lose a difference in either.
 
    If it is the same claim:
    - a new source or anchor becomes one `attach_source` op on the existing node;
@@ -316,9 +353,20 @@ Extractors keep returning an `Extraction`, so the agentaab contract is unchanged
 
 - the source;
 - the proposal (`input_base_revision_seq = review_base_revision_seq` = the head read at validation time);
-- materialized draft rows for `add_node` / `add_edge` / `attach_source` (draft semantics are unchanged, so `GET /api/graph` still excludes them);
-- the operation rows, with `original_payload = payload`;
-- a `created` proposal event.
+- materialized draft rows for `add_node` / `add_edge` / `attach_source`, written from the self-contained payloads (draft semantics are unchanged, so `GET /api/graph` still excludes them);
+- the operation rows, with `original_kind = kind` and `original_payload = payload` (full content);
+- `proposals.input_patch_hash` over the original ops;
+- a `created` proposal event;
+- for keyed submissions, the creation receipt with the original response (§4.1.1).
+
+#### 4.1.1 Durable creation and replay
+
+`POST /api/patches` requires a client-supplied, nonempty `idempotencyKey` in the body. Existing import and explore endpoints can opt into the same protocol with the `Idempotency-Key` header. Each client reuses its key for retries of one submission and picks a fresh key for a new submission, even for identical input. Unkeyed import and explore requests keep their existing behavior, including content dedupe and recording separate submissions.
+
+1. Authenticate and authorize the workspace, then parse the request and compute the SHA-256 of canonical JSON containing the endpoint identity, path parameters and all submitted creation inputs (including the explicit base, if supplied, and any source or extraction options). Exclude the key itself. Sort object keys, preserve array order, and represent uploaded bytes by their SHA-256 digest. Omit server-derived values such as current head, generated IDs, timestamps, defaults that depend on state, and extraction output.
+2. Look up `(workspace_id, idempotency_key)` before head-dependent validation, extraction or ID allocation. A matching hash returns the stored status and body, including the original proposal, preview (where applicable) and IDs, with `Idempotency-Replayed: true`. A different hash returns `422 IDEMPOTENCY_KEY_REUSED`. Neither path writes anything. The client can GET the proposal for its current state.
+3. On a miss, validate and prepare the proposal at its recorded base. Precompute its creation response, then insert the receipt in the same atomic batch as the source, proposal, draft rows, ops, hashes and creation event. Use a plain unique insert after the proposal row exists. The same batch applies to `no_change` results. Only committed successes reserve keys. Keep the receipt for the lifetime of the proposal, including after acceptance or discard.
+4. If preparation fails after the initial lookup, or if the batch fails, look up the receipt again. A concurrent winner may have committed even if the losing batch failed at another statement before it reached the receipt insert. Apply the same hash check and replay rule if a receipt exists. Otherwise surface the failure. A failed batch is fully rolled back, and the failed attempt does not reserve a key. Concurrent keyed imports/explores may run extraction more than once, but only a winning batch persists a submission. Lazy workspace baseline initialization (§3.3) is independent of the creation batch; creation itself writes no accepted revision.
 
 ### 4.2 Validation (at creation, on edit, on refresh and again at commit)
 
@@ -356,7 +404,19 @@ D1 has no interactive transactions, but `db.batch()` is atomic: any failing stat
 | --- | --- | --- |
 | Commit CAS | `graph_revisions UNIQUE (workspace_id, seq)` with `seq = headRead + 1` | Accepted graph: no lost update or interleaved apply between two commits (manual or proposal) |
 | Review CAS | `proposal_review_log UNIQUE (proposal_id, seq)` with `seq = lastReviewSeqRead + 1` | Proposal state: two decide/edit/refresh calls on the same proposal (accept vs reject, reject vs reject, edit vs accept) cannot both apply. Covers **reject-only** decisions that create no revision |
-| Idempotency | `proposal_review_log UNIQUE (workspace_id, idempotency_key)` | Retries of any review mutation, including reject-only |
+| Creation idempotency | `proposal_creation_requests PRIMARY KEY (workspace_id, idempotency_key)` | One persisted submission and replayable response per creation key (§4.1.1) |
+| Review idempotency | `proposal_review_log UNIQUE (workspace_id, idempotency_key)` | Retries of any review mutation, including reject-only |
+
+**Request identity (stable across retries).** A retry must carry the same key as the original request, whatever happened in between:
+
+- **Review endpoints** (`decisions`, `refresh`, op `PATCH`): the client supplies `idempotencyKey` and reuses it for every retry of one intent. Creation uses its own key scope and protocol (§4.1.1).
+- **Legacy endpoints** (`accept`, `discard`), whose callers send no key: the server uses the `Idempotency-Key` header when present. Otherwise it derives the key **only from the request itself**:
+  - `legacy-accept:<proposalId>:<sha256(canonical sorted unique nodeIds, or "*" when nodeIds is omitted)>`;
+  - `legacy-discard:<proposalId>`.
+
+  The key never includes `reviewSeq`, head or any other state that a successful first attempt changes. A retry with an unchanged body therefore always hits the stored row.
+- **Only successful mutations are stored.** Errors (`409`, `422`) write no review-log row. A retry after an error is a fresh attempt, not a replay.
+- **Why replay is not ambiguous for legacy calls.** Legacy proposals never gain ops after creation. Once a legacy accept succeeds, every op it named is terminal, so sending the same body again cannot mean a new action. The only correct response is the original result. A **different** body naming an already-accepted node still gets `409 ALREADY_DECIDED`.
 
 In addition, op updates are written as `UPDATE … WHERE id = ? AND status IN ('pending','conflict')`. This is redundant with the review CAS and acts as a defence in depth.
 
@@ -402,11 +462,11 @@ In addition, op updates are written as `UPDATE … WHERE id = ? AND status IN ('
 
 - Ops that are still valid → `pending`, with `expect` re-captured at head.
 - Ops whose target changed or vanished → `conflict`, with `{ entityType, entityId, changedInSeq, before, after }`.
-- **Only `review_base_revision_seq` moves to head. `input_base_revision_seq` never changes (I8).** The old and new review base are recorded in the review log.
+- **Only `review_base_revision_seq` moves to head. `input_base_revision_seq`, `original_payload`, `original_kind` and `input_patch_hash` never change (I8, I10).** The old and new review base are recorded in the review log.
 
 Conflict ops can only be committed after an explicit edit or an explicit re-selection following refresh. Drafts are never silently merged.
 
-**Preview states.** The pending preview always states its bounds, `{ reviewBaseSeq, headSeq }`, and a `state`:
+**Preview states.** The pending preview always states its bounds, `{ reviewBaseSeq, headSeq, reviewLogSeq }`, and a `state`:
 
 | State | When | Preview content | Approvable |
 | --- | --- | --- | --- |
@@ -435,15 +495,16 @@ A conflicted op is never shown as an approvable change.
 
 1. Load the change rows with `from < seq ≤ to`. Group them by **`(entity_type, entity_id)`**.
 2. Per group, take the state at `from` (`graphAt(from)`, or equivalently the first row's `before`) and the state at `to` (the last row's `after`). Compare their knowledge projections. **Intervening states are ignored**, so the net change is not the sum of the intervening commits.
-3. **Primary kind.** Exactly one per entry, so nothing is double counted.
+3. **Primary kind.** Exactly one per entry, so nothing is double counted. For an entity present at `from` and absent at `to`, the kind is decided by the entity's **own last in-range row**, i.e. how it left the graph:
 
 | Condition | Kind |
 | --- | --- |
 | absent at `from`, present at `to` | `added` |
-| present → absent with a `merged` row in range whose final target exists at `to` | `merged` |
-| present → absent otherwise | `removed` |
+| present → absent, own last in-range row is `merged` | `merged` (even if the merge target was later deleted or merged again within the range) |
+| present → absent, own last in-range row is `deleted` | `removed` |
 | present → present with differing projection | `changed` |
-| equal projections (add→remove, edit→revert, move/pin only) | **dropped** |
+| absent → absent (added then removed or merged within the range) | **dropped** (net no-op) |
+| equal projections (edit→revert, move/pin only) | **dropped** |
 
    Revisions whose entries all coalesce away still appear in the revision list, but they contribute no entries.
 4. **Facets** (flags, never extra entries):
@@ -461,21 +522,29 @@ A conflicted op is never shown as an approvable change.
 | `changed` | the frontier fields changed |
 
 5. **Merge mapping.** A `merged` entry carries:
-   - `mergedInto` (the final surviving ID, following merge chains within the range);
-   - `repointedEdgeChangeIds` and `movedAnchorChangeIds`;
+   - `mergeChain: [{ fromId, intoId, seq, revisionChangeId }]`. It starts at the entity's own `merged` row and follows each target's later `merged` rows with `seq ≤ to`.
+   - `mergedInto`: the **terminal** ID of the chain. It is historical, so it need not exist at `to`.
+   - `mergeTerminal: { entityKey, presentAtTo, removedAtSeq | null, removedRevisionChangeId | null, entryChangeId | null, locator }`:
+     - `locator` is the terminal node's locator at `to` if it is present there. Otherwise it is the locator at its last revision before removal (`removedAtSeq − 1`), so the terminal's title, domain, anchors and provenance stay resolvable.
+     - `entryChangeId` points to the terminal's own entry in this comparison (for example its `removed` entry). It is `null` when the terminal has no entry: it was added and removed inside the range, or it is present and unchanged.
+   - `repointedEdgeChangeIds` and `movedAnchorChangeIds`: the entries of the edges and anchors the merge re-pointed, whatever their final kind (`changed`, or `removed` if later deleted);
    - the `before` locator of the absorbed node.
 
-   The surviving node gets its own `changed` entry only if its projection changed. A chain A→B→C inside one range maps A and B to C.
+   The surviving node gets its own entry only if it has one under rule 3: `changed` if its projection changed, `removed` if it was deleted later. A chain A→B→C inside one range gives A and B `merged` entries with `mergedInto = C`. If C is then deleted, A and B are still `merged` (with `mergeTerminal.presentAtTo = false`) and C is `removed`. Nothing is silently relabelled as a plain removal.
+6. **Transitions.** Every entry lists `transitions: [{ seq, revisionChangeId, changeKind, cause }]`, the in-range change rows of that entity in order. They are references for provenance and navigation only. They never affect kind, counts or `changeId`. For example, an edge re-pointed by a merge and later deleted is `removed`, its `before` locator shows the original endpoints, and its transitions show the `cause.mergedInto` hop.
 
 ### 5.3 Stable Change Identity
 
 ```
 changeId = "<entityType>:<entityId>@<fromRef>..<toRef>"
-  fromRef/toRef = "r<seq>" for accepted revisions, "d<proposalId>.<reviewLogSeq>" for a draft preview state
+  accepted: fromRef = "r<fromSeq>", toRef = "r<toSeq>"
+  proposed: fromRef = "r<inputBaseSeq>", toRef = "d<proposalId>.original"
+  pending:  fromRef = "r<headSeq>", toRef = "d<proposalId>.<reviewLogSeq>"
 ```
 
 - Deterministic and readable. Equal for every call, page and filter of the same comparison (I9). There is one entry per `(entityType, entityId)` per comparison, so a change cannot appear twice.
 - Changing the bounds changes the ID by design, because a different comparison has a different net change. Each entry also includes `entityKey = "<entityType>:<entityId>"` and `revisionChangeIds` (the underlying `graph_revision_changes.id`s, `"<revisionId>:<ord>"`), which are stable across all comparisons. #7 uses `entityKey` to follow one entity across comparisons, and `changeId` to dedupe within one.
+- The original reference is fixed at creation (or legacy backfill). The pending reference changes when the review log advances, and its accepted-side reference changes when the preview head moves. Before any review mutation, use review-log sequence zero.
 - Draft entries use the draft entity IDs, which are the same IDs the entities keep after acceptance (I5). An entry from a draft preview and the corresponding committed entry therefore share `entityKey`.
 
 ### 5.4 Two-Sided Locators (spatial navigation)
@@ -489,11 +558,11 @@ interface NodeLocator {
   claimAttribution: ClaimAttribution; provenance: Provenance; anchors: AnchorRef[];
   context: { parentIds: string[]; childIds: string[]; incidentEdgeIds: string[] }; // at that revision, bounded (≤ 20 each + counts)
   position: { x: number; y: number; capturedAtSeq: number } | null;               // last layout snapshotted at or before that revision
-  existsAtHead: boolean;
+  existsAtHead?: boolean;                                                       // omitted from immutable proposed locators
 }
 interface EdgeLocator {
   edgeId: string; type: EdgeType; attribution: Attribution;
-  source: NodeRef; target: NodeRef;    // NodeRef = { nodeId, title, domain, position, existsAtHead } at that revision
+  source: NodeRef; target: NodeRef;    // NodeRef = { nodeId, title, domain, position, existsAtHead? } at that revision
 }
 interface AnchorLocator { anchorId: string; nodeId: string; sourceId: string; lineStart: number | null; lineEnd: number | null; quote: string | null; claimAttribution: ClaimAttribution }
 interface FrontierLocator { nodeId: string; frontier: FrontierKnowledge | null; status: NodeStatus }
@@ -545,7 +614,8 @@ interface GraphDiff {
   label: string;                          // "Since last seen (rev 4 → 9)", "Input notes.md: proposed vs rev 4"
   totalSummary: DiffSummary; filteredSummary?: DiffSummary;
   entries: DiffEntry[];                   // { changeId, entityKey, entityType, entityId, kind, facets, fields: [{field, before, after}],
-                                          //   before: Locator|null, after: Locator|null, revisionChangeIds, opIds, attribution }
+                                          //   before: Locator|null, after: Locator|null, revisionChangeIds, transitions, opIds, attribution,
+                                          //   mergeChain?, mergedInto?, mergeTerminal?, repointedEdgeChangeIds?, movedAnchorChangeIds? }
   blocked?: BlockedOp[];                  // draft previews only
   page: { limit: number; nextCursor: string | null; total: number };
 }
@@ -563,25 +633,55 @@ interface GraphDiff {
 | `GET /api/diff?from=&to=` | Diff between **any** two accepted revisions | `from`/`to`: `<seq>` \| `baseline` \| `last_seen` \| `head`, or `fromTime`/`toTime` (§5.6). Plus `domain`, `kinds`, `entityTypes`, `limit`, `cursor`. `422` if `from > to` or a seq is unknown |
 | `GET /api/cursors/last_seen` | Persisted last-seen cursor | `{ revisionSeq, updatedAt, head }`. **No read, filter, page or diff call advances it** |
 | `POST /api/cursors/last_seen/ack` | Explicit acknowledgement | body `{ revisionSeq }`. Must be ≤ head and ≥ the current value (forward-only), else `422` |
-| `POST /api/patches` | Create a draft proposal from a typed patch | `201 { proposal, preview }`. Zero effective ops → `no_change`. Never commits |
+| `POST /api/patches` | Create a draft proposal from a typed patch | `201 { proposal, preview }`. Requires body `idempotencyKey`; matches replay the original `201`, mismatches return `422 IDEMPOTENCY_KEY_REUSED` (§4.1.1). Zero effective ops → `no_change`. Never commits |
 | `GET /api/proposals/:id` | Existing view, extended | `+ operations, inputBaseRevisionSeq, inputBaseKind, reviewBaseRevisionSeq, resultRevisionSeqs, head, stale` |
 | `GET /api/proposals/:id/diff?part=` | Per-input comparison; `part` = `proposed` \| `pending` \| `committed` \| `all` (default) | See below |
-| `PATCH /api/proposals/:id/operations/:opId` | Edit a pending/conflict op | review CAS + `idempotencyKey`. Re-validated. Records `editedFrom` (`original_payload` is kept) |
+| `PATCH /api/proposals/:id/operations/:opId` | Edit a pending/conflict op | review CAS + `idempotencyKey`. Re-validated. Updates `payload` and its draft rows in one batch, and records `editedFrom`. `original_payload` / `input_patch_hash` are never written (I10) |
 | `POST /api/proposals/:id/decisions` | Accept/reject a selection or all | body `{ accept: opId[] \| "all", reject?: opId[], includeDependencies?, idempotencyKey }` → `200 { proposal, revision \| null, rebased, replayed }`. Errors: `409 STALE_CONFLICT` / `HEAD_MOVED` / `REVIEW_CONFLICT` / `ALREADY_DECIDED`, `422 DEPENDENCY_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` |
 | `POST /api/proposals/:id/refresh` | Explicit re-validation against head | §4.5. Moves the review base only |
-| `POST /api/proposals/:id/accept` *(legacy)* | Maps to `decisions` | `nodeIds` → their `add_node` ops plus `add_edge` ops whose endpoints are then accepted (today's behaviour). The server derives the idempotency key from `(proposalId, sorted nodeIds, reviewSeq)` |
-| `POST /api/proposals/:id/discard` *(legacy)* | Rejects all pending ops | review CAS, no revision |
+| `POST /api/proposals/:id/accept` *(legacy)* | Maps to `decisions` | `nodeIds` → their `add_node` ops plus `add_edge` ops whose endpoints are then accepted (today's behaviour). Request identity is stable across retries (§4.4): `Idempotency-Key` header, else `legacy-accept:<proposalId>:<hash(sorted nodeIds \| "*")>`. A retry with the unchanged body after a lost success response returns `200` with the stored proposal view (`replayed: true`, additive) |
+| `POST /api/proposals/:id/discard` *(legacy)* | Rejects all pending ops | review CAS, no revision. Key `legacy-discard:<proposalId>` unless a header is sent; a retry is replayed |
 | `POST /api/proposals/:id/merge-candidates` | Merge decision | now **rewrites the op** (`add_node` → pending `merge_nodes`/`attach_source`) instead of mutating accepted rows (I2) |
 
-**Per-input diff parts.** Each part has explicit, distinct bounds:
+### 6.1 Per-input diff parts
+
+Each part has explicit, distinct bounds:
 
 | Part | Meaning | Notes |
 | --- | --- | --- |
-| `proposed` | `graphAt(inputBase)` → `applyPatch(graphAt(inputBase), all ops with original_payload)` | What the input originally proposed. Stable forever and unaffected by refresh, edits or decisions |
-| `pending` | review preview (§4.5) | `state`, `blocked` |
-| `committed` | for each entity touched by this proposal's result revisions, the state immediately before the first such revision → after the last such revision | Intervening unrelated commits are excluded and listed in `interleavedRevisionSeqs`. Each entry lists its `revisionChangeIds`, so a partial acceptance across several revisions stays attributable |
+| `proposed` | `graphAt(inputBase)` → `applyPatch(graphAt(inputBase), original ops)`. The original ops are the ops in `ord` order, each with `original_kind` + `original_payload` | What the input originally proposed. It reads **only** the immutable replay and the self-contained original payloads, never draft rows, `payload` or accepted rows (I10). It is unaffected by edits, merge-candidate rewrites, refresh, decisions, acceptance, later manual edits or deletion of the accepted entities, and reload. The response echoes `inputPatchHash` and uses `r<inputBaseSeq>..d<proposalId>.original`. Both sides derive locator context from the original comparison graphs and use only position snapshots at or before the input base. Omit live fields such as `existsAtHead` (including nested endpoint refs) and current review/head metadata from the proposed part |
+| `pending` | review preview (§4.5) | `r<headSeq>..d<proposalId>.<reviewLogSeq>`, `state`, `blocked` |
+| `committed` | proposal-only composition of this input's own change rows (below) | `segments` are always exact. The composed `entries` never attribute another revision's write to this input (I11) |
 
-Bounds labels are `{ inputBaseSeq, resultRevisionSeqs, reviewBaseSeq, headSeq }`. Legacy resolved proposals return `{ available: false, reason: "pre_revision_input" }`.
+**`committed` algorithm.** Let *R* be this proposal's result revisions, in `seq` order. Every row of a revision in *R* is caused by this proposal, because a revision has exactly one `proposal_id`. Rows of any other revision are **foreign**.
+
+1. **`segments`** — one per revision *r* in *R*: `{ seq, revisionId, entries: diff(r − 1, r) }`. Each segment is exactly what that commit did, with no composition.
+2. **Composed `entries`** — one per `(entity_type, entity_id)` touched by rows in *R*. Let *P₁ … Pₖ* be this entity's proposal rows in order.
+   - **Kind** comes from the proposal rows only:
+     - `added` if *P₁* created the entity;
+     - `removed` or `merged` if *Pₖ* deleted or merged it;
+     - otherwise `changed`.
+     - If *P₁* created it and *Pₖ* removed it, the entry is a net no-op and is dropped.
+   - **Fields.** For each knowledge field *f*, take the proposal rows that change *f* (projection of `before` ≠ projection of `after`). A field that no proposal row changes is **never reported**, even if a foreign revision changed it.
+     - **Unbroken chain.** For each consecutive pair, the earlier row's `after.f` equals the later row's `before.f` (nothing foreign wrote *f* in between, or a foreign write netted to zero). The field is reported once as `{ field, before: first.before.f, after: last.after.f, composed: true }`. It is dropped if the two values are equal.
+     - **Broken chain** (a foreign revision wrote *f* between two proposal writes). The field is reported as `{ field, composed: false, segments: [{ seq, before, after }…] }`, one segment per proposal write. There is no single fabricated before/after.
+   - **Locators.**
+     - `before` is the entity at *P₁.seq − 1*.
+     - `after` is the **attributed state**: *P₁.after*, overlaid only with the fields each later proposal row changed. Neighbour context and position come from *Pₖ.seq*. The locator is marked `attributed: true`.
+   - **`interleavedChanges: [{ seq, revisionChangeId, fields }]`** lists foreign rows on the same entity with `P₁.seq < seq < Pₖ.seq`. **`supersededBy`**, with the same shape, lists foreign rows on the entity after *Pₖ*, up to head (for example a later manual revert). Both are references only: they contribute no field values and no counts.
+3. The response also lists `interleavedRevisionSeqs`: foreign revisions between the first and last revision in *R*.
+4. **Summary** counts the composed entries, one primary kind per entity. A field with a broken chain still counts its entity once as `changed`.
+
+Worked example (AC6): P1 changes `H.title` A→B at r5. A manual edit changes `H.title` B→C at r6. P1 changes `H.confidence` 0.5→0.7 at r7.
+
+- P1's composed entry for H is `changed` with `title: A→B` and `confidence: 0.5→0.7`.
+- C never appears as a P1 value, and r6 is listed only in `interleavedChanges`.
+- If r6 had instead reverted B→A, P1 would still show `title: A→B`. The revert does not cancel P1's change, and r6 appears as `supersededBy`.
+- If r7 had also set the title C→D, the title chain would be broken: `composed: false` with segments `[A→B @r5, C→D @r7]`.
+
+The `all` envelope includes `{ inputBaseSeq, resultRevisionSeqs, reviewBaseSeq, headSeq }`. The standalone `proposed` response and the nested `proposed` part carry only their immutable bounds. Legacy resolved proposals return `{ available: false, reason: "pre_revision_input" }`.
+
+### 6.2 Errors & Repository Port
 
 A new `ConflictError` (with a `code`) in `src/domain/repository.ts` maps to `409` in `app.onError`. The `GraphRepository` port gains:
 
@@ -597,6 +697,7 @@ D1 and SQLite share `SqlGraphRepository`, and no binding leaks into the domain.
 1. **Import (`POST /api/imports`).**
    - `importSource` reads `head` and the accepted graph, then runs the extractor (agentaab or heuristic, unchanged).
    - The extraction then goes through `sanitizeExtraction`, `extractionToPatch` (§4.1) and `createProposal`.
+   - Import and explore support optional keyed creation replay (§4.1.1).
    - The response is the `Proposal` plus `inputBaseRevisionSeq`, an `operations` count and `status` (`open` or `no_change`).
    - `ImportPanel` keeps navigating to `/proposals/:id`. A `no_change` result shows a one-line notice instead (no redesign).
 2. **Explore next (`POST /api/nodes/:id/explore`).** Uses the same adapter with `attachTo`: `add_node` ops plus `add_edge` from the accepted parent. The AI path still goes through agentaab only.
@@ -660,6 +761,9 @@ D1 and SQLite share `SqlGraphRepository`, and no binding leaks into the domain.
 | Legacy `merge-candidates` "merge" no longer immediate | Documented API change. The UI calls it the same way and the result is a pending op |
 | Old code writing after migration but before deploy | Folded into the lazy baseline. Deploy order: migrate, then deploy (deployment itself is out of scope here) |
 | Preview vs commit drift | A single `applyPatch` + projection is used for both. A test asserts preview == committed diff when `head == review_base` |
+| Original proposal lost through draft edits or acceptance | Self-contained `original_payload` plus `input_patch_hash` (I10). `proposed` never reads draft or accepted rows. AC6 recomputes the hash and byte-compares `proposed` after edits, partial acceptance, manual deletion and reload |
+| Per-input diff blaming an input for another revision's write | Proposal-only field-chain composition, with exact per-revision `segments` and `composed: false` for broken chains (I11, §6.1) |
+| Legacy clients retrying after a lost response | The request-derived key never includes mutable state (§4.4), so a retry replays the stored success |
 | Clock skew producing out-of-order timestamps | `createdAt = max(now, head.createdAt)` keeps timestamps monotonic with `seq`. Ties are resolved by `seq` |
 
 ## 11. ACCEPTANCE CONTRACT
@@ -750,11 +854,15 @@ Verified by:
 Done when:
 
 - **Identical reimport.** Re-importing the same content (structural extractor and agentaab fixture extractor) gives `no_change`, 0 ops, no new revision and no new `sources` row.
-- **Equivalent claim from a new source.** A claim with the same type, title, body, origin and speaker from a new source becomes exactly one `attach_source` op. After acceptance the node count is unchanged and the new anchor row exists.
+- **Equivalent claim from a new source.** A claim with the same type, normalized title and body, origin, speaker, confidence and status from a new source becomes exactly one `attach_source` op. After acceptance the node count is unchanged and the new anchor row exists.
 - **Distinct claims stay separate.** None of the following become `attach_source`; each stays a separate `add_node` with `possibleDuplicateOf`:
   - same title with a **different body**;
   - same text with a **different speaker**;
-  - same text with a **different origin**.
+  - same text with a **different origin**;
+  - a claim differing **only in confidence**, including a `null` vs numeric case;
+  - a claim differing **only in status**.
+
+  Verify the draft retains the differing confidence or status and the accepted claim remains unchanged.
 - **Contradictory external claim.** An external patch `update_node` on personal H → `422`. The adapter turns the same input into `add_node` (external) + a `contradicts` edge, and after acceptance H's title, body and `claimAttribution` are unchanged.
 
 Verified by:
@@ -794,6 +902,12 @@ Done when each scenario behaves as stated:
 | (f) Retry of accept **and** of reject-only with the same key | `replayed: true`; review-log, revision and event counts unchanged |
 | (g) Same key, different body | `422` |
 | (h) Fault driver throws at the N-th statement for every N, for accept and for reject-only | revision, change, review-log, op-status, entity, anchor and event row counts all unchanged; a later retry succeeds exactly once |
+| (i) **Legacy endpoint, lost response.** `POST /api/proposals/:id/accept` with `{ nodeIds: [E2] }` (no key header) commits, and the driver discards the response. The caller retries the **unchanged** body. The same is done for body-less accept-all and for `discard` | the retry returns `200` with the same proposal view and `replayed: true`. Revision, review-log, op-status and event counts are unchanged, and there is no `409`. A different body naming E2 (`{ nodeIds: [E2, X] }`) → `409 ALREADY_DECIDED` |
+| (j) Legacy accept that first fails with `409 STALE_CONFLICT`, then succeeds after refresh with the same body | the failed attempt wrote no review-log row. The second attempt commits once, and is not treated as a replay |
+| (k) **Creation, lost response.** Drop the successful `POST /api/patches` response, edit or accept the proposal, then retry with the same key and body using a new repository instance | Replay returns the original `201` body and IDs with `Idempotency-Replayed: true`, even after head moves. The retry changes no source, proposal, draft, op, event, receipt, revision or cursor rows. Repeat with a `no_change` proposal |
+| (l) **Creation, concurrent requests.** Barrier both requests after the same-key lookup misses | For identical bodies, both return the same `201` body and exactly one creation batch persists. With different bodies, one returns `201` and the other returns `422 IDEMPOTENCY_KEY_REUSED`, with no loser rows. A subsequent mismatched retry also returns `422`. The same body under a fresh key records a separate submission |
+| (m) **Creation, injected failure.** Fail each statement in the atomic batch in turn, including the receipt insert, on an initialized workspace | No source, proposal, draft, op, event or receipt from the failed attempt survives. Accepted revisions and the cursor remain unchanged. The same key can then succeed once and replay |
+| (n) **Keyed import and explore.** Replay each successful submission with the unchanged header and request, then change an input (or explore's node path) under that key | Same original status/body and IDs on replay, without another extractor call or write. Changed input returns `422 IDEMPOTENCY_KEY_REUSED`. Unkeyed callers continue to work |
 
 Verified by:
 
@@ -805,15 +919,31 @@ Verified by:
 Done when:
 
 - **Three inputs.**
-  - B1 is partially accepted across two decision calls, with an unrelated manual commit between them, then refreshed after another commit.
+  - B1 is partially accepted across two decision calls (r5, r7). Between them, a manual commit (r6) changes the **same entity** H.
+  - B1 is then refreshed after another commit.
   - B2 is a draft only.
   - B3 is a no-op.
 - **Per-input diffs.** For each input:
   - `inputBaseRevisionSeq` never changes through refresh, edit, decision or reload;
-  - `proposed` is identical before and after the refresh;
-  - B1 `committed` composes only B1's two revisions, lists the manual commit in `interleavedRevisionSeqs`, and keeps per-entry `revisionChangeIds`;
   - B2 shows only `proposed` and `pending`;
   - B3 is empty everywhere.
+- **`proposed` is immutable (I10).** Snapshot B1's and B2's `proposed` responses (entries, `changeId`s, summary) and `inputPatchHash` right after creation. Then, in order:
+  1. edit a pending `add_node`'s title and body;
+  2. edit a pending `add_edge`'s endpoints;
+  3. edit a pending `attach_source`'s anchor lines and quote;
+  4. rewrite an `add_node` through the merge-candidate decision;
+  5. partially accept;
+  6. manually edit, and then delete, an accepted node that B1 added;
+  7. refresh;
+  8. decide the remaining operations to finish review;
+  9. reload with a new repository instance.
+
+  After **each** step, assert the exact ordered `changeId` list and byte-for-byte `proposed` response match the original snapshot. Check that each ID ends in `@r<inputBaseSeq>..d<proposalId>.original` and the recomputed `input_patch_hash` matches. While a pending entry still exists, assert that it shares the original `entityKey` and uses the current head and review-log sequence in its distinct ID. An SQL check also confirms that `original_payload` is unchanged for every op.
+- **`committed` attributes only B1 (I11).**
+  - (a) r5 sets `H.title` A→B, manual r6 sets `H.title` B→C, r7 sets `H.confidence`. B1 shows `title A→B` and `confidence`, never C. r6 appears only in `interleavedChanges` and `interleavedRevisionSeqs`.
+  - (b) Variant where r6 reverts B→A: B1 still shows `title A→B`, and r6 appears in `supersededBy`.
+  - (c) Variant where r7 also sets the title C→D: the title field has `composed: false` with segments `[A→B @r5, C→D @r7]`.
+  - (d) In every variant, `segments[i].entries == diff(rᵢ − 1, rᵢ)`. No composed entry contains a field that only a foreign revision changed. Each composed entry's `revisionChangeIds` belong only to B1's revisions.
 - **Cursor.** The cursor is not advanced by `GET /graph`, `GET /diff` (any filter or page), import, decisions, refresh or `GET /cursors/last_seen`. Only `ack` moves it, and moving backwards → `422`. `diff(last_seen, head)` is identical after reload.
 - **Migration.** Seed 0001–0003 data (accepted nodes, an open proposal with drafts, an accepted proposal, events, node revisions), then apply 0004:
   - all rows are present;
@@ -842,7 +972,7 @@ Verified by the §11.1 commands.
 
 **AC8 (additional criterion 1) — Compare non-adjacent revisions with add-then-remove, edit-then-revert, merges, cross-domain moves, deleted edges/nodes and edge-only changes; no double counts; historical endpoints and provenance remain resolvable.**
 
-The fixture `tests/fixtures/timeline.ts` builds revisions r1–r10 over two domains (`Arbitrage`, `AI`):
+The fixture `tests/fixtures/timeline.ts` builds revisions r1–r14 over two domains (`Arbitrage`, `AI`):
 
 | Revision | Change |
 | --- | --- |
@@ -855,6 +985,10 @@ The fixture `tests/fixtures/timeline.ts` builds revisions r1–r10 over two doma
 | r8 | delete edge e1 and node N (with anchor) |
 | r9 | add an edge between two existing nodes only |
 | r10 | retype edge e2 |
+| r11 | merge P→Q (P has an anchor and an edge to K) |
+| r12 | add node Y |
+| r13 | merge Q→S and Y→S |
+| r14 | delete S (its anchors, incl. P's re-pointed anchor, and incident edges, incl. P's re-pointed edge, are deleted) |
 
 Done when:
 
@@ -864,6 +998,15 @@ Done when:
 - `diff(r1, r10) ≠` the sum of the adjacent diffs (asserted).
 - Every removed or merged entry's `before` locator resolves its endpoints, domain, anchors and provenance as of r1. `GET /graph?revision=1` contains them; `head` does not.
 - A domain filter for `Arbitrage` and for `AI` each includes D and the cross-domain edges, with identical `changeId`s.
+- **Merge chain ending in deletion.** For `diff(r1, r14)`:
+  - P is `merged` with `mergeChain = [P→Q @r11, Q→S @r13]`, `mergedInto = S`, and `mergeTerminal = { entityKey: node:S, presentAtTo: false, removedAtSeq: 14, entryChangeId: <S's entry> }`.
+  - Q is `merged` with chain `[Q→S @r13]` and the same terminal.
+  - S is `removed`.
+  - Y has **no entry**, because it was absent at r1 and absent at r14 (net no-op).
+  - P's edge to K and P's anchor are each `removed`. Their `before` locators show P as endpoint or `nodeId` as of r1, and their `transitions` show the `cause.mergedInto` hops. They are listed in P's `repointedEdgeChangeIds` / `movedAnchorChangeIds`.
+  - `mergeTerminal.locator` resolves S's title, domain, provenance and anchors as of r13. `GET /graph?revision=13` contains S with P's re-pointed anchor; `GET /graph?revision=14` does not.
+  - No `entityKey` repeats, and the summary counts P and Q in `nodesMerged` and S in `nodesRemoved`.
+  - For contrast, `diff(r1, r13)` gives P and Q `merged` with `mergeTerminal.presentAtTo = true`, and S `changed`.
 - **Temporal (extension P1):**
   - week, month and custom ranges resolve to the documented half-open boundaries;
   - same-timestamp revisions tie-break by `seq`;
