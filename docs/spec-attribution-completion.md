@@ -86,17 +86,41 @@ ALTER TABLE sources ADD COLUMN original_url TEXT;
 ALTER TABLE sources ADD COLUMN published_at TEXT;
 -- How a node's claim attribution was determined; decides what a source reclassification may re-derive.
 ALTER TABLE nodes ADD COLUMN claim_basis TEXT NOT NULL DEFAULT 'legacy';
+-- Only provably structural (HeuristicExtractor) rows become 'source'; everything else stays 'legacy'.
 UPDATE nodes SET claim_basis = 'source'
-  WHERE claim_evidence IN ('Inherited from personal source', 'Inherited from external source',
-                           'Quoted line in external source', 'Unattributed blockquote')
-     OR (claim_origin = 'unknown' AND claim_evidence IS NULL);
-UPDATE nodes SET claim_basis = 'merge' WHERE json_extract(provenance, '$.mergedCount') > 0;
+  WHERE json_extract(provenance, '$.generationType') = 'import'
+    AND json_extract(provenance, '$.sourceId') IS NOT NULL
+    AND authorship = 'human'
+    AND COALESCE(json_extract(provenance, '$.mergedCount'), 0) = 0
+    AND (claim_evidence IN ('Inherited from personal source', 'Inherited from external source',
+                            'Quoted line in external source', 'Unattributed blockquote')
+         OR (claim_origin = 'unknown' AND claim_evidence IS NULL));
+UPDATE nodes SET claim_basis = 'merge' WHERE COALESCE(json_extract(provenance, '$.mergedCount'), 0) > 0;
+
+-- Source metadata audit trail and per-source compare-and-swap slot (see §5.2).
+ALTER TABLE sources ADD COLUMN metadata_seq INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE source_metadata_changes (
+  workspace_id TEXT NOT NULL,
+  source_id TEXT NOT NULL REFERENCES sources (id),
+  seq INTEGER NOT NULL,                -- = sources.metadata_seq read + 1; unique slot aborts a lost race
+  before TEXT NOT NULL,                -- JSON {origin, author, publisher, originalUrl, publishedAt}
+  after TEXT NOT NULL,
+  reason TEXT,
+  graph_revision_seq INTEGER,          -- the #6 manual revision written in the same batch, if any
+  at_head_seq INTEGER NOT NULL,        -- #6 head after this batch (for snapshot-at-revision reads, §7)
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, source_id, seq)
+);
 ```
 
 - SQLite and D1 common subset only: additive, nullable or defaulted columns.
-- The literal evidence strings are exactly the ones the Slice 1 `HeuristicExtractor` produces when no speaker cue exists (`src/import/heuristicExtractor.ts:191-205`). The implementation must add a test that fails if those strings drift without this backfill being updated.
-- Pre-`0003` rows (all `unknown` with null evidence) become `source`. They can therefore follow an explicit user reclassification of their source, but never on their own.
+- **Writer proof, not string match alone.** A row becomes `source` only when the writer is provably the structural importer: `generationType = 'import'` with a `sourceId`, human authorship and no merge. Evidence must also be one of the four strings Slice 1 `HeuristicExtractor` emits when there is no speaker cue (`src/import/heuristicExtractor.ts:191-205`), or `unknown` with null evidence (unknown fallback, or a pre-`0003` structural row).
+  - Agentaab rows (`ai_extracted` / `ai_generated`) are never `source`, even when the model returned an identical evidence string. Model evidence is free text.
+  - Manual rows (`generationType = 'human'`) are never `source`, including manual `unknown`/null rows.
+  - Pre-`0003` agentaab rows stay `legacy`.
+- The implementation adds a test that fails if those evidence strings drift without this backfill being updated.
 - Every other existing row stays `legacy` and is never re-derived.
+- **Source metadata baseline:** existing sources start at `metadata_seq = 0` with no `source_metadata_changes` row. Their current values are their baseline.
 
 **`ClaimBasis`** = `"source" | "content" | "model" | "generated" | "human" | "merge" | "legacy"`. It is added to `ClaimAttribution` as `basis` (API, export, #6 node snapshots). It is assigned at write time:
 
@@ -105,7 +129,7 @@ UPDATE nodes SET claim_basis = 'merge' WHERE json_extract(provenance, '$.mergedC
 | Heuristic line with no speaker cue: inherited, quoted-in-external, unattributed blockquote, or unknown fallback | `source` |
 | Heuristic line with a speaker cue, including the conflicting `> Me:` case | `content` |
 | Agentaab node with a recognized `claimOrigin` | `model` |
-| Agentaab node without `claimOrigin` (legacy output fallback) | `source` |
+| Agentaab node without `claimOrigin` (legacy output fallback) | `model` (the source-origin rule does not apply to model output, so it is never re-derived) |
 | `ai_generated` (explore-next, unanchored follow-ups), after the sanitize guard | `generated` |
 | `POST /api/nodes` manual create, or a node correction (§5.3) | `human` |
 | `mergeNodes` result | `merge` |
@@ -128,29 +152,47 @@ Request (all fields optional, at least one required):
 
 An unknown ID, or a source in another workspace, returns `404`. Source `content`, `kind` and `name` are not patchable, so source text is never rewritten.
 
-**Reapply set** (only when `reapplyToNodes: true` and `origin` changes): accepted nodes whose `provenance.sourceId` is this source, with `claim_basis = 'source'` and `generationType != 'ai_generated'`. Each node gets:
+**Reapply set** (only when `reapplyToNodes: true` and `origin` changes): accepted nodes whose `provenance.sourceId` is this source, with `claim_basis = 'source'` and `generationType = 'import'`. Each one is re-derived as:
 
 ```
-deriveFromSourceOrigin(newOrigin, quoted = anchor.quote?.trimStart().startsWith(">") ?? false)
+deriveFromSourceOrigin(newOrigin, quoted = isQuotedLine(firstLine(anchor.quote)))
 ```
 
-This function is extracted from `resolveLineAttribution`'s no-speaker branch so both use one implementation. `speaker` is kept, `basis` stays `source`, and the evidence is the derived string plus `"; source reclassified by you"`. Nodes with any other basis are **never** changed. They are counted in the response under `skipped`.
+- **Shared parsing.** `isQuotedLine(raw)` is extracted from the structural splitter (`src/import/heuristicExtractor.ts:69-73`: trim, strip one list marker `-`/`*`/`+`/`1.`, then test `>`). `deriveFromSourceOrigin` is extracted from `resolveLineAttribution`'s no-speaker branch. The importer and the reapply both call these same functions, so `- > Evidence: …` counts as quoted in both. A node with no anchor is treated as not quoted.
+- **Semantic no-op.** When the derived `{origin, speaker}` equals the node's current value, the node is **not written**. Its evidence is kept and it is not listed in `updatedNodeIds`.
+- **Changed nodes.** `speaker` is kept, `basis` stays `source`, and evidence is the derived string plus `"; source reclassified by you"`.
+- Nodes with any other basis are **never** changed. They are counted in the response under `skipped`.
 
 **Open proposals:** draft nodes from this source are not rewritten. Their proposal shows "Source reclassified after extraction", and the user can discard and re-import. This keeps #6 I10 (an immutable input patch).
 
-**Write (one atomic batch):**
-- update the `sources` row;
-- a `session_events` `updated` event with `entityType: "source"` (`EntityType` gains `"source"`) and before/after metadata plus `reason`;
-- when the reapply set is non-empty: **one #6 `manual` revision** whose node change rows carry before/after `claimAttribution`, plus one `updated` node event per node.
+**Concurrency and auditing.** This follows #6 §4.4: guards are unique-slot inserts, so a lost race aborts the whole `db.batch()`.
 
-Authorship, generation type, approval and anchors never change.
+1. **Read phase.** Read the source row (including `metadata_seq`), #6 `head`, and the reapply candidates with their current `claim_basis` and attribution. Compute the new source values and the node changes in memory.
+2. **Expected state.** The request may carry `expected: { metadataSeq: number; headSeq?: number }`, which a dry run returns.
+   - If `metadataSeq` differs from the read, return `409 STALE_SOURCE` with a fresh dry-run body.
+   - If `reapplyToNodes` is true and `headSeq` differs from the read head, return `409 STALE_HEAD` with a fresh dry-run body.
+   - So when the state has drifted since the dry run, the user is shown the new count instead of a silently different change.
+   - Without `expected`, the server's own read is the expected state, and the slots below still guard it.
+3. **Single batch.**
+   - The `source_metadata_changes` insert with `seq = metadataSeq + 1` (source CAS slot). It carries before/after, `reason`, `graph_revision_seq` and `at_head_seq`.
+   - `UPDATE sources SET …, metadata_seq = metadataSeq + 1 WHERE id = ? AND metadata_seq = ?`.
+   - When the node changes are non-empty: the #6 `graph_revisions` insert with `seq = head + 1` (#6 commit CAS). Any concurrent node correction, reapply or proposal commit advances head, so it aborts this batch and the stale reapply set is never written.
+   - The node updates. Each is also guarded in SQL with `WHERE id = ? AND claim_basis = 'source' AND claim_origin = ? AND claim_speaker IS ?` (defence in depth).
+   - The matching `graph_revision_changes` rows. They come from the same in-memory computation, so each history row corresponds to an actual write.
+   - One `session_events` `updated` event with `entityType: "source"` (`EntityType` gains `"source"`), plus one `updated` node event per changed node.
+4. **Retry.** On a slot conflict the server re-reads and returns `409 STALE_SOURCE` or `409 STALE_HEAD` with a fresh dry-run body. It never retries the write on its own.
 
-**Response:** `{ source, updatedNodeIds: string[], skipped: { content, model, generated, human, merge, legacy } }`. With `dryRun: true` the same shape comes back and nothing is written. The UI uses it to show "Also update N nodes whose perspective came only from this source's classification (M others keep their own attribution)".
+A metadata-only change (details, or origin without reapply) writes the source slot, the `sources` update, the `source_metadata_changes` row (`graph_revision_seq = null`) and the event. It writes no #6 revision. Authorship, generation type, approval and anchors never change. A request that changes nothing writes nothing.
+
+**Response:** `{ source, updatedNodeIds: string[], skipped: { content, model, generated, human, merge, legacy, unchanged }, expected: { metadataSeq, headSeq } }`. `unchanged` counts the semantic no-ops. With `dryRun: true` the same shape comes back and nothing is written. The UI uses it to show "Also update N nodes whose perspective came only from this source's classification (M others keep their own attribution)", and sends `expected` back with the real request.
+
+`GET /api/sources/:id/history` returns the `source_metadata_changes` rows in order.
 
 ### 5.3 Node correction: `PATCH /api/nodes/:id`
 
 - `parseNodePatch` accepts `claimAttribution: { origin, speaker?, evidence? }` and `attributionReason?: string` (at most 280 characters). An unknown origin returns `400`.
-- **Guard (`422 ATTRIBUTION_NOT_ALLOWED`):** `origin: "personal"` on a node with `generationType: "ai_generated"`. AI-invented ideas cannot become the user's existing knowledge (#3). The error tells the client to use "Make my own version" (§6.2). Correcting an `ai_extracted` node to any origin is allowed, because that fixes an extraction error about text that exists in the source.
+- **Guard (`422 ATTRIBUTION_NOT_ALLOWED`):** `origin: "personal"` on a node with `generationType: "ai_generated"`. AI-invented ideas cannot become the user's existing knowledge (#3). The error tells the client to use "Make my own version" (§6.2). Correcting an `ai_extracted` node to any origin is allowed, because that fixes an extraction error about text that exists in the source. The guard is the shared invariant in §5.3.1, not a check local to this endpoint.
+- **Concurrency:** the correction is a #6 manual revision and uses the #6 commit CAS. It may carry `expectedAttribution` (the value the user saw). A mismatch returns `409 STALE_ATTRIBUTION` with the current value.
 - **Effect:** `claim_basis = 'human'`. Evidence becomes `"Corrected by you"` plus `": <reason>"` when given, unless the request supplies its own evidence. Speaker and evidence are bounded by the existing sanitize limits.
   - `authorship`, `generationType`, `approvedByHuman`, `provenance` and anchors are unchanged. Correcting attribution is not editing content, so `ai` does not become `mixed`.
 - **Audit:**
@@ -159,6 +201,19 @@ Authorship, generation type, approval and anchors never change.
   - `contentOf` (`src/storage/sqlGraphRepository.ts`) additively includes `claimAttribution`, so `GET /api/nodes/:id/revisions` shows attribution history too.
 - **#6 anchor rows** (`node_source_anchors.claim_*`) are the as-extracted record and are never rewritten by a correction.
 - A no-op correction (same values) writes nothing.
+
+#### 5.3.1 Shared invariant: AI-generated claims are never personal
+
+`assertAttributionAllowed(node: { generationType }, attribution)` in `src/domain/attribution.ts` throws `ATTRIBUTION_NOT_ALLOWED` when `generationType === "ai_generated"` and `origin === "personal"`. It is the single server-side rule. Every path that can create or change a node's `claimAttribution` calls it:
+
+| Path | Behavior on violation |
+| --- | --- |
+| Extractor output (`sanitizeExtraction` → `sanitizeClaimAttribution`) | Coerced to `ai`, as in Slice 1. Extractor output is untrusted model text, not a request to label something personal |
+| `POST /api/nodes` (manual create is `generationType: human`, so it can never trigger) and `PATCH /api/nodes/:id` (§5.3) | `422`, nothing written |
+| Source reapply (§5.2) | Cannot trigger: only `generationType = 'import'` nodes are in the set |
+| #6 patch ops carrying attribution (`add_node` snapshot, `update_node.set.claimAttribution`, `attach_source.claimAttribution`) from `POST /api/patches`, review op edits, or any other producer | Checked by #6 §4.2 validation at creation, on edit, on refresh and again at commit. Creation and edit return `422` with a per-op reason, and the op is never stored as `pending`. At commit the same check runs inside `applyPatch`, so the preview (same function) shows the op as invalid and the commit returns `422` with nothing written |
+| `mergeNodes` / `merge_nodes` | Cannot produce `personal` on an `ai_generated` survivor. Distinct origins yield `mixed` (Slice 1 rule); the invariant is still asserted on the result |
+| #16 archive restore and snapshot import | The **current** state of every restored node must satisfy the invariant, otherwise the archive is rejected with a validation error naming the nodes. It is never silently coerced. Historical change rows and events are restored verbatim as records of the past and are not re-validated. They are history, not a new mutation |
 
 ### 5.4 UI
 
@@ -182,11 +237,33 @@ Authorship, generation type, approval and anchors never change.
 
 `mixed` against anything other than `mixed` counts as different.
 
-- **Server:**
-  - `POST /api/nodes/:id/merge` and a `merge` decision on a merge candidate (today `resolveMergeCandidate`; under #6 the accept of a `merge_nodes` op) return `409 ATTRIBUTION_CONFLICT` with both attributions when the two nodes conflict.
-  - They succeed only when the request carries `confirmAttributionConflict: true`. The result follows Slice 1's `mergeClaimAttribution` with `basis: "merge"`.
-  - Merges without a conflict are unchanged, so existing tests stay green.
-- **Proposal merge candidates (`web/pages/ProposalPage.tsx`):** a conflicting candidate shows "Different perspectives: External · Analyst (SemiAnalysis) vs My thinking". Its primary action is **Keep separate**. A secondary **Link as…** adds a `contradicts` / `supports` / `similar_to` edge between the two (an ordinary edge creation, or a #6 op on drafts). **Merge anyway** asks for confirmation, stating that the result will be labelled Mixed and that both originals remain in history.
+- **Confirmation is bound to a specific pair and to what the user saw:**
+
+  ```ts
+  interface MergeConflictConfirmation {
+    fromId: string; intoId: string;
+    opId?: string;                          // required on #6 decision requests
+    from: { origin: ClaimOrigin; speaker: string | null };
+    into: { origin: ClaimOrigin; speaker: string | null };
+  }
+  ```
+
+  At commit time, the server recomputes `attributionConflict` for **every** merge pair in the request from the attributions it reads.
+  - A conflicting pair passes only if there is a confirmation with the same `fromId`/`intoId` (and `opId`), and its `from`/`into` equal the current values.
+  - If any conflicting pair has no matching confirmation, or its confirmed attributions are stale, the whole request returns `409 ATTRIBUTION_CONFLICT { pairs: [{ fromId, intoId, opId?, from, into, reason: "unconfirmed" | "stale" }] }`. Nothing is written, including other ops selected in the same request.
+  - Confirmations for pairs that do not conflict (or are not in the request) are ignored.
+  - Merges without a conflict are unchanged, so existing tests stay green. The result follows Slice 1's `mergeClaimAttribution` with `basis: "merge"`.
+- **Entry points, all through the same check:**
+  - **Manual merge of accepted nodes** (`POST /api/nodes/:id/merge`): body `{ intoId, confirm?: MergeConflictConfirmation }`. It is a #6 manual revision and keeps the #6 commit CAS.
+  - **#6 decisions** (`POST /api/proposals/:id/decisions`): `confirmMergeConflicts?: MergeConflictConfirmation[]`, each with `opId`. The check runs in #6's decision protocol step 4 (next to the staleness and conflict checks), before `applyPatch`. A mixed selection with any unconfirmed or stale conflicting `merge_nodes` op fails as a whole.
+  - **Legacy merge-candidate endpoint** (`POST /api/proposals/:id/merge-candidates`, `decision: "merge"`): under #6 this already maps to a decision on the corresponding pending `merge_nodes` op (I2). It accepts `confirm?: MergeConflictConfirmation` and forwards it as that op's confirmation, so the check is the same.
+- **Proposal merge candidates (`web/pages/ProposalPage.tsx`):**
+  - A conflicting candidate shows "Different perspectives: External · Analyst (SemiAnalysis) vs My thinking".
+  - Its primary action is **Keep separate**, which rejects the `merge_nodes` op (#6 reject decision).
+  - **Merge anyway** asks for confirmation, stating that the result will be labelled Mixed and that both originals remain in history. It sends the confirmation with the attributions shown.
+  - **Link as…** (`contradicts` / `supports` / `similar_to`), always as a new, separately reviewable change:
+    - Both nodes accepted: a manual `POST /api/edges`, which is a #6 manual revision.
+    - One node is still a draft: one #6 reject decision on the `merge_nodes` op, then a typed `POST /api/patches` with a single `add_edge` op. #6 allows a draft endpoint and records the dependency on the draft's `add_node`. It is reviewed like any patch, so the edge can never reach the accepted graph before its draft endpoint does. The two calls are separate. If the second fails, the candidate stays rejected (keep separate) and the user can retry Link as.
 - **Inspector manual merge:** shows the same confirmation when the target conflicts.
 - No path auto-merges across perspectives. This matches #6 §4.1, where duplicate normalization already requires the same origin and speaker.
 
@@ -201,14 +278,17 @@ Authorship, generation type, approval and anchors never change.
 - **#6 / PR #14:** no change to its scope.
   - S3 relies on manual revisions carrying `claimAttribution`, which is already in #6 §5.1.
   - `claimAttribution.basis` travels inside node snapshots as part of `claimAttribution`. It is not a separate change type.
-  - S4's guard applies at #6 op accept for `merge_nodes`.
+  - S4's confirmation check runs in #6's decision protocol (step 4) for `merge_nodes`. The §5.3.1 invariant runs in #6 §4.2 validation and in `applyPatch`.
+  - S3 reuses the #6 commit CAS for node writes and adds its own source CAS slot (`source_metadata_changes`).
 - **#9 conversation ingestion:**
   - Conversation-produced nodes **must** set `basis` per §5.1 (speaker-turn cue → `content`, per-occurrence source origin only → `source`, model claim → `model`, `ai_generated` → `generated`).
   - #9 producers never emit attribution corrections or `merge_nodes`, which #9 already forbids. Reclassification stays human-only through §5.2/§5.3.
   - A reapply on a conversation source touches only `source`-basis nodes.
   - #9's composer keeps its own per-attachment origin. S1 covers only the standalone `ImportPanel`, using the same labels and the same `unknown` default.
 - **#16 open format / import-export:**
-  - Archives and snapshots **must** round-trip the source detail fields, `claimAttribution.basis`, and correction history (events + revisions) losslessly.
+  - **Field coverage (Snapshot and Archive):** a Graph Snapshot at revision `r` carries each node's `claimAttribution` including `basis` as of `r` (from #6 node snapshots). For each source, it carries the origin and detail fields as of `r`, which is the latest `source_metadata_changes` row with `at_head_seq <= r`, or the baseline when there is none. A Snapshot carries no correction history.
+  - **History coverage (Archive only):** the Workspace Archive carries `source_metadata_changes`, events and #6 revisions/changes losslessly. This document places no history requirement on Snapshots.
+  - Revisions before `0005` read sources at their `0005` baseline, and the Snapshot labels source metadata history as incomplete for them.
   - Importing an archive never re-derives, upgrades or defaults attribution to `personal`. A missing `basis` imports as `legacy`, and a missing origin as `unknown`.
   - An attribution change inside an externally supplied Graph Patch is not a human correction. It must either go through review as a proposal or be reported as unsupported. It must never be applied as basis `human` without explicit user action.
 - **#20 retrieval:** any perspective filter uses `perspectiveBucket` / `matchesPerspective`, and returned entities include `claimAttribution` (with `basis`).
@@ -224,10 +304,10 @@ Verification runs locally only: `node:sqlite` tests plus local Wrangler D1 (`--p
 | --- | --- | --- | --- | --- |
 | **C1** | S1 | Drop three `.md` files. Set origins personal / external / leave unknown. Import. Then repeat with one file failing validation (e.g. empty content) | The three sources persist with exactly those origins (`GET /api/sources`, reload, export). In the failure run, the failed file stays staged with its chosen origin, the others are imported once, and there are no duplicates | Component/unit test + local HTTP output |
 | **C2** | S2 | Import the canonical 7-line mixed sample (`origin: mixed`) plus a personal note and an external report, then accept. Toggle each perspective bucket and combinations. Reload with `?perspective=external,ai` | Default: all nodes visible and no new canvas chrome. Each bucket shows exactly the nodes with matching `perspectiveBucket` (L5 under AI, L6/L7 under Mixed / unknown), and the selected node stays visible. The status line shows "Showing N of T". Positions are unchanged and no revision or event is written. The URL filter survives reload. Search follows the filter and shows the "more outside" row | Unit tests for `perspectiveBucket`/`matchesPerspective` + local UI screenshots or recording |
-| **C3** | S3 | Migrate a DB seeded at `0003` with heuristic, agentaab, legacy, manual and merged nodes to `0005` | `claim_basis` follows the §5.1 table for each seeded row. The evidence-string drift test exists and passes | Migration test output |
-| **C4** | S3 | `PATCH /api/sources/:id` on the mixed sample source: origin → `personal`, `dryRun` then real with `reapplyToNodes: true`. Also set author, URL and date. Invalid inputs: bad origin, `javascript:` URL, `2026-13-01`, other-workspace ID | The reapply set is L6 and L7, the only `source`-basis nodes. L2–L5 are reported under `skipped.content`. L7 becomes `personal`. L6 (`> Evidence:`) re-derives to `unknown` (quoted in a non-external source), so it is not written or listed in `updatedNodeIds`. The dry run and the real run report the same IDs. Source content is byte-identical. One `source` event and one #6 manual revision exist, and the revision diff shows only the `claimAttribution` changes. The details persist across reload and in export. Invalid inputs return `400`, and the cross-workspace ID returns `404` | Repository + HTTP test output, revision diff JSON |
-| **C5** | S3 | Correct L3 (`external`) to `personal` with a reason. Try `personal` on an `ai_generated` node | L3 becomes `personal`, basis `human`, with evidence including the reason. Authorship, generation, approval and anchors are unchanged. `GET /api/nodes/:id/revisions` and #6 history show before/after attribution, and the #6 anchor row still says `external · Analyst (SemiAnalysis)`. The Inspector shows "Originally extracted as". The `ai_generated` case returns `422 ATTRIBUTION_NOT_ALLOWED` and nothing changes | Test output + Inspector screenshot |
-| **C6** | S4 | Analyst report "HBM supply will be constrained" (external) and personal note "HBM demand may be overestimated" (personal). Manual-merge external into personal without the flag, then with it. Exercise a conflicting merge candidate in ProposalPage | Without the flag: `409 ATTRIBUTION_CONFLICT` and the graph is unchanged. With the flag: `mixed`, basis `merge`, and both originals recoverable (events + #6 anchors). The candidate UI defaults to Keep separate, and Link as `contradicts` creates the edge with both nodes intact. A same-perspective merge behaves exactly as before | Test + local HTTP/UI output |
+| **C3** | S3 | Migrate a DB seeded at `0004` with: structural nodes for each of the four evidence strings and for unknown/null; an `ai_extracted` node whose evidence is exactly `Inherited from external source`; a pre-`0003` agentaab node (`unknown`/null); a manual `unknown`/null node; a manual `personal` node; a merged node | Only the structural rows become `source`. The `ai_extracted` same-string node, the pre-`0003` agentaab node and both manual nodes stay `legacy`. The merged node is `merge`. Existing sources have `metadata_seq = 0` and no history rows. The evidence-string drift test exists and passes | Migration test output |
+| **C4** | S3 | `PATCH /api/sources/:id` on the mixed sample source: origin → `personal`, `dryRun` then real with `reapplyToNodes: true`. Also set author, URL and date. Invalid inputs: bad origin, `javascript:` URL, `2026-13-01`, other-workspace ID | The reapply set is L6 and L7, the only `source`-basis nodes. L2–L5 are reported under `skipped.content`. L7 becomes `personal`. L6 (`> Evidence:`) re-derives to `unknown` (quoted in a non-external source), so it is not written or listed in `updatedNodeIds`, and is counted under `skipped.unchanged`. The dry run and the real run (sent with the dry run's `expected`) report the same IDs. Source content is byte-identical. One `source` event, one `source_metadata_changes` row (seq 1, with `graph_revision_seq` set) and one #6 manual revision exist, and the revision diff shows only L7's `claimAttribution` change. A fixture line `- > Evidence: …` is treated as quoted both at import and on reapply. **Concurrency:** after the dry run, correct L7 to `human` and then send the real request. It returns `409 STALE_HEAD` with a fresh body that no longer lists L7, and nothing is written. Two racing metadata-only PATCHes: exactly one succeeds, and the other gets `409 STALE_SOURCE`. **Metadata-only:** setting author, URL and date writes a history row with `graph_revision_seq = null` and no #6 revision. The values persist across reload and in export. Invalid inputs return `400`, and the cross-workspace ID returns `404` | Repository + HTTP test output, revision diff JSON, `GET /api/sources/:id/history` |
+| **C5** | S3 | Correct L3 (`external`) to `personal` with a reason. Try `personal` on an `ai_generated` node | L3 becomes `personal`, basis `human`, with evidence including the reason. Authorship, generation, approval and anchors are unchanged. `GET /api/nodes/:id/revisions` and #6 history show before/after attribution, and the #6 anchor row still says `external · Analyst (SemiAnalysis)`. The Inspector shows "Originally extracted as". The `ai_generated` case returns `422 ATTRIBUTION_NOT_ALLOWED` and nothing changes. The same rule is checked through review: a `POST /api/patches` with `update_node.set.claimAttribution = personal` on an `ai_generated` node, and an `add_node` snapshot with `ai_generated` + `personal`, are rejected at creation with `422`. An op edited during review to that value is rejected on edit. The commit and preview paths (`applyPatch`) reject a seeded invalid op. A test archive whose current state has such a node is rejected on restore | Test output + Inspector screenshot |
+| **C6** | S4 | Analyst report "HBM supply will be constrained" (external) and personal note "HBM demand may be overestimated" (personal). Manual-merge external into personal without a confirmation, then with one. Exercise a conflicting merge candidate in ProposalPage. Then run a #6 decision that selects two `merge_nodes` ops (one conflicting, one not) and confirms only the non-conflicting one. Then confirm, correct one side's attribution, and resend the old confirmation | No confirmation: `409 ATTRIBUTION_CONFLICT` (`unconfirmed`) and the graph is unchanged. With a matching confirmation: `mixed`, basis `merge`, and both originals recoverable (events + #6 anchors). The mixed selection returns `409` for the whole request, and neither op is applied. The stale confirmation returns `409` (`stale`) with nothing written. The candidate UI defaults to Keep separate. Link as `contradicts` creates the edge with both nodes intact: on accepted nodes as a manual revision, and on a draft as a rejected merge op plus a new reviewable `add_edge` patch. A same-perspective merge behaves exactly as before | Test + local HTTP/UI output |
 | **C7** | S4 | "Make my own version" from the external analyst node | A new node with origin `personal` and basis `human`, linked `derived_from` beneath the original. The original's attribution, anchors and status are unchanged | Test + UI screenshot |
 
 When C1–C7 pass locally and are merged, #3 can be closed. The closing comment lists the §9 production-only checks as "pending production". They run after the Access-protected deployment, which happens only once all issues pass acceptance.
