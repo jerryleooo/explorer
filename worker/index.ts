@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError, type GraphRepository } from "../src/domain/repository";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
 import { exploreNextLayer } from "../src/import/exploreNext";
@@ -13,6 +13,7 @@ import {
   parseAckCursor,
   parseDecideOperations,
   parseDiffFrom,
+  parseDiffPart,
   parseDiffTo,
   parseEdgeType,
   parseEditOperation,
@@ -26,6 +27,7 @@ import {
   parseNodePatch,
   parseNonNegativeInt,
   parsePatchProposal,
+  parseRefresh,
   parseTitle,
 } from "./validation";
 
@@ -126,7 +128,9 @@ app.get("/diff", async (c) => {
     const bounds = await c.var.repo.resolveTimeRange(fromTime, toTime);
     if (!bounds.available) return c.json(bounds);
     const diff = await c.var.repo.diffRevisions(bounds.fromSeq ?? bounds.seq, bounds.toSeq ?? bounds.seq, parseDiffProjection(c));
-    return c.json({ ...diff, ...bounds, empty: bounds.empty ?? diff.entries.length === 0 });
+    // A later page is pinned to the first page's revisions by its cursor.
+    const pinned = { fromSeq: diff.from.seq, toSeq: diff.to.kind === "revision" ? diff.to.seq : diff.from.seq };
+    return c.json({ ...diff, ...bounds, ...pinned, empty: pinned.fromSeq === pinned.toSeq });
   }
   const from = parseDiffFrom(c.req.query("from"));
   const to = parseDiffTo(c.req.query("to"));
@@ -156,7 +160,15 @@ app.post("/cursors/last_seen/ack", async (c) => {
   return c.json(await c.var.repo.ackCursor(revisionSeq, "last_seen"));
 });
 
-app.post("/patches", async (c) => c.json(await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json())), 201));
+/** A replayed creation returns the stored body unchanged; only the header says it is a replay (§4.1.1). */
+function creationResponse<T extends { replayed?: boolean }>(c: Context<AppEnv>, { replayed, ...body }: T) {
+  if (replayed) c.header("Idempotency-Replayed", "true");
+  return c.json(body, 201);
+}
+
+const headerKey = (c: Context<AppEnv>) => ({ idempotencyKey: c.req.header("Idempotency-Key") || undefined });
+
+app.post("/patches", async (c) => creationResponse(c, await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json()))));
 
 app.post("/nodes", async (c) => c.json(await c.var.repo.createNode(parseNewNode(await c.req.json())), 201));
 app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.param("id"), parseNodePatch(await c.req.json()))));
@@ -169,7 +181,7 @@ app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await c.req.json().catch(() => undefined));
   const agentaab = agentaabConfigFrom(c.env);
   const extractor = useAi && agentaab ? new AgentaabGraphExtractor(agentaab) : null;
-  return c.json(await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, c.req.header("Idempotency-Key") || undefined), 201);
+  return creationResponse(c, await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, { ...headerKey(c), useAi }));
 });
 app.get("/nodes/:id/revisions", async (c) => c.json(await c.var.repo.listRevisions(c.req.param("id"))));
 
@@ -185,27 +197,40 @@ app.delete("/edges/:id", async (c) => {
 
 app.post("/imports", async (c) => {
   const { extractor, ...request } = parseImport(await c.req.json());
-  const idempotencyKey = c.req.header("Idempotency-Key") || undefined;
-  return c.json(await importSource(c.var.repo, extractorFor(c.env, extractor), { ...request, idempotencyKey }), 201);
+  const submission = { ...request, ...headerKey(c), extractorChoice: extractor };
+  return creationResponse(c, await importSource(c.var.repo, extractorFor(c.env, extractor), submission));
 });
 app.get("/proposals", async (c) => c.json(await c.var.repo.listProposals()));
 app.get("/proposals/:id", async (c) => c.json(await c.var.repo.getProposal(c.req.param("id"))));
-app.get("/proposals/:id/diff", async (c) => c.json(await c.var.repo.getProposalDiff(c.req.param("id"))));
+app.get("/proposals/:id/diff", async (c) => {
+  const part = parseDiffPart(c.req.query("part"));
+  const diff = await c.var.repo.getProposalDiff(c.req.param("id"));
+  if (!diff.available || part === "all") return c.json(diff);
+  const { available, proposalId, inputBaseSeq, inputBaseKind, inputPatchHash, historyComplete } = diff;
+  const bounds = { available, proposalId, inputBaseSeq, inputBaseKind, inputPatchHash, historyComplete };
+  // `proposed` carries only immutable bounds; the other parts also say which head they were read at.
+  if (part === "proposed") return c.json({ ...bounds, proposed: diff.proposed });
+  const live = { ...bounds, reviewBaseSeq: diff.reviewBaseSeq, headSeq: diff.headSeq, resultRevisionSeqs: diff.resultRevisionSeqs };
+  return c.json({ ...live, [part]: diff[part] });
+});
 app.patch("/proposals/:id/operations/:opId", async (c) =>
   c.json(await c.var.repo.editOperation(c.req.param("id"), c.req.param("opId"), parseEditOperation(await c.req.json()))),
 );
 app.post("/proposals/:id/decisions", async (c) =>
   c.json(await c.var.repo.decideOperations(c.req.param("id"), parseDecideOperations(await c.req.json()))),
 );
-app.post("/proposals/:id/refresh", async (c) => c.json(await c.var.repo.refreshProposal(c.req.param("id"))));
+app.post("/proposals/:id/refresh", async (c) => {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  return c.json(await c.var.repo.refreshProposal(c.req.param("id"), parseRefresh(body, headerKey(c).idempotencyKey)));
+});
 app.post("/proposals/:id/accept", async (c) => {
   const nodeIds = parseAcceptProposal(await c.req.json().catch(() => undefined));
-  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), nodeIds));
+  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), nodeIds, headerKey(c)));
 });
-app.post("/proposals/:id/discard", async (c) => c.json(await c.var.repo.discardProposal(c.req.param("id"))));
+app.post("/proposals/:id/discard", async (c) => c.json(await c.var.repo.discardProposal(c.req.param("id"), headerKey(c))));
 app.post("/proposals/:id/merge-candidates", async (c) => {
   const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(await c.req.json());
-  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision));
+  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, headerKey(c)));
 });
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));

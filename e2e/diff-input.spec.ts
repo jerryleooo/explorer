@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { SMALL, seedSmall } from "../scripts/seed-diff-fixture.mjs";
-import { lens, mode, node, nodeIds, openInput, rowIds, rows, settle, stableIds, useApp } from "./helpers";
+import { lens, mode, node, nodeIds, openInput, rowIds, rows, settle, useApp } from "./helpers";
 
 const app = useApp((api) => seedSmall(api));
 
@@ -65,7 +65,7 @@ test("AC1 Diff encodes each kind of change and its counts match the preview", as
   await expect(page.locator(".react-flow__edge").filter({ hasText: "+ link" })).not.toHaveCount(0);
 
   const diff = await app.get(`/proposals/${app.seed.proposals.b1}/diff`);
-  expect(stableIds(await rowIds(page))).toEqual(stableIds(diff.pending.entries.map((e: any) => e.changeId)));
+  expect(await rowIds(page)).toEqual(diff.pending.entries.map((e: any) => e.changeId).sort());
   const summary = diff.pending.totalSummary;
   const shown = page.getByRole("list", { name: "Change summary" });
   const expectLine = async (count: number, one: string, many: string) => {

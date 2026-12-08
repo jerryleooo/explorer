@@ -43,6 +43,20 @@ function nullableStr(value: unknown, field: string): string | null {
   return value === null ? null : str(value, field).trim() || null;
 }
 
+/** Retry safety depends on the client picking one key per intent, so review and creation calls must send it. */
+function requiredKey(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new UnprocessableError("idempotencyKey is required", "IDEMPOTENCY_KEY_REQUIRED");
+  return value;
+}
+
+export function parseRefresh(body: unknown, headerKey: string | undefined): { idempotencyKey: string } {
+  return { idempotencyKey: requiredKey(body === undefined ? headerKey : (object(body).idempotencyKey ?? headerKey)) };
+}
+
+export function parseDiffPart(raw: string | undefined): "proposed" | "pending" | "committed" | "all" {
+  return oneOf(["proposed", "pending", "committed", "all"] as const, raw ?? "all", "part");
+}
+
 function nullableNum(value: unknown, field: string): number | null {
   if (value === null) return null;
   if (typeof value !== "number" || !Number.isFinite(value)) throw new ValidationError(`${field} must be a finite number`);
@@ -380,8 +394,9 @@ export function parsePatchProposal(body: unknown): NewPatchProposal {
     domain: o.domain === undefined ? undefined : str(o.domain, "domain"),
     inputKind: o.inputKind === undefined ? undefined : oneOf(["import", "explore_next", "patch"] as const, o.inputKind, "inputKind"),
     producingClaimOrigin: o.producingClaimOrigin === undefined ? undefined : oneOf(CLAIM_ORIGINS, o.producingClaimOrigin, "producingClaimOrigin"),
+    producingSpeaker: o.producingSpeaker === undefined ? undefined : nullableStr(o.producingSpeaker, "producingSpeaker"),
     operations,
-    idempotencyKey: o.idempotencyKey === undefined ? undefined : str(o.idempotencyKey, "idempotencyKey"),
+    idempotencyKey: requiredKey(o.idempotencyKey),
   };
 }
 
@@ -403,7 +418,7 @@ export function parseDecideOperations(body: unknown): DecideOperationsInput {
     accept,
     reject,
     includeDependencies: o.includeDependencies === true,
-    idempotencyKey: o.idempotencyKey === undefined ? undefined : str(o.idempotencyKey, "idempotencyKey"),
+    idempotencyKey: requiredKey(o.idempotencyKey),
     reason: o.reason === undefined ? undefined : str(o.reason, "reason"),
   };
 }
@@ -429,8 +444,13 @@ export function parseEditOperation(body: unknown): EditOperationInput {
     res.node = nodePatch;
   }
   if (o.edge !== undefined) {
-    res.edge = { type: oneOf(EDGE_TYPES, object(o.edge).type, "edge.type") };
+    const e = object(o.edge);
+    res.edge = {
+      ...(e.type === undefined ? {} : { type: oneOf(EDGE_TYPES, e.type, "edge.type") }),
+      ...(e.sourceId === undefined ? {} : { sourceId: str(e.sourceId, "edge.sourceId") }),
+      ...(e.targetId === undefined ? {} : { targetId: str(e.targetId, "edge.targetId") }),
+    };
   }
-  if (o.idempotencyKey !== undefined) res.idempotencyKey = str(o.idempotencyKey, "idempotencyKey");
+  res.idempotencyKey = requiredKey(o.idempotencyKey);
   return res;
 }

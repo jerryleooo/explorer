@@ -10,6 +10,7 @@ import type {
   Graph,
   GraphRevisionChange,
   NodeKnowledge,
+  NodeSourceAnchor,
 } from "./types";
 
 export interface EdgeKnowledge {
@@ -171,6 +172,42 @@ export function edgeAttributionMeta(edge: ExplorationEdge): DiffEntryAttribution
 }
 
 /** Rebuilds the accepted graph state at the end of the given ordered change stream (starting from baseline). */
+/** One net row per entity per revision: first `before`, last `after`. */
+export function coalesceChanges(changes: readonly GraphRevisionChange[]): GraphRevisionChange[] {
+  const byEntity = new Map<string, GraphRevisionChange>();
+  for (const change of changes) {
+    const key = `${change.entityType}:${change.entityId}`;
+    const first = byEntity.get(key);
+    if (!first) {
+      byEntity.set(key, change);
+      continue;
+    }
+    const gone = change.changeKind === "deleted" || change.changeKind === "merged";
+    const cause = change.cause ?? first.cause;
+    byEntity.set(key, {
+      ...change,
+      id: first.id,
+      before: first.before,
+      changeKind: gone ? change.changeKind : first.before == null ? "created" : "updated",
+      ...(cause === undefined ? {} : { cause }),
+    });
+  }
+  return [...byEntity.values()]
+    .filter((c) => !(c.before == null && (c.after == null || c.changeKind === "merged")))
+    .map((c, ord) => ({ ...c, ord }));
+}
+
+export function reconstructAnchorsFromChanges(changes: readonly GraphRevisionChange[]): NodeSourceAnchor[] {
+  const anchors = new Map<string, NodeSourceAnchor>();
+  for (const c of changes) {
+    if (c.entityType !== "anchor") continue;
+    if (c.changeKind === "deleted" || c.after == null) anchors.delete(c.entityId);
+    else anchors.set(c.entityId, c.after as NodeSourceAnchor);
+  }
+  return [...anchors.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
+/** Frontiers come only from `frontier` rows, so replay does not depend on row order within a revision. */
 export function reconstructGraphFromChanges(changes: readonly GraphRevisionChange[]): Graph {
   const nodes = new Map<string, ExplorationNode>();
   const edges = new Map<string, ExplorationEdge>();
@@ -180,12 +217,8 @@ export function reconstructGraphFromChanges(changes: readonly GraphRevisionChang
     if (c.entityType === "node") {
       if (c.changeKind === "deleted" || c.changeKind === "merged" || c.after == null) {
         nodes.delete(c.entityId);
-        frontiers.delete(c.entityId);
       } else {
-        const snap = c.after as ExplorationNode;
-        nodes.set(c.entityId, snap);
-        if (snap.frontier) frontiers.set(c.entityId, snap.frontier);
-        else if (c.changeKind === "baseline" || c.changeKind === "created") frontiers.delete(c.entityId);
+        nodes.set(c.entityId, c.after as ExplorationNode);
       }
     } else if (c.entityType === "edge") {
       if (c.changeKind === "deleted" || c.after == null) {

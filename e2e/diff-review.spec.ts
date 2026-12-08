@@ -78,6 +78,8 @@ test("AC2 an edited operation is accepted with its edited values", async ({ page
   await openInput(page, app.url, app.seed.proposals.b1);
 
   await row(page, "node-changed", SMALL.titles.hAfter).click();
+  // The title change comes from update_node, so its card must name that operation.
+  await expect(page.getByTestId("change-card").filter({ hasText: "update_node" })).toBeVisible();
   await page.getByTestId("change-card").filter({ hasText: "update_node" }).getByRole("button", { name: /^Edit/ }).click();
   const form = page.getByRole("form", { name: "Edit operation" });
   await form.getByLabel("title").fill(`${SMALL.titles.hAfter}（复核 reviewed）`);
@@ -152,7 +154,7 @@ test("AC9 a comparison with only a blocked operation keeps its review list and s
   });
   // The node moves on before anyone reviews, so refreshing leaves nothing but a conflict.
   expect((await app.api("PATCH", `/nodes/${app.seed.ids.q}`, { status: "blocked" })).status).toBe(200);
-  expect((await app.api("POST", `/proposals/${patch.proposal.id}/refresh`)).status).toBe(200);
+  expect((await app.api("POST", `/proposals/${patch.proposal.id}/refresh`, { idempotencyKey: opId })).status).toBe(200);
   const view = await app.get(`/comparisons/view?compare=input:${patch.proposal.id}`);
   expect(view.layers.pending?.entries ?? []).toEqual([]);
 

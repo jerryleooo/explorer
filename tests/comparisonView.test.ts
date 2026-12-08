@@ -61,7 +61,7 @@ describe("AC1: input comparison snapshots", () => {
     const first = await view(`input:${seed.proposals.b1}`, "&part=original");
     expect(first.after.nodes.some((n) => n.id === "s-e2")).toBe(true);
     expect(first.after.nodes.some((n) => n.id === seed.ids.y)).toBe(false);
-    await api("POST", `/proposals/${seed.proposals.b1}/decisions`, { reject: [`s-b1-h`] });
+    await api("POST", `/proposals/${seed.proposals.b1}/decisions`, { reject: [`s-b1-h`], idempotencyKey: "reject-h" });
     await api("PATCH", `/nodes/${seed.ids.u1}`, { title: "later manual edit" });
     const second = await view(`input:${seed.proposals.b1}`, "&part=original");
     expect(knowledge(second.after)).toEqual(knowledge(first.after));
@@ -77,8 +77,8 @@ async function interleaving() {
   const patch = async (name: string, operations: unknown[]) =>
     (await createPatch(harness.api, { source: { kind: "text", name, content: name }, operations })).proposal.id as string;
   const accept = async (proposalId: string, ops: string[]) => {
-    await harness.api("POST", `/proposals/${proposalId}/refresh`);
-    const res = await harness.api("POST", `/proposals/${proposalId}/decisions`, { accept: ops });
+    await harness.api("POST", `/proposals/${proposalId}/refresh`, { idempotencyKey: crypto.randomUUID() });
+    const res = await harness.api("POST", `/proposals/${proposalId}/decisions`, { accept: ops, idempotencyKey: crypto.randomUUID() });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body.revision.seq as number;
   };
@@ -95,7 +95,7 @@ describe("AC7: interleaved, multi-commit and rebased inputs", () => {
     const r1 = await accept(p1, ["p1-b"]);
     const p2 = await patch("p2", [{ opId: "p2-c", kind: "update_node", nodeId: seed.ids.h, set: { title: "C" } }]);
     const r2 = await accept(p2, ["p2-c"]);
-    const res = await api("PATCH", `/proposals/${p1}/operations/p1-d`, { node: { title: "extra edited" } });
+    const res = await api("PATCH", `/proposals/${p1}/operations/p1-d`, { node: { title: "extra edited" }, idempotencyKey: "edit-p1-d" });
     expect(res.status).toBe(200);
     const r3 = await accept(p1, ["p1-d"]);
 

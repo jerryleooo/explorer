@@ -5,9 +5,12 @@ import type { SqlDatabase, SqlStatement, SqlValue } from "../src/storage/sql";
 
 /** Local SQLite driver used to prove the repository stays within the D1/SQLite common subset. */
 export class NodeSqliteDatabase implements SqlDatabase {
-  readonly db = new DatabaseSync(":memory:");
+  readonly db: DatabaseSync;
 
-  constructor() {
+  /** Pass an already migrated database to wrap it as is. */
+  constructor(existing?: DatabaseSync) {
+    this.db = existing ?? new DatabaseSync(":memory:");
+    if (existing) return;
     this.db.exec("PRAGMA foreign_keys = ON");
     const dir = join(import.meta.dirname, "..", "migrations");
     for (const file of readdirSync(dir).sort()) this.db.exec(readFileSync(join(dir, file), "utf8"));

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SMALL, acceptAll, createPatch, seedSmallBase, smallB1, type FixtureApi } from "../scripts/seed-diff-fixture.mjs";
-import { lens, mode, node, nodeIds, openInput, rowIds, rows, settle, stableIds, useApp, watchWrites } from "./helpers";
+import { lens, mode, node, nodeIds, openInput, rowIds, rows, settle, useApp, watchWrites } from "./helpers";
 
 /** ack at s0, B1 partially accepted (s1), then B4 created on s1 and accepted (s2). */
 async function sequential(api: FixtureApi) {
@@ -54,9 +54,9 @@ test("AC3 navigating, reviewing and reloading never acknowledges", async ({ brow
 test("AC7 each input and the last visit show their own distinct changes", async ({ page }) => {
   const diff = await app.get(`/proposals/${app.seed.b1}/diff`);
   await openInput(page, app.url, app.seed.b1, "&layer=accepted");
-  expect(stableIds(await rowIds(page))).toEqual(stableIds(diff.committed.entries.map((e: any) => e.changeId)));
+  expect(await rowIds(page)).toEqual(diff.committed.entries.map((e: any) => e.changeId).sort());
   await openInput(page, app.url, app.seed.b1, "&layer=pending");
-  expect(stableIds(await rowIds(page))).toEqual(stableIds(diff.pending.entries.map((e: any) => e.changeId)));
+  expect(await rowIds(page)).toEqual(diff.pending.entries.map((e: any) => e.changeId).sort());
   await expect(rows(page).first()).toContainText("Draft");
 
   const b4 = await app.get(`/proposals/${app.seed.b4}/diff`);

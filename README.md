@@ -91,3 +91,7 @@ There is no product auth: put the deployment behind Cloudflare Access for privat
 
 PDF / web page import, R2 attachments, semantic (embedding) search, reopen suggestions from new evidence,
 paragraph-level provenance, restoring a prior revision from the UI, the Tauri desktop app.
+
+**Undo / revert is not implemented.** Revision history is append-only and can be read and compared, but there is no
+command that reverses a revision. When added (deferred, P1), a revert will be a new compensating revision that is
+checked for conflicts with later changes; it will never rewrite or delete history.

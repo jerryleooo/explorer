@@ -90,12 +90,6 @@ export const layer = (page: Page, name: "All" | "Accepted" | "Pending") =>
 
 export const rows = (page: Page) => page.getByRole("listbox", { name: "Changes" }).getByRole("option");
 export const rowIds = (page: Page) => rows(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-change-id")!).sort());
-/**
- * #14 gives a not-yet-committed source anchor a random id on every request, so its
- * changeId differs between the page's fetch and the test's. Compare those by count.
- */
-export const stableIds = (ids: string[]) => ids.map((id) => (id.startsWith("anchor:") ? "anchor:*" : id)).sort();
-
 export const currentChange = (page: Page) => new URL(page.url()).searchParams.get("change");
 
 /** Records every request that would decide on a proposal or acknowledge the cursor. */

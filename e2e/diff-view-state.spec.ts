@@ -11,7 +11,7 @@ import {
   openInput,
   rows,
   settle,
-  stableIds,
+ 
   transform,
   useApp,
   watchWrites,
@@ -112,8 +112,8 @@ test("AC10 lens by comparison by mode keeps counts, provenance and positions", a
       const card = page.locator(`[data-testid="change-card"][data-change-id="${entry.changeId}"]`);
       await expect(card).toBeVisible();
       for (const opId of entry.opIds) await expect(card).toContainText(opId);
-      expect(stableIds(await rows(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-change-id")!)))).toEqual(
-        stableIds(entries.map((e: any) => e.changeId)),
+      expect((await rows(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-change-id")!))).sort()).toEqual(
+        entries.map((e: any) => e.changeId).sort(),
       );
     }
   }
@@ -153,7 +153,7 @@ test("AC10 Back to Context returns to the run origin, also after a reload", asyn
 });
 
 test("AC10 Back explains when the origin's selection no longer exists", async ({ page }) => {
-  await openInput(page, app.url, app.seed.proposals.b2, "&lens=full");
+  await openInput(page, app.url, app.seed.proposals.b1, "&lens=full");
   const doomed = (await app.api("POST", "/nodes", { type: "finding", title: "临时节点 temporary", domain: SMALL.domain, x: -340, y: 170, parent: { nodeId: app.seed.ids.q, edgeType: "led_to" } })).body.node.id;
   await page.reload();
   await settle(page);

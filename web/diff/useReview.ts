@@ -89,16 +89,18 @@ export function useReview(proposalId: string | null, ops: ReviewOp[], onDone: (m
 
   const discard = useCallback(() => {
     if (!proposalId || !confirm("Discard this input? Pending operations are rejected; the accepted map is unchanged.")) return;
+    const idempotencyKey = crypto.randomUUID();
     void run(async () => {
-      await api.discardProposal(proposalId);
+      await api.discardProposal(proposalId, idempotencyKey);
       return "Input discarded.";
     });
   }, [proposalId, run]);
 
   const refreshReview = useCallback(() => {
     if (!proposalId) return;
+    const idempotencyKey = crypto.randomUUID();
     void run(async () => {
-      const result = await api.refreshProposal(proposalId);
+      const result = await api.refreshProposal(proposalId, idempotencyKey);
       return result.conflicts.length
         ? `Refreshed on rev ${result.head}. Re-review the ${result.conflicts.length} conflicting operations.`
         : `Refreshed on rev ${result.head}. Re-review before accepting.`;

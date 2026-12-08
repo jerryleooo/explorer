@@ -1,4 +1,4 @@
-import { NotFoundError, type GraphRepository } from "../domain/repository";
+import { NotFoundError, type CreationReceipt, type GraphRepository } from "../domain/repository";
 import type { EdgeType, ExplorationNode, ExtractedNode, Extraction, Proposal } from "../domain/types";
 import type { GraphExtractor } from "./extraction";
 import { sanitizeExtraction } from "./extraction";
@@ -322,7 +322,17 @@ export async function exploreNextLayer(
   repo: GraphRepository,
   nodeId: string,
   aiExtractor?: GraphExtractor | null,
-  idempotencyKey?: string,
+  submission: { idempotencyKey?: string; useAi?: boolean } = {},
+): Promise<Proposal & { replayed?: boolean }> {
+  const request = { endpoint: "POST /api/nodes/:id/explore", nodeId, useAi: submission.useAi ?? false };
+  return repo.withCreationKey(submission.idempotencyKey, request, (receipt) => proposeNextLayer(repo, nodeId, aiExtractor, receipt));
+}
+
+async function proposeNextLayer(
+  repo: GraphRepository,
+  nodeId: string,
+  aiExtractor: GraphExtractor | null | undefined,
+  receipt: CreationReceipt | undefined,
 ): Promise<Proposal> {
   const node = await repo.getNode(nodeId);
   if (!node) throw new NotFoundError(`node ${nodeId} not found`);
@@ -362,6 +372,6 @@ export async function exploreNextLayer(
     mergeCandidates: extraction.mergeCandidates,
     attachTo: { nodeId: node.id, edgeType },
     inputKind: "explore_next",
-    idempotencyKey,
+    receipt,
   });
 }

@@ -14,12 +14,12 @@
     "height": 900
   },
   "timingsMs": {
-    "loadToFirstRegionFocus": 293,
-    "regionSwitch": 309,
-    "lensToFull": 135,
-    "modeToBefore": 74,
-    "modeToAfter": 73,
-    "lensToChanges": 552
+    "loadToFirstRegionFocus": 436,
+    "regionSwitch": 331,
+    "lensToFull": 54,
+    "modeToBefore": 71,
+    "modeToAfter": 62,
+    "lensToChanges": 102
   },
   "renderedNodes": {
     "context/diff": 19,

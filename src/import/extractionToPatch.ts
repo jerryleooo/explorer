@@ -24,9 +24,9 @@ export async function hashSourceContent(content: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** NFKC, case-fold, collapse whitespace, strip trailing punctuation. */
+/** NFKC, case-fold, collapse whitespace, strip trailing sentence punctuation ("C++" and "C#" are not "C"). */
 export function normalizeClaimText(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim().replace(/[\p{P}\p{S}]+$/u, "");
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?,;:。、]+$/u, "");
 }
 
 export function normalizeClaimTitle(title: string): string {
@@ -120,10 +120,10 @@ export function extractionToPatch(
   acceptedGraph: Graph,
   opts: ExtractionToPatchOptions,
 ): ExtractionPatchResult {
-  const acceptedByTitle = new Map<string, ExplorationNode>();
+  const acceptedByTitle = new Map<string, ExplorationNode[]>();
   for (const n of acceptedGraph.nodes) {
     const k = `${n.type}|${normalizeClaimText(n.title)}`;
-    if (!acceptedByTitle.has(k)) acceptedByTitle.set(k, n);
+    acceptedByTitle.set(k, [...(acceptedByTitle.get(k) ?? []), n]);
   }
   const acceptedEdgeKeys = new Set(acceptedGraph.edges.map(edgeKey));
 
@@ -135,8 +135,9 @@ export function extractionToPatch(
   for (const n of extraction.nodes) {
     const claimAttribution = sanitizeClaimAttribution(n.claimAttribution, n.generationType);
     const titleKey = `${n.type}|${normalizeClaimText(n.title)}`;
-    const titled = acceptedByTitle.get(titleKey);
-    const existing = titled && sameClaim(titled, { ...n, claimAttribution }) ? titled : undefined;
+    const sameTitle = acceptedByTitle.get(titleKey) ?? [];
+    const existing = sameTitle.find((candidate) => sameClaim(candidate, { ...n, claimAttribution }));
+    const titled = sameTitle[0];
 
     if (existing) {
       keyToNodeId.set(n.key, existing.id);
@@ -185,7 +186,7 @@ export function extractionToPatch(
       opId,
       kind: "add_node",
       node: spec,
-      ...(titled && !existing
+      ...(titled
         ? { possibleDuplicateOf: { nodeId: titled.id, reason: "same type and normalized title, but body, speaker, origin, confidence, or status differs" } }
         : {}),
     });

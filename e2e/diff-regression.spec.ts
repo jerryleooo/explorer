@@ -24,6 +24,44 @@ async function connect(page: Page, sourceId: string, targetId: string) {
 const linked = async (sourceId: string, targetId: string) =>
   (await app.get("/graph")).edges.some((e: any) => e.sourceId === sourceId && e.targetId === targetId);
 
+// These two run before the interaction tests, whose edits make parts of B1 stale.
+test("AC5 every status stays readable without colour", async ({ page }) => {
+  await openInput(page, app.url, app.seed.proposals.b1, "&lens=full");
+  await page.addStyleTag({ content: "html { filter: grayscale(1); }" });
+  const canvas = page.locator(".canvas");
+  for (const mark of ["+ Draft", "Δ Draft", "Draft removal", "Draft merge", "Reopened", "+ link"]) {
+    await expect(canvas.getByText(mark, { exact: false }).first()).toBeVisible();
+  }
+  await expect(node(page, app.seed.ids.y).locator(".card")).toHaveCSS("border-top-style", "dotted");
+  await expect(page.getByRole("listbox", { name: "Changes" })).toContainText(SMALL.titles.y);
+  await page.screenshot({ path: "e2e/artifacts/grayscale-b1.png" });
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`AC5 no serious accessibility violations (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const check = async (name: string) => {
+      const results = await new AxeBuilder({ page }).analyze();
+      const serious = results.violations
+        .filter((v) => v.impact === "serious" || v.impact === "critical")
+        .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target.join(" ")} (${n.any[0]?.message ?? ""})`).join(" | ")}`);
+      expect(serious, name).toEqual([]);
+    };
+    await openInput(page, app.url, app.seed.proposals.b1, "&lens=full");
+    await check("diff workspace");
+    await rows(page).and(page.locator('[data-change-type="node-removed"]')).click();
+    await settle(page);
+    await check("ghost inspector");
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Revision history" }).getByRole("listitem").first()).toBeVisible();
+    await check("history panel");
+    await app.api("PATCH", `/nodes/${app.seed.ids.u2}`, { body: `changed ${scheme}` });
+    await page.goto(app.url);
+    await expect(page.getByTestId("whats-changed")).toBeVisible();
+    await check("home with What's Changed");
+  });
+}
+
 for (const view of ["Exploration", "Diff"] as const) {
   test(`AC5 ${view}: focus, depth, expand, search, drag, connect, frontier and inspector still work`, async ({ page }) => {
     const { ids } = app.seed;
@@ -83,18 +121,6 @@ for (const view of ["Exploration", "Diff"] as const) {
   });
 }
 
-test("AC5 every status stays readable without colour", async ({ page }) => {
-  await openInput(page, app.url, app.seed.proposals.b1, "&lens=full");
-  await page.addStyleTag({ content: "html { filter: grayscale(1); }" });
-  const canvas = page.locator(".canvas");
-  for (const mark of ["+ Draft", "Δ Draft", "Draft removal", "Draft merge", "Reopened", "+ link"]) {
-    await expect(canvas.getByText(mark, { exact: false }).first()).toBeVisible();
-  }
-  await expect(node(page, app.seed.ids.y).locator(".card")).toHaveCSS("border-top-style", "dotted");
-  await expect(page.getByRole("listbox", { name: "Changes" })).toContainText(SMALL.titles.y);
-  await page.screenshot({ path: "e2e/artifacts/grayscale-b1.png" });
-});
-
 test("AC5 the change list is fully operable from the keyboard", async ({ page }) => {
   await openInput(page, app.url, app.seed.proposals.b1);
   const list = page.getByRole("listbox", { name: "Changes" });
@@ -125,28 +151,3 @@ test("AC5 the change list is fully operable from the keyboard", async ({ page })
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("layer-totals")).toContainText("Accepted changes 1");
 });
-
-for (const scheme of ["light", "dark"] as const) {
-  test(`AC5 no serious accessibility violations (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme });
-    const check = async (name: string) => {
-      const results = await new AxeBuilder({ page }).analyze();
-      const serious = results.violations
-        .filter((v) => v.impact === "serious" || v.impact === "critical")
-        .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target.join(" ")} (${n.any[0]?.message ?? ""})`).join(" | ")}`);
-      expect(serious, name).toEqual([]);
-    };
-    await openInput(page, app.url, app.seed.proposals.b1, "&lens=full");
-    await check("diff workspace");
-    await rows(page).and(page.locator('[data-change-type="node-removed"]')).click();
-    await settle(page);
-    await check("ghost inspector");
-    await page.getByRole("button", { name: "History", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Revision history" }).getByRole("listitem").first()).toBeVisible();
-    await check("history panel");
-    await app.api("PATCH", `/nodes/${app.seed.ids.u2}`, { body: `changed ${scheme}` });
-    await page.goto(app.url);
-    await expect(page.getByTestId("whats-changed")).toBeVisible();
-    await check("home with What's Changed");
-  });
-}

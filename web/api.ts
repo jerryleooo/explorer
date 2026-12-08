@@ -40,10 +40,10 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: { ...(body === undefined ? undefined : { "content-type": "application/json" }), ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
@@ -60,7 +60,6 @@ export const api = {
   decide: (id: string, input: DecideOperationsInput) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
   editOperation: (id: string, opId: string, input: EditOperationInput) =>
     request<PatchOperation>("PATCH", `/proposals/${id}/operations/${encodeURIComponent(opId)}`, input),
-  refreshProposal: (id: string) => request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`),
   lastSeen: () => request<CursorStatus>("GET", "/cursors/last_seen"),
   ackLastSeen: (revisionSeq: number) => request<CursorStatus>("POST", "/cursors/last_seen/ack", { revisionSeq }),
   head: () => request<{ seq: number }>("GET", "/revisions/head"),
@@ -84,7 +83,8 @@ export const api = {
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),
   acceptProposal: (id: string, nodeIds?: string[]) =>
     request<Proposal>("POST", `/proposals/${id}/accept`, nodeIds ? { nodeIds } : undefined),
-  discardProposal: (id: string) => request<Proposal>("POST", `/proposals/${id}/discard`),
+  refreshProposal: (id: string, idempotencyKey: string) => request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`, { idempotencyKey }),
+  discardProposal: (id: string, idempotencyKey: string) => request<Proposal>("POST", `/proposals/${id}/discard`, undefined, idempotencyKey),
   resolveMerge: (id: string, proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep") =>
     request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, { proposedNodeId, existingNodeId, decision }),
   sources: () => request<Source[]>("GET", "/sources"),

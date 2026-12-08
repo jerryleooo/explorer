@@ -62,7 +62,8 @@ test("AC11 screenshots of every comparison state", async ({ page }) => {
     await settle(page);
     await shot(page, `b1-partial-${name.toLowerCase()}`);
   }
-  await layer(page, "All");
+  // A freshly loaded review, so no refetch can race the edit below.
+  await openInput(page, app.url, proposals.b1);
 
   // Someone else changes R while this review is open.
   expect((await app.api("PATCH", `/nodes/${ids.r}`, { status: "blocked" })).status).toBe(200);

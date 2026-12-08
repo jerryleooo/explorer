@@ -3,10 +3,17 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { D1SqlDatabase } from "../src/storage/d1";
+import type { SqlDatabase } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { D1Shim } from "./d1Shim";
+import { NodeSqliteDatabase } from "./nodeSqlite";
 
-describe("AC6: migration 0001-0003 seeded -> 0004 preserves all data and establishes labelled baseline", () => {
+const DRIVERS: Array<[string, (sqlite: DatabaseSync) => SqlDatabase]> = [
+  ["NodeSqliteDatabase", (sqlite) => new NodeSqliteDatabase(sqlite)],
+  ["D1SqlDatabase(d1Shim)", (sqlite) => new D1SqlDatabase(new D1Shim({ sqlite, skipMigrations: true }).asD1Database())],
+];
+
+describe.each(DRIVERS)("[%s] AC6: migration 0001-0003 seeded -> 0004 preserves all data and establishes labelled baseline", (_name, wrap) => {
   it("migrates live pre-0004 data without loss, synthesizes open draft ops with stable IDs, marks legacy resolved proposal unavailable, and exports all sections", async () => {
     const rawDb = new DatabaseSync(":memory:");
     rawDb.exec("PRAGMA foreign_keys = ON");
@@ -51,8 +58,7 @@ describe("AC6: migration 0001-0003 seeded -> 0004 preserves all data and establi
     // Apply 0004 migration on top of live data
     rawDb.exec(readFileSync(join(migrationsDir, "0004_graph_revisions.sql"), "utf8"));
 
-    const shim = new D1Shim({ sqlite: rawDb, skipMigrations: true });
-    const repo = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()), {
+    const repo = new SqlGraphRepository(wrap(rawDb), {
       now: () => new Date("2026-12-08T10:00:00.000Z"),
     });
 
@@ -86,6 +92,7 @@ describe("AC6: migration 0001-0003 seeded -> 0004 preserves all data and establi
       { kind: "add_edge", edgeId: "draft-edge" },
     ]);
     expect(openView.operations.every((o) => o.decision?.legacy === true)).toBe(true);
+    expect(await repo.getProposalDiff("prop-open")).toMatchObject({ inputBaseKind: "migrated_baseline", historyComplete: false });
 
     // Accepting the legacy open proposal commits revision 1 preserving stable draft IDs
     const accepted = await repo.acceptProposal("prop-open");

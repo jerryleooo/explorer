@@ -35,7 +35,7 @@ describe("AC2: review sequences the workspace sends", () => {
     const id = (await createPatch(api, smallB1(seed))).proposal.id;
     await api("PATCH", `/nodes/${seed.ids.h}`, { title: "moved underneath" });
     const head = await get("/revisions/head");
-    const res = await api("POST", `/proposals/${id}/decisions`, { accept: ["c-b1-h"] });
+    const res = await api("POST", `/proposals/${id}/decisions`, { accept: ["c-b1-h"], idempotencyKey: "stale" });
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("STALE_CONFLICT");
     expect(await get("/revisions/head")).toEqual(head);
@@ -80,7 +80,7 @@ describe("AC3: the comparison endpoint only reads", () => {
     const seed = await seedSmallBase(api, "big");
     const operations = Array.from({ length: 260 }, (_, i) => ({ kind: "add_node", node: { id: `big-${i}`, type: "finding", title: `n${i}` } }));
     const created = await createPatch(api, { source: { kind: "text", name: "big", content: "big" }, operations });
-    await api("POST", `/proposals/${created.proposal.id}/decisions`, { accept: "all" });
+    await api("POST", `/proposals/${created.proposal.id}/decisions`, { accept: "all", idempotencyKey: "all-pages" });
     const comparison = await view("last_seen");
     expect(comparison.comparison.beforeSeq).toBe(seed.baseSeq);
     expect(comparison.layers.accepted.entries).toHaveLength(260);

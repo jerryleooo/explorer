@@ -144,10 +144,10 @@ describe("manual merge re-points anchors", () => {
     );
     const updated = changes.find((row) => row.change_kind === "updated" && row.entity_id === extraId);
     const created = changes.find((row) => row.change_kind === "created" && row.quote === seed.e1.provenance.anchor?.quote);
-    expect(updated).toMatchObject({ cause: JSON.stringify({ mergedInto: seed.h.id }) });
+    expect(updated).toMatchObject({ cause: JSON.stringify({ mergedFrom: seed.e1.id, mergedInto: seed.h.id }) });
     expect(created?.entity_id).toBeTruthy();
     expect(created?.entity_id).not.toBe(extraId);
-    expect(created).toMatchObject({ cause: JSON.stringify({ mergedInto: seed.h.id }) });
+    expect(created).toMatchObject({ cause: JSON.stringify({ mergedFrom: seed.e1.id, mergedInto: seed.h.id }) });
   });
 });
 

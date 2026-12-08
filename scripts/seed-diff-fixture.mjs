@@ -87,7 +87,7 @@ function strict(api) {
 const head = async (call) => (await call("GET", "/revisions/head")).seq;
 
 export async function createPatch(api, patch) {
-  return strict(api)("POST", "/patches", patch);
+  return strict(api)("POST", "/patches", { idempotencyKey: crypto.randomUUID(), ...patch });
 }
 
 export async function acceptAll(api, proposalId, key) {

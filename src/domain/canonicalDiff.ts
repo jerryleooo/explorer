@@ -13,6 +13,7 @@ import type {
   BlockedOp,
   ClaimAttribution,
   CommittedDiff,
+  CommittedField,
   DiffEntry,
   DiffFacets,
   DiffKind,
@@ -52,7 +53,33 @@ export interface ComputeDiffOptions {
   toRef?: string;
   omitLiveFields?: boolean;
   headNodeIds?: ReadonlySet<string>;
+  history?: SnapshotHistory;
   blocked?: BlockedOp[];
+}
+
+/** Facts about the rows at or before `from` that the reconstructed state cannot carry. */
+export interface SnapshotHistory {
+  /** Revision of the latest node row, i.e. when its position was captured. */
+  nodeSeqs: ReadonlyMap<string, number>;
+  /** Nodes whose latest frontier row cleared it. */
+  clearedFrontiers: ReadonlySet<string>;
+}
+
+export function snapshotHistory(changes: readonly GraphRevisionChange[]): SnapshotHistory {
+  const nodeSeqs = new Map<string, number>();
+  const clearedFrontiers = new Set<string>();
+  for (const change of changes) {
+    if (change.entityType === "node") nodeSeqs.set(change.entityId, seqOf(change));
+    if (change.entityType !== "frontier") continue;
+    if (change.changeKind === "deleted" || change.after == null) clearedFrontiers.add(change.entityId);
+    else clearedFrontiers.delete(change.entityId);
+  }
+  return { nodeSeqs, clearedFrontiers };
+}
+
+function splitKey(key: string): [GraphRevisionChange["entityType"], string] {
+  const at = key.indexOf(":");
+  return [key.slice(0, at) as GraphRevisionChange["entityType"], key.slice(at + 1)];
 }
 
 const CONTEXT_LIMIT = 20;
@@ -119,7 +146,8 @@ function contextFor(nodeId: string, edges: readonly ExplorationEdge[]): LocatorC
   };
 }
 
-function anchorRefs(nodeId: string, anchors: readonly NodeSourceAnchor[], primary: ExplorationNode["provenance"]["anchor"], claim: ClaimAttribution): AnchorRef[] {
+function anchorRefs(nodeId: string, anchors: readonly NodeSourceAnchor[], provenance: ExplorationNode["provenance"], claim: ClaimAttribution): AnchorRef[] {
+  const primary = provenance.anchor;
   const refs: AnchorRef[] = anchors
     .filter((a) => a.nodeId === nodeId)
     .map((a) => ({
@@ -133,7 +161,7 @@ function anchorRefs(nodeId: string, anchors: readonly NodeSourceAnchor[], primar
   if (primary && !refs.some((r) => r.quote === primary.quote && r.lineStart === primary.lineStart)) {
     refs.unshift({
       anchorId: `primary:${nodeId}`,
-      sourceId: "",
+      sourceId: provenance.sourceId ?? "",
       lineStart: primary.lineStart,
       lineEnd: primary.lineEnd,
       quote: primary.quote,
@@ -147,14 +175,24 @@ interface SideState {
   nodes: Map<string, ExplorationNode>;
   edges: Map<string, ExplorationEdge>;
   anchors: NodeSourceAnchor[];
+  seqs: Map<string, number>;
 }
 
-function cloneSide(graph: Graph, anchors: readonly NodeSourceAnchor[]): SideState {
+function cloneSide(graph: Graph, anchors: readonly NodeSourceAnchor[], history?: SnapshotHistory): SideState {
   return {
     nodes: new Map(graph.nodes.map((n) => [n.id, n])),
     edges: new Map(graph.edges.map((e) => [e.id, e])),
     anchors: anchors.map((a) => ({ ...a })),
+    seqs: new Map(history?.nodeSeqs),
   };
+}
+
+function advance(side: SideState, changes: readonly GraphRevisionChange[], capSeq: number): SideState {
+  for (const change of changes) {
+    applyChange(side, change);
+    if (change.entityType === "node") side.seqs.set(change.entityId, Math.min(seqOf(change), capSeq));
+  }
+  return side;
 }
 
 function applyChange(side: SideState, change: GraphRevisionChange): void {
@@ -193,23 +231,24 @@ function applyChange(side: SideState, change: GraphRevisionChange): void {
   }
 }
 
-function nodeRef(nodeId: string, side: SideState, seq: number, existsAtHead: boolean | undefined): NodeRef {
+type ExistsAtHead = (nodeId: string) => boolean | undefined;
+
+function liveness(exists: boolean | undefined): { existsAtHead?: boolean } {
+  return exists === undefined ? {} : { existsAtHead: exists };
+}
+
+function nodeRef(nodeId: string, side: SideState, seq: number, existsAtHead: ExistsAtHead): NodeRef {
   const node = side.nodes.get(nodeId);
   return {
     nodeId,
     title: node?.title ?? nodeId,
     domain: node?.domain ?? "",
-    position: positionOf(node, seq),
-    ...(existsAtHead === undefined ? {} : { existsAtHead }),
+    position: positionOf(node, side.seqs.get(nodeId) ?? seq),
+    ...liveness(existsAtHead(nodeId)),
   };
 }
 
-function nodeLocator(
-  node: ExplorationNode,
-  side: SideState,
-  seq: number,
-  existsAtHead: boolean | undefined,
-): NodeLocator {
+function nodeLocator(node: ExplorationNode, side: SideState, seq: number, existsAtHead: ExistsAtHead): NodeLocator {
   return {
     nodeId: node.id,
     type: node.type,
@@ -219,14 +258,14 @@ function nodeLocator(
     hasFrontier: node.frontier != null,
     claimAttribution: node.claimAttribution,
     provenance: node.provenance,
-    anchors: anchorRefs(node.id, side.anchors, node.provenance.anchor, node.claimAttribution),
+    anchors: anchorRefs(node.id, side.anchors, node.provenance, node.claimAttribution),
     context: contextFor(node.id, [...side.edges.values()]),
-    position: positionOf(node, seq),
-    ...(existsAtHead === undefined ? {} : { existsAtHead }),
+    position: positionOf(node, side.seqs.get(node.id) ?? seq),
+    ...liveness(existsAtHead(node.id)),
   };
 }
 
-function edgeLocator(edge: ExplorationEdge, side: SideState, seq: number, existsAtHead: boolean | undefined): EdgeLocator {
+function edgeLocator(edge: ExplorationEdge, side: SideState, seq: number, existsAtHead: ExistsAtHead): EdgeLocator {
   return {
     edgeId: edge.id,
     type: edge.type,
@@ -236,9 +275,25 @@ function edgeLocator(edge: ExplorationEdge, side: SideState, seq: number, exists
   };
 }
 
-function anchorLocator(anchor: NodeSourceAnchor): AnchorLocator {
+function anchorLocator(anchor: NodeSourceAnchor, side: SideState): AnchorLocator {
   return {
     anchorId: anchor.id,
+    nodeId: anchor.nodeId,
+    domain: side.nodes.get(anchor.nodeId)?.domain ?? "",
+    sourceId: anchor.sourceId,
+    lineStart: anchor.anchor?.lineStart ?? null,
+    lineEnd: anchor.anchor?.lineEnd ?? null,
+    quote: anchor.anchor?.quote ?? null,
+    claimAttribution: anchor.claimAttribution,
+  };
+}
+
+function frontierLocator(node: ExplorationNode, frontier: FrontierState | null): FrontierLocator {
+  return { nodeId: node.id, domain: node.domain, frontier: frontierKnowledge(frontier), status: node.status };
+}
+
+function anchorKnowledge(anchor: NodeSourceAnchor) {
+  return {
     nodeId: anchor.nodeId,
     sourceId: anchor.sourceId,
     lineStart: anchor.anchor?.lineStart ?? null,
@@ -248,25 +303,22 @@ function anchorLocator(anchor: NodeSourceAnchor): AnchorLocator {
   };
 }
 
-function frontierLocator(nodeId: string, frontier: FrontierState | null, status: NodeStatus): FrontierLocator {
-  return { nodeId, frontier: frontierKnowledge(frontier), status };
+function differingKeys<T extends object>(a: T, b: T): FieldDiff[] {
+  return (Object.keys(a) as (keyof T & string)[])
+    .filter((k) => !deepEqual(a[k], b[k]))
+    .map((k) => ({ field: k, before: a[k], after: b[k] }));
 }
 
 function fieldsFrom(before: unknown, after: unknown): FieldDiff[] {
   if (isNode(before) && isNode(after)) {
-    const a = nodeKnowledge(before);
-    const b = nodeKnowledge(after);
-    return (Object.keys(a) as (keyof typeof a)[])
-      .filter((k) => !deepEqual(a[k], b[k]))
-      .map((k) => ({ field: k, before: a[k], after: b[k] }));
+    const fields = differingKeys(nodeKnowledge(before), nodeKnowledge(after));
+    const anchorBefore = before.provenance.anchor ?? null;
+    const anchorAfter = after.provenance.anchor ?? null;
+    if (!deepEqual(anchorBefore, anchorAfter)) fields.push({ field: "primaryAnchor", before: anchorBefore, after: anchorAfter });
+    return fields;
   }
-  if (isEdge(before) && isEdge(after)) {
-    const a = edgeKnowledge(before);
-    const b = edgeKnowledge(after);
-    return (Object.keys(a) as (keyof typeof a)[])
-      .filter((k) => !deepEqual(a[k], b[k]))
-      .map((k) => ({ field: k, before: a[k], after: b[k] }));
-  }
+  if (isEdge(before) && isEdge(after)) return differingKeys(edgeKnowledge(before), edgeKnowledge(after));
+  if (isAnchor(before) && isAnchor(after)) return differingKeys(anchorKnowledge(before), anchorKnowledge(after));
   if ((before == null || isFrontier(before)) && (after == null || isFrontier(after))) {
     const a = frontierKnowledge(isFrontier(before) ? before : null);
     const b = frontierKnowledge(isFrontier(after) ? after : null);
@@ -281,11 +333,13 @@ function classifyFrontier(
   statusAfter: NodeStatus | null,
   before: FrontierState | null,
   after: FrontierState | null,
+  wasCleared: boolean,
 ): FrontierTransitionKind | null {
   if (statusBefore && statusBefore !== "open" && statusAfter === "open") return "reopened";
   if (statusBefore === "open" && statusAfter && statusAfter !== "open") return "resolved";
   if (before && !after) return "resolved";
-  if (!before && after) return "opened";
+  // A frontier on a node that did not exist at `from` is part of adding the node.
+  if (!before && after) return statusBefore === null ? null : wasCleared ? "reopened" : "opened";
   if (before && after && !deepEqual(frontierKnowledge(before), frontierKnowledge(after))) return "changed";
   return null;
 }
@@ -356,17 +410,16 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
   const fromRef = opts.fromRef ?? changeRef(opts.from, "from");
   const toRef = opts.toRef ?? changeRef(opts.to, "to");
   const toSeq = opts.to.kind === "revision" ? opts.to.seq : opts.to.headSeq;
-  const fromSide = cloneSide(opts.stateAtFrom, opts.anchorsAtFrom ?? []);
-  const toSide = cloneSide(opts.stateAtFrom, opts.anchorsAtFrom ?? []);
+  const fromSide = cloneSide(opts.stateAtFrom, opts.anchorsAtFrom ?? [], opts.history);
   const ordered = [...opts.changes].sort((a, b) => seqOf(a) - seqOf(b) || a.ord - b.ord);
-  for (const change of ordered) applyChange(toSide, change);
+  const toSide = advance(cloneSide(opts.stateAtFrom, opts.anchorsAtFrom ?? [], opts.history), ordered, toSeq);
   const groups = groupChanges(ordered);
-  const omitLive = opts.omitLiveFields === true;
+  const nodeExists: ExistsAtHead = (id) => (opts.omitLiveFields || !opts.headNodeIds ? undefined : opts.headNodeIds.has(id));
   const built: Built[] = [];
   const frontierNodeIds = new Set<string>();
 
   for (const [key, list] of groups) {
-    const [entityType, entityId] = key.split(":") as [GraphRevisionChange["entityType"], string];
+    const [entityType, entityId] = splitKey(key);
     if (entityType !== "frontier") continue;
     const first = list[0]!;
     const last = list[list.length - 1]!;
@@ -374,9 +427,10 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
     const afterF = last.changeKind === "deleted" || last.after == null ? null : isFrontier(last.after) ? last.after : null;
     const nodeBefore = fromSide.nodes.get(entityId) ?? null;
     const nodeAfter = toSide.nodes.get(entityId) ?? null;
-    const statusBefore = nodeBefore?.status ?? (isNode(first.before) ? first.before.status : null);
+    const statusBefore = nodeBefore?.status ?? null;
     const statusAfter = nodeAfter?.status ?? statusBefore;
-    const transition = classifyFrontier(statusBefore, statusAfter, beforeF, afterF);
+    const wasCleared = opts.history?.clearedFrontiers.has(entityId) === true || list.some((c) => c.changeKind === "deleted");
+    const transition = classifyFrontier(statusBefore, statusAfter, beforeF, afterF, wasCleared);
     if (!beforeF && !afterF && !transition) continue;
     const absentFrom = !beforeF && !nodeBefore?.frontier;
     const absentTo = !afterF && !nodeAfter?.frontier;
@@ -396,8 +450,8 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
         kind,
         facets,
         fields: fieldsFrom(beforeF, afterF),
-        before: nodeBefore ? frontierLocator(entityId, beforeF ?? nodeBefore.frontier, nodeBefore.status) : null,
-        after: nodeAfter ? frontierLocator(entityId, afterF ?? nodeAfter.frontier, nodeAfter.status) : null,
+        before: nodeBefore ? frontierLocator(nodeBefore, beforeF ?? nodeBefore.frontier) : null,
+        after: nodeAfter ? frontierLocator(nodeAfter, afterF ?? nodeAfter.frontier) : null,
         revisionChangeIds: list.map((c) => c.id),
         transitions: transitionsOf(list),
         opIds: opIdsOf(list),
@@ -407,7 +461,7 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
   }
 
   for (const [key, list] of groups) {
-    const [entityType, entityId] = key.split(":") as [GraphRevisionChange["entityType"], string];
+    const [entityType, entityId] = splitKey(key);
     if (entityType === "frontier") continue;
     const first = list[0]!;
     const last = list[list.length - 1]!;
@@ -435,7 +489,7 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
       ? fieldsFrom(beforeNode, afterNode ?? (isNode(last.after) ? last.after : null))
       : entityType === "edge"
         ? fieldsFrom(isEdge(first.before) ? first.before : fromSide.edges.get(entityId), isEdge(last.after) ? last.after : toSide.edges.get(entityId))
-        : [];
+        : fieldsFrom(fromSide.anchors.find((a) => a.id === entityId), toSide.anchors.find((a) => a.id === entityId));
 
     if (entityType === "node" && frontierNodeIds.has(entityId)) {
       fields = fields.filter((f) => f.field !== "status" && f.field !== "stopNote");
@@ -444,7 +498,7 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
       const anchorAdded = [...groups.keys()].some((k) => k.startsWith("anchor:") && groups.get(k)!.some((c) => isAnchor(c.after) && c.after.nodeId === entityId && c.changeKind === "created"));
       if (anchorAdded) fields = [];
     }
-    if (kind === "changed" && fields.length === 0 && entityType !== "anchor") continue;
+    if (kind === "changed" && fields.length === 0) continue;
 
     const facets: DiffFacets = {};
     if (beforeNode && afterNode && beforeNode.domain !== afterNode.domain) {
@@ -465,21 +519,18 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
       if (sourceDomain && targetDomain && sourceDomain !== targetDomain) facets.crossDomain = true;
     }
 
-    const exists = omitLive ? undefined : opts.headNodeIds ? opts.headNodeIds.has(entityType === "node" ? entityId : "") : undefined;
-    const nodeExists = (id: string): boolean | undefined => (omitLive || !opts.headNodeIds ? undefined : opts.headNodeIds.has(id));
     let before: DiffEntry["before"] = null;
     let after: DiffEntry["after"] = null;
-    if (entityType === "node" && beforeNode) before = nodeLocator(beforeNode, fromSide, opts.from.seq, nodeExists(beforeNode.id));
-    if (entityType === "node" && afterNode) after = nodeLocator(afterNode, toSide, toSeq, nodeExists(afterNode.id));
-    if (entityType === "edge" && beforeEdge) before = edgeLocator(beforeEdge, fromSide, opts.from.seq, undefined);
-    if (entityType === "edge" && afterEdge) after = edgeLocator(afterEdge, toSide, toSeq, undefined);
+    if (entityType === "node" && beforeNode) before = nodeLocator(beforeNode, fromSide, opts.from.seq, nodeExists);
+    if (entityType === "node" && afterNode) after = nodeLocator(afterNode, toSide, toSeq, nodeExists);
+    if (entityType === "edge" && beforeEdge) before = edgeLocator(beforeEdge, fromSide, opts.from.seq, nodeExists);
+    if (entityType === "edge" && afterEdge) after = edgeLocator(afterEdge, toSide, toSeq, nodeExists);
     if (entityType === "anchor") {
-      const beforeA = isAnchor(first.before) ? first.before : fromSide.anchors.find((a) => a.id === entityId) ?? null;
-      const afterA = toSide.anchors.find((a) => a.id === entityId) ?? (isAnchor(last.after) ? last.after : null);
-      if (beforeA) before = anchorLocator(beforeA);
-      if (afterA && kind !== "removed") after = anchorLocator(afterA);
+      const beforeA = fromSide.anchors.find((a) => a.id === entityId);
+      const afterA = toSide.anchors.find((a) => a.id === entityId);
+      if (beforeA) before = anchorLocator(beforeA, fromSide);
+      if (afterA) after = anchorLocator(afterA, toSide);
     }
-    if (exists === false && before && "existsAtHead" in before) before.existsAtHead = false;
 
     built.push({
       nodeBefore: beforeNode,
@@ -509,7 +560,8 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
   const byKey = new Map(built.map((b) => [b.entry.entityKey, b.entry]));
   for (const item of built) {
     if (item.entry.kind !== "merged" || item.entry.entityType !== "node") continue;
-    const chain = mergeChain(item.entry.entityId, groups, toSeq);
+    // Rows of a draft are numbered as the revision they would create, one past its base.
+    const chain = mergeChain(item.entry.entityId, groups, opts.to.kind === "draft" ? toSeq + 1 : toSeq);
     if (chain.length === 0) continue;
     const terminalId = chain[chain.length - 1]!.intoId;
     const terminalKey = `node:${terminalId}`;
@@ -517,9 +569,11 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
     const terminalPresent = toSide.nodes.has(terminalId);
     const terminalRows = groups.get(terminalKey) ?? [];
     const removal = [...terminalRows].reverse().find((c) => c.changeKind === "deleted" || c.changeKind === "merged");
-    const terminalNode = terminalPresent
-      ? toSide.nodes.get(terminalId)!
-      : isNode(removal?.before) ? removal.before : fromSide.nodes.get(terminalId) ?? item.nodeBefore;
+    // A removed terminal is shown as it was right before its removal.
+    const terminalSide = terminalPresent || !removal
+      ? toSide
+      : advance(cloneSide(opts.stateAtFrom, opts.anchorsAtFrom ?? [], opts.history), ordered.filter((c) => seqOf(c) < seqOf(removal)), toSeq);
+    const terminalNode = terminalSide.nodes.get(terminalId) ?? (isNode(removal?.before) ? removal.before : item.nodeBefore);
     item.entry.mergeChain = chain;
     item.entry.mergedInto = terminalId;
     if (terminalNode) {
@@ -529,7 +583,7 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
         removedAtSeq: terminalPresent ? null : removal ? seqOf(removal) : null,
         removedRevisionChangeId: terminalPresent ? null : removal?.id ?? null,
         entryChangeId: terminalEntry?.changeId ?? null,
-        locator: nodeLocator(terminalNode, terminalPresent ? toSide : fromSide, terminalPresent ? toSeq : (removal ? seqOf(removal) - 1 : opts.from.seq), nodeExistsSafe(opts, terminalId)),
+        locator: nodeLocator(terminalNode, terminalSide, terminalPresent || !removal ? toSeq : seqOf(removal) - 1, nodeExists),
       };
       item.entry.mergeTerminal = terminal;
     }
@@ -552,11 +606,6 @@ export function computeGraphDiff(opts: ComputeDiffOptions): GraphDiff {
   });
 }
 
-function nodeExistsSafe(opts: ComputeDiffOptions, id: string): boolean | undefined {
-  if (opts.omitLiveFields || !opts.headNodeIds) return undefined;
-  return opts.headNodeIds.has(id);
-}
-
 function mergeChain(entityId: string, groups: Map<string, GraphRevisionChange[]>, toSeq: number): MergeHop[] {
   const chain: MergeHop[] = [];
   const seen = new Set<string>();
@@ -574,23 +623,25 @@ function mergeChain(entityId: string, groups: Map<string, GraphRevisionChange[]>
   return chain;
 }
 
+function mergeCause(change: GraphRevisionChange): { mergedFrom?: string; mergedInto?: string } | null {
+  const cause = causeOf(change);
+  return cause && typeof cause === "object" ? (cause as { mergedFrom?: string; mergedInto?: string }) : null;
+}
+
 function edgeRepointedBy(entry: DiffEntry, fromId: string, groups: Map<string, GraphRevisionChange[]>): boolean {
-  const rows = groups.get(entry.entityKey) ?? [];
-  return rows.some((c) => {
-    const cause = causeOf(c);
-    if (cause && typeof cause === "object" && (cause as { mergedInto?: string }).mergedInto === fromId) return true;
-    if (!isEdge(c.before) || !isEdge(c.after)) return false;
-    const touched = c.before.sourceId === fromId || c.before.targetId === fromId;
-    const moved = c.after.sourceId !== c.before.sourceId || c.after.targetId !== c.before.targetId;
-    return touched && moved;
+  return (groups.get(entry.entityKey) ?? []).some((c) => {
+    const cause = mergeCause(c);
+    if (cause?.mergedFrom === fromId) return true;
+    if (!isEdge(c.before) || (c.before.sourceId !== fromId && c.before.targetId !== fromId)) return false;
+    // A row with no `after` is an edge the merge dropped as a duplicate or self-loop.
+    if (!isEdge(c.after)) return Boolean(cause?.mergedInto);
+    return c.after.sourceId !== c.before.sourceId || c.after.targetId !== c.before.targetId;
   });
 }
 
 function anchorMovedBy(entry: DiffEntry, fromId: string, groups: Map<string, GraphRevisionChange[]>): boolean {
-  const rows = groups.get(entry.entityKey) ?? [];
-  return rows.some((c) => {
-    const cause = causeOf(c);
-    if (cause && typeof cause === "object" && (cause as { mergedInto?: string }).mergedInto === fromId) return true;
+  return (groups.get(entry.entityKey) ?? []).some((c) => {
+    if (mergeCause(c)?.mergedFrom === fromId) return true;
     return isAnchor(c.before) && c.before.nodeId === fromId && isAnchor(c.after) && c.after.nodeId !== fromId;
   });
 }
@@ -723,109 +774,213 @@ export function resolveTimeRange(
   };
 }
 
+export interface CommittedSegmentInput {
+  revision: RevisionRef;
+  changes: GraphRevisionChange[];
+  stateAtFrom: Graph;
+  anchorsAtFrom?: NodeSourceAnchor[];
+  history?: SnapshotHistory;
+}
+
+/** This input's own changes only; writes by other revisions are referenced, never attributed (§6.1, I11). */
 export function composeCommitted(input: {
   from: RevisionRef;
+  to: RevisionRef;
   label: string;
-  segments: Array<{ seq: number; revisionId: string; changes: GraphRevisionChange[]; stateAtFrom: Graph; anchorsAtFrom?: NodeSourceAnchor[] }>;
+  segments: CommittedSegmentInput[];
   foreignChanges: GraphRevisionChange[];
-  headSeq: number;
+  headNodeIds?: ReadonlySet<string>;
 }): CommittedDiff {
   const segmentDiffs = input.segments.map((segment) => ({
-    seq: segment.seq,
-    revisionId: segment.revisionId,
+    seq: segment.revision.seq,
+    revisionId: segment.revision.revisionId,
     entries: computeGraphDiff({
-      from: { ...input.from, seq: segment.seq - 1, historyComplete: input.from.historyComplete },
-      to: { kind: "revision", seq: segment.seq, revisionId: segment.revisionId, createdAt: input.from.createdAt, historyComplete: true },
-      label: `Rev ${segment.seq - 1} → ${segment.seq}`,
+      from: { ...input.from, seq: segment.revision.seq - 1 },
+      to: segment.revision,
+      label: `Rev ${segment.revision.seq - 1} → ${segment.revision.seq}`,
       stateAtFrom: segment.stateAtFrom,
       anchorsAtFrom: segment.anchorsAtFrom,
+      history: segment.history,
+      headNodeIds: input.headNodeIds,
       changes: segment.changes,
     }).entries,
   }));
-  const own = input.segments.flatMap((s) => s.changes);
-  const byEntity = groupChanges(own);
+  const segmentOf = new Map(input.segments.map((s) => [s.revision.revisionId, s]));
+  const byEntity = groupChanges(input.segments.flatMap((s) => s.changes));
+  const nodeExists: ExistsAtHead = (id) => input.headNodeIds?.has(id);
+  const frontierIds = new Set<string>();
   const entries: DiffEntry[] = [];
-  for (const [key, rows] of byEntity) {
-    const [entityType, entityId] = key.split(":") as [GraphRevisionChange["entityType"], string];
+
+  // Frontier entries first: they own the status change of their node.
+  const ordered = [...byEntity].sort(([a], [b]) => Number(b.startsWith("frontier:")) - Number(a.startsWith("frontier:")));
+  for (const [key, rows] of ordered) {
+    const [entityType, entityId] = splitKey(key);
     const first = rows[0]!;
     const last = rows[rows.length - 1]!;
-    if (first.changeKind === "created" && (last.changeKind === "deleted" || last.changeKind === "merged")) continue;
+    const removes = last.changeKind === "deleted" || last.changeKind === "merged";
+    if (first.changeKind === "created" && removes) continue;
     const kind: DiffKind = first.changeKind === "created"
       ? "added"
-      : last.changeKind === "merged"
-        ? "merged"
-        : last.changeKind === "deleted"
-          ? "removed"
-          : "changed";
-    const fields = composedFields(rows, input.foreignChanges, entityType, entityId);
-    if (kind === "changed" && fields.length === 0) continue;
-    const fromRef = `r${seqOf(first) - 1}`;
-    const toRef = `r${seqOf(last)}`;
-    const firstOwn = seqOf(first);
-    const lastOwn = seqOf(last);
+      : last.changeKind === "merged" ? "merged" : removes ? "removed" : "changed";
+
+    let fields = kind === "changed" ? composedFields(rows) : [];
+    if (entityType === "node" && frontierIds.has(entityId)) fields = fields.filter((f) => f.field !== "status" && f.field !== "stopNote");
+    if (entityType === "node" && fields.length === 1 && fields[0]?.field === "sourceRefs") {
+      const attached = [...byEntity.values()].some((list) => list.some((c) => c.changeKind === "created" && isAnchor(c.after) && c.after.nodeId === entityId));
+      if (attached) fields = [];
+    }
+
+    const start = segmentOf.get(first.revisionId)!;
+    const end = segmentOf.get(last.revisionId)!;
+    const beforeSide = cloneSide(start.stateAtFrom, start.anchorsAtFrom ?? [], start.history);
+    const endSide = advance(cloneSide(end.stateAtFrom, end.anchorsAtFrom ?? [], end.history), end.changes, end.revision.seq);
+    const attributed = removes ? null : attributedState(rows);
+    const nodeBefore = beforeSide.nodes.get(entityId) ?? null;
+    const ownNodeRows = byEntity.get(`node:${entityId}`) ?? [];
+    const statusWrite = [...ownNodeRows].reverse().find((c) => fieldsFrom(c.before, c.after).some((f) => f.field === "status"));
+    const facets: DiffFacets = {};
+    let before: DiffEntry["before"] = null;
+    let after: DiffEntry["after"] = null;
+    let attribution: DiffEntry["attribution"] = null;
+
+    if (entityType === "node") {
+      if (nodeBefore) before = nodeLocator(nodeBefore, beforeSide, first.revisionSeq! - 1, nodeExists);
+      const frontierRow = byEntity.get(`frontier:${entityId}`)?.at(-1);
+      const node = isNode(attributed)
+        ? { ...attributed, frontier: frontierRow ? (isFrontier(frontierRow.after) ? frontierRow.after : null) : nodeBefore?.frontier ?? attributed.frontier }
+        : null;
+      if (node) {
+        endSide.nodes.set(entityId, node);
+        after = { ...nodeLocator(node, endSide, end.revision.seq, nodeExists), attributed: true };
+      }
+      const moved = fields.find((f) => f.field === "domain" && f.composed);
+      if (moved) facets.movedDomain = { from: moved.before as string, to: moved.after as string };
+      const subject = node ?? nodeBefore;
+      if (subject) attribution = nodeAttributionMeta(subject);
+    } else if (entityType === "edge") {
+      const edgeBefore = beforeSide.edges.get(entityId) ?? null;
+      const edge = isEdge(attributed) ? attributed : null;
+      if (edgeBefore) before = edgeLocator(edgeBefore, beforeSide, first.revisionSeq! - 1, nodeExists);
+      if (edge) after = { ...edgeLocator(edge, endSide, end.revision.seq, nodeExists), attributed: true };
+      if (fields.some((f) => f.field === "sourceId" || f.field === "targetId")) facets.endpointsChanged = true;
+      if (kind === "added" && edge && beforeSide.nodes.has(edge.sourceId) && beforeSide.nodes.has(edge.targetId)) facets.betweenExisting = true;
+      const subject = edge ?? edgeBefore;
+      if (subject) {
+        const domains = [subject.sourceId, subject.targetId].map((id) => (endSide.nodes.get(id) ?? beforeSide.nodes.get(id))?.domain);
+        if (domains[0] && domains[1] && domains[0] !== domains[1]) facets.crossDomain = true;
+        attribution = edgeAttributionMeta(subject);
+      }
+    } else if (entityType === "anchor") {
+      const anchorBefore = beforeSide.anchors.find((a) => a.id === entityId);
+      if (anchorBefore) before = anchorLocator(anchorBefore, beforeSide);
+      if (isAnchor(attributed)) after = { ...anchorLocator(attributed, endSide), attributed: true };
+    } else {
+      const frontierBefore = nodeBefore?.frontier ?? null;
+      const frontierAfter = isFrontier(attributed) ? attributed : null;
+      const node = endSide.nodes.get(entityId) ?? nodeBefore;
+      const statusAfter = statusWrite && isNode(statusWrite.after) ? statusWrite.after.status : nodeBefore?.status ?? node?.status ?? null;
+      if (nodeBefore) before = frontierLocator(nodeBefore, frontierBefore);
+      if (node && statusAfter) after = { ...frontierLocator({ ...node, status: statusAfter }, frontierAfter), attributed: true };
+      const wasCleared = start.history?.clearedFrontiers.has(entityId) === true || rows.some((c) => c.changeKind === "deleted");
+      const transition = classifyFrontier(nodeBefore?.status ?? null, statusAfter, frontierBefore, frontierAfter, wasCleared);
+      if (transition) facets.frontierTransition = transition;
+      if (node) attribution = nodeAttributionMeta(node);
+      frontierIds.add(entityId);
+    }
+    if (kind === "changed" && fields.length === 0 && !(entityType === "frontier" && facets.frontierTransition)) continue;
+
+    const refs = (list: GraphRevisionChange[]) =>
+      list.map((row) => ({ seq: seqOf(row), revisionChangeId: row.id, fields: fieldsFrom(row.before, row.after).map((f) => f.field) }));
     const related = input.foreignChanges.filter((row) => row.entityType === entityType && row.entityId === entityId);
-    const between = related.filter((row) => seqOf(row) > firstOwn && seqOf(row) < lastOwn);
-    const after = related.filter((row) => seqOf(row) > lastOwn);
+    const between = related.filter((row) => seqOf(row) > seqOf(first) && seqOf(row) < seqOf(last));
+    const later = related.filter((row) => seqOf(row) > seqOf(last));
     entries.push({
-      changeId: changeIdFor(entityType, entityId, fromRef, toRef),
+      changeId: changeIdFor(entityType, entityId, `r${seqOf(first) - 1}`, `r${seqOf(last)}`),
       entityKey: key,
       entityType,
       entityId,
       kind,
-      facets: {},
+      facets,
       fields,
-      before: null,
-      after: null,
+      before,
+      after,
       revisionChangeIds: rows.map((r) => r.id),
       transitions: transitionsOf(rows),
       opIds: opIdsOf(rows),
-      attribution: null,
-      ...(between.length ? { interleavedChanges: between.map((row) => ({ seq: seqOf(row), revisionChangeId: row.id, fields: fieldsFrom(row.before, row.after).map((f) => f.field) })) } : {}),
-      ...(after.length ? { supersededBy: after.map((row) => ({ seq: seqOf(row), revisionChangeId: row.id, fields: fieldsFrom(row.before, row.after).map((f) => f.field) })) } : {}),
+      attribution,
+      ...(between.length ? { interleavedChanges: refs(between) } : {}),
+      ...(later.length ? { supersededBy: refs(later) } : {}),
     });
   }
-  const firstSeq = input.segments[0]?.seq ?? input.from.seq;
-  const lastSeq = input.segments[input.segments.length - 1]?.seq ?? input.from.seq;
+
+  // Merge mapping comes from the merging revision, re-pointed at the composed change ids.
+  const idByKey = new Map(entries.map((e) => [e.entityKey, e.changeId]));
+  for (const entry of entries) {
+    if (entry.kind !== "merged") continue;
+    const source = segmentDiffs.flatMap((s) => s.entries).reverse().find((e) => e.entityKey === entry.entityKey && e.kind === "merged");
+    if (!source?.mergeChain) continue;
+    const keyOf = (changeId: string) => changeId.slice(0, changeId.lastIndexOf("@"));
+    const remap = (ids: string[] | undefined) => (ids ?? []).flatMap((id) => idByKey.get(keyOf(id)) ?? []);
+    entry.mergeChain = source.mergeChain;
+    entry.mergedInto = source.mergedInto;
+    entry.repointedEdgeChangeIds = remap(source.repointedEdgeChangeIds);
+    entry.movedAnchorChangeIds = remap(source.movedAnchorChangeIds);
+    if (source.mergeTerminal) {
+      entry.mergeTerminal = { ...source.mergeTerminal, entryChangeId: idByKey.get(source.mergeTerminal.entityKey) ?? null };
+    }
+  }
+
+  const firstSeq = input.segments[0]?.revision.seq ?? input.from.seq;
+  const lastSeq = input.segments.at(-1)?.revision.seq ?? input.from.seq;
   const interleavedRevisionSeqs = [...new Set(input.foreignChanges.map(seqOf).filter((seq) => seq > firstSeq && seq < lastSeq))].sort((a, b) => a - b);
   const diff = finishDiff({
     from: input.from,
-    to: input.from,
+    to: input.to,
     historyComplete: input.from.historyComplete,
     label: input.label,
-    entries: entries.sort((a, b) => a.entityKey.localeCompare(b.entityKey)),
+    entries: entries.sort((a, b) => a.entityType.localeCompare(b.entityType) || a.entityId.localeCompare(b.entityId)),
   });
   return { ...diff, segments: segmentDiffs, interleavedRevisionSeqs };
 }
 
-function composedFields(
-  rows: readonly GraphRevisionChange[],
-  foreign: readonly GraphRevisionChange[],
-  entityType: string,
-  entityId: string,
-): Array<{ field: string; before?: unknown; after?: unknown; composed: boolean; segments?: Array<{ seq: number; before: unknown; after: unknown }> }> {
-  const names = new Set<string>();
-  for (const row of rows) {
-    for (const field of fieldsFrom(row.before, row.after)) names.add(field.field);
-  }
-  const result = [];
-  for (const field of names) {
-    const writes = rows
-      .map((row) => ({ seq: seqOf(row), diff: fieldsFrom(row.before, row.after).find((f) => f.field === field) }))
-      .filter((w) => w.diff);
-    if (writes.length === 0) continue;
-    const foreignWrote = foreign.some((row) => row.entityType === entityType && row.entityId === entityId && seqOf(row) > writes[0]!.seq && seqOf(row) < writes[writes.length - 1]!.seq && fieldsFrom(row.before, row.after).some((f) => f.field === field));
-    if (foreignWrote || writes.some((w, i) => i > 0 && !deepEqual(writes[i - 1]!.diff!.after, w.diff!.before))) {
-      result.push({
-        field,
-        composed: false,
-        segments: writes.map((w) => ({ seq: w.seq, before: w.diff!.before, after: w.diff!.after })),
-      });
+/** P1.after overlaid with only the fields that each later own row changed. */
+function attributedState(rows: readonly GraphRevisionChange[]): unknown {
+  let value = rows[0]!.after;
+  for (const row of rows.slice(1)) {
+    if (isFrontier(row.after) || !value || !row.after) {
+      value = row.after;
       continue;
     }
-    const before = writes[0]!.diff!.before;
-    const after = writes[writes.length - 1]!.diff!.after;
-    if (deepEqual(before, after)) continue;
-    result.push({ field, before, after, composed: true });
+    const next = { ...(value as Record<string, unknown>) };
+    const written = row.after as Record<string, unknown>;
+    for (const { field } of fieldsFrom(row.before, row.after)) {
+      if (field === "primaryAnchor") next.provenance = { ...(next.provenance as object), anchor: (written.provenance as { anchor?: unknown }).anchor };
+      else if (field === "lineStart" || field === "lineEnd" || field === "quote") next.anchor = written.anchor;
+      else next[field] = written[field];
+    }
+    value = next;
+  }
+  return value;
+}
+
+/** A field is composed only while each own write starts where the previous own write ended. */
+function composedFields(rows: readonly GraphRevisionChange[]): CommittedField[] {
+  const writes = new Map<string, Array<{ seq: number; before: unknown; after: unknown }>>();
+  for (const row of rows) {
+    for (const { field, before, after } of fieldsFrom(row.before, row.after)) {
+      const list = writes.get(field) ?? [];
+      writes.set(field, [...list, { seq: seqOf(row), before, after }]);
+    }
+  }
+  const result: CommittedField[] = [];
+  for (const [field, segments] of writes) {
+    if (segments.some((w, i) => i > 0 && !deepEqual(segments[i - 1]!.after, w.before))) {
+      result.push({ field, composed: false, segments });
+      continue;
+    }
+    const before = segments[0]!.before;
+    const after = segments.at(-1)!.after;
+    if (!deepEqual(before, after)) result.push({ field, before, after, composed: true });
   }
   return result;
 }
