@@ -479,6 +479,36 @@ for (const driver of DRIVERS) {
         expect(recovered.revision).not.toBeNull();
         expect((await snapshotCounts()).revs).toBe(baselineCounts.revs + 1);
       });
+
+      it("AC5: accept versus reject of the same op yields one review row and REVIEW_CONFLICT", async () => {
+        const ctx = driver.create();
+        const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+        const seed = await seedGraphA(repo);
+        const created = await repo.createPatchProposal({
+          operations: [{ opId: "race-op", kind: "update_node", nodeId: seed.h.id, set: { body: "race" } }],
+        });
+        let arrived = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        ctx.setBeforeBatch(async () => {
+          arrived++;
+          if (arrived === 2) release();
+          await gate;
+        });
+        const [accepted, rejected] = await Promise.allSettled([
+          repo.decideOperations(created.proposal.id, { accept: ["race-op"], idempotencyKey: "race-accept" }),
+          repo.decideOperations(created.proposal.id, { reject: ["race-op"], idempotencyKey: "race-reject" }),
+        ]);
+        ctx.setBeforeBatch(undefined);
+        const outcomes = [accepted, rejected];
+        expect(outcomes.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+        const loser = outcomes.find((item) => item.status === "rejected") as PromiseRejectedResult;
+        expect(loser.reason).toSatisfy((err: unknown) => err instanceof ConflictError && (err.code === "REVIEW_CONFLICT" || err.code === "HEAD_MOVED"));
+        const rows = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
+        expect(rows[0]!.c).toBe(1);
+      });
     });
 
     describe("AC6: per-input comparisons, persisted last-seen cursor across reloads", () => {

@@ -113,6 +113,37 @@ describe("I11: committed attribution ignores foreign writes", () => {
   });
 });
 
+describe("manual merge re-points anchors", () => {
+  it("moves an attached anchor onto the survivor and records mergedInto", async () => {
+    const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    await repo.mergeNodes(seed.e1.id, seed.h.id);
+    const anchors = await repo.exportAll();
+    expect(anchors.sourceAnchors.some((anchor) => anchor.nodeId === seed.h.id)).toBe(true);
+    expect(anchors.sourceAnchors.some((anchor) => anchor.nodeId === seed.e1.id)).toBe(false);
+    const diff = await repo.diffRevisions(seed.headSeq, "head");
+    expect(diff.entries.some((entry) => entry.entityType === "anchor" && entry.transitions.some((hop) => JSON.stringify(hop.cause).includes(seed.h.id)))).toBe(true);
+  });
+});
+
+describe("edit idempotency", () => {
+  it("replays the same edit and rejects a different body", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    const created = await repo.createPatchProposal(buildInputBPatch(seed));
+    const opId = created.operations.find((op) => op.op.kind === "add_node")!.id;
+    const first = await repo.editOperation(created.proposal.id, opId, { node: { title: "Edited once" }, idempotencyKey: "edit-1" });
+    const replay = await repo.editOperation(created.proposal.id, opId, { node: { title: "Edited once" }, idempotencyKey: "edit-1" });
+    expect(replay).toEqual(first);
+    await expect(repo.editOperation(created.proposal.id, opId, { node: { title: "Edited twice" }, idempotencyKey: "edit-1" })).rejects.toMatchObject({
+      code: "IDEMPOTENCY_KEY_REUSED",
+    });
+    const rows = await db.all<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE idempotency_key = ?`, ["edit-1"]);
+    expect(rows[0]!.c).toBe(1);
+  });
+});
+
 describe("round-3 contract gaps", () => {
   it("keeps proposed immutable after an edit and records a creation replay", async () => {
     const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: () => new Date("2026-12-08T10:00:00.000Z") });

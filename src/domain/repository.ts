@@ -195,6 +195,7 @@ export interface EditOperationInput {
   op?: Partial<PatchOp>;
   node?: Partial<Pick<ExplorationNode, "type" | "title" | "body" | "status" | "stopNote" | "confidence" | "domain" | "claimAttribution">>;
   edge?: { type: EdgeType };
+  idempotencyKey?: string;
 }
 
 export interface RefreshProposalResult {
