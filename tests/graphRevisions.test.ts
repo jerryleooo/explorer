@@ -542,9 +542,13 @@ for (const driver of DRIVERS) {
         ]);
         ctx.setBeforeBatch(undefined);
         const loser = [accepted, rejected].find((item) => item.status === "rejected") as PromiseRejectedResult;
-        expect(loser.reason).toMatchObject({ code: "REVIEW_CONFLICT" });
+        const expectedStatus = winner === "accept" ? "accepted" : "rejected";
+        expect(loser.reason).toMatchObject({
+          code: "REVIEW_CONFLICT",
+          details: { operations: expect.arrayContaining([{ opId: `ord-${winner}`, status: expectedStatus }]) },
+        });
         const op = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposal_operations WHERE id = ?`, [`ord-${winner}`]);
-        expect(op[0]!.status).toBe(winner === "accept" ? "accepted" : "rejected");
+        expect(op[0]!.status).toBe(expectedStatus);
         const title = await ctx.queryAll<{ title: string }>(`SELECT title FROM nodes WHERE id = ?`, [seed.h.id]);
         expect(title[0]!.title).toBe(winner === "accept" ? "After" : titleBefore);
       });
@@ -567,14 +571,22 @@ for (const driver of DRIVERS) {
         });
         proposalId = created.proposal.id;
         armed = true;
+        const headBefore = await ctx.queryAll<{ seq: number }>(`SELECT MAX(seq) AS seq FROM graph_revisions`);
         await expect(repo.decideOperations(created.proposal.id, { accept: ["stale-op"], idempotencyKey: "stale-accept" })).
-          rejects.toMatchObject({ code: "REVIEW_CONFLICT" });
+          rejects.toMatchObject({
+            code: "REVIEW_CONFLICT",
+            details: { operations: expect.arrayContaining([{ opId: "stale-op", status: "rejected" }]) },
+          });
         const op = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposal_operations WHERE id = ?`, ["stale-op"]);
         expect(op[0]!.status).toBe("rejected");
         const title = await ctx.queryAll<{ title: string }>(`SELECT title FROM nodes WHERE id = ?`, [seed.h.id]);
         expect(title[0]!.title).toBe(seed.h.title);
         const logs = await ctx.queryAll<{ c: number }>(`SELECT COUNT(*) AS c FROM proposal_review_log WHERE proposal_id = ?`, [created.proposal.id]);
         expect(logs[0]!.c).toBe(1);
+        const headAfter = await ctx.queryAll<{ seq: number }>(`SELECT MAX(seq) AS seq FROM graph_revisions`);
+        expect(headAfter[0]!.seq).toBe(headBefore[0]!.seq);
+        const proposal = await ctx.queryAll<{ status: string }>(`SELECT status FROM proposals WHERE id = ?`, [created.proposal.id]);
+        expect(proposal[0]!.status).toBe("discarded");
       });
 
       it("AC5: reject versus reject of the same op yields one review row and REVIEW_CONFLICT", async () => {
