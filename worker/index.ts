@@ -19,6 +19,7 @@ import {
   parseExplore,
   parseFrontier,
   parseImport,
+  parseLayoutUpdate,
   parseMergeDecision,
   parseMergeInto,
   parseNewEdge,
@@ -116,6 +117,7 @@ app.post("/cursors/last_seen/ack", async (c) => {
 app.post("/patches", async (c) => c.json(await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json())), 201));
 
 app.post("/nodes", async (c) => c.json(await c.var.repo.createNode(parseNewNode(await c.req.json())), 201));
+app.patch("/layout", async (c) => c.json(await c.var.repo.updateLayout(parseLayoutUpdate(await c.req.json()))));
 app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.param("id"), parseNodePatch(await c.req.json()))));
 app.delete("/nodes/:id", async (c) => {
   await c.var.repo.deleteNode(c.req.param("id"));

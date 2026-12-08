@@ -22,6 +22,7 @@ import {
   NotFoundError,
   UnprocessableError,
   ValidationError,
+  type BatchLayoutUpdateInput,
   type CursorStatus,
   type DecideOperationsInput,
   type DecideOperationsResult,
@@ -391,9 +392,8 @@ export class SqlGraphRepository implements GraphRepository {
       const after: ExplorationNode = { ...before, ...patch, title: patch.title?.trim() ?? before.title, updatedAt: ts };
       const textChanged = after.title !== before.title || after.body !== before.body;
       if (textChanged && before.authorship === "ai") after.authorship = "mixed";
-      if (after.frontier) after.frontier = { ...after.frontier, lastExploredAt: ts };
-
       const knowledgeChanged = !nodeKnowledgeEqual(before, after);
+      if (knowledgeChanged && after.frontier) after.frontier = { ...after.frontier, lastExploredAt: ts };
       const useRevisions = before.proposalId === null && knowledgeChanged && (await this.hasRevisionSchema());
       const head = useRevisions ? await this.ensureBaseline() : null;
       const revId = useRevisions ? this.newId() : null;
@@ -448,7 +448,7 @@ export class SqlGraphRepository implements GraphRepository {
             this.ws,
           ],
         },
-        ...this.touchFrontier(before, ts),
+        ...(knowledgeChanged ? this.touchFrontier(before, ts) : []),
         this.event(session, "human", "updated", "node", id, before, after, ts, revId),
       );
       if (JSON.stringify(contentOf(before)) !== JSON.stringify(contentOf(after))) {
@@ -3468,6 +3468,63 @@ export class SqlGraphRepository implements GraphRepository {
 
   private timestamp(): string {
     return this.now().toISOString();
+  }
+
+  async updateLayout(input: BatchLayoutUpdateInput): Promise<{ updated: number }> {
+    const { updates } = input;
+    const respectPins = input.respectPins !== false;
+    if (updates.length === 0) return { updated: 0 };
+
+    // Validate finite coordinates and deduplicate by last-write-wins per node id.
+    const deduped = new Map<string, { id: string; x: number; y: number; pinned?: boolean }>();
+    for (const item of updates) {
+      if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) {
+        throw new ValidationError(`non-finite layout coordinates for node ${item.id}`);
+      }
+      deduped.set(item.id, item);
+    }
+    const items = [...deduped.values()];
+
+    // Chunk lookup to stay strictly below D1's 100 bind-parameter limit per statement.
+    const eligibleIds = new Set<string>();
+    for (const chunk of chunkArray(items, 80)) {
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = await this.db.all<{ id: string; pinned: number }>(
+        `SELECT id, pinned FROM nodes WHERE workspace_id = ? AND id IN (${placeholders})`,
+        [this.ws, ...chunk.map((u) => u.id)],
+      );
+      for (const row of rows) {
+        if (!respectPins || row.pinned === 0) {
+          eligibleIds.add(row.id);
+        }
+      }
+    }
+
+    if (eligibleIds.size === 0) return { updated: 0 };
+
+    const statements: SqlStatement[] = [];
+    for (const item of items) {
+      if (!eligibleIds.has(item.id)) continue;
+      if (item.pinned !== undefined) {
+        statements.push({
+          sql: respectPins
+            ? `UPDATE nodes SET x = ?, y = ?, pinned = ? WHERE workspace_id = ? AND id = ? AND pinned = 0`
+            : `UPDATE nodes SET x = ?, y = ?, pinned = ? WHERE workspace_id = ? AND id = ?`,
+          params: [item.x, item.y, item.pinned ? 1 : 0, this.ws, item.id],
+        });
+      } else {
+        statements.push({
+          sql: respectPins
+            ? `UPDATE nodes SET x = ?, y = ? WHERE workspace_id = ? AND id = ? AND pinned = 0`
+            : `UPDATE nodes SET x = ?, y = ? WHERE workspace_id = ? AND id = ?`,
+          params: [item.x, item.y, this.ws, item.id],
+        });
+      }
+    }
+
+    // Atomic batch write: never creates graph_revisions, node_revisions, frontier touches, or cursor updates.
+    await this.db.batch(statements);
+    return { updated: statements.length };
   }
 }
 

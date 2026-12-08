@@ -208,6 +208,18 @@ export interface CursorStatus {
   head: number;
 }
 
+export interface LayoutUpdateItem {
+  id: string;
+  x: number;
+  y: number;
+  pinned?: boolean;
+}
+
+export interface BatchLayoutUpdateInput {
+  updates: LayoutUpdateItem[];
+  respectPins?: boolean;
+}
+
 /**
  * Storage port for the exploration graph. Implementations must not leak their
  * backing technology (D1, local SQLite, ...) into callers. Methods without an
@@ -261,6 +273,9 @@ export interface GraphRepository {
   refreshProposal(proposalId: string): Promise<RefreshProposalResult>;
   getCursor(name?: string): Promise<CursorStatus>;
   ackCursor(revisionSeq: number, name?: string): Promise<CursorStatus>;
+
+  // Spatial Layout (#8) — never creates knowledge revisions
+  updateLayout(input: BatchLayoutUpdateInput): Promise<{ updated: number }>;
 }
 
 export class NotFoundError extends Error {}

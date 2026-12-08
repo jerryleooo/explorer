@@ -1,4 +1,4 @@
-import { UnprocessableError, ValidationError, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
+import { UnprocessableError, ValidationError, type BatchLayoutUpdateInput, type DecideOperationsInput, type EditOperationInput, type LayoutUpdateItem, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
 import {
   CLAIM_ORIGINS,
@@ -431,4 +431,32 @@ export function parseEditOperation(body: unknown): EditOperationInput {
     res.edge = { type: oneOf(EDGE_TYPES, object(o.edge).type, "edge.type") };
   }
   return res;
+}
+
+export function parseLayoutUpdate(body: unknown): BatchLayoutUpdateInput {
+  const o = object(body);
+  if (!Array.isArray(o.updates)) throw new ValidationError("updates must be an array");
+  const updates: LayoutUpdateItem[] = o.updates.map((raw, idx) => {
+    const item = object(raw);
+    const id = str(item.id, `updates[${idx}].id`).trim();
+    if (!id) throw new ValidationError(`updates[${idx}].id cannot be empty`);
+    if (typeof item.x !== "number" || !Number.isFinite(item.x)) {
+      throw new ValidationError(`updates[${idx}].x must be a finite number`);
+    }
+    if (typeof item.y !== "number" || !Number.isFinite(item.y)) {
+      throw new ValidationError(`updates[${idx}].y must be a finite number`);
+    }
+    const parsed: LayoutUpdateItem = { id, x: item.x, y: item.y };
+    if (item.pinned !== undefined) {
+      if (typeof item.pinned !== "boolean") throw new ValidationError(`updates[${idx}].pinned must be a boolean`);
+      parsed.pinned = item.pinned;
+    }
+    return parsed;
+  });
+  let respectPins: boolean | undefined;
+  if (o.respectPins !== undefined) {
+    if (typeof o.respectPins !== "boolean") throw new ValidationError("respectPins must be a boolean");
+    respectPins = o.respectPins;
+  }
+  return { updates, respectPins };
 }

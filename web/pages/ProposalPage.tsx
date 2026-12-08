@@ -177,11 +177,13 @@ export function ProposalPage() {
         canvas={
           <GraphCanvas
             graph={graph}
+            disableSemanticZoom
             selection={selection}
             centerTarget={centerTarget}
             onSelect={setSelection}
             onConnect={(sourceId, targetId) => void mutate(() => api.createEdge({ sourceId, targetId, type: "led_to" }))}
             onNodeMove={(id, x, y) => void mutate(() => api.updateNode(id, { x, y }))}
+            onBatchPersistLayout={(updates) => void api.updateLayout({ updates, respectPins: true })}
           />
         }
       />

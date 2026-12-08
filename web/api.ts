@@ -5,17 +5,21 @@ import type {
   ExplorationSession,
   FrontierInput,
   Graph,
+  GraphDiff,
   GraphEvent,
+  GraphRevision,
   NewEdge,
   NewNode,
   NodePatch,
   NodeRevision,
   Proposal,
+  ProposalDiff,
   ProposalView,
   Source,
   SourceKind,
   SourceOrigin,
 } from "../src/domain/types";
+import type { BatchLayoutUpdateInput, CursorStatus } from "../src/domain/repository";
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -31,7 +35,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
-  graph: () => request<Graph>("GET", "/graph"),
+  graph: (revision?: number) => request<Graph>("GET", revision === undefined ? "/graph" : `/graph?revision=${revision}`),
+  updateLayout: (input: BatchLayoutUpdateInput) => request<{ updated: number }>("PATCH", "/layout", input),
+  getHead: () => request<{ seq: number; revision: GraphRevision }>("GET", "/revisions/head"),
+  listGraphRevisions: (limit = 30) => request<GraphRevision[]>("GET", `/revisions?limit=${limit}`),
+  diffRevisions: (from: number | "baseline" | "last_seen", to: number | "head" = "head") =>
+    request<GraphDiff>("GET", `/diff?from=${from}&to=${to}`),
+  proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
+  getCursor: () => request<CursorStatus>("GET", "/cursors/last_seen"),
+  ackCursor: (revisionSeq: number) => request<CursorStatus>("POST", "/cursors/last_seen/ack", { revisionSeq }),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
   deleteNode: (id: string) => request<void>("DELETE", `/nodes/${id}`),

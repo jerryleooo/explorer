@@ -10,6 +10,30 @@ export const NODE_TYPE_LABEL: Record<NodeType, string> = {
   opportunity: "Opportunity",
 };
 
+export const NODE_TYPE_GLYPH: Record<NodeType, string> = {
+  question: "◇",
+  hypothesis: "△",
+  evidence: "▪",
+  experiment: "⬡",
+  finding: "●",
+  opportunity: "★",
+};
+
+export function claimOriginMicroGlyph(origin: string): { glyph: string; title: string } | null {
+  switch (origin) {
+    case "external":
+      return { glyph: "“”", title: "External claim" };
+    case "ai":
+      return { glyph: "✦", title: "AI claim" };
+    case "mixed":
+      return { glyph: "✦·", title: "Mixed personal & AI/external claim" };
+    case "unknown":
+      return { glyph: "?", title: "Unattributed / legacy claim origin" };
+    default:
+      return null;
+  }
+}
+
 export const EDGE_TYPE_LABEL: Record<EdgeType, string> = {
   led_to: "led to",
   supports: "supports",

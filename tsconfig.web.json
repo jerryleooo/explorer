@@ -6,5 +6,5 @@
     "types": ["vite/client"],
     "tsBuildInfoFile": "./node_modules/.tmp/web.tsbuildinfo"
   },
-  "include": ["web", "src/domain"]
+  "include": ["web", "src/domain", "src/layout"]
 }

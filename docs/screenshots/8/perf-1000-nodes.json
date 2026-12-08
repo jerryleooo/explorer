@@ -1,0 +1,28 @@
+{
+  "os": "Linux 6.18.66+ (x64)",
+  "cpu": "Intel(R) Xeon(R) Processor",
+  "cpuCores": 8,
+  "ramGb": 15.6,
+  "browser": "Chrome/156.0.8078.47",
+  "viewport": "1440x900",
+  "totalGraphNodes": 1058,
+  "l1Overview": {
+    "rfNodes": 7,
+    "rfEdges": 1,
+    "detailCards": 0,
+    "clusters": 7,
+    "diffText": "Rev 2386 → 2387 · Visible 0 · Hidden 6 · Total 6",
+    "renderMs": 1437
+  },
+  "l1ToL3DrillDown": {
+    "rfNodes": 13,
+    "rfEdges": 12,
+    "level": "L3_branch",
+    "latencyMs": 176
+  },
+  "regionSwitch": {
+    "rfNodes": 12,
+    "rfEdges": 11,
+    "latencyMs": 62
+  }
+}

@@ -14,6 +14,8 @@ interface Store {
   setNotice: (message: string | null) => void;
   /** Runs a mutation, then reloads the graph. Errors surface as a notice and resolve to undefined. */
   mutate: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
+  /** Persists spatial layout coordinates without creating knowledge revisions or full-graph reload flicker. */
+  persistLayout: (updates: Array<{ id: string; x: number; y: number }>, respectPins?: boolean) => Promise<void>;
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -55,9 +57,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
+  const persistLayout = useCallback(
+    async (updates: Array<{ id: string; x: number; y: number }>, respectPins = true) => {
+      if (updates.length === 0) return;
+      const byId = new Map(updates.map((u) => [u.id, u]));
+      setGraph((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          nodes: prev.nodes.map((n) => {
+            const u = byId.get(n.id);
+            if (!u || (respectPins && n.pinned)) return n;
+            return { ...n, x: u.x, y: u.y };
+          }),
+        };
+      });
+      try {
+        await api.updateLayout({ updates, respectPins });
+      } catch (e) {
+        setNotice(`Could not persist layout: ${(e as Error).message}`);
+      }
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, setNotice, mutate }),
-    [graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, mutate],
+    () => ({ graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, setNotice, mutate, persistLayout }),
+    [graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, mutate, persistLayout],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
