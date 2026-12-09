@@ -145,6 +145,25 @@ describe(`accept:retrieval (${driverName})`, () => {
     });
   });
 
+  it("S5 exact bytes and the large source (spec §13.2 AC1, on this driver)", async () => {
+    await scenario("S5", async () => {
+      const out: Record<string, unknown> = {};
+      for (const nodeId of ["exact-bytes-node", "large-source-node"]) {
+        const want = driver.fixture.evidence.find((e) => e.nodeId === nodeId)!;
+        const r = await ask("context", { purpose: "qa", focus: [nodeId] });
+        expect(r.status).toBe(200);
+        expect(r.body.completeness).toBe("complete");
+        expect(r.body.trace.rounds).toBeLessThanOrEqual(12);
+        const ev = items(r).find((n) => n.id === nodeId)!.evidence.find((e: any) => e.lineStart === want.lineStart)!; // eslint-disable-line @typescript-eslint/no-explicit-any
+        expect(ev.quote).toBe(want.quote);
+        expect((ev as any).quoteVerified).toBe(true); // eslint-disable-line @typescript-eslint/no-explicit-any
+        expect(r.body.trace.sourceBytesRead).toBeLessThan(2 * 1024 * 1024);
+        out[nodeId] = { rounds: r.body.trace.rounds, sourceBytesRead: r.body.trace.sourceBytesRead, quoteSha256: sha(ev.quote) };
+      }
+      return out;
+    });
+  });
+
   it("S4 untrusted content, zero writes", async () => {
     await scenario("S4", async () => {
       const before = await driver.tableHash();

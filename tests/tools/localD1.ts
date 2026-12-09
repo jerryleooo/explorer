@@ -7,27 +7,16 @@ import { builtFixture } from "../fixtures/retrievalDb";
 import { hashTables, type Driver, type Reply } from "./driver";
 
 const root = process.cwd();
-const quote = (sqlite: DatabaseSync, table: string, cols: string[]): string[] => {
-  const rows = sqlite.prepare(`SELECT ${cols.map((c) => `quote("${c}") AS "${c}"`).join(", ")} FROM "${table}" ORDER BY rowid`).all() as Array<Record<string, string>>;
-  const out: string[] = [];
-  for (let i = 0; i < rows.length; i += 25) {
-    const chunk = rows.slice(i, i + 25).map((r) => `(${cols.map((c) => r[c]).join(", ")})`);
-    out.push(`INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(", ")}) VALUES ${chunk.join(", ")};`);
-  }
-  return out;
-};
-
-/** Data-only SQL dump of a migrated SQLite file, parents first. */
-export function dumpData(file: string): string {
-  const sqlite = new DatabaseSync(file, { readOnly: true });
-  const tables = (sqlite.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`).all() as Array<{ name: string }>).map((t) => t.name);
-  const lines = ["PRAGMA defer_foreign_keys = on;"];
-  for (const t of tables) {
-    const cols = (sqlite.prepare(`PRAGMA table_info("${t}")`).all() as Array<{ name: string }>).map((c) => c.name);
-    lines.push(...quote(sqlite, t, cols));
-  }
+/** Copies every row of the built fixture into the freshly migrated local D1 file (bound values, so no statement-size limit). */
+function seedLocalFile(target: string, fixtureFile: string): void {
+  const sqlite = new DatabaseSync(target);
+  sqlite.exec("PRAGMA foreign_keys = OFF");
+  sqlite.exec(`ATTACH DATABASE '${fixtureFile.replace(/'/g, "''")}' AS fx`);
+  const tables = (sqlite.prepare(`SELECT name FROM fx.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'`).all() as Array<{ name: string }>).map((t) => t.name);
+  sqlite.exec("BEGIN");
+  for (const t of tables) sqlite.exec(`INSERT INTO main."${t}" SELECT * FROM fx."${t}"`);
+  sqlite.exec("COMMIT");
   sqlite.close();
-  return lines.join("\n");
 }
 
 const wrangler = (args: string[], cwd = root) => spawnSync("pnpm", ["exec", "wrangler", ...args], { cwd, encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
@@ -44,12 +33,11 @@ const freePort = (): Promise<number> =>
 
 /**
  * Starts `wrangler dev` (local mode, fresh state, no Cloudflare account or resources) on the repository's own entry,
- * seeds the fixture by executing a data dump against the local D1, and talks to it over HTTP.
+ * seeds the fixture by copying its rows into the local D1 file, and talks to it over HTTP.
  * Uses the dev-only entry (`worker/dev.ts`, fixed local identity) so the harness never needs an Access token.
  */
 export async function localD1Driver(): Promise<Driver> {
-  // A smaller large-source keeps every statement of the dump under D1's statement-size limit; S1-S4 do not use it.
-  const { file, fixture } = await builtFixture({ largeSourceChars: 20_000 });
+  const { file, fixture } = await builtFixture();
   const state = join(root, ".wrangler", `accept-retrieval-${process.pid}`);
   rmSync(state, { recursive: true, force: true });
   mkdirSync(state, { recursive: true });
@@ -59,10 +47,10 @@ export async function localD1Driver(): Promise<Driver> {
   const persist = join(state, "persist");
   const migrate = wrangler(["d1", "migrations", "apply", "DB", "--local", "--config", config, "--persist-to", persist]);
   if (migrate.status !== 0) throw new Error(`local migrations failed:\n${migrate.stdout}\n${migrate.stderr}`);
-  const dump = join(state, "seed.sql");
-  writeFileSync(dump, dumpData(file));
-  const seed = wrangler(["d1", "execute", "DB", "--local", "--config", config, "--persist-to", persist, "--file", dump]);
-  if (seed.status !== 0) throw new Error(`seeding failed:\n${seed.stdout.slice(-2000)}\n${seed.stderr.slice(-2000)}`);
+  // The harness's own throwaway local state: write the migrated D1 file directly, before the dev server opens it.
+  const dir = join(persist, "v3", "d1", "miniflare-D1DatabaseObject");
+  const localFile = join(dir, readdirSync(dir).find((f) => f.endsWith(".sqlite"))!);
+  seedLocalFile(localFile, file);
 
   const port = await freePort();
   const server: ChildProcess = spawn("pnpm", ["exec", "wrangler", "dev", "--local", "--config", config, "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1"], { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });

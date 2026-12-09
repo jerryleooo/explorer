@@ -27,16 +27,24 @@ export interface TraverseParams {
 
 type Dir = "out" | "in";
 
-/** One statement per (node, direction): a UNION ALL of per-type index range reads, each `LIMIT W` (§6.2). */
-function incidentEdges(ws: string, nodeId: string, dir: Dir, types: EdgeType[], window: number): Planned {
+/** D1 allows at most 5 terms in a compound SELECT; a statement carries at most this many per-type reads. */
+export const MAX_COMPOUND_TERMS = 5;
+
+/** Per (node, direction): UNION ALL statements of per-type index range reads, each `LIMIT W`, ≤ 5 types each (§6.2). */
+function incidentEdges(ws: string, nodeId: string, dir: Dir, types: EdgeType[], window: number): Planned[] {
   const col = dir === "out" ? "source_node_id" : "target_node_id";
   const part = `SELECT * FROM (SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND ${col} = ? AND type = ? ORDER BY id LIMIT ?)`;
-  return {
-    label: `incident_edges_${dir}`,
-    sql: types.map(() => part).join(" UNION ALL "),
-    params: types.flatMap((t) => [ws, nodeId, t, window]),
-    reserve: types.length * window,
-  };
+  const out: Planned[] = [];
+  for (let i = 0; i < types.length; i += MAX_COMPOUND_TERMS) {
+    const group = types.slice(i, i + MAX_COMPOUND_TERMS);
+    out.push({
+      label: `incident_edges_${dir}`,
+      sql: group.map(() => part).join(" UNION ALL "),
+      params: group.flatMap((t) => [ws, nodeId, t, window]),
+      reserve: group.length * window,
+    });
+  }
+  return out;
 }
 
 interface Expansion {
@@ -164,20 +172,30 @@ async function expandBatch(
   let work = pending;
   for (let attempt = 0; attempt < 3 && work.length > 0; attempt++) {
     const round = new Round();
+    const buffers = new Map<string, { rows: unknown[]; pending: number }>();
     for (const w of work) {
-      round.add(incidentEdges(session.ws, w.nodeId, w.dir, types, w.window), (rows) => {
-        if (!rows) return;
-        const ids = deltaIds();
-        const byType = new Map<EdgeType, WindowResult<EdgeState>>();
-        const fullTypes = new Set<EdgeType>();
-        const live = (rows as unknown[]).map(edgeFromRow);
-        for (const t of types) {
-          const own = live.filter((e) => e.type === t);
-          if (own.length >= w.window) fullTypes.add(t);
-          byType.set(t, resolveWindow({ live: own, window: w.window, deltaIds: ids, deltaItems: deltaEdgesOf(session, w.nodeId, w.dir, t), n: need }));
-        }
-        done.set(`${w.nodeId}|${w.dir}`, { nodeId: w.nodeId, dir: w.dir, window: w.window, byType, fullTypes });
-      });
+      const stmts = incidentEdges(session.ws, w.nodeId, w.dir, types, w.window);
+      const key = `${w.nodeId}|${w.dir}`;
+      buffers.set(key, { rows: [], pending: stmts.length });
+      for (const stmt of stmts) {
+        round.add(stmt, (rows) => {
+          const buf = buffers.get(key)!;
+          if (!rows) return; // skipped by the work caps: the expansion stays incomplete
+          buf.rows.push(...rows);
+          buf.pending -= 1;
+          if (buf.pending > 0) return;
+          const ids = deltaIds();
+          const byType = new Map<EdgeType, WindowResult<EdgeState>>();
+          const fullTypes = new Set<EdgeType>();
+          const live = buf.rows.map(edgeFromRow);
+          for (const t of types) {
+            const own = live.filter((e) => e.type === t);
+            if (own.length >= w.window) fullTypes.add(t);
+            byType.set(t, resolveWindow({ live: own, window: w.window, deltaIds: ids, deltaItems: deltaEdgesOf(session, w.nodeId, w.dir, t), n: need }));
+          }
+          done.set(key, { nodeId: w.nodeId, dir: w.dir, window: w.window, byType, fullTypes });
+        });
+      }
     }
     await round.run(session);
     const ex = work.map((w) => done.get(`${w.nodeId}|${w.dir}`)).filter((x): x is Expansion => !!x);

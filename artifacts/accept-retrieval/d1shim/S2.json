@@ -1,7 +1,7 @@
 {
   "scenario": "S2",
   "driver": "d1shim",
-  "authMode": "pre-middleware",
+  "authMode": "dev-entry",
   "exchanges": [
     {
       "request": {
@@ -254,13 +254,13 @@
             "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InByb2JlLTA1In19"
           },
           "trace": {
-            "queryId": "a280e744-52fb-4941-8665-6065e195994b",
+            "queryId": "168672a1-1047-4f07-9b02-39a9b7980849",
             "rounds": 2,
             "statements": 13,
             "rowsScanned": 48,
             "rowsReturned": 41,
             "sourceBytesRead": 0,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 1
           }
@@ -518,13 +518,13 @@
             "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InByb2JlLTA1In19"
           },
           "trace": {
-            "queryId": "c3c2eabe-6e65-4b66-b6a4-81a82399ba49",
+            "queryId": "d9cfb85c-42f2-4131-b5e4-116f1ebbda24",
             "rounds": 2,
             "statements": 10,
             "rowsScanned": 46,
             "rowsReturned": 40,
             "sourceBytesRead": 0,
-            "elapsedMs": 5,
+            "elapsedMs": 6,
             "indexLagSeqs": 0,
             "deltaRows": 1
           }
@@ -1143,7 +1143,7 @@
             "nextCursor": null
           },
           "trace": {
-            "queryId": "df17df6d-c11e-4441-acd1-2c5ce891a6b9",
+            "queryId": "245be8c1-9101-4053-95f4-86010bd63816",
             "rounds": 2,
             "statements": 13,
             "rowsScanned": 48,
@@ -1407,7 +1407,7 @@
             "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InRwcm9iZS1jIn19"
           },
           "trace": {
-            "queryId": "2bd7d9e6-88fa-4513-86e3-4891dad650a9",
+            "queryId": "bc52cc76-c255-4cf2-9fe5-30a092e767a9",
             "rounds": 2,
             "statements": 14,
             "rowsScanned": 44,
@@ -1876,13 +1876,13 @@
             "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiM2M1NDQ4ZjNiNjE4ZjYxODE4Yjk2NzUyMGRmMWJiYzg0YjE5ZDBiNmFjYTk1YjQyMjJjMDIwODlhMDYzYmI2ZSIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InRwcm9iZS1jIn19"
           },
           "trace": {
-            "queryId": "56799808-8757-4fda-a504-7850fffb9ade",
+            "queryId": "b7b682ea-3ff4-4f5e-b7f5-b808d6d0f2d5",
             "rounds": 2,
             "statements": 14,
             "rowsScanned": 49,
             "rowsReturned": 41,
             "sourceBytesRead": 0,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 2
           }
@@ -1902,8 +1902,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
-            "createdAt": "2026-12-09T15:21:26.151Z",
+            "revisionId": "550dfe26-2498-4663-983c-7dec5e7994d3",
+            "createdAt": "2026-12-09T15:46:04.212Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -2500,13 +2500,13 @@
             "nextCursor": null
           },
           "trace": {
-            "queryId": "fd1fc69b-1a79-4025-b57b-9b9d7059e021",
+            "queryId": "944753fa-96e4-4606-ad96-428e3fc50d1c",
             "rounds": 2,
             "statements": 10,
             "rowsScanned": 45,
             "rowsReturned": 40,
             "sourceBytesRead": 0,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 0
           }

@@ -1,7 +1,7 @@
 {
   "scenario": "S3",
   "driver": "d1shim",
-  "authMode": "pre-middleware",
+  "authMode": "dev-entry",
   "exchanges": [
     {
       "request": {
@@ -164,13 +164,13 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "9806edab-4419-4928-9817-3b1a0c0fbfe2",
+            "queryId": "2927f3b5-71f1-4867-a7be-8dfb6d260d35",
             "rounds": 4,
-            "statements": 20,
+            "statements": 21,
             "rowsScanned": 25,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 7
           }
@@ -285,13 +285,13 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "beb62ab7-275f-48d4-aca2-33c943876af4",
+            "queryId": "ee8e8779-72d8-4a93-be37-462a52b690e7",
             "rounds": 3,
-            "statements": 16,
+            "statements": 17,
             "rowsScanned": 23,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 7
           }
@@ -314,8 +314,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
-            "createdAt": "2026-12-09T15:21:26.151Z",
+            "revisionId": "550dfe26-2498-4663-983c-7dec5e7994d3",
+            "createdAt": "2026-12-09T15:46:04.212Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -333,7 +333,8 @@
                 "claim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "generation": {
                   "authorship": "human",
@@ -360,7 +361,8 @@
                     "nodeClaim": {
                       "origin": "mixed",
                       "speaker": "Desk",
-                      "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                      "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                      "basis": "merge"
                     },
                     "documentOrigin": "external",
                     "source": {
@@ -395,7 +397,8 @@
                     "nodeClaim": {
                       "origin": "mixed",
                       "speaker": "Desk",
-                      "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                      "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                      "basis": "merge"
                     },
                     "documentOrigin": "external",
                     "source": {
@@ -434,9 +437,9 @@
             }
           ],
           "trace": {
-            "queryId": "df2558ff-4ab8-4dd4-a0c4-74da288934ab",
+            "queryId": "96e04f87-ed42-4f25-966e-3c145471c256",
             "rounds": 4,
-            "statements": 18,
+            "statements": 19,
             "rowsScanned": 17,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
@@ -470,8 +473,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
-            "createdAt": "2026-12-09T15:21:26.151Z",
+            "revisionId": "550dfe26-2498-4663-983c-7dec5e7994d3",
+            "createdAt": "2026-12-09T15:46:04.212Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -495,7 +498,8 @@
                 "nodeClaim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "documentOrigin": "external",
                 "source": {
@@ -530,7 +534,8 @@
                 "nodeClaim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "documentOrigin": "external",
                 "source": {
@@ -554,13 +559,13 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "2f16e8c5-baaf-4748-a2ec-a3a686642f43",
+            "queryId": "90390222-0806-44d9-a6d5-4263f2ab8eff",
             "rounds": 3,
-            "statements": 15,
+            "statements": 16,
             "rowsScanned": 15,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 0
           }
@@ -663,9 +668,9 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "e1e53965-166a-4a17-991a-61bf289dac4f",
+            "queryId": "e7419b74-95b4-42b2-acb3-1eb968376c30",
             "rounds": 4,
-            "statements": 17,
+            "statements": 18,
             "rowsScanned": 16,
             "rowsReturned": 4,
             "sourceBytesRead": 2450,
@@ -744,9 +749,9 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "e963a387-2cbd-4346-9139-532614161efa",
+            "queryId": "f112461e-f471-4a66-a3e6-9dbaefc1f6f4",
             "rounds": 3,
-            "statements": 14,
+            "statements": 15,
             "rowsScanned": 14,
             "rowsReturned": 4,
             "sourceBytesRead": 2450,
@@ -772,8 +777,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
-            "createdAt": "2026-12-09T15:21:26.151Z",
+            "revisionId": "550dfe26-2498-4663-983c-7dec5e7994d3",
+            "createdAt": "2026-12-09T15:46:04.212Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -790,13 +795,13 @@
             }
           ],
           "trace": {
-            "queryId": "a64b33c2-f1ff-4a76-8992-7bf20f2202aa",
+            "queryId": "712efc18-a5ad-429f-a80a-d5f6e4b883c1",
             "rounds": 3,
             "statements": 9,
             "rowsScanned": 5,
             "rowsReturned": 0,
             "sourceBytesRead": 0,
-            "elapsedMs": 1,
+            "elapsedMs": 0,
             "indexLagSeqs": 0,
             "deltaRows": 0
           }

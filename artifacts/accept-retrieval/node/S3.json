@@ -1,7 +1,7 @@
 {
   "scenario": "S3",
   "driver": "node",
-  "authMode": "pre-middleware",
+  "authMode": "dev-entry",
   "exchanges": [
     {
       "request": {
@@ -164,13 +164,13 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "d056578b-515b-4a03-80c7-e843195b4161",
+            "queryId": "c06db571-5747-4f87-bd19-a805ccb15017",
             "rounds": 4,
-            "statements": 20,
+            "statements": 21,
             "rowsScanned": 25,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 7
           }
@@ -285,9 +285,9 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "3610e744-3b2b-4537-89a0-7d8b2c034dbf",
+            "queryId": "94c5df5a-e6ed-4b82-b50f-56d20cfdb3f8",
             "rounds": 3,
-            "statements": 16,
+            "statements": 17,
             "rowsScanned": 23,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
@@ -314,8 +314,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "11c186fd-5f0d-407d-9444-b6845c63f507",
-            "createdAt": "2026-12-09T15:21:15.656Z",
+            "revisionId": "29548dc2-7288-4687-9559-ec6ca8e1e59f",
+            "createdAt": "2026-12-09T15:45:57.020Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -333,7 +333,8 @@
                 "claim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "generation": {
                   "authorship": "human",
@@ -360,7 +361,8 @@
                     "nodeClaim": {
                       "origin": "mixed",
                       "speaker": "Desk",
-                      "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                      "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                      "basis": "merge"
                     },
                     "documentOrigin": "external",
                     "source": {
@@ -395,7 +397,8 @@
                     "nodeClaim": {
                       "origin": "mixed",
                       "speaker": "Desk",
-                      "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                      "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                      "basis": "merge"
                     },
                     "documentOrigin": "external",
                     "source": {
@@ -434,9 +437,9 @@
             }
           ],
           "trace": {
-            "queryId": "8ac0bcda-d2a3-4ca9-9903-42ea9ee9cfcb",
+            "queryId": "b7734e42-5e42-437c-8576-53b98205a845",
             "rounds": 4,
-            "statements": 18,
+            "statements": 19,
             "rowsScanned": 17,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
@@ -470,8 +473,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "11c186fd-5f0d-407d-9444-b6845c63f507",
-            "createdAt": "2026-12-09T15:21:15.656Z",
+            "revisionId": "29548dc2-7288-4687-9559-ec6ca8e1e59f",
+            "createdAt": "2026-12-09T15:45:57.020Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -495,7 +498,8 @@
                 "nodeClaim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "documentOrigin": "external",
                 "source": {
@@ -530,7 +534,8 @@
                 "nodeClaim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "documentOrigin": "external",
                 "source": {
@@ -554,9 +559,9 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "16e1fb7f-f044-40fd-9c39-22c0906cff1b",
+            "queryId": "799ea3f2-c684-4aa5-8698-c1a9ab5076e5",
             "rounds": 3,
-            "statements": 15,
+            "statements": 16,
             "rowsScanned": 15,
             "rowsReturned": 10,
             "sourceBytesRead": 4900,
@@ -663,13 +668,13 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "5bb55344-8389-4631-a8f9-e67d72009341",
+            "queryId": "4caa4c1c-d45b-4a04-93b4-8f8fa1c74f89",
             "rounds": 4,
-            "statements": 17,
+            "statements": 18,
             "rowsScanned": 16,
             "rowsReturned": 4,
             "sourceBytesRead": 2450,
-            "elapsedMs": 0,
+            "elapsedMs": 1,
             "indexLagSeqs": 0,
             "deltaRows": 4
           }
@@ -744,9 +749,9 @@
           "truncation": [],
           "missing": [],
           "trace": {
-            "queryId": "216453d6-d3e6-440a-95c8-5fcb9a1a85ba",
+            "queryId": "937d558f-1f9d-41bb-abcd-be8e53853af1",
             "rounds": 3,
-            "statements": 14,
+            "statements": 15,
             "rowsScanned": 14,
             "rowsReturned": 4,
             "sourceBytesRead": 2450,
@@ -772,8 +777,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "11c186fd-5f0d-407d-9444-b6845c63f507",
-            "createdAt": "2026-12-09T15:21:15.656Z",
+            "revisionId": "29548dc2-7288-4687-9559-ec6ca8e1e59f",
+            "createdAt": "2026-12-09T15:45:57.020Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -790,7 +795,7 @@
             }
           ],
           "trace": {
-            "queryId": "4fbc583a-fa2d-4639-a1c2-50562892a518",
+            "queryId": "7d67b9e4-0df5-48e5-84cc-9533bf95e34a",
             "rounds": 3,
             "statements": 9,
             "rowsScanned": 5,

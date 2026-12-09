@@ -1,0 +1,24 @@
+{
+  "driver": "local-d1",
+  "authMode": "dev-entry",
+  "results": {
+    "deployed-entry": {
+      "pass": true
+    },
+    "S1": {
+      "pass": true
+    },
+    "S2": {
+      "pass": true
+    },
+    "S3": {
+      "pass": true
+    },
+    "S5": {
+      "pass": true
+    },
+    "S4": {
+      "pass": true
+    }
+  }
+}

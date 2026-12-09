@@ -1,7 +1,7 @@
 {
   "scenario": "S1",
   "driver": "d1shim",
-  "authMode": "pre-middleware",
+  "authMode": "dev-entry",
   "exchanges": [
     {
       "request": {
@@ -148,7 +148,7 @@
             "nextCursor": null
           },
           "trace": {
-            "queryId": "eb9b6c61-6612-47de-810f-e6b760a92787",
+            "queryId": "21dff036-11e4-40b6-8a99-b930e52ed60b",
             "rounds": 2,
             "statements": 18,
             "rowsScanned": 47,
@@ -370,7 +370,8 @@
                 "claim": {
                   "origin": "mixed",
                   "speaker": "Desk",
-                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history",
+                  "basis": "merge"
                 },
                 "generation": {
                   "authorship": "human",
@@ -422,7 +423,7 @@
             "nextCursor": null
           },
           "trace": {
-            "queryId": "a8bf2c72-a611-42f6-a635-3ec18a02a816",
+            "queryId": "7bebff43-19c3-4651-a379-df9820da9bfa",
             "rounds": 2,
             "statements": 12,
             "rowsScanned": 38,

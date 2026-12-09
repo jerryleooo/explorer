@@ -1,0 +1,29 @@
+{
+  "scenario": "deployed-entry",
+  "driver": "local-d1",
+  "authMode": "dev-entry",
+  "exchanges": [],
+  "pass": true,
+  "routes": {
+    "search": {
+      "status": 503,
+      "code": "AUTH_NOT_CONFIGURED"
+    },
+    "context": {
+      "status": 503,
+      "code": "AUTH_NOT_CONFIGURED"
+    },
+    "nodes": {
+      "status": 503,
+      "code": "AUTH_NOT_CONFIGURED"
+    },
+    "neighborhood": {
+      "status": 503,
+      "code": "AUTH_NOT_CONFIGURED"
+    },
+    "evidence": {
+      "status": 503,
+      "code": "AUTH_NOT_CONFIGURED"
+    }
+  }
+}

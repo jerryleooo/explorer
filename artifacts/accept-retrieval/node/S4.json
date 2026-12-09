@@ -1,7 +1,7 @@
 {
   "scenario": "S4",
   "driver": "node",
-  "authMode": "pre-middleware",
+  "authMode": "dev-entry",
   "exchanges": [
     {
       "request": {
@@ -16,8 +16,8 @@
         "body": {
           "revision": {
             "seq": 57,
-            "revisionId": "11c186fd-5f0d-407d-9444-b6845c63f507",
-            "createdAt": "2026-12-09T15:21:15.656Z",
+            "revisionId": "29548dc2-7288-4687-9559-ec6ca8e1e59f",
+            "createdAt": "2026-12-09T15:45:57.020Z",
             "historyComplete": true,
             "resolvedFrom": "head"
           },
@@ -140,9 +140,9 @@
             "omittedQueryTerms": 0
           },
           "trace": {
-            "queryId": "fcc2b0bf-ab5a-439a-a17d-95830168a424",
+            "queryId": "ffab504d-cafe-4e3e-8a79-7b35c9d53757",
             "rounds": 6,
-            "statements": 33,
+            "statements": 36,
             "rowsScanned": 32,
             "rowsReturned": 15,
             "sourceBytesRead": 2450,
@@ -155,7 +155,7 @@
     }
   ],
   "pass": true,
-  "tableHashBefore": "6ead8caf083974a7c3267201c8d6c2b83294ac7754985a2ac1ea0ec5b7519cf6",
-  "tableHashAfter": "6ead8caf083974a7c3267201c8d6c2b83294ac7754985a2ac1ea0ec5b7519cf6",
+  "tableHashBefore": "008a24c5eb64c352faddd1b9dcc6d7495e03bb0227e9034922b3fbf7025bb48c",
+  "tableHashAfter": "008a24c5eb64c352faddd1b9dcc6d7495e03bb0227e9034922b3fbf7025bb48c",
   "packChars": 874
 }

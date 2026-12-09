@@ -1,7 +1,10 @@
 {
   "driver": "d1shim",
-  "authMode": "pre-middleware",
+  "authMode": "dev-entry",
   "results": {
+    "deployed-entry": {
+      "pass": true
+    },
     "S1": {
       "pass": true
     },
@@ -9,6 +12,9 @@
       "pass": true
     },
     "S3": {
+      "pass": true
+    },
+    "S5": {
       "pass": true
     },
     "S4": {

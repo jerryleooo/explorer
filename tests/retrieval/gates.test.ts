@@ -64,6 +64,13 @@ describe("retrieval gates", () => {
     }
   });
 
+  it("D1 limits gate: ≤ 100 bound parameters and ≤ 5 compound SELECT terms in every statement", () => {
+    for (const s of seen.values()) {
+      expect((s.params ?? []).length, s.sql.slice(0, 80)).toBeLessThanOrEqual(100);
+      expect((s.sql.match(/UNION ALL/g) ?? []).length + 1, s.sql.slice(0, 80)).toBeLessThanOrEqual(5);
+    }
+  });
+
   it("plan gate: no full scan of a guarded table and no unbounded temp b-tree in any statement the read path sends", async () => {
     const bad: string[] = [];
     for (const stmt of seen.values()) {
