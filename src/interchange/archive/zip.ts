@@ -4,7 +4,8 @@
  * entry is inflated, inflation is bounded while it happens, and nothing is ever extracted to disk.
  */
 import { Inflate, zipSync, type Zippable } from "fflate";
-import { diag, type Diagnostic } from "../diagnostics";
+import { diag, limitDiag, type Diagnostic } from "../diagnostics";
+import { LimitExceededError } from "../errors";
 import type { InterchangeLimits } from "../limits";
 import { MANIFEST_PATH, RECORD_SPECS, CONTENTS_PATH } from "./codec";
 
@@ -13,14 +14,43 @@ export type ArchiveFiles = Map<string, Uint8Array>;
 /** Local time on purpose: fflate writes DOS time from local components, so this stays 1980-01-01 00:00 everywhere. */
 const FIXED_MTIME = new Date(1980, 0, 1, 0, 0, 0);
 
-export function writeZip(files: ArchiveFiles): Uint8Array {
+function zipWith(files: ArchiveFiles, levelFor: (path: string, bytes: Uint8Array) => 0 | 6): Uint8Array {
   const zippable: Zippable = {};
   const paths = [...files.keys()].sort((a, b) => (a === MANIFEST_PATH ? -1 : b === MANIFEST_PATH ? 1 : a < b ? -1 : 1));
-  for (const path of paths) zippable[path] = [files.get(path)!, { level: 6, mtime: FIXED_MTIME }];
+  for (const path of paths) {
+    const bytes = files.get(path)!;
+    zippable[path] = [bytes, { level: levelFor(path, bytes), mtime: FIXED_MTIME }];
+  }
   return zipSync(zippable);
 }
 
+/** Deterministic ZIP with the default compression (not checked against any reader's limits). */
+export function writeZip(files: ArchiveFiles): Uint8Array {
+  return zipWith(files, () => 6);
+}
+
+/**
+ * The deliverable ZIP: compressed where that is allowed, stored where compression would exceed the reader's ratio
+ * limit, and always verified by reading it back with the same limits a recipient applies. A file that still cannot be
+ * delivered within the limits is `LimitExceededError`, never a ZIP that Explorer itself would refuse.
+ */
+export function encodeZip(files: ArchiveFiles, limits: InterchangeLimits): Uint8Array {
+  let last: Diagnostic | undefined;
+  for (const level of [6, 0] as const) {
+    const zip = zipWith(files, () => level);
+    if (zip.byteLength > limits.archiveCompressedBytes) {
+      last = limitDiag("", `the archive is ${zip.byteLength} bytes; the limit is ${limits.archiveCompressedBytes}`, "archiveCompressedBytes", limits.archiveCompressedBytes);
+      continue;
+    }
+    const check = readZip(zip, limits);
+    if (check.files) return zip;
+    last = check.diagnostics.find((d) => d.limit) ?? check.diagnostics[0];
+  }
+  throw new LimitExceededError(last?.limit?.name ?? "archiveCompressedBytes", last?.limit?.max ?? limits.archiveCompressedBytes, `${last?.message ?? "the archive exceeds the delivery limits"}; use the CLI for larger exports`, "ARCHIVE_TOO_LARGE_FOR_API");
+}
+
 const MAX_PATH_BYTES = 200;
+const INFLATE_SLICE = 4096;
 const KNOWN_PATHS = new Set<string>([MANIFEST_PATH, CONTENTS_PATH, ...RECORD_SPECS.map((s) => s.path)]);
 /** More entries than the largest allowed set is refused before any name is read. */
 const MAX_ENTRIES = KNOWN_PATHS.size;
@@ -30,6 +60,7 @@ export type ZipReadResult = { files: ArchiveFiles; diagnostics: Diagnostic[] } |
 const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
 const reject = (code: Parameters<typeof diag>[0], message: string, path = ""): ZipReadResult => ({ files: null, diagnostics: [diag(code, path, message)] });
+const rejectLimit = (name: string, max: number, message: string): ZipReadResult => ({ files: null, diagnostics: [limitDiag("", message, name, max)] });
 
 /** Why a stored entry name is not acceptable, or null (spec §9.2). */
 export function unsafePathReason(name: string): string | null {
@@ -46,7 +77,7 @@ export function unsafePathReason(name: string): string | null {
 
 /** Reads a `.egf.zip` into its files, enforcing every §9.1/§9.2 rule while reading. */
 export function readZip(bytes: Uint8Array, limits: InterchangeLimits): ZipReadResult {
-  if (bytes.byteLength > limits.archiveCompressedBytes) return reject("LIMIT_EXCEEDED", `archive is ${bytes.byteLength} bytes; the limit is ${limits.archiveCompressedBytes}`);
+  if (bytes.byteLength > limits.archiveCompressedBytes) return rejectLimit("archiveCompressedBytes", limits.archiveCompressedBytes, `archive is ${bytes.byteLength} bytes; the limit is ${limits.archiveCompressedBytes}`);
   if (bytes.byteLength < 22) return reject("SCHEMA_INVALID", "not a ZIP archive");
 
   // End of central directory: the last 22 bytes when there is no comment; a comment is not allowed (trailing data).
@@ -62,8 +93,8 @@ export function readZip(bytes: Uint8Array, limits: InterchangeLimits): ZipReadRe
   const cdSize = u32(bytes, eocd + 12);
   const cdOffset = u32(bytes, eocd + 16);
   if (diskNo !== 0 || cdDisk !== 0 || entriesOnDisk !== total) return reject("UNSAFE_PATH", "multi-disk archives are not supported");
-  if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return reject("LIMIT_EXCEEDED", "ZIP64 archives are not supported");
-  if (eocd >= 20 && u32(bytes, eocd - 20) === 0x07064b50) return reject("LIMIT_EXCEEDED", "ZIP64 archives are not supported");
+  if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return rejectLimit("zip64", 0, "ZIP64 archives are not supported");
+  if (eocd >= 20 && u32(bytes, eocd - 20) === 0x07064b50) return rejectLimit("zip64", 0, "ZIP64 archives are not supported");
   if (total > MAX_ENTRIES) return reject("UNEXPECTED_ENTRY", `archive has ${total} entries; the format allows at most ${MAX_ENTRIES}`);
   if (cdOffset + cdSize !== eocd) return reject("UNSAFE_PATH", "central directory is not directly followed by the end record (trailing data)");
 
@@ -101,7 +132,7 @@ export function readZip(bytes: Uint8Array, limits: InterchangeLimits): ZipReadRe
     if (disk !== 0) return reject("UNSAFE_PATH", "multi-disk archives are not supported");
     if ((flags & 0x1) !== 0 || (flags & 0x40) !== 0) return reject("UNSAFE_PATH", `entry ${JSON.stringify(label)} is encrypted`);
     if (method !== 0 && method !== 8) return reject("UNSAFE_PATH", `entry ${JSON.stringify(label)} uses an unsupported compression method`);
-    if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) return reject("LIMIT_EXCEEDED", "ZIP64 entries are not supported");
+    if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) return rejectLimit("zip64", 0, "ZIP64 entries are not supported");
     if ((madeBy >> 8) === 3) {
       const mode = external >>> 16;
       const type = mode & 0o170000;
@@ -114,7 +145,10 @@ export function readZip(bytes: Uint8Array, limits: InterchangeLimits): ZipReadRe
       diagnostics.push(diag("UNEXPECTED_ENTRY", name, `entry ${JSON.stringify(label)} is not part of the archive layout`));
       continue;
     }
-    if (usize > limits.archiveEntryBytes) return reject("LIMIT_EXCEEDED", `entry ${JSON.stringify(label)} declares ${usize} bytes; the limit is ${limits.archiveEntryBytes}`);
+    if (usize > limits.archiveEntryBytes) return rejectLimit("archiveEntryBytes", limits.archiveEntryBytes, `entry ${JSON.stringify(label)} declares ${usize} bytes; the limit is ${limits.archiveEntryBytes}`);
+    if (usize > 1024 * 1024 && usize > Math.max(1, csize) * limits.compressionRatio) {
+      return rejectLimit("compressionRatio", limits.compressionRatio, `entry ${JSON.stringify(label)} compresses more than ${limits.compressionRatio}:1`);
+    }
     dir.push({ name, method, flags, crc, csize, usize, lho });
   }
   if (p !== eocd) return reject("UNSAFE_PATH", "central directory size does not match its entries");
@@ -122,10 +156,10 @@ export function readZip(bytes: Uint8Array, limits: InterchangeLimits): ZipReadRe
 
   // Declared totals, before inflating anything.
   const declaredTotal = dir.reduce((sum, e) => sum + e.usize, 0);
-  if (declaredTotal > limits.archiveUncompressedBytes) return reject("LIMIT_EXCEEDED", `archive expands to ${declaredTotal} bytes; the limit is ${limits.archiveUncompressedBytes}`);
+  if (declaredTotal > limits.archiveUncompressedBytes) return rejectLimit("archiveUncompressedBytes", limits.archiveUncompressedBytes, `archive expands to ${declaredTotal} bytes; the limit is ${limits.archiveUncompressedBytes}`);
   const compressedTotal = dir.reduce((sum, e) => sum + e.csize, 0);
   if (declaredTotal > Math.max(1, compressedTotal) * limits.compressionRatio && declaredTotal > 1024 * 1024) {
-    return reject("LIMIT_EXCEEDED", `compression ratio is above ${limits.compressionRatio}:1`);
+    return rejectLimit("compressionRatio", limits.compressionRatio, `compression ratio is above ${limits.compressionRatio}:1`);
   }
 
   // Local headers must agree with the central directory and the entries must tile the file exactly.
@@ -185,9 +219,16 @@ export function readZip(bytes: Uint8Array, limits: InterchangeLimits): ZipReadRe
           if (size > cap) throw new RangeError("expansion limit");
           chunks.push(chunk);
         });
-        inflater.push(data, true);
+        // Input goes in small slices: one push can produce at most about 1032 times its input (the DEFLATE maximum), so
+        // the transient output of a single step stays at a few MiB and the limit is checked between steps.
+        for (let at = 0; at < data.byteLength; at += INFLATE_SLICE) {
+          const end = Math.min(at + INFLATE_SLICE, data.byteLength);
+          inflater.push(data.subarray(at, end), end === data.byteLength);
+          if (size > cap) throw new RangeError("expansion limit");
+        }
+        if (data.byteLength === 0) inflater.push(new Uint8Array(0), true);
       } catch (error) {
-        if (error instanceof RangeError) return reject("LIMIT_EXCEEDED", `entry ${JSON.stringify(label)} expands beyond its declared size or the archive limit`);
+        if (error instanceof RangeError) return rejectLimit("archiveEntryBytes", cap, `entry ${JSON.stringify(label)} expands beyond its declared size or the archive limit`);
         return reject("UNSAFE_PATH", `entry ${JSON.stringify(label)} is corrupt`);
       }
       if (size !== entry.usize) return reject("UNSAFE_PATH", `entry ${JSON.stringify(label)} inflates to ${size} bytes, not the declared ${entry.usize}`);

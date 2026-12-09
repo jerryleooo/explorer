@@ -8,7 +8,7 @@ import { importSource } from "../src/import/importSource";
 import { LimitExceededError } from "../src/interchange/errors";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
-import { readZip, writeZip } from "../src/interchange/archive/zip";
+import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
@@ -190,10 +190,7 @@ app.get("/interchange/archive", async (c) => {
     { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
     { deterministic: deterministic === "1" },
   );
-  const zip = writeZip(files);
-  if (zip.byteLength > API_LIMITS.archiveCompressedBytes) {
-    throw new LimitExceededError("archiveCompressedBytes", API_LIMITS.archiveCompressedBytes, `the archive is ${zip.byteLength} bytes; use the CLI for larger workspaces`, "ARCHIVE_TOO_LARGE_FOR_API");
-  }
+  const zip = encodeZip(files, API_LIMITS);
   c.header("Content-Type", "application/zip");
   c.header("Content-Disposition", `attachment; filename="explorer-archive-r${manifest.head.seq}.egf.zip"`);
   c.header("Cache-Control", "no-store");
@@ -211,7 +208,7 @@ app.post("/interchange/validate", async (c) => {
     const read = readZip(bytes, API_LIMITS);
     if (!read.files) return c.json(describeArchive({ valid: false, level: "structural", deferred: [], counts: {}, diagnostics: read.diagnostics }), read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
     const result = await validateArchiveFiles(read.files, { limits: API_LIMITS });
-    return c.json(describeArchive(result));
+    return c.json(describeArchive(result), result.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
   }
   const bytes = await readCapped(c.req.raw, API_LIMITS.documentBytes);
   const result = await validateArtifact(bytes, { limits: API_LIMITS });

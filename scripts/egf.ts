@@ -11,7 +11,7 @@ import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { ValidationError } from "../src/domain/repository";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
-import { readZip, writeZip } from "../src/interchange/archive/zip";
+import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
@@ -107,7 +107,7 @@ export async function main(args: string[]): Promise<number> {
           { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS },
           { deterministic: flags.has("deterministic") },
         );
-        if (output.endsWith(".zip")) writeFileSync(output, writeZip(files));
+        if (output.endsWith(".zip")) writeFileSync(output, encodeZip(files, CLI_LIMITS));
         else writeArchiveDir(output, files);
         console.error("warning: this archive contains the full text of every source, all drafts and review history; anyone with the file can read it. It contains no passwords or API keys.");
         console.error(`wrote ${output} (head r${manifest.head.seq}, ${manifest.counts.nodes} nodes, ${manifest.counts.sources} sources, manifestDigest ${manifest.manifestDigest})`);

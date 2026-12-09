@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readZip } from "../src/interchange/archive/zip";
+import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { entryDigest, manifestDigestOf, recordContentDigest } from "../src/interchange/archive/manifest";
+import { readZip, writeZip } from "../src/interchange/archive/zip";
+import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
 import { API_LIMITS } from "../src/interchange/limits";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
@@ -170,6 +173,25 @@ describe("interchange HTTP API: workspace archive", () => {
     const res = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: big });
     expect(res.status).toBe(413);
     expect(((await res.json()) as any).code).toBe("LIMIT_EXCEEDED");
+  });
+
+  it("answers a structural limit failure of an uploaded archive with 413, like every other limit", async () => {
+    const { call, repo, shim } = harness();
+    await seedGraphF(repo);
+    const db = new D1SqlDatabase(shim.asD1Database());
+    const { files } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+    const manifest = JSON.parse(new TextDecoder().decode(files.get("manifest.json")!));
+    const huge = new TextEncoder().encode(`${JSON.stringify({ pad: (await import("node:crypto")).randomBytes(API_LIMITS.jsonlLineBytes).toString("base64") })}\n`);
+    files.set("graph/frontiers.jsonl", huge);
+    const entry = manifest.entries.find((e: any) => e.path === "graph/frontiers.jsonl");
+    entry.bytes = huge.byteLength;
+    entry.sha256 = await entryDigest(huge);
+    manifest.contentDigest = await recordContentDigest(manifest.entries);
+    manifest.manifestDigest = await manifestDigestOf(manifest);
+    files.set("manifest.json", new TextEncoder().encode(JSON.stringify(manifest)));
+    const res = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: writeZip(files) });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as any).diagnostics[0]).toMatchObject({ code: "LIMIT_EXCEEDED", limit: { name: "jsonlLineBytes", max: API_LIMITS.jsonlLineBytes } });
   });
 
   it("answers 409 TURN_IN_PROGRESS while a conversation turn is in flight", async () => {

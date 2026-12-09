@@ -4,7 +4,8 @@ import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { EXCLUDED_TABLES, RECORD_SPECS, camel, recordToRow, rowToRecord, unmappedColumns } from "../src/interchange/archive/codec";
 import { entryDigest, manifestDigestOf, recordContentDigest } from "../src/interchange/archive/manifest";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
-import { readZip, writeZip, type ArchiveFiles } from "../src/interchange/archive/zip";
+import { encodeZip, readZip, writeZip, type ArchiveFiles } from "../src/interchange/archive/zip";
+import { canonicalize } from "../src/interchange/canonical";
 import { API_LIMITS, CLI_LIMITS } from "../src/interchange/limits";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
@@ -182,15 +183,22 @@ describe("archive codec (F6 coverage)", () => {
     }
   });
 
-  it("declares every foreign key of an archived table as a reference", async () => {
+  it("declares every foreign key as a reference to the right record type and the right key column", async () => {
     const { db } = await setup();
     for (const spec of RECORD_SPECS) {
-      const fks = await db.all<{ from: string; table: string }>(`PRAGMA foreign_key_list(${spec.table})`);
-      for (const fk of fks) {
+      const fks = await db.all<{ id: number; seq: number; from: string; table: string; to: string }>(`PRAGMA foreign_key_list(${spec.table})`);
+      const byId = new Map<number, typeof fks>();
+      for (const fk of fks) byId.set(fk.id, [...(byId.get(fk.id) ?? []), fk]);
+      for (const group of byId.values()) {
+        const label = `${spec.table}.${group.map((g) => g.from).join("+")} -> ${group[0]!.table}`;
+        expect(group, `${label}: composite foreign keys need an explicit declaration`).toHaveLength(1);
+        const fk = group[0]!;
         const col = spec.columns.find((c) => c.column === fk.from);
-        expect(col?.ref, `${spec.table}.${fk.from} -> ${fk.table}`).toBeTruthy();
+        expect(col?.ref, label).toBeTruthy();
         const target = RECORD_SPECS.find((s) => s.record === col!.ref);
-        if (target) expect(target.table, `${spec.table}.${fk.from}`).toBe(fk.table);
+        expect(target, `${label}: the referenced record type is not archived`).toBeTruthy();
+        expect(target!.table, label).toBe(fk.table);
+        expect(target!.key, `${label}: the referenced key must be the archive key of ${target!.record}`).toEqual([camel(fk.to)]);
       }
     }
   });
@@ -200,17 +208,21 @@ describe("archive codec (F6 coverage)", () => {
     // A JSON column that holds text the application would not write, and one that is not JSON at all.
     db.db.exec(`UPDATE edges SET metadata = '{ "b": 1,  "a": [1, 2] }' WHERE rowid = (SELECT min(rowid) FROM edges)`);
     db.db.exec(`UPDATE nodes SET source_refs = 'not json' WHERE rowid = (SELECT min(rowid) FROM nodes)`);
+    // Compact JSON whose keys are not in canonical order: the wire form sorts keys, so the text must travel as a sidecar.
+    db.db.exec(`UPDATE edges SET metadata = '{"z":1,"a":2}' WHERE rowid = (SELECT max(rowid) FROM edges)`);
     for (const spec of RECORD_SPECS) {
       const rows = await db.all<Record<string, unknown>>(`SELECT ${spec.columns.map((c) => c.column).join(", ")} FROM ${spec.table}`);
       for (const row of rows) {
         const record = rowToRecord(spec, row);
-        const back = recordToRow(spec, JSON.parse(JSON.stringify(record)));
+        const back = recordToRow(spec, JSON.parse(canonicalize(record))); // the production JSONL path, not JSON.stringify
         expect(back, `${spec.table}`).toEqual(row);
       }
     }
     const edge = rowToRecord(RECORD_SPECS.find((s) => s.record === "edge")!, (await db.all<Record<string, unknown>>(`SELECT * FROM edges WHERE metadata LIKE '%  %'`))[0]!);
     expect(edge.metadata).toEqual({ b: 1, a: [1, 2] });
     expect(edge.metadataText).toBe('{ "b": 1,  "a": [1, 2] }');
+    const unsorted = rowToRecord(RECORD_SPECS.find((s) => s.record === "edge")!, (await db.all<Record<string, unknown>>(`SELECT * FROM edges WHERE metadata = '{"z":1,"a":2}'`))[0]!);
+    expect(unsorted.metadataText).toBe('{"z":1,"a":2}');
     expect(camel("source_node_id")).toBe("sourceNodeId");
   });
 });
@@ -439,5 +451,72 @@ describe("archive export on both drivers", () => {
     expect((await validateArchiveFiles(files)).valid).toBe(true);
     expect(manifest.counts.nodes).toBeGreaterThan(5);
     expect(readZip(writeZip(files), API_LIMITS).files!.size).toBe(19);
+  });
+});
+
+describe("review hardening", () => {
+  it("restores the exact stored text of every JSON column through the real wire form", async () => {
+    const { db, deps } = await setup();
+    db.db.exec(`UPDATE edges SET metadata = '{"z":1,"a":2}' WHERE rowid = (SELECT max(rowid) FROM edges)`);
+    const { files } = await exportArchiveFiles(deps, { deterministic: true });
+    expect((await validateArchiveFiles(files)).valid).toBe(true);
+    const spec = RECORD_SPECS.find((s) => s.record === "edge")!;
+    const records = jsonl(files, "graph/edges.jsonl");
+    const rows = await db.all<Record<string, unknown>>(`SELECT ${spec.columns.map((c) => c.column).join(", ")} FROM edges`);
+    const restored = new Map(records.map((r) => [r.id as string, recordToRow(spec, r)]));
+    for (const row of rows) expect(restored.get(row.id as string), String(row.id)).toEqual(row);
+  });
+
+  it("inflates in bounded steps: a large bomb is refused quickly without large buffer growth", () => {
+    const zeros = new Uint8Array(120 * 1024 * 1024);
+    const bomb = deflateSync(zeros, { level: 9 });
+    const zip = buildZip([{ name: "graph/nodes.jsonl", data: zeros, rawCompressed: bomb, centralUsize: 10, localUsize: 10 }]);
+    const before = process.memoryUsage().arrayBuffers;
+    const started = Date.now();
+    const result = readZip(zip, { ...API_LIMITS, archiveEntryBytes: 1024 * 1024 });
+    const grown = process.memoryUsage().arrayBuffers - before;
+    expect(result.diagnostics[0]).toMatchObject({ code: "LIMIT_EXCEEDED", limit: { name: "archiveEntryBytes" } });
+    expect(grown).toBeLessThan(48 * 1024 * 1024);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("only delivers a ZIP its own reader accepts: highly compressible archives are stored, oversize ones are 413", async () => {
+    const { db, deps } = await setup();
+    const filler = "0123456789abcdef".repeat(24_000); // 384k chars (a source is capped at 400k) that deflate ~1000:1
+    for (let i = 0; i < 6; i++) {
+      db.db.prepare(`INSERT INTO sources (id, workspace_id, kind, origin, name, content, created_at) VALUES (?, 'default', 'text', 'personal', ?, ?, '2026-12-01T00:00:00.000Z')`).run(`big-${i}`, `big-${i}`, `${filler}${i}`);
+    }
+    const { files } = await exportArchiveFiles(deps, { deterministic: true });
+    expect(readZip(writeZip(files), API_LIMITS).files).toBeNull(); // the plain writer would hand out an undeliverable file
+    const limits = API_LIMITS;
+    const delivered = encodeZip(files, limits);
+    const back = readZip(delivered, limits);
+    expect(back.diagnostics).toEqual([]);
+    expect((await validateArchiveFiles(back.files!, { limits })).valid).toBe(true);
+    expect(() => encodeZip(files, { ...limits, archiveCompressedBytes: 1000 })).toThrowError(expect.objectContaining({ code: "ARCHIVE_TOO_LARGE_FOR_API", limit: "archiveCompressedBytes" }));
+  }, 60_000);
+
+  it("checks the values a restore will actually write: current provenance sources and sidecar consistency", async () => {
+    const { deps } = await setup();
+    const { files } = await exportArchiveFiles(deps, { deterministic: true });
+    const nodeIndex = jsonl(files, "graph/nodes.jsonl").findIndex((n) => (n.provenance as any)?.sourceId);
+    expect(nodeIndex).toBeGreaterThanOrEqual(0);
+    const noSource = await edited(files, "graph/nodes.jsonl", (l) => l.map((r, i) => (i === nodeIndex ? { ...r, provenance: { ...(r.provenance as object), sourceId: "ghost-source" }, provenanceText: undefined } : r)));
+    const missing = await validateArchiveFiles(noSource);
+    expect(codes(missing)).toEqual(["UNKNOWN_REFERENCE"]);
+    expect(missing.diagnostics[0]!.path).toContain("/provenance/sourceId");
+    const mismatch = await edited(files, "graph/nodes.jsonl", (l) => l.map((r, i) => (i === nodeIndex ? { ...r, provenanceText: JSON.stringify({ generationType: "human", sourceId: "other" }) } : r)));
+    expect(codes(await validateArchiveFiles(mismatch))).toEqual(["SCHEMA_INVALID"]);
+    const nonJson = await edited(files, "graph/nodes.jsonl", (l) => l.map((r, i) => (i === nodeIndex ? { ...r, provenanceText: "not json" } : r)));
+    expect(codes(await validateArchiveFiles(nonJson))).toEqual(["SCHEMA_INVALID"]);
+  });
+
+  it("answers every pure limit failure the same way: LIMIT_EXCEEDED with the limit and its bound", async () => {
+    const { deps } = await setup();
+    const tiny = { ...API_LIMITS, jsonlLineBytes: 200 };
+    await expect(exportArchiveFiles({ ...deps, limits: tiny })).rejects.toMatchObject({ code: "LIMIT_EXCEEDED", limit: "jsonlLineBytes", max: 200 });
+    const { files } = await exportArchiveFiles(deps, { deterministic: true });
+    const result = await validateArchiveFiles(files, { limits: tiny });
+    expect(result.diagnostics.find((d) => d.code === "LIMIT_EXCEEDED")).toMatchObject({ limit: { name: "jsonlLineBytes", max: 200 } });
   });
 });

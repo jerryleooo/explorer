@@ -5,7 +5,7 @@
  * `level: "structural"`, never a claim that the archive is restorable.
  */
 import { z } from "zod";
-import { diag, excerpt, type Diagnostic } from "../diagnostics";
+import { diag, excerpt, limitDiag, type Diagnostic } from "../diagnostics";
 import { canonicalize, contentHashOf, digestOf, isWellFormedString } from "../canonical";
 import { API_LIMITS, type InterchangeLimits } from "../limits";
 import { EGF_FORMAT, EGF_MAJOR, EGF_MINOR, SUPPORTED_FEATURES } from "../schema";
@@ -13,8 +13,10 @@ import {
   CONTENTS_PATH,
   MANIFEST_PATH,
   RECORD_SPECS,
+  camel,
   compareRecords,
   contentRecordSchema,
+  effectiveJson,
   featureOfPath,
   pathsFor,
   recordSchemaFor,
@@ -143,7 +145,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
       continue;
     }
     const bytes = files.get(path)!;
-    if (bytes.byteLength > limits.archiveEntryBytes) out.add(diag("LIMIT_EXCEEDED", path, `entry is ${bytes.byteLength} bytes; the limit is ${limits.archiveEntryBytes}`));
+    if (bytes.byteLength > limits.archiveEntryBytes) out.add(limitDiag(path, `entry is ${bytes.byteLength} bytes; the limit is ${limits.archiveEntryBytes}`, "archiveEntryBytes", limits.archiveEntryBytes));
     if (entry.bytes !== bytes.byteLength) out.add(diag("DIGEST_MISMATCH", path, `manifest says ${entry.bytes} bytes, the entry has ${bytes.byteLength}`));
     if ((await entryDigest(bytes)) !== entry.sha256) out.add(diag("DIGEST_MISMATCH", path, "sha256 of the entry does not match the manifest"));
   }
@@ -162,6 +164,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
   for (const spec of RECORD_SPECS) {
     if (!allowed.has(spec.path)) continue;
     const lines = readLines(files.get(spec.path)!, spec.path, limits, out);
+    if (!lines) continue; // a limit failure ends the reading of this entry; it is reported once
     const schema = recordSchemaFor(spec);
     const list: ArchiveRecord[] = [];
     const keys = new Set<string>();
@@ -174,6 +177,16 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
         for (const issue of result.error.issues.slice(0, 5)) out.add(issueToDiagnostic(`${spec.path}#${index + 1}`, issue));
         continue;
       }
+      let consistent = true;
+      for (const col of spec.columns) {
+        if (col.kind !== "json") continue;
+        const field = camel(col.column);
+        if (!effectiveJson(record, field).ok) {
+          consistent = false;
+          out.add({ ...diag("SCHEMA_INVALID", `${spec.path}#${index + 1}/${field}`, `${field} and ${field}Text describe different values`), ...(entityOf(spec, record) ? { entity: entityOf(spec, record) } : {}) });
+        }
+      }
+      if (!consistent) continue;
       if (canonicalize(record) !== line) out.add(diag("SCHEMA_INVALID", `${spec.path}#${index + 1}`, "record is not in canonical JSON form"));
       const key = JSON.stringify(spec.key.map((field) => record[field]));
       if (keys.has(key)) out.add({ ...diag("DUPLICATE_ID", `${spec.path}#${index + 1}`, `duplicate ${spec.record} ${excerpt(key)}`), entity: entityOf(spec, record) });
@@ -190,7 +203,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
   }
 
   // contents.jsonl
-  const contentLines = readLines(files.get(CONTENTS_PATH)!, CONTENTS_PATH, limits, out);
+  const contentLines = readLines(files.get(CONTENTS_PATH)!, CONTENTS_PATH, limits, out) ?? [];
   const contents = new Map<string, string>();
   let previousDigest: string | null = null;
   for (const [index, line] of contentLines.entries()) {
@@ -249,7 +262,7 @@ function issueToDiagnostic(location: string, issue: z.core.$ZodIssue): Diagnosti
   return diag("SCHEMA_INVALID", path, excerpt(issue.message));
 }
 
-function readLines(bytes: Uint8Array, path: string, limits: InterchangeLimits, out: Collector): string[] {
+function readLines(bytes: Uint8Array, path: string, limits: InterchangeLimits, out: Collector): string[] | null {
   const text = decode(bytes);
   if (text === null) {
     out.add(diag("INVALID_UTF8", path, "entry is not valid UTF-8"));
@@ -262,8 +275,8 @@ function readLines(bytes: Uint8Array, path: string, limits: InterchangeLimits, o
   for (const [i, line] of lines.entries()) {
     if (line.length === 0) out.add(diag("SCHEMA_INVALID", `${path}#${i + 1}`, "blank line"));
     if (line.length > limits.jsonlLineBytes) {
-      out.add(diag("LIMIT_EXCEEDED", `${path}#${i + 1}`, `line is longer than ${limits.jsonlLineBytes}`));
-      return [];
+      out.add(limitDiag(`${path}#${i + 1}`, `line is longer than ${limits.jsonlLineBytes}`, "jsonlLineBytes", limits.jsonlLineBytes));
+      return null;
     }
   }
   return lines;
@@ -357,6 +370,17 @@ function checkClosure(records: Map<string, ArchiveRecord[]>, keys: Map<string, S
       if (typeof ref !== "string" || !sourceIds.has(ref)) out.add({ ...diag("UNKNOWN_REFERENCE", `graph/nodes.jsonl#${index + 1}/sourceRefs`, "sourceRefs names a source that is not in the archive"), entity: { type: "node", id: String(node.id) } });
     }
   });
+  // provenance.sourceId of current nodes and edges: what a restore will actually write (parsed value == sidecar).
+  for (const record of ["node", "edge"] as const) {
+    const spec = RECORD_SPECS.find((s) => s.record === record)!;
+    (records.get(record) ?? []).forEach((row, index) => {
+      const provenance = row.provenance;
+      const sourceId = typeof provenance === "object" && provenance !== null ? (provenance as Record<string, unknown>).sourceId : undefined;
+      if (typeof sourceId === "string" && !sourceIds.has(sourceId)) {
+        out.add({ ...diag("UNKNOWN_REFERENCE", `${spec.path}#${index + 1}/provenance/sourceId`, "provenance.sourceId names a source that is not in the archive"), ...(entityOf(spec, row) ? { entity: entityOf(spec, row) } : {}) });
+      }
+    });
+  }
   // Source text: every record has its content, every content is used.
   const used = new Set<string>();
   (records.get("source") ?? []).forEach((source, index) => {

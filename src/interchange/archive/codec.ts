@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import { CLAIM_BASES, CLAIM_ORIGINS, EDGE_TYPES, GENERATION_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, SOURCE_KINDS, SOURCE_ORIGINS } from "../../domain/types";
+import { canonicalize } from "../canonical";
 import { ID_PATTERN } from "../schema";
 
 export type ColumnKind = "id" | "text" | "int" | "real" | "bool" | "json";
@@ -248,7 +249,8 @@ export function rowToRecord(spec: RecordSpec, row: Row): ArchiveRecord {
         } catch {
           ok = false;
         }
-        if (ok && JSON.stringify(parsed) === raw) {
+        // The wire form is canonical JSON (keys sorted), so "same text" means the canonical text of the parsed value.
+        if (ok && canonicalize(parsed) === raw) {
           out[field] = parsed;
         } else {
           // Not the text the application writes: keep it exactly, and the parsed value only when there is one.
@@ -274,7 +276,7 @@ export function recordToRow(spec: RecordSpec, record: ArchiveRecord): Row {
       continue;
     }
     if (col.kind === "bool") out[col.column] = value === true ? 1 : 0;
-    else if (col.kind === "json") out[col.column] = typeof record[`${field}Text`] === "string" ? record[`${field}Text`] : JSON.stringify(value);
+    else if (col.kind === "json") out[col.column] = typeof record[`${field}Text`] === "string" ? record[`${field}Text`] : canonicalize(value);
     else out[col.column] = value;
   }
   return out;
@@ -341,6 +343,22 @@ export const contentRecordSchema = z.strictObject({
   contentDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/, "sha256:<64 hex>"),
   content: z.string(),
 });
+
+/**
+ * The text a JSON column will hold after restore, or `null` when the record is inconsistent: the parsed value and the
+ * `<field>Text` sidecar must describe the same JSON (or the text must be non-JSON with a null parsed value).
+ */
+export function effectiveJson(record: ArchiveRecord, field: string): { ok: true; value: unknown } | { ok: false } {
+  const raw = record[`${field}Text`];
+  const parsed = record[field];
+  if (typeof raw !== "string") return { ok: true, value: parsed };
+  try {
+    const fromText = JSON.parse(raw);
+    return canonicalize(fromText) === canonicalize(parsed) ? { ok: true, value: parsed } : { ok: false };
+  } catch {
+    return parsed === null ? { ok: true, value: null } : { ok: false };
+  }
+}
 
 /** Every table column that is neither mapped, implicit, nor excluded; used by the coverage test. */
 export function unmappedColumns(table: string, columns: string[]): string[] {

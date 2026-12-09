@@ -121,8 +121,10 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
 | `conversations` | reserved for #9; not on this database (listed under `unavailable`) |
 
 - Records are canonical JSON, one per line, sorted by their key, camelCase column names; `workspace_id` is implicit.
-  JSON columns are parsed; when the stored text is not exactly what `JSON.stringify` of that value produces, the record
-  also carries `<field>Text` so a restore can write the identical text back.
+  JSON columns are parsed; when the stored text is not exactly the canonical (JCS, sorted-key) text of that value, which is
+  what the JSONL line carries, the record also carries `<field>Text` so a restore writes the identical text back. The
+  parsed value and the sidecar must describe the same JSON (`SCHEMA_INVALID` otherwise), so the value checked is the
+  value restored.
 - `sources/sources.jsonl` has one record per source row (identity is never merged); `sources/contents.jsonl` holds each
   distinct exact text once, keyed by `contentDigest` (`sha256:` of the UTF-8 bytes). A source's stored `contentHash`
   (the normalized-text hash of the importer, possibly null on legacy rows) is carried unchanged beside it.
@@ -135,6 +137,10 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
   `413 ARCHIVE_TOO_LARGE_FOR_API` (use the CLI). While a conversation turn is processing the export is
   `409 TURN_IN_PROGRESS`. The first export of a workspace may write the #6 baseline revision and the lineage namespace;
   after that exporting changes nothing.
+- **Deliverable ZIP.** The API and CLI write the ZIP with `encodeZip`: compressed, or stored where compression would exceed
+  the reader's ratio limit, and always read back with the recipient's limits before it is returned; if it still cannot
+  be delivered the answer is `413 ARCHIVE_TOO_LARGE_FOR_API`. Every pure limit failure (export self-validation, an
+  uploaded archive) is `413 LIMIT_EXCEEDED` with the limit name and bound (`diagnostics[].limit`).
 - **Held to its own validation.** The export validates the files it built; a stored value the format cannot express is
   `422 ARCHIVE_NOT_REPRESENTABLE` with diagnostics, never a file Explorer would reject.
 - **Excluded**: `proposal_creation_requests` (idempotency cache), `interchange_*` (operational log),
@@ -144,9 +150,10 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
   archives lossy.
 
 **Validation level: `structural`.** It checks the ZIP (path safety, entry set, compression/size limits enforced while
-inflating, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry sha256/bytes/count,
+inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked, per-entry and total
+ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry sha256/bytes/count,
 the record schemas, canonical form and sort order, duplicate keys, source text coverage, every declared reference
-(real foreign keys and logical ones) resolving inside the archive, and the dense revision chain with its head. It does
+(real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving inside the archive, and the dense revision chain with its head. It does
 **not** yet replay history, check proposal consistency, summaries or historical references (listed in `deferred` in
 every result), so a `valid: true` result is not a claim that the archive is restorable. Restore is not implemented.
 

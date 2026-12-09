@@ -50,6 +50,8 @@ export interface Diagnostic {
   message: string;
   /** Reserved for the textual DSL (#17). */
   location?: { line: number; column: number };
+  /** For `LIMIT_EXCEEDED`: which limit and its bound (spec §9.1 `{ limit, max }`). */
+  limit?: { name: string; max: number };
 }
 
 export interface LossEntry {
@@ -82,4 +84,15 @@ export function diag(
 /** Caps a diagnostic list for responses (spec §9.3): at most `max`, with the true total. */
 export function boundDiagnostics(diagnostics: Diagnostic[], max: number): { diagnostics: Diagnostic[]; truncated: boolean; total: number } {
   return { diagnostics: diagnostics.slice(0, max), truncated: diagnostics.length > max, total: diagnostics.length };
+}
+
+/** A `LIMIT_EXCEEDED` diagnostic that names the limit and its bound. */
+export function limitDiag(path: string, message: string, name: string, max: number): Diagnostic {
+  return { code: "LIMIT_EXCEEDED", severity: "error", path, message, limit: { name, max } };
+}
+
+/** The first error when every error is a limit failure (the response is then 413, not 422/200); otherwise null. */
+export function pureLimitFailure(diagnostics: Diagnostic[]): Diagnostic | null {
+  const errors = diagnostics.filter((d) => d.severity === "error");
+  return errors.length > 0 && errors.every((d) => d.code === "LIMIT_EXCEEDED") ? errors[0]! : null;
 }

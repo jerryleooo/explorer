@@ -6,7 +6,7 @@
 import { ConflictError, UnprocessableError, type GraphRepository } from "../../domain/repository";
 import type { SqlDatabase, SqlStatement } from "../../storage/sql";
 import { canonicalize, contentHashOf } from "../canonical";
-import { boundDiagnostics, type Diagnostic } from "../diagnostics";
+import { boundDiagnostics, pureLimitFailure, type Diagnostic } from "../diagnostics";
 import { LimitExceededError } from "../errors";
 import { API_LIMITS, type InterchangeLimits } from "../limits";
 import { EGF_VERSION, type SUPPORTED_FEATURES } from "../schema";
@@ -190,6 +190,8 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   // Held to the same validation a reader applies: an archive that Explorer itself would reject is never produced.
   const check = await validateArchiveFiles(files, { limits });
   if (!check.valid) {
+    const limit = pureLimitFailure(check.diagnostics);
+    if (limit) throw new LimitExceededError(limit.limit?.name ?? "archive", limit.limit?.max ?? limits.archiveUncompressedBytes, `${limit.message}; use the CLI for larger exports`);
     const bounded = boundDiagnostics(check.diagnostics.filter((d: Diagnostic) => d.severity === "error"), limits.diagnostics);
     throw new UnprocessableError("the stored data cannot be expressed in this archive format version; nothing was exported", "ARCHIVE_NOT_REPRESENTABLE", {
       diagnostics: bounded.diagnostics,
