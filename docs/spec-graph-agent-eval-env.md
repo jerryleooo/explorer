@@ -2,11 +2,11 @@
 
 - **Issue:** [jerryleooo/explorer#26](https://github.com/jerryleooo/explorer/issues/26) (body of 2026-12-08)
 - **Foundation (merged):** [#6](https://github.com/jerryleooo/explorer/issues/6) — [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md), implemented on `main` (PR #14, `15e073e`): revisions, change rows, typed patch, `validatePatch`, `computeGraphDiff`, review/commit.
-- **Builds on:** [#20](https://github.com/jerryleooo/explorer/issues/20) Graph-aware Context Retrieval — [`docs/spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged, PR #23, `bce575d`); [#21](https://github.com/jerryleooo/explorer/issues/21) Graph Tool API & MCP — `docs/spec-graph-tool-api-mcp.md` in PR #34 (@ `c10cdc5`, in review). Section references `#20 §x` / `#21 §x` point at those revisions; #21 references are re-checked if PR #34 changes before merge.
+- **Builds on:** [#20](https://github.com/jerryleooo/explorer/issues/20) Graph-aware Context Retrieval — [`docs/spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged, PR #23, `bce575d`); [#21](https://github.com/jerryleooo/explorer/issues/21) Graph Tool API & MCP — [`docs/spec-graph-tool-api-mcp.md`](./spec-graph-tool-api-mcp.md) (merged, PR #34, merge `9597023`, final HEAD `ccd44ba7`). Section references `#20 §x` / `#21 §x` point at those merged texts.
 - **Coordinates with:** #3 attribution ([`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md), [`docs/spec-attribution-completion.md`](./spec-attribution-completion.md)), #7 review UI, #9 conversation ingestion and Q&A ([`docs/spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md)), #16 open graph format ([`docs/spec-open-graph-format.md`](./spec-open-graph-format.md), merged `af837cd`).
 - **Platform counterparts (reference only, scope unchanged):** agentaab [#1475](https://github.com/jerryleooo/agentaab/issues/1475) and [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood; **one shared suite** with this issue), [#1431](https://github.com/jerryleooo/agentaab/issues/1431) (Eval Suite / golden-dataset foundation), [#1455](https://github.com/jerryleooo/agentaab/issues/1455) (harness maturity, environment eval). This design does not change any approved agentaab benchmark scope (#1431 / #1458).
 - **Built on by:** #27 longitudinal benchmark, #28 review feedback loop, #29 product validation.
-- **Status:** Design Review (Stage 1), draft 3 (addresses Codex reviews 6254552034 and 6258192385 on PR #36).
+- **Status:** Design Review (Stage 1), draft 4 (addresses Codex reviews 6254552034 and 6258192385 on PR #36; §4 re-aligned with merged #21 `9597023`).
 
 ## 1. Product Boundary & Goal
 
@@ -240,9 +240,13 @@ interface GraphAgentEnv {
 ### 4.2 Observation and tool dispatch
 
 - **`fast_pack`** — the evaluator calls #20 `retrieveContext({ purpose: "patch_matching" | "qa", … })` pinned at the accepted revision and passes `pack.text` with the task (fast path, agentaab #1475 profile P0-fast).
-- **`tools`** — the evaluator mints a **#21 tool grant** in the instance (exact tools from `case.tools.allowed`, revision pinned, case budget clamped to #21 §5.3 limits). Tool calls run through #21's handlers in-process (CI) or over REST/MCP against `worker/dev.ts` (local-d1 and live mode). Grant counters and audit rows are written as in production; nothing else.
+- **`tools`** — one #21 tool grant per trial, minted and used exactly as #21 §4.2/§4.5 allow (the evaluator never adds a minting path):
+  - **Deterministic, scripted and replay runs** (`node`/`d1shim`): the environment calls #21's internal `mintToolGrant` with `issuer = "local"`, `principal_id` = the instance's fixed fixture principal, tools = `case.tools.allowed`, `revision` = S0, limits = the case budget clamped to #21 §5.3, and `turn_source_ids` = the task's source IDs (#21 §5.5, so `graph_validate_patch` authorizes the task sources exactly as #9 turns do). Calls go through #21's handlers in-process with a caller of `kind = "user"` and that same `principalId`, and **no** `X-Agentaab-*` headers — the only caller the #21 §4.5 matrix admits for a `local` grant.
+  - **`local-d1`**: the same values through `pnpm agent:grant:local` against `worker/dev.ts` (#21 §4.2), calls over REST/MCP as the dev entry's fixed local user.
+  - **Live** (§8.3): grants with `issuer = "agentaab"` (`prebound_run_id` or `explicit_bind_proof`), minted by Explorer's server path as for #9 turns; the only caller is agentaab's service identity in the isolated test environment's dispatcher set (#21 §3.6, §4.5). Locally simulated agentaab dispatch uses `worker/dev.ts`'s `local-test-dispatcher` and is labelled simulated, never live. Request and response shapes are checked against #21's shared wire fixtures (`capability/fixtures/run-tool-binding.v1/`, #21 §10.5).
+  - Admission, settlement, budgets and audit rows are #21's (§7.2); nothing else is written. The grant is **revoked when the trial's candidate is returned** (as #21 §4.2 does on a run's terminal result), before validation and test apply.
 - **`none`** — legacy baseline: the evaluator calls the existing `agentaabExtractor` path, which assembles its own first-400 context (§9).
-- **Fault injection** (outage cases) wraps the dispatcher with evaluator-controlled failures (`SEARCH_INDEX_UNAVAILABLE`, `PARALLEL_LIMIT`, per-call timeout, `RESULT_TOO_LARGE`, `GRANT_BUDGET_EXHAUSTED`) using #21 §7.1 error codes. Injection is configured by the case, not visible to the agent.
+- **Fault injection** (outage cases) wraps the dispatcher with evaluator-controlled failures that use #21 §7.1 codes and transport placement exactly: `SEARCH_INDEX_UNAVAILABLE`, `PARALLEL_LIMIT` (with `Retry-After`), `CALL_TIMEOUT` (REST `504` / MCP `isError`, per #21 §7.1), `RESULT_TOO_LARGE`, `GRANT_BUDGET_EXHAUSTED`. Injected calls are finalized like real ones (audit status = the code, empty `returned_refs`), so they never enter the observed set. Injection is configured by the case, not visible to the agent.
 
 ### 4.3 Submit and test apply
 
@@ -261,12 +265,12 @@ Interleave effects are `diff(S0, S1)`; they are recorded separately and never cr
 **Steps.**
 
 1. **Parse** the candidate. Q&A candidates go to §5 directly and are never applied.
-2. **Validate at S0.** Slices 1–2: #6 `validatePatch` directly over `getGraphAt(S0)` (the same function #21 wraps). From slice 3: #21's `graph_validate_patch` pinned to S0; a test asserts both give the same status and diagnostics on every case (mirrors #21's closure-equivalence test). Each status is handled explicitly:
+2. **Validate at S0.** The verdict is #21's parity contract (#21 §5.5): **#6 admission's verdict** (materialization + `validatePatch`, same claim origin and authorized source set) **and** #21's exact anchor check (line range within the source, ≤ 200 lines, `quote = quoteOfLines(lines)`). Slices 1–2 compute exactly that from `main`'s functions — #6 admission against a throw-away copy of the instance plus the shared `quoteOfLines` rule (#20 §7.1) — without calling #21. From slice 3 the environment calls #21's `graph_validate_patch` pinned to S0, and a test asserts the slice 1–2 verdict equals the tool's (status and multiset of `(opId, code)`) on every case. Each status is handled explicitly:
 
    | Status | Handling | Trial |
    | --- | --- | --- |
-   | `invalid` | No proposal is created | Outcome `invalid`; diagnostics recorded; agent failure |
-   | `unavailable` | No proposal is created | Status `error`, `failure_kind: "grader"` (environment); excluded from agent success, reported, re-run |
+   | `invalid` | No proposal is created | Outcome `invalid`; diagnostics recorded; agent failure. `ANCHOR_OUT_OF_RANGE` / `ANCHOR_QUOTE_MISMATCH` / `SOURCE_NOT_FOUND` on a cited source also fail **C5** (label `fabricated_anchor`), so the label is the same whether caught here or by C5 |
+   | `unavailable` | No proposal is created | With diagnostic `LIMIT_EXCEEDED` (the candidate exceeded #21's documented closure limits): agent failure, label `budget_exhausted`. Any other cause (revision gone, delta too large, environment fault): status `error`, `failure_kind: "grader"`, excluded from agent success, reported, re-run |
    | `stale` | Cannot occur in v1: the task is pinned to head at reset, nothing moves head while the agent runs, and interleave happens only after this step. If it occurs anyway it is an environment fault | Status `error`, `failure_kind: "grader"`, reported as a harness bug |
    | `valid` | Continue | — |
 
@@ -317,7 +321,7 @@ Candidate effects are `diff(S1, S2)` (§4.3) using #6's `computeGraphDiff`, whic
 What the agent actually saw, recorded by the environment for the trial — never recomputed afterwards:
 
 - `fast_pack`: the exact pack items (IDs and evidence excerpts with line ranges) the evaluator passed, stored in the trial's observation log.
-- `tools`: #21's `agent_tool_audit.returned_refs` for **this grant and run** at the pinned revision (#21 §8), including the exact `(nodeId, anchorId, sourceId, lineStart, lineEnd)` of each returned excerpt after truncation. Rows of other grants/runs are ignored.
+- `tools`: #21's `agent_tool_audit.returned_refs` for **this grant and run** at the pinned revision (#21 §8), read through #21's internal audit method (the one #9 uses), **only from rows whose final status is `ok`** (#21 §7.2: timed-out, rejected or reclaimed calls carry no refs), including the exact `(nodeId, anchorId, sourceId, lineStart, lineEnd)` of each returned excerpt after truncation. Rows of other grants/runs are ignored. The observed set is copied into the trial record when the candidate is returned, so it does not depend on #21's 30-day audit retention.
 - `none` (legacy): the first-400 list the extractor sent.
 - Task sources are always observed in full (they are given in the task).
 
@@ -524,7 +528,7 @@ No open surface beyond "Jerry only" and no new credential is introduced by the d
 | --- | --- | --- | --- |
 | 0 | #6 | Implemented on `main` | Hard prerequisite (repository, validator, diff) — satisfied |
 | 1 | #20 implementation | Design merged (`bce575d`); implementation not started | Hard prerequisite for `fast_pack`, retrieval metrics and large-graph cases; its persisted fixture is the large-graph seed |
-| 2 | #21 implementation, slices 1–2 | Design PR #34 in review | Hard prerequisite for `tools` mode, grant-based dispatch, `returned_refs` audit (C4/C9 observed set) and `graph_validate_patch`-based submit |
+| 2 | #21 implementation, slices 1–2 | Design merged (`9597023`); implementation not started | Hard prerequisite for `tools` mode, grant-based dispatch, `returned_refs` audit (C4/C9 observed set) and `graph_validate_patch`-based submit |
 | 2b | #16 Phase C: explicit `base` on `createPatchProposal` (#16 §11 item 1(c)) | Design merged; not implemented | Hard prerequisite **only** for `interleave` cases (`stale-base-conflict`, `nonconflicting-interleave`); they are `pending_dependency` until it lands (§4.3) |
 | 3 | **#26 slice 1** | — | Can start after #6 only: env adapter on `node`/`d1shim`, reset/digests/isolation, test apply, **validation with #6 `validatePatch` over `getGraphAt(S0)`**, graders C1–C8, slot/atom grading, scripted agents, lint (incl. v1 timing rules), patch cases without retrieval. Scripted agents run in an explicit `observation: "full_graph"` mode in which C4's observed-scope part is not evaluated (labelled in the report); no #20/#21 code is called |
 | 4 | **#26 slice 2** | — | After #20: `fast_pack` with recorded pack as observed set, retrieval metrics, large-graph and Q&A cases (C9 over the recorded pack) |
@@ -547,6 +551,6 @@ None for production: #26 adds no route, binding or table to the deployed Worker.
 | Grader rewards a wrong-but-matching patch (over-permissive `NodeMatch`) | Fault agents per gate; `oracle-alt`; case review; replay of real outputs; matchers are phrase lists/bounded regex, not similarity |
 | Grader punishes a correct alternative | Effects-based grading (§5.2), `alternatives`, `permitted`; failures triaged into case version bumps, not silent edits |
 | Held-out leakage to the optimizer | Not committed; opaque keys; trusted evaluator (`explorer-eval`, pinned evaluator commit) separate from candidate code (`explorer-cand` environment server over stdio); `0700` inputs/outputs; reduced candidate-visible report; `EACCES` tests at the developer shell and inside the candidate environment server (§3.5) |
-| #21 contract changes during review (PR #34) | Slice 3 waits for the merged #21 design; case schema refers to tools by #21 canonical names only |
+| #21 implementation diverges from its merged design | Slice 3 tests run against #21's real handlers and shared wire fixtures (#21 §10.5); case schema refers to tools by #21 canonical names only |
 | Large-graph cases slow in CI | `node` driver in-memory; large-graph seed built once per run and cloned via SQLite backup per trial |
 | Live results confused with deterministic | `agent_kind` on every record; separate report sections; no live claims without run IDs |
