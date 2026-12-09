@@ -145,7 +145,7 @@ describe("routes with an optional body", () => {
     return { id, nodeId, post, state };
   }
 
-  const garbled = ['{"expectedReviewSeq":7', "null", "[]", "7", "expectedReviewSeq=7"];
+  const garbled = ['{"expectedReviewSeq":7', "null", "[]", "7", "expectedReviewSeq=7", " ", " \t\r\n", "\uFEFF"];
 
   it.each(["accept", "discard", "refresh", "explore"])("%s rejects a body that is not a JSON object and writes nothing", async (route) => {
     const run = await harness();
@@ -159,9 +159,11 @@ describe("routes with an optional body", () => {
   it.each([
     ["accept", "accepted"],
     ["discard", "discarded"],
-  ])("%s still works with no body", async (route, status) => {
-    const run = await harness();
-    expect(await run.post(`/proposals/${run.id}/${route}`)).toBe(200);
-    expect((await run.state()).status).toBe(status);
+  ])("%s still works with no body or a zero-length one", async (route, status) => {
+    for (const body of [undefined, ""]) {
+      const run = await harness();
+      expect(await run.post(`/proposals/${run.id}/${route}`, body)).toBe(200);
+      expect((await run.state()).status).toBe(status);
+    }
   });
 });

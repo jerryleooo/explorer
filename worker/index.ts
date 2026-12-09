@@ -150,13 +150,14 @@ function creationResponse<T extends { replayed?: boolean }>(c: Context<AppEnv>, 
   return c.json(body, 201);
 }
 
-/** An empty body means "no options". Anything else must be a JSON object: a garbled request must not run unconditionally. */
+/** Zero bytes means "no options". Anything else must be a JSON object: a garbled request must not run unconditionally. */
 async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
-  const text = await c.req.text();
-  if (!text.trim()) return undefined;
+  // Counted in bytes: decoding would already drop a byte order mark.
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength === 0) return undefined;
   let body: unknown;
   try {
-    body = JSON.parse(text);
+    body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new ValidationError("request body is not valid JSON");
   }
