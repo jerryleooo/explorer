@@ -629,6 +629,35 @@ describe.each(DRIVERS)("[%s] C5: merging never makes an AI-generated survivor pe
     expect(await repo.getNode(mine.id)).not.toBeNull();
   });
 
+  it("judges a merge on the state earlier ops of the same patch leave, in preview and at commit", async () => {
+    const { db } = make();
+    const repo = new SqlGraphRepository(db, { now: NOW });
+    const seeded = await repo.createPatchProposal({
+      operations: [{ kind: "add_node", node: { id: "ai-survivor", type: "hypothesis", title: "AI invented idea", generationType: "ai_generated", claimAttribution: { origin: "ai" } } }],
+    });
+    await repo.decideOperations(seeded.proposal.id, { accept: "all", idempotencyKey: "seed" });
+    const other = (await repo.createNode({ type: "hypothesis", title: "A broker view", claimAttribution: { origin: "external", speaker: "Broker" } })).node;
+    // Valid when created: the survivor is AI, so personal + AI merges to mixed.
+    const patch = await repo.createPatchProposal({
+      operations: [
+        { opId: "correct", kind: "update_node", nodeId: other.id, set: { claimAttribution: { origin: "personal", speaker: null, evidence: null } } },
+        { opId: "merge", kind: "merge_nodes", fromId: other.id, intoId: "ai-survivor", dependsOn: ["correct"] },
+      ],
+    });
+    // The survivor is later found to be an old row with no source, which makes the merged origin follow the other node.
+    await db.batch([{ sql: `UPDATE nodes SET claim_origin = 'unknown', source_refs = '[]', provenance = '{"generationType":"ai_generated"}' WHERE id = 'ai-survivor'`, params: [] }]);
+    const head = (await repo.getHead()).seq;
+
+    const preview = await repo.getProposalDiff(patch.proposal.id);
+    expect(preview.available && preview.pending?.blocked?.map((b) => b.opId)).toEqual(["merge"]);
+    const refused = await repo.decideOperations(patch.proposal.id, { accept: "all", idempotencyKey: "seq-merge" }).catch((e) => e);
+    expect(refused).toBeInstanceOf(UnprocessableError);
+    expect(refused.code).toBe("ATTRIBUTION_NOT_ALLOWED");
+    expect((await repo.getHead()).seq).toBe(head);
+    expect((await repo.getNode("ai-survivor"))!.claimAttribution.origin).toBe("unknown");
+    expect((await repo.getNode(other.id))!.claimAttribution.origin).toBe("external");
+  });
+
   it("refuses a merge_nodes op when it is created, so preview and commit agree", async () => {
     const { repo, mine, head } = await seedLegacySurvivor();
     const err = await repo.createPatchProposal({ operations: [{ kind: "merge_nodes", fromId: mine.id, intoId: "ai-survivor" }] }).catch((e) => e);

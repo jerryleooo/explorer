@@ -738,6 +738,11 @@ export interface ApplyPatchContext {
 }
 
 export interface PatchMutationRecord {
+  /**
+   * Operations that cannot apply on the state the earlier operations of this same patch produced. They are skipped
+   * (nothing of theirs is in the result); a committing caller must refuse the whole decision.
+   */
+  violations: PatchValidationError[];
   nextGraph: Graph;
   changes: GraphRevisionChange[];
   anchorsAdded: NodeSourceAnchor[];
@@ -829,6 +834,7 @@ export function applyPatch(
   const deletedFrontierNodeIds = new Set<string>();
   const nodeRevisions: Array<{ node: ExplorationNode; actorType: ActorType }> = [];
   const events: PatchMutationRecord["events"] = [];
+  const violations: PatchValidationError[] = [];
 
   let ord = 0;
   const pushChange = (
@@ -972,6 +978,13 @@ export function applyPatch(
         const into = nodes.get(op.intoId);
         if (!from || !into) break;
         const fromWasAccepted = nodes.has(op.fromId);
+        // Judged on the state the earlier operations left (a correction in this patch can turn the survivor personal).
+        const claimAttribution = mergeClaimAttribution(into, from);
+        const mergeViolation = attributionViolation(into.provenance.generationType, claimAttribution);
+        if (mergeViolation) {
+          violations.push({ opId: item.id, code: "ATTRIBUTION_NOT_ALLOWED", field: "claimAttribution", message: mergeViolation });
+          break;
+        }
 
         // Re-point or drop edges touching fromId
         const allCurrentEdges = [...edges.values()];
@@ -1007,7 +1020,6 @@ export function applyPatch(
         ];
         const mergedCount = (into.provenance.mergedCount ?? 0) + 1 + (from.provenance.mergedCount ?? 0);
         const provenance: Provenance = { ...into.provenance, mergedCount };
-        const claimAttribution = mergeClaimAttribution(into, from);
         const nextFrontier = into.frontier ?? (from.frontier ? { ...from.frontier, approvedByHuman: true } : null);
         const merged: ExplorationNode = {
           ...structuredClone(into),
@@ -1169,6 +1181,7 @@ export function applyPatch(
   }
 
   return {
+    violations,
     nextGraph: {
       nodes: [...nodes.values()],
       edges: [...edges.values()],

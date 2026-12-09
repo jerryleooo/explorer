@@ -1925,6 +1925,13 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => "",
       anchors: acceptedAnchors,
     });
+    if (effect.violations.length > 0) {
+      throw new UnprocessableError(
+        `patch validation failed: ${effect.violations.map((e) => e.message).join("; ")}`,
+        "INVALID_PATCH",
+        { errors: effect.violations },
+      );
+    }
     if (effect.changes.length === 0) allOps = [];
 
     const status = allOps.length === 0 ? "no_change" : "open";
@@ -2037,17 +2044,28 @@ export class SqlGraphRepository implements GraphRepository {
     }
     conflicts.forEach(block);
     for (const error of invalid) block({ opId: error.opId, reason: error.message });
-    const conflicted = conflicts.length > 0 || invalid.length > 0 || active.some((op) => op.status === "conflict");
     blockDependents("blocked_dependency", new Set(blocked.keys()));
 
+    // An op that only becomes invalid on the state the earlier ops produce is blocked too, as the commit refuses it.
     let changeCount = 0;
-    const applied = applyPatch(
-      context.graph,
-      active.filter((op) => op.status === "pending" && !blocked.has(op.id)),
-      context.draftNodes,
-      context.draftEdges,
-      { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors },
-    );
+    let applied: ReturnType<typeof applyPatch>;
+    let sequenceInvalid = false;
+    for (;;) {
+      applied = applyPatch(
+        context.graph,
+        active.filter((op) => op.status === "pending" && !blocked.has(op.id)),
+        context.draftNodes,
+        context.draftEdges,
+        { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors },
+      );
+      const fresh = applied.violations.filter((v) => !blocked.has(v.opId));
+      if (fresh.length === 0) break;
+      sequenceInvalid = true;
+      for (const error of fresh) block({ opId: error.opId, reason: error.message });
+      blockDependents("blocked_dependency", new Set(blocked.keys()));
+      changeCount = 0;
+    }
+    const conflicted = sequenceInvalid || conflicts.length > 0 || invalid.length > 0 || active.some((op) => op.status === "conflict");
     return computeGraphDiff({
       from: toRevisionRef(head),
       to: {
@@ -2538,6 +2556,9 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => this.newId(),
       anchors: context.anchors,
     });
+    if (applied.violations.length > 0) {
+      throw new UnprocessableError(applied.violations[0]!.message, applied.violations[0]!.code, { errors: applied.violations });
+    }
     if (applied.changes.length === 0) {
       const { next, update, event } = resolve([], null);
       return {
