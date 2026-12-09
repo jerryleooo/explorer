@@ -108,6 +108,8 @@ export interface ProposalRow {
   review_base_revision_seq?: number | null;
   input_patch_hash?: string | null;
   input_kind: string | null;
+  turn_id?: string | null;
+  supersedes_proposal_id?: string | null;
   created_at: string;
   resolved_at: string | null;
 }
@@ -416,6 +418,8 @@ export function toProposal(row: ProposalRow): Proposal {
     reviewBaseRevisionSeq: row.review_base_revision_seq ?? row.base_revision_seq ?? null,
     inputPatchHash: row.input_patch_hash ?? null,
     inputKind: (row.input_kind ?? "import") as ProposalInputKind,
+    ...(row.turn_id ? { turnId: row.turn_id } : {}),
+    ...(row.supersedes_proposal_id ? { supersedesProposalId: row.supersedes_proposal_id } : {}),
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,
   };

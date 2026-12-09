@@ -1,0 +1,21 @@
+{
+  // LOCAL DEVELOPMENT ONLY. `vite dev` points the Cloudflare plugin here; `wrangler deploy` and `vite build` use
+  // wrangler.jsonc, whose entry (worker/index.ts) always verifies the Cloudflare Access assertion.
+  // Never deploy with this file: its entry injects a fixed local identity instead of Access.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "explorer-dev",
+  "main": "worker/dev.ts",
+  "compatibility_date": "2026-10-20",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "explorer",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
