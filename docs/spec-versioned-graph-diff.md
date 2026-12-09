@@ -251,7 +251,7 @@ Anchor lifecycle rules (no orphan anchors, no lost attribution):
 - **Node delete.** All anchor rows of the node are deleted, each with an `anchor/deleted` change row that keeps the full `before`. No anchor row may reference a missing node; tests check this with SQL.
 - **Historical read.** The anchors of node *N* at revision *r* are the anchor rows reconstructed by replay (§3.3) whose `node_id = N` at *r*, plus the node snapshot's primary anchor. Export includes the anchor rows and the anchor change rows.
 
-**Net rows and contributing operations.** A revision stores one net row per entity (`UNIQUE (revision_id, entity_type, entity_id)`). When several operations of one commit touch the same entity, the rows are coalesced (`coalesceChanges` in `src/domain/diff.ts`). The first `before` and last `after` are kept, and `op_id` holds the last contributing op. When more than one op contributed, `cause.opIds` lists **all** of them in order, merged into any existing cause such as `mergedInto`. For node rows, `cause.statusOpIds` lists the ops that changed `status` or `stopNote`. A frontier entry reports those ops together with its own. Readers use `contributingOpIds(row)`, which is `cause.opIds` when present and otherwise `[op_id]`, never `op_id` alone. `DiffEntry.opIds` is the union over the entry's rows.
+**Net rows and contributing operations.** A revision stores one net row per entity (`UNIQUE (revision_id, entity_type, entity_id)`). When several operations of one commit touch the same entity, the rows are coalesced (`coalesceChanges` in `src/domain/diff.ts`). The first `before` and last `after` are kept, and `op_id` holds the last contributing op. When more than one op contributed, the stored `cause` is the last non-null `cause` among the coalesced rows (for example `mergedInto`) with `opIds` added, listing **all** contributing ops in order. Two different cause objects are not merged field by field. For node rows, `statusOpIds` is added only in that same multi-op case and only when at least one op changed `status` or `stopNote`. A frontier entry reports those ops together with its own. Readers use `contributingOpIds(row)`, which is `cause.opIds` when present, otherwise `[op_id]`, or `[]` when there is no `op_id` (manual and baseline rows). They never read `op_id` alone. `statusOpIds(row)` falls back to the contributing ops when the row itself changed status or stopNote. `DiffEntry.opIds` is the union over the entry's rows.
 
 ### 3.3 Baseline Revision & Replay
 
@@ -464,10 +464,11 @@ In addition, op updates are written as `UPDATE … WHERE id = ? AND status IN ('
 The review CAS protects against two writers racing inside one batch window. It does not tell a reviewer that the proposal changed **after they loaded it**, for example when another tab edited an op. Every review mutation therefore accepts an optional precondition:
 
 - **Field.** `expectedReviewSeq`: a non-negative safe integer in the JSON body of `decisions`, op `PATCH`, `refresh`, legacy `accept`, legacy `discard` and `merge-candidates`. Any other value returns `400`. When it is omitted, behaviour is unchanged and unconditional.
-- **Where the client gets it.** It is the `reviewLogSeq` of the pending preview the reviewer is looking at (`GET /api/proposals/:id/diff`, `pending.to.reviewLogSeq`, also encoded in `toRef = d<proposalId>.<reviewLogSeq>`). The preview reads the review sequence **before** any content, so a review that lands during the read yields an older sequence, which then fails the precondition. It never yields a newer sequence than the content shown.
+- **Where the client gets it.** It is `pending.to.reviewLogSeq` of the pending preview the reviewer is looking at (`GET /api/proposals/:id/diff`). Clients read that field. `toRef` is only an internal input to change IDs. The preview reads the review sequence **before** any content, so a review that lands during the read yields an older sequence, which then fails the precondition. It never yields a newer sequence than the content shown.
+- **Known gap (legacy open proposals).** For an open proposal created before `0004`, the first read currently captures the sequence before the one-time `legacy_backfill` (§3.4) writes its review-log row in that same read. Submitting that response's `expectedReviewSeq` therefore returns `REVIEW_CHANGED` once, with no other writer involved. Reloading the preview fixes it. The intended fix in code is to finish the backfill first, then capture the review sequence, then read the content. Until then, clients treat this like any other `REVIEW_CHANGED`.
 - **Check order** (`reviewMutation`):
   1. Idempotent replay first. A stored result for the same key and request hash is returned even if the review has moved on since. The precondition is not part of the request hash.
-  2. Read the last review seq. If `expectedReviewSeq` is present and differs, return **`409 REVIEW_CHANGED { reviewSeq }`** with the current sequence. Nothing is written.
+  2. Read the last review seq. If `expectedReviewSeq` is present and differs, return **`409 REVIEW_CHANGED { reviewSeq }`** with the current sequence. The requested review action is not applied. Only the one-time legacy backfill (§3.4), which runs before this check, may already have been written.
   3. Plan and batch as in §4.4. If another review takes the slot after step 2, the unique slot still aborts the batch and the caller gets `409 REVIEW_CONFLICT` as before.
 - **Legacy accept key.** When the server derives the legacy accept key (no `Idempotency-Key` header), it appends `@<expectedReviewSeq>` if a precondition was sent: `legacy-accept:<proposalId>:<hash>@<seq>`. Accepting again after seeing a newer review is therefore a new request, while a retry of the same request still replays. The derived discard key does not include it.
 - **Client handling.** On `REVIEW_CHANGED`, reload the preview and ask for an explicit re-review. Never retry automatically with the new sequence.
@@ -480,7 +481,7 @@ The review CAS protects against two writers racing inside one batch window. It d
 
 - Ops that are still valid → `pending`, with `expect` re-captured at head.
 - Ops whose target changed or vanished → `conflict`, with `{ entityType, entityId, changedInSeq, before, after }`.
-- **Only `review_base_revision_seq` moves to head. `input_base_revision_seq`, `original_payload`, `original_kind` and `input_patch_hash` never change (I8, I10).** The old and new review base are recorded in the review log.
+- **Only the review base moves to head:** `review_base_revision_seq` and its compatibility alias `base_revision_seq` (§3.1). `input_base_revision_seq`, `original_payload`, `original_kind` and `input_patch_hash` never change (I8, I10).** The old and new review base are recorded in the review log.
 
 Conflict ops can only be committed after an explicit edit or an explicit re-selection following refresh. Drafts are never silently merged.
 
@@ -508,12 +509,12 @@ interface BlockedOp {
 
 The preview builds the list in this order, keeping the first entry per op:
 
-1. **`rejected_dependency`.** Pending ops that depend, directly or transitively, on a rejected op. Refresh cannot repair these. The reviewer must reject them or edit the dependency.
+1. **`rejected_dependency`.** Active ops (`pending` or `conflict`) that depend, directly or transitively, on a rejected op. Refresh cannot repair these. The reviewer must reject them or edit the dependency. Because this step runs first, it also takes the entry for an op that has its own conflict, and that op shows the dependency `code` instead of its conflict details.
 2. Ops in `conflict` status, with their stored conflict info and no `code`.
 3. Fresh stale conflicts against head (`STALE_CONFLICT` shape) and validation failures (`reason` only), with no `code`.
-4. **`blocked_dependency`.** Pending ops that depend on any op blocked by steps 1–3. They become approvable once that op is repaired.
+4. **`blocked_dependency`.** Active ops (`pending` or `conflict`) not already listed that depend, directly or transitively, on any op blocked by steps 1–3. They become approvable once that op is repaired.
 
-`dependencyOpIds` lists the op's own `dependsOn` entries that are blocked or rejected. The preview state is `conflicted` when steps 2–3 found anything. Blocked ops are excluded from `entries` and summaries in every case.
+`dependencyOpIds` lists the op's own `dependsOn` entries that are blocked or rejected. The preview state is `conflicted` when there is a stored `conflict` op, a current stale conflict or a validation error, even if that op's entry carries a dependency `code` from step 1. Blocked ops are excluded from `entries` and summaries in every case.
 
 ## 5. Semantic Diff
 
@@ -676,7 +677,7 @@ interface GraphDiff {
 | `GET /api/proposals/:id` | Existing view, extended | `+ operations, head, stale, conflictCount`; `proposal` gains `baseRevisionSeq` (= review base, drives `stale`), `inputBaseRevisionSeq, inputBaseKind, reviewBaseRevisionSeq, inputPatchHash, resultRevisionSeqs, inputKind, operationCount`. The review sequence is read from the pending diff (§4.4.1) |
 | `GET /api/proposals/:id/diff?part=` | Per-input comparison; `part` = `proposed` \| `pending` \| `committed` \| `all` (default) | See below |
 | `PATCH /api/proposals/:id/operations/:opId` | Edit a pending/conflict op | review CAS + `idempotencyKey`, optional `expectedReviewSeq` (§4.4.1). Re-validated. Updates `payload` and its draft rows in one batch, and records `editedFrom`. `original_payload` / `input_patch_hash` are never written (I10) |
-| `POST /api/proposals/:id/decisions` | Accept/reject a selection or all | body `{ accept: opId[] \| "all", reject?: opId[], includeDependencies?, idempotencyKey, expectedReviewSeq?, reason? }` → `200 { proposal, revision \| null, rebased, replayed, includedDependencies?, rejectedDependents? }`. Errors: `409 STALE_CONFLICT` / `HEAD_MOVED` / `REVIEW_CONFLICT` / `REVIEW_CHANGED` / `ALREADY_DECIDED`, `422 DEPENDENCY_REQUIRED { missing }` / `IDEMPOTENCY_KEY_REUSED` |
+| `POST /api/proposals/:id/decisions` | Accept/reject a selection or all | body `{ accept?: opId[] \| "all", reject?: opId[], includeDependencies?, idempotencyKey, expectedReviewSeq?, reason? }`. At least one op must be accepted or rejected, otherwise `400`. Reject-only is a normal decision, for example `{ "reject": ["op3"], "idempotencyKey": "k1" }`, which writes the review log and op statuses with `revision: null` → `200 { proposal, revision \| null, rebased, replayed, includedDependencies?, rejectedDependents? }`. Errors: `409 STALE_CONFLICT` / `HEAD_MOVED` / `REVIEW_CONFLICT` / `REVIEW_CHANGED` / `ALREADY_DECIDED`, `422 DEPENDENCY_REQUIRED { missing }` / `IDEMPOTENCY_KEY_REUSED` |
 | `POST /api/proposals/:id/refresh` | Explicit re-validation against head | §4.5. Moves the review base only. Key from body `idempotencyKey` or the `Idempotency-Key` header (required); optional `expectedReviewSeq`. → `200 { proposal, operations, head, previousReviewBaseSeq, conflicts, replayed? }` |
 | `POST /api/proposals/:id/accept` *(legacy)* | Maps to `decisions` | `nodeIds` → their `add_node` ops plus `add_edge` ops whose endpoints are then accepted (today's behaviour). Request identity is stable across retries (§4.4): `Idempotency-Key` header, else `legacy-accept:<proposalId>:<hash(sorted nodeIds \| "*")>`. A retry with the unchanged body after a lost success response returns `200` with the stored proposal view (`replayed: true`, additive) |
 | `POST /api/proposals/:id/discard` *(legacy)* | Rejects all pending ops | review CAS, no revision. Key `legacy-discard:<proposalId>` unless a header is sent; a retry is replayed. Optional body `expectedReviewSeq` |
@@ -722,18 +723,20 @@ The `all` envelope includes `{ inputBaseSeq, resultRevisionSeqs, reviewBaseSeq, 
 
 ### 6.2 Errors & Repository Port
 
-A new `ConflictError` (with a `code`) in `src/domain/repository.ts` maps to `409` in `app.onError`. `UnprocessableError` maps to `422`. Both bodies are flat: `{ error, code, ...details }`, for example `{ error, code: "REVIEW_CHANGED", reviewSeq }`.
+A new `ConflictError` (with a `code`) in `src/domain/repository.ts` maps to `409` in `app.onError`. `UnprocessableError` maps to `422`. Both bodies are flat: `{ error, code, ...details }`, for example `{ error, code: "REVIEW_CHANGED", reviewSeq }`. Details marked optional are present only on the paths noted.
 
 | Code | Status | Details | Meaning |
 | --- | --- | --- | --- |
-| `REVIEW_CHANGED` | 409 | `reviewSeq` (current) | `expectedReviewSeq` differs from the current review sequence; nothing written (§4.4.1) |
+| `REVIEW_CHANGED` | 409 | `reviewSeq` (current) | `expectedReviewSeq` differs from the current review sequence; the requested action is not applied (§4.4.1) |
 | `REVIEW_CONFLICT` | 409 | `reviewSeq`, `operations: [{ opId, status }]` | Another review took the slot during this batch |
-| `HEAD_MOVED` | 409 | `expectedHead` | Another commit took the revision slot |
+| `HEAD_MOVED` | 409 | `expectedHead?` (review paths only; manual edits send no details) | Another commit took the revision slot |
 | `STALE_CONFLICT` | 409 | `head, reviewBase, conflicts` | Selected op conflicts with changes since the review base |
 | `ALREADY_DECIDED` | 409 | `opId, status, reviewLogId` | Named op is terminal |
 | `DEPENDENCY_REQUIRED` | 422 | `missing` | Selection lacks dependencies and `includeDependencies` is false |
 | `IDEMPOTENCY_KEY_REUSED` / `IDEMPOTENCY_KEY_REQUIRED` | 422 | — | Key reused with a different request / required key missing |
-| `INVALID_CURSOR` / `CURSOR_BACKWARD` | 422 | — | Cursor ack outside `0..head` / below the stored value | The `GraphRepository` port gains:
+| `INVALID_CURSOR` / `CURSOR_BACKWARD` | 422 | — | Cursor ack outside `0..head` / below the stored value |
+
+The `GraphRepository` port gains:
 
 - `getHead`, `listGraphRevisions`, `getGraphRevision`, `resolveRevisionAt`;
 - `getGraphAt`, `diffRevisions`, `getProposalDiff`;
