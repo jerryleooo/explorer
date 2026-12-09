@@ -146,6 +146,7 @@ describe("the deployed bundle cannot reach the dev entry", () => {
     expect(files).toContain("worker/auth/access.ts");
     expect(files).not.toContain("worker/dev.ts");
     expect(files).not.toContain("worker/auth/localIdentity.ts");
+    expect(files).not.toContain("worker/devAi.ts");
   });
 
   it("only the dev harness selects the dev entry", () => {
@@ -167,5 +168,6 @@ describe("the deployed bundle cannot reach the dev entry", () => {
     }
     expect(bundle).toContain("AUTH_NOT_CONFIGURED");
     expect(bundle).not.toContain("local-dev@explorer.invalid");
+    expect(bundle).not.toContain("local development stand-in");
   });
 });

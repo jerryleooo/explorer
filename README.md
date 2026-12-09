@@ -68,7 +68,10 @@ pnpm dev            # http://localhost:5173 — runs worker/dev.ts (a fixed loca
 pnpm test
 pnpm typecheck
 node scripts/smoke-conversation.mjs http://localhost:5173   # structural conversation smoke, against `pnpm dev`
+pnpm e2e:conversation   # browser E2E for the conversation panel, on a throw-away local D1
 ```
+
+Implementation status, the migration reverse script and what is blocked: `docs/conversation-ingestion-status.md`.
 
 `pnpm dev` points the Cloudflare plugin at `wrangler.dev.jsonc` (entry `worker/dev.ts`). `wrangler deploy` and
 `pnpm build` use `wrangler.jsonc` (entry `worker/index.ts`), which **always** verifies the Cloudflare Access assertion

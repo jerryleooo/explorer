@@ -1,6 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { ConversationError } from "../src/conversation/errors";
-import { TurnService } from "../src/conversation/turnService";
+import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
@@ -49,7 +49,7 @@ export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>) {
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer } = {}) {
 const app = new Hono<AppEnv>().basePath("/api");
 
 // Identity first: an unauthenticated request never reaches the database.
@@ -105,7 +105,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
   return new AgentaabGraphExtractor(agentaab);
 }
 
-app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null }));
+app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiConversation: options.ai !== undefined }));
 
 app.get("/graph", async (c) => {
   const revParam = c.req.query("revision");
@@ -251,7 +251,7 @@ app.post("/proposals/:id/merge-candidates", async (c) => {
   return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 // ---- Conversation turns (#9 §8). A turn never writes accepted knowledge; review goes through the #6 endpoints above.
-const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo);
+const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: options.ai });
 
 app.get("/conversation", async (c) => {
   const beforeSeq = c.req.query("beforeSeq");

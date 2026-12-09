@@ -125,7 +125,14 @@ await step("AC4 admission: 413 all-or-nothing, PDF-only 422, replay 200, key reu
   const clash = await req("POST", "/conversation/turns", { ...body, text: "Question: different" });
   assert(clash.status === 409 && clash.body.code === "IDEMPOTENCY_KEY_REUSED", "key reuse should be 409");
   const ai = await turn({ mode: "ai", text: "Question: x" });
-  assert(ai.status === 422 && ai.body.code === "AI_NOT_CONFIGURED", "AI without a capability must be 422, never a silent structural fallback");
+  const { aiConversation } = (await req("GET", "/capabilities")).body;
+  if (aiConversation) {
+    // The dev entry wires an always-failing stand-in: the turn is admitted and fails with the real reason, with no
+    // proposal and no silent structural fallback.
+    assert(ai.status === 201 && ai.body.turn.status === "failed" && ai.body.turn.proposal === null, "dev AI must fail visibly, never fall back to structural");
+  } else {
+    assert(ai.status === 422 && ai.body.code === "AI_NOT_CONFIGURED", "AI without a capability must be 422, never a silent structural fallback");
+  }
 });
 await step("AC8 no turn moved the last_seen cursor", async () => {
   assert((await req("GET", "/cursors/last_seen")).body.revisionSeq <= headAfterA, "cursor ran ahead");

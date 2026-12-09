@@ -996,3 +996,329 @@ ol.plain {
   color: var(--text);
   margin-bottom: 4px;
 }
+
+/* conversation panel (#9 slice 3a) */
+.workspace.with-conversation {
+  grid-template-columns: 1fr var(--convo-w, 340px) 360px;
+}
+.workspace.with-sidebar.with-conversation {
+  grid-template-columns: 240px 1fr var(--convo-w, 340px) 360px;
+}
+@media (max-width: 1500px) {
+  .workspace.with-conversation {
+    grid-template-columns: 1fr var(--convo-w, 340px) 300px;
+  }
+  .workspace.with-sidebar.with-conversation {
+    grid-template-columns: 220px 1fr var(--convo-w, 340px) 300px;
+  }
+}
+.convo {
+  position: relative;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.convo.dragging {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+.convo-rail {
+  align-items: center;
+  padding: 8px 0;
+  gap: 10px;
+}
+.rail-label {
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rail-count {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-radius: 999px;
+  font-size: 11px;
+  padding: 1px 6px;
+}
+.convo-resize {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+}
+.convo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.seg button.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.seg button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.tray {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  background: var(--surface-2);
+  max-height: 32%;
+  overflow: auto;
+}
+.tray-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.tray-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tray-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tray-main {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.convo-thread {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.convo-empty {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.turn-card {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.turn-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  gap: 8px;
+}
+.state-pill {
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.tone-draft {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tone-ok {
+  border-color: var(--t-finding);
+  color: var(--t-finding);
+}
+.tone-warn {
+  border-color: var(--t-experiment);
+  color: var(--t-experiment);
+}
+.tone-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.tone-muted {
+  color: var(--muted);
+}
+.stratum {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.stratum + .stratum {
+  border-top: 1px solid var(--border);
+}
+.stratum p {
+  margin: 4px 0;
+}
+.stratum-input {
+  background: var(--surface);
+  border-left: 3px solid var(--muted);
+}
+.stratum-assistant {
+  border-left: 3px dashed var(--accent);
+}
+.stratum-error {
+  border-left: 3px solid var(--danger);
+}
+.stratum-commit {
+  border-left: 3px solid var(--t-finding);
+  background: var(--surface);
+  font-weight: 600;
+}
+.stratum-label {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.msg-input + .msg-input,
+.msg-input + .msg-unsupported {
+  margin-top: 8px;
+}
+.msg-input-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.msg-preview {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 12px/1.45 var(--mono);
+  max-height: 120px;
+  overflow: auto;
+}
+.origin-chip,
+.chip {
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.origin-personal {
+  border-color: var(--t-question);
+}
+.origin-external {
+  border-color: var(--t-experiment);
+}
+.chip.warn,
+.warn-text {
+  color: var(--t-experiment);
+  border-color: var(--t-experiment);
+}
+.chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.chip-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.stale-banner {
+  background: color-mix(in srgb, var(--t-experiment) 14%, transparent);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.notes {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.composer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.composer textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+.composer-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.composer-error {
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.composer-error p {
+  margin: 2px 0;
+}
+.attach-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.attach-list li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.danger-text {
+  color: var(--danger);
+}
+.row.wrap {
+  flex-wrap: wrap;
+}
+.spinner.small {
+  width: 14px;
+  height: 14px;
+}
