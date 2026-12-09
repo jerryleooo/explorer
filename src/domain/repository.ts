@@ -292,6 +292,7 @@ export interface GraphRepository {
   resolveRevisionAt(time: string): Promise<TimeResolution>;
   resolveTimeRange(fromTime: string, toTime: string): Promise<TimeResolution & { fromSeq?: number; toSeq?: number; fromTime: string; toTime: string; rule: "half-open"; empty?: boolean }>;
   getProposalDiff(id: string): Promise<ProposalDiff>;
+  getComparisonView(query: import("./comparisonView").ComparisonQuery): Promise<import("./comparisonView").ComparisonView | { available: false; reason: string }>;
   createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult & { replayed?: boolean }>;
   decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult>;
   editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation>;

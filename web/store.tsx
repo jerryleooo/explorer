@@ -10,6 +10,9 @@ interface Store {
   refresh: () => Promise<void>;
   session: ExplorationSession | null;
   sessionChanges: number;
+  /** An input result that arrived while the reader was busy; opening it is their choice. */
+  arrival: Proposal | null;
+  setArrival: (proposal: Proposal | null) => void;
   notice: string | null;
   setNotice: (message: string | null) => void;
   /** Runs a mutation, then reloads the graph. Errors surface as a notice and resolve to undefined. */
@@ -26,6 +29,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<ExplorationSession | null>(null);
   const [sessionChanges, setSessionChanges] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [arrival, setArrival] = useState<Proposal | null>(null);
 
   const refresh = useCallback(async () => {
     const [g, s, p, srcs] = await Promise.all([api.graph(), api.activeSession(), api.proposals(), api.sources()]);
@@ -56,8 +60,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, setNotice, mutate }),
-    [graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, mutate],
+    () => ({ graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
+    [graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, arrival, mutate],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
