@@ -18,7 +18,9 @@
     "egf": "node scripts/run-ts.mjs scripts/egf.ts",
     "examples:generate": "node scripts/run-ts.mjs scripts/generate-egf-examples.ts",
     "gen:expectations": "vitest run --config vitest.tools.config.ts tests/tools/genExpectations.tool.ts",
-    "accept:retrieval": "node scripts/run-tool.mjs accept"
+    "accept:retrieval": "node scripts/run-tool.mjs accept",
+    "bench:retrieval": "node scripts/run-tool.mjs bench",
+    "search:rebuild:local": "node scripts/run-tool.mjs rebuild"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.3",
