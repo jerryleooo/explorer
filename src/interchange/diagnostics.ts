@@ -1,0 +1,85 @@
+/** Typed diagnostics shared by validation, import and the API (spec §9.3). */
+export const DIAGNOSTIC_CODES = [
+  "UNSUPPORTED_FORMAT",
+  "UNSUPPORTED_VERSION",
+  "UNSUPPORTED_REQUIRED_FEATURE",
+  "UNKNOWN_FIELD",
+  "SCHEMA_INVALID",
+  "INVALID_ENUM",
+  "INVALID_ID",
+  "DUPLICATE_ID",
+  "DUPLICATE_OP_ID",
+  "UNKNOWN_REFERENCE",
+  "ID_TYPE_CONFLICT",
+  "ID_COLLISION",
+  "DEPENDENCY_REQUIRED",
+  "DEPENDENCY_CYCLE",
+  "EXPECT_MISMATCH",
+  "BASE_REVISION_UNKNOWN",
+  "FORGED_APPROVAL",
+  "DIGEST_MISMATCH",
+  "HASH_MISMATCH",
+  "HISTORY_MISMATCH",
+  "SUMMARY_MISMATCH",
+  "REVISION_CHAIN_BROKEN",
+  "PROPOSAL_INCONSISTENT",
+  "REFERENCE_CYCLE",
+  "UNSAFE_PATH",
+  "UNEXPECTED_ENTRY",
+  "LIMIT_EXCEEDED",
+  "INVALID_UTF8",
+  "INVALID_JSON",
+  "LOSSY_RESTORE_REFUSED",
+  "WORKSPACE_NOT_EMPTY",
+  "ALREADY_PENDING",
+  "APPROVAL_NOT_TRANSFERRED",
+  "UNRESOLVED_BOUNDARY",
+] as const;
+export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
+
+export type DiagnosticSeverity = "error" | "warning" | "info";
+
+export interface Diagnostic {
+  code: DiagnosticCode;
+  severity: DiagnosticSeverity;
+  /** JSON Pointer into the artifact, or "<entry path>#<line>/<pointer>" for archives. */
+  path: string;
+  opId?: string;
+  entity?: { type: "node" | "edge" | "frontier" | "anchor" | "source" | "revision" | "proposal" | "operation"; id: string };
+  /** Never echoes more than 120 characters of artifact content. */
+  message: string;
+  /** Reserved for the textual DSL (#17). */
+  location?: { line: number; column: number };
+}
+
+export interface LossEntry {
+  code: string;
+  message: string;
+  count?: number;
+}
+
+export const MAX_ECHO = 120;
+
+/** A bounded excerpt of artifact content for messages. */
+export function excerpt(value: unknown): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
+  return text.length > MAX_ECHO ? `${text.slice(0, MAX_ECHO - 1)}…` : text;
+}
+
+export function jsonPointer(segments: ReadonlyArray<string | number | symbol>): string {
+  return segments.map((s) => `/${String(s).replace(/~/g, "~0").replace(/\//g, "~1")}`).join("");
+}
+
+export function diag(
+  code: DiagnosticCode,
+  path: string,
+  message: string,
+  extra: Partial<Pick<Diagnostic, "severity" | "opId" | "entity">> = {},
+): Diagnostic {
+  return { code, severity: extra.severity ?? "error", path, message, ...(extra.opId ? { opId: extra.opId } : {}), ...(extra.entity ? { entity: extra.entity } : {}) };
+}
+
+/** Caps a diagnostic list for responses (spec §9.3): at most `max`, with the true total. */
+export function boundDiagnostics(diagnostics: Diagnostic[], max: number): { diagnostics: Diagnostic[]; truncated: boolean; total: number } {
+  return { diagnostics: diagnostics.slice(0, max), truncated: diagnostics.length > max, total: diagnostics.length };
+}

@@ -12,7 +12,10 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "cf-typegen": "wrangler types",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "schemas:generate": "node scripts/run-ts.mjs scripts/generate-egf-schemas.ts",
+    "egf": "node scripts/run-ts.mjs scripts/egf.ts",
+    "examples:generate": "node scripts/run-ts.mjs scripts/generate-egf-examples.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.3",

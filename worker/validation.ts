@@ -331,7 +331,7 @@ function parseFrontierKnowledge(value: unknown): FrontierKnowledge {
   };
 }
 
-function parsePatchOpInput(raw: unknown): NewPatchOpInput {
+export function parsePatchOpInput(raw: unknown): NewPatchOpInput {
   const o = object(raw);
   const kind = str(o.kind, "op.kind");
   const opId = o.opId === undefined ? undefined : str(o.opId, "op.opId");
