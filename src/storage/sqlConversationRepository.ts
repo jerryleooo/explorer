@@ -42,6 +42,7 @@ import {
   type SourceKind,
 } from "../domain/types";
 import { hashSourceContent } from "../import/extractionToPatch";
+import { indexSourceLines } from "../retrieval/sourceLines";
 import type { SqlDatabase, SqlStatement, SqlValue } from "./sql";
 import type { SqlGraphRepository } from "./sqlGraphRepository";
 import {
@@ -636,6 +637,16 @@ export class SqlConversationRepository implements ConversationRepository {
 
   // ==================== Admission (§4.0) ====================
 
+  private sourceLinesSchema: boolean | null = null;
+
+  /** Code may run before migration 0009 (the search index): then the line offsets are backfilled by the index build. */
+  private async hasSourceLines(): Promise<boolean> {
+    if (this.sourceLinesSchema !== true) {
+      this.sourceLinesSchema = (await this.db.first(`SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'graph_source_lines'`)) !== null;
+    }
+    return this.sourceLinesSchema;
+  }
+
   async admitTurn(plan: AdmissionPlan): Promise<AdmissionResult> {
     const sources: AdmissionResult["sources"] = [];
     for (let tries = 0; tries < 4; tries++) {
@@ -775,6 +786,7 @@ export class SqlConversationRepository implements ConversationRepository {
           sql: `INSERT INTO sources (id, workspace_id, kind, origin, name, content, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           params: [source.id, this.ws, source.kind, source.origin, source.name, source.content, await hashSourceContent(source.content), ts],
         },
+        ...((await this.hasSourceLines()) ? indexSourceLines(this.ws, source.id, source.content) : []),
         turnMessageStmt(this.ws, this.newId(), { threadId: this.threadId, turnId, role: "user", kind: input.messageKind, sourceId: source.id, ts }),
       );
     }

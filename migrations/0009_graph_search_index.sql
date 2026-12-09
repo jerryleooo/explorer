@@ -50,3 +50,7 @@ CREATE TABLE IF NOT EXISTS graph_source_lines (
   byte_offset INTEGER NOT NULL,       -- 1-based UTF-8 byte position of the block's first line; terminal: byteLength + 1
   PRIMARY KEY (workspace_id, source_id, block)
 );
+
+-- Source metadata at a revision (§7.3): one seek per cited source. `source_metadata_changes` is created by 0006
+-- (attribution corrections, #3 S3), so this index is part of the migration.
+CREATE INDEX IF NOT EXISTS idx_source_meta_head ON source_metadata_changes (workspace_id, source_id, head_at_write, seq);

@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SqlDatabase, SqlStatement, SqlValue } from "../../src/storage/sql";
+import type { ReadResult, SqlDatabase, SqlStatement, SqlValue } from "../../src/storage/sql";
 
 /** `SqlDatabase` over an existing local SQLite file (e.g. the `wrangler` local D1 state). Never migrates. */
 export class FileSqliteDatabase implements SqlDatabase {
@@ -26,6 +26,15 @@ export class FileSqliteDatabase implements SqlDatabase {
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
+    }
+  }
+
+  async readBatch(statements: SqlStatement[]): Promise<ReadResult[]> {
+    this.db.exec("BEGIN");
+    try {
+      return statements.map((s) => ({ rows: this.db.prepare(s.sql).all(...(s.params ?? [])) as unknown[], rowsRead: null }));
+    } finally {
+      this.db.exec("COMMIT");
     }
   }
 

@@ -11,6 +11,7 @@ import { importSource } from "../src/import/importSource";
 import { D1SqlDatabase } from "../src/storage/d1";
 import type { SqlDatabase } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
+import type { RetrievalPort } from "../src/retrieval/port";
 import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { NodeSqliteDatabase } from "./nodeSqlite";
@@ -38,7 +39,7 @@ const DRIVERS: Array<[string, () => { db: SqlDatabase }]> = [
   ["D1SqlDatabase(d1Shim)", () => ({ db: new D1SqlDatabase(new D1Shim().asD1Database()) })],
 ];
 
-async function importAccepted(repo: GraphRepository, name: string, origin: SourceOrigin, content: string) {
+async function importAccepted(repo: GraphRepository & RetrievalPort, name: string, origin: SourceOrigin, content: string) {
   const proposal = await importSource(repo, new HeuristicExtractor(), { kind: "markdown", origin, name, content });
   await repo.acceptProposal(proposal.id);
   const nodes = (await repo.getGraph()).nodes.filter((n) => n.provenance.sourceId === proposal.sourceId);

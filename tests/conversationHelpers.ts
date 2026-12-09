@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { D1SqlDatabase } from "../src/storage/d1";
 import type { AdmissionPlan, OutcomeMessage } from "../src/conversation/types";
 import type { CompleteTurnInput } from "../src/conversation/repository";
-import type { SqlDatabase, SqlStatement, SqlValue } from "../src/storage/sql";
+import type { ReadResult, SqlDatabase, SqlStatement, SqlValue } from "../src/storage/sql";
 import { SqlGraphRepository, type RepositoryOptions } from "../src/storage/sqlGraphRepository";
 import { D1Shim } from "./d1Shim";
 import { NodeSqliteDatabase } from "./nodeSqlite";
@@ -36,6 +36,9 @@ export class FaultDatabase implements SqlDatabase {
   }
   first<T>(sql: string, params?: SqlValue[]): Promise<T | null> {
     return this.inner.first<T>(sql, params);
+  }
+  readBatch(statements: SqlStatement[]): Promise<ReadResult[]> {
+    return this.inner.readBatch(statements);
   }
   async batch(statements: SqlStatement[]): Promise<void> {
     this.lastBatchSize = statements.length;

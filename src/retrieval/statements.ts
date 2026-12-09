@@ -91,6 +91,19 @@ export function sourceMeta(ws: string, sourceId: string): Planned {
   };
 }
 
+/**
+ * Overlay of #24 source metadata at revision `r` (§7.3): the first correction NOT visible at `r` carries the value at
+ * `r` in its `before`. One seek on `idx_source_meta_head`; issued in the same read batch as the live `sources` row.
+ */
+export function sourceMetaAt(ws: string, sourceId: string, r: number): Planned {
+  return {
+    label: "source_meta_at",
+    sql: `SELECT before FROM source_metadata_changes WHERE workspace_id = ? AND source_id = ? AND head_at_write >= ? ORDER BY head_at_write, seq LIMIT 1`,
+    params: [ws, sourceId, r],
+    reserve: 1,
+  };
+}
+
 export function sourceLineBlocks(ws: string, sourceId: string, fromBlock: number, toBlock: number): Planned {
   return {
     label: "source_lines",

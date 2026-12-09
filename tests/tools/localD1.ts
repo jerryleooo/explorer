@@ -45,7 +45,7 @@ const freePort = (): Promise<number> =>
 /**
  * Starts `wrangler dev` (local mode, fresh state, no Cloudflare account or resources) on the repository's own entry,
  * seeds the fixture by executing a data dump against the local D1, and talks to it over HTTP.
- * Pre-middleware: the default entry has no Access middleware yet (authMode "pre-middleware").
+ * Uses the dev-only entry (`worker/dev.ts`, fixed local identity) so the harness never needs an Access token.
  */
 export async function localD1Driver(): Promise<Driver> {
   // A smaller large-source keeps every statement of the dump under D1's statement-size limit; S1-S4 do not use it.
@@ -54,8 +54,8 @@ export async function localD1Driver(): Promise<Driver> {
   rmSync(state, { recursive: true, force: true });
   mkdirSync(state, { recursive: true });
   const config = join(state, "wrangler.accept.jsonc");
-  // The repository's own worker and D1 binding, minus the static-assets block (this harness only calls /api).
-  writeFileSync(config, JSON.stringify({ name: "explorer-accept", main: join(root, "worker", "index.ts"), compatibility_date: "2026-10-20", d1_databases: [{ binding: "DB", database_name: "explorer", database_id: "00000000-0000-0000-0000-000000000000", migrations_dir: join(root, "migrations") }] }));
+  // The dev-only entry of wrangler.dev.jsonc (worker/dev.ts, fixed local identity) and its D1 binding, minus the static-assets block (this harness only calls /api).
+  writeFileSync(config, JSON.stringify({ name: "explorer-accept", main: join(root, "worker", "dev.ts"), compatibility_date: "2026-10-20", d1_databases: [{ binding: "DB", database_name: "explorer", database_id: "00000000-0000-0000-0000-000000000000", migrations_dir: join(root, "migrations") }] }));
   const persist = join(state, "persist");
   const migrate = wrangler(["d1", "migrations", "apply", "DB", "--local", "--config", config, "--persist-to", persist]);
   if (migrate.status !== 0) throw new Error(`local migrations failed:\n${migrate.stdout}\n${migrate.stderr}`);
@@ -92,7 +92,7 @@ export async function localD1Driver(): Promise<Driver> {
   };
   return {
     name: "local-d1",
-    authMode: "pre-middleware",
+    authMode: "dev-entry",
     fixture,
     post: (op, body) => call("POST", `/graph/${op}`, body),
     async postWithBarrier(op, body, edit) {

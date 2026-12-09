@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { d1ShimDriver, nodeDriver, type Driver, type DriverName } from "./driver";
+import { d1ShimDriver, deployedEntryStatus, nodeDriver, type Driver, type DriverName } from "./driver";
 import { localD1Driver } from "./localD1";
 
 /**
@@ -45,13 +45,25 @@ const items = (r: { body: any }) => (r.body.data.items ?? r.body.data.nodes) as 
 describe(`accept:retrieval (${driverName})`, () => {
   afterAll(async () => {
     mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(outDir, "summary.json"), JSON.stringify({ driver: driverName, authMode: "pre-middleware", results }, null, 2));
+    writeFileSync(join(outDir, "summary.json"), JSON.stringify({ driver: driverName, authMode: "dev-entry", results }, null, 2));
     console.log(`\nSCENARIOS ${JSON.stringify(results)}`);
     await driver?.close();
   });
 
   it("setup", async () => {
     driver = driverName === "node" ? await nodeDriver() : driverName === "d1shim" ? await d1ShimDriver() : await localD1Driver();
+  });
+
+  it("deployed entry without Access configuration answers 503 AUTH_NOT_CONFIGURED on every graph route", async () => {
+    await scenario("deployed-entry", async () => {
+      const seen: Record<string, unknown> = {};
+      for (const route of ["search", "context", "nodes", "neighborhood", "evidence"]) {
+        const r = await deployedEntryStatus(route);
+        expect(r).toEqual({ status: 503, code: "AUTH_NOT_CONFIGURED" });
+        seen[route] = r;
+      }
+      return { routes: seen };
+    });
   });
 
   it("S1 distant node, bounded work", async () => {

@@ -11,7 +11,7 @@ import { NodeSqliteDatabase } from "./nodeSqlite";
 
 const dir = join(import.meta.dirname, "..", "migrations");
 const files = readdirSync(dir).sort();
-const MIGRATION = "0005_graph_search_index.sql";
+const MIGRATION = "0009_graph_search_index.sql";
 
 function sqliteAt(upTo: string): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
@@ -22,9 +22,9 @@ function sqliteAt(upTo: string): DatabaseSync {
 
 const names = (sqlite: DatabaseSync, type: string) => (sqlite.prepare(`SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' ORDER BY name`).all(type) as Array<{ name: string }>).map((r) => r.name);
 
-describe("AC4 migration 0005", () => {
-  it("creates exactly four tables and six indexes on a fresh database, and is idempotent", () => {
-    const before = sqliteAt("0004_graph_revisions.sql");
+describe("AC4 migration 0009", () => {
+  it("creates exactly four tables and seven indexes on a fresh database, and is idempotent", () => {
+    const before = sqliteAt("0008_conversation_ingestion.sql");
     const tables0 = names(before, "table");
     const indexes0 = names(before, "index");
     expect(tables0).not.toContain("graph_search_terms");
@@ -36,7 +36,7 @@ describe("AC4 migration 0005", () => {
     const indexes1 = names(before, "index");
     expect(tables1.filter((t) => !tables0.includes(t)).sort()).toEqual(["graph_search_index_fence", "graph_search_index_state", "graph_search_terms", "graph_source_lines"]);
     expect(indexes1.filter((i) => !indexes0.includes(i)).filter((i) => i.startsWith("idx_")).sort()).toEqual(
-      ["idx_anchors_acc_node", "idx_edges_acc_pair", "idx_edges_acc_src_type", "idx_edges_acc_tgt_type", "idx_search_terms_node", "idx_search_terms_rank"],
+      ["idx_anchors_acc_node", "idx_edges_acc_pair", "idx_edges_acc_src_type", "idx_edges_acc_tgt_type", "idx_search_terms_node", "idx_search_terms_rank", "idx_source_meta_head"],
     );
     // The partial indexes carry the accepted predicate as their WHERE (merged #6: draft rows have a proposal id).
     for (const name of ["idx_edges_acc_pair", "idx_edges_acc_src_type", "idx_edges_acc_tgt_type", "idx_anchors_acc_node"]) {
@@ -51,8 +51,8 @@ describe("AC4 migration 0005", () => {
     expect(() => before.exec(`INSERT INTO graph_search_index_fence (ok) VALUES (0)`)).toThrow();
   });
 
-  it("applies cleanly on top of a populated 0004 database without touching its rows", async () => {
-    const sqlite = sqliteAt("0004_graph_revisions.sql");
+  it("applies cleanly on top of a populated 0008 database without touching its rows", async () => {
+    const sqlite = sqliteAt("0008_conversation_ingestion.sql");
     const db = new NodeSqliteDatabase(sqlite);
     const repo = new SqlGraphRepository(db, { maintainSearchIndex: false });
     await repo.createProposal({
@@ -81,7 +81,7 @@ class SpyExtractor implements GraphExtractor {
 
 describe("AC4 first AI import on an upgraded database", () => {
   async function upgraded(): Promise<{ repo: SqlGraphRepository; sqlite: DatabaseSync }> {
-    const sqlite = sqliteAt("0004_graph_revisions.sql");
+    const sqlite = sqliteAt("0008_conversation_ingestion.sql");
     const db = new NodeSqliteDatabase(sqlite);
     const seed = new SqlGraphRepository(db, { maintainSearchIndex: false });
     // 120 nodes = 3 ranges: one import's default step budget (20) builds the whole index. The distant node is the last one.

@@ -4,11 +4,20 @@ import { D1SqlDatabase } from "../../src/storage/d1";
 import { GraphQueryService } from "../../src/retrieval/service";
 import { RetrievalError } from "../../src/retrieval/errors";
 import { SqlGraphRepository } from "../../src/storage/sqlGraphRepository";
-import { app } from "../../worker/index";
+import dev from "../../worker/dev";
+import deployed from "../../worker/index";
+import type { Hono } from "hono";
 import { D1Shim } from "../d1Shim";
 import { NodeSqliteDatabase } from "../nodeSqlite";
 import { openFixtureCopy } from "../fixtures/retrievalDb";
 import type { RetrievalFixture } from "../fixtures/retrievalFixture";
+
+/** The deployed entry with no Access configuration: every graph route must be 503 AUTH_NOT_CONFIGURED. */
+export async function deployedEntryStatus(path: string): Promise<{ status: number; code: string | null }> {
+  const res = await (deployed as unknown as Hono).request(`http://localhost/api/graph/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, {});
+  const body = (await res.json().catch(() => null)) as { code?: string } | null;
+  return { status: res.status, code: body?.code ?? null };
+}
 
 export type DriverName = "node" | "d1shim" | "local-d1";
 
@@ -19,7 +28,7 @@ export interface Reply {
 
 export interface Driver {
   readonly name: DriverName;
-  readonly authMode: "pre-middleware";
+  readonly authMode: "dev-entry";
   readonly fixture: RetrievalFixture;
   /** A graph read, as the web app issues it: `POST /api/graph/<op>`. */
   post(op: "search" | "context" | "nodes" | "neighborhood" | "evidence", body: Record<string, unknown>): Promise<Reply>;
@@ -74,7 +83,7 @@ export async function nodeDriver(): Promise<Driver> {
   } as unknown as NodeSqliteDatabase;
   return {
     name: "node",
-    authMode: "pre-middleware",
+    authMode: "dev-entry",
     fixture,
     post: (op, body) => viaService(new GraphQueryService(spy), op, body),
     async postWithBarrier(op, body, edit) {
@@ -121,13 +130,13 @@ export async function d1ShimDriver(): Promise<Driver> {
     if (hook) await hook(reads);
   };
   const call = async (method: string, path: string, body?: unknown): Promise<Reply> => {
-    const res = await app.request(`http://localhost/api${path}`, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, env);
+    const res = await (dev as unknown as Hono).request(`http://localhost/api${path}`, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, env);
     return { status: res.status, body: res.status === 204 ? null : await res.json() };
   };
   const repo = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()), { workspaceId: "default" });
   return {
     name: "d1shim",
-    authMode: "pre-middleware",
+    authMode: "dev-entry",
     fixture,
     post: (op, body) => call("POST", `/graph/${op}`, body),
     async postWithBarrier(op, body, edit) {

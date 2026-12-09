@@ -1,8 +1,8 @@
-import type { ClaimAttribution, SourceOrigin } from "../domain/types";
+import { normalizeSourceOrigin, type ClaimAttribution, type SourceOrigin } from "../domain/types";
 import { MAX_QUOTE, quoteOfLines } from "../import/extraction";
 import { AnchorWindows, NodeStates, Round } from "./reader";
 import type { Session } from "./session";
-import { anchorFromRow, anchorsByIds, sourceLineBlocks, sourceMeta, sourceMetaFromRow, sourceSpan, type AnchorState, type NodeState, type SourceMeta } from "./statements";
+import { anchorFromRow, anchorsByIds, sourceLineBlocks, sourceMeta, sourceMetaAt, sourceMetaFromRow, sourceSpan, type AnchorState, type NodeState, type SourceMeta } from "./statements";
 import { LINES_PER_BLOCK, splitLines } from "./sourceLines";
 import { evidenceTrust } from "./trust";
 import type { EntityRef, EvidenceItem, EvidenceRef } from "./types";
@@ -52,11 +52,20 @@ export async function readExcerpts(
   opts: EvidenceOptions,
 ): Promise<{ excerpts: Map<Association, Excerpt | null>; sources: Map<string, SourceMeta | null> }> {
   const sources = new Map<string, SourceMeta | null>();
+  const pastOrigin = new Map<string, SourceOrigin>();
   const excerpts = new Map<Association, Excerpt | null>();
   const spans = new Map<Association, { from: number; to: number; b0: number; first: number; lines: number } | null>();
   const roundA = new Round();
+  const history = session.r !== null && (await session.hasSourceHistory());
   for (const id of new Set(assocs.map((a) => a.ref.sourceId))) {
     roundA.add(sourceMeta(session.ws, id), (rows) => sources.set(id, rows && rows[0] ? sourceMetaFromRow(rows[0]) : null));
+    // §7.3: pinned results keep the metadata of their revision, so a later correction never changes their trust.
+    if (history) {
+      roundA.add(sourceMetaAt(session.ws, id, session.r!), (rows) => {
+        const before = rows?.[0] ? (JSON.parse((rows[0] as { before: string }).before) as { origin?: string | null }) : null;
+        if (before) pastOrigin.set(id, normalizeSourceOrigin(before.origin));
+      });
+    }
   }
   for (const a of assocs) {
     const first = Math.max(1, a.lineStart);
@@ -72,6 +81,10 @@ export async function readExcerpts(
     });
   }
   await roundA.run(session);
+  for (const [id, origin] of pastOrigin) {
+    const live = sources.get(id);
+    if (live) sources.set(id, { ...live, origin });
+  }
 
   const roundB = new Round();
   for (const a of assocs) {

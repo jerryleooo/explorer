@@ -84,6 +84,16 @@ export class Session {
     this.started = opts.now();
   }
 
+  private sourceHistory: boolean | null = null;
+
+  /** Whether the #24 source-metadata history table exists (a schema property, probed once per query). */
+  async hasSourceHistory(): Promise<boolean> {
+    if (this.sourceHistory === null) {
+      this.sourceHistory = (await this.db.first(`SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'source_metadata_changes'`)) !== null;
+    }
+    return this.sourceHistory;
+  }
+
   get ws(): string {
     return this.ctx.workspaceId;
   }
