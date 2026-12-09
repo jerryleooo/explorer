@@ -979,6 +979,8 @@ export class SqlGraphRepository implements GraphRepository {
       const mergedCount = (into.provenance.mergedCount ?? 0) + 1 + (from.provenance.mergedCount ?? 0);
       const provenance: Provenance = { ...into.provenance, mergedCount };
       const claimAttribution = mergeClaimAttribution(into, from);
+      const mergeViolation = attributionViolation(into.provenance.generationType, claimAttribution);
+      if (mergeViolation) throw new UnprocessableError(mergeViolation, "ATTRIBUTION_NOT_ALLOWED", { nodeId: intoId });
       const merged: ExplorationNode = {
         ...into,
         sourceRefs,
@@ -3634,12 +3636,14 @@ export class SqlGraphRepository implements GraphRepository {
     const plan = await this.planSourceUpdate(id, patch);
     const { preview, source, next, nodeChanges, head, reapply } = plan;
     const metadataChanged = JSON.stringify(sourceMetadataOf(source)) !== JSON.stringify(next);
-    if (patch.dryRun || (!metadataChanged && nodeChanges.length === 0)) return preview;
+    if (patch.dryRun) return preview;
 
+    // A real write is checked against what the caller saw before anything else, even when it would change nothing.
     if (patch.expected) {
       const stale = this.staleSourceError(patch.expected, preview, reapply);
       if (stale) throw stale;
     }
+    if (!metadataChanged && nodeChanges.length === 0) return preview;
 
     const ts = this.timestamp();
     const session = await this.getActiveSession();
@@ -3651,7 +3655,7 @@ export class SqlGraphRepository implements GraphRepository {
       {
         sql: `INSERT INTO source_metadata_changes
                 (workspace_id, source_id, seq, before, after, reason, graph_revision_seq, head_at_write, head_asserted, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${
+              VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) FROM graph_revisions WHERE workspace_id = ?), ${
                 reapply ? "(SELECT CASE WHEN COALESCE(MAX(seq), 0) = ? THEN 1 END FROM graph_revisions WHERE workspace_id = ?)" : "1"
               }, ?)`,
         params: [
@@ -3662,7 +3666,9 @@ export class SqlGraphRepository implements GraphRepository {
           JSON.stringify(next),
           patch.reason?.trim() || null,
           revId ? nextSeq : null,
-          head.seq,
+          // head_at_write is read here, in the batch, not from the pre-read head: a metadata-only write does not
+          // pin the head, so the head it really landed on may be newer than the one this request started from.
+          this.ws,
           ...(reapply ? [head.seq, this.ws] : []),
           ts,
         ],
@@ -3828,7 +3834,7 @@ export class SqlGraphRepository implements GraphRepository {
           throw new ValidationError(`sourceMetadataCutoff for ${sourceId} does not exist`);
         }
         const row = bySource.get(sourceId)?.find((r) => r.seq === seq);
-        if (row && row.headAtWrite > revision) {
+        if (row && (row.headAtWrite > revision || (row.graphRevisionSeq !== null && row.graphRevisionSeq > revision))) {
           throw new ValidationError(`sourceMetadataCutoff for ${sourceId} includes a correction written after revision ${revision}`);
         }
       }

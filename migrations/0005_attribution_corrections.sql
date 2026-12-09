@@ -12,6 +12,9 @@ UPDATE nodes SET claim_basis = 'source'
   WHERE json_extract(provenance, '$.generationType') = 'import'
     AND json_extract(provenance, '$.sourceId') IS NOT NULL
     AND authorship = 'human'
+    -- The structural importer is the only writer that stamps this capability. Typed patches stamp 'typed-patch' and may
+    -- carry the same generationType and evidence, so they stay legacy. Rows older than capability stamps have none.
+    AND COALESCE(json_extract(provenance, '$.capabilityId'), 'structural-import') = 'structural-import'
     AND COALESCE(json_extract(provenance, '$.mergedCount'), 0) = 0
     AND (claim_evidence IN ('Inherited from personal source', 'Inherited from external source',
                             'Quoted line in external source', 'Unattributed blockquote')

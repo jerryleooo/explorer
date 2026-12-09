@@ -105,12 +105,17 @@ describe("C3: migration 0005 backfills claim_basis from provable writers only", 
            VALUES (?, 'default', 'evidence', ?, '', 'open', 'D', '["src"]', ?, ?, 0, 0, 0, ?, ?, ?, 1, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`,
         )
         .run(id, id, origin, evidence, authorship, (provenance as { generationType: string }).generationType, JSON.stringify(provenance));
-    const imported = { generationType: "import", sourceId: "src" };
+    const imported = { generationType: "import", sourceId: "src", capabilityId: "structural-import", capabilityVersion: "1" };
     insert("s-personal", "personal", "Inherited from personal source", "human", imported);
     insert("s-external", "external", "Inherited from external source", "human", imported);
     insert("s-quoted", "external", "Quoted line in external source", "human", imported);
     insert("s-blockquote", "unknown", "Unattributed blockquote", "human", imported);
     insert("s-unknown", "unknown", null, "human", imported);
+    // Rows older than capability stamps carry none and can only have come from the structural importer.
+    insert("s-unstamped", "personal", "Inherited from personal source", "human", { generationType: "import", sourceId: "src" });
+    // A typed patch may carry the same generationType and evidence, but it is not the structural writer.
+    insert("typed-patch-same-fields", "external", "Inherited from external source", "human", { ...imported, capabilityId: "typed-patch" });
+    insert("typed-patch-unknown", "unknown", null, "human", { ...imported, capabilityId: "typed-patch" });
     insert("model-same-string", "external", "Inherited from external source", "ai", { generationType: "ai_extracted", sourceId: "src" });
     insert("model-pre0003", "unknown", null, "ai", { generationType: "ai_extracted", sourceId: "src" });
     insert("manual-unknown", "unknown", null, "human", { generationType: "human" });
@@ -131,6 +136,9 @@ describe("C3: migration 0005 backfills claim_basis from provable writers only", 
       "s-quoted": "source",
       "s-blockquote": "source",
       "s-unknown": "source",
+      "s-unstamped": "source",
+      "typed-patch-same-fields": "legacy",
+      "typed-patch-unknown": "legacy",
       "model-same-string": "legacy",
       "model-pre0003": "legacy",
       "manual-unknown": "legacy",
@@ -252,6 +260,18 @@ describe.each(DRIVERS)("[%s] C4: PATCH source details and reapply", (_name, make
     expect(err.details.updatedNodeIds).toEqual([]);
     expect((await repo.getSource(sourceId)).origin).toBe("mixed");
     expect(await repo.listSourceHistory(sourceId)).toEqual([]);
+  });
+
+  it("checks the caller's expected state before treating a request as a no-op", async () => {
+    const { repo, sourceId } = await setup();
+    await repo.updateSource(sourceId, { author: "Someone Else" });
+    const stale = await repo.updateSource(sourceId, { author: "Someone Else", expected: { metadataSeq: 0 } }).catch((e) => e);
+    expect(stale).toBeInstanceOf(ConflictError);
+    expect(stale.code).toBe("STALE_SOURCE");
+    expect(stale.details.expected).toEqual({ metadataSeq: 1, headSeq: (await repo.getHead()).seq });
+    // With the current state it is the no-op it always was.
+    await repo.updateSource(sourceId, { author: "Someone Else", expected: { metadataSeq: 1 } });
+    expect(await repo.listSourceHistory(sourceId)).toHaveLength(1);
   });
 
   it("lets exactly one of two racing metadata-only updates win", async () => {
@@ -539,6 +559,82 @@ describe("C5 over HTTP", () => {
       operations: [{ kind: "update_node", nodeId: "ai-node", set: { claimAttribution: { origin: "personal" } } }],
     });
     expect(viaPatches.status).toBe(422);
+  });
+});
+
+describe.each(DRIVERS)("[%s] C6a boundaries", (_name, make) => {
+  it("stamps head_at_write with the head the write landed on, so a fixed snapshot never shows a later correction", async () => {
+    let race: (() => Promise<unknown>) | null = null;
+    const { db } = make();
+    const repo = new SqlGraphRepository(db, {
+      now: NOW,
+      beforeSourceCommit: async () => {
+        const run = race;
+        race = null;
+        await run?.();
+      },
+    });
+    const { sourceId } = await importAccepted(repo, "hbm-mixed.md", "mixed", MIXED);
+    const r = (await repo.getHead()).seq;
+    // r + 1 commits after the request read the head but before its batch.
+    race = () => repo.createNode({ type: "question", title: "Lands first" });
+    await repo.updateSource(sourceId, { author: "Late author" });
+    expect((await repo.getHead()).seq).toBe(r + 1);
+    const [row] = await repo.listSourceHistory(sourceId);
+    expect(row).toMatchObject({ graphRevisionSeq: null, headAtWrite: r + 1 });
+    const authorAt = async (revision: number) => ((await repo.getSourceMetadataAt({ revision })).sources.find((s) => s.id === sourceId) as { author: string | null }).author;
+    expect(await authorAt(r + 1)).toBeNull();
+    expect(await authorAt(r)).toBeNull();
+    await repo.createNode({ type: "question", title: "Moves head again" });
+    expect(await authorAt(r + 2)).toBe("Late author");
+  });
+
+  it("rejects a cutoff whose correction was committed with a later revision", async () => {
+    const { db } = make();
+    const repo = new SqlGraphRepository(db, { now: NOW });
+    const { sourceId } = await importAccepted(repo, "hbm-mixed.md", "mixed", MIXED);
+    const r = (await repo.getHead()).seq;
+    // The reapply commits r + 1 together with the correction, so its head_at_write is r.
+    await repo.updateSource(sourceId, { origin: "personal", reapplyToNodes: true });
+    const [row] = await repo.listSourceHistory(sourceId);
+    expect(row).toMatchObject({ headAtWrite: r, graphRevisionSeq: r + 1 });
+    await expect(repo.getSourceMetadataAt({ revision: r, sourceMetadataCutoff: { [sourceId]: 1 } })).rejects.toBeInstanceOf(ValidationError);
+    const ok = await repo.getSourceMetadataAt({ revision: r + 1, sourceMetadataCutoff: { [sourceId]: 1 } });
+    expect(ok.sources.find((s) => s.id === sourceId)!.origin).toBe("personal");
+    expect((await repo.getSourceMetadataAt({ revision: r })).sources.find((s) => s.id === sourceId)!.origin).toBe("mixed");
+  });
+});
+
+describe.each(DRIVERS)("[%s] C5: merging never makes an AI-generated survivor personal", (_name, make) => {
+  const seedLegacySurvivor = async () => {
+    const { db } = make();
+    const repo = new SqlGraphRepository(db, { now: NOW });
+    const created = await repo.createPatchProposal({
+      operations: [{ kind: "add_node", node: { id: "ai-survivor", type: "hypothesis", title: "AI invented idea", generationType: "ai_generated", claimAttribution: { origin: "ai" } } }],
+    });
+    await repo.decideOperations(created.proposal.id, { accept: "all", idempotencyKey: "seed" });
+    // A pre-0003 style row: origin unknown, no source and no anchor.
+    await db.batch([{ sql: `UPDATE nodes SET claim_origin = 'unknown', source_refs = '[]', provenance = '{"generationType":"ai_generated"}' WHERE id = 'ai-survivor'`, params: [] }]);
+    const mine = (await repo.createNode({ type: "hypothesis", title: "My own view" })).node;
+    return { repo, mine, head: (await repo.getHead()).seq };
+  };
+
+  it("refuses the manual merge and writes nothing", async () => {
+    const { repo, mine, head } = await seedLegacySurvivor();
+    const err = await repo.mergeNodes(mine.id, "ai-survivor").catch((e) => e);
+    expect(err).toBeInstanceOf(UnprocessableError);
+    expect(err.code).toBe("ATTRIBUTION_NOT_ALLOWED");
+    expect((await repo.getHead()).seq).toBe(head);
+    expect((await repo.getNode("ai-survivor"))!.claimAttribution.origin).toBe("unknown");
+    expect(await repo.getNode(mine.id)).not.toBeNull();
+  });
+
+  it("refuses a merge_nodes op when it is created, so preview and commit agree", async () => {
+    const { repo, mine, head } = await seedLegacySurvivor();
+    const err = await repo.createPatchProposal({ operations: [{ kind: "merge_nodes", fromId: mine.id, intoId: "ai-survivor" }] }).catch((e) => e);
+    expect(err).toBeInstanceOf(UnprocessableError);
+    expect(JSON.stringify(err.details)).toContain("ATTRIBUTION_NOT_ALLOWED");
+    expect((await repo.getHead()).seq).toBe(head);
   });
 });
 
