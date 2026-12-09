@@ -85,7 +85,9 @@ import {
 } from "../domain/types";
 import { sanitizeClaimAttribution } from "../import/extraction";
 import { extractionToPatch, hashSourceContent } from "../import/extractionToPatch";
+import { LOCK_TIMEOUT_MARGIN_MS, PRODUCER_TIMEOUT_MS } from "../conversation/types";
 import type { SqlDatabase, SqlStatement, SqlValue } from "./sql";
+import { SqlConversationRepository } from "./sqlConversationRepository";
 import {
   baselineLabel,
   chunkArray,
@@ -138,6 +140,8 @@ export interface RepositoryOptions {
   workspaceId?: string;
   now?: () => Date;
   newId?: () => string;
+  /** A processing turn older than this is overdue and may be claimed as timed out (#9 §4.0). */
+  lockTimeoutMs?: number;
   /** Test hook between planning a review mutation and its batch. */
   beforeDecisionCommit?: () => Promise<void>;
 }
@@ -171,11 +175,45 @@ interface ReviewContext {
   validSourceIds: Set<string>;
 }
 
-interface ProposalSource {
+export interface ProposalSource {
   id: string;
   name: string;
   origin: Source["origin"];
   insert: SqlStatement | null;
+}
+
+/** Everything `prepareProposal` needs; the head and graph are the ones the proposal is based on (§4.1 step 2). */
+export interface ProposalDraft {
+  head: GraphRevision;
+  graph: Graph;
+  /** Accepted evidence at that same head. Read at the current head when omitted. */
+  anchors?: NodeSourceAnchor[];
+  proposalId?: string;
+  ts: string;
+  source: ProposalSource;
+  domain: string;
+  extractor: Proposal["extractor"];
+  inputKind: NonNullable<Proposal["inputKind"]>;
+  operations: readonly NewPatchOpInput[];
+  mergeCandidates: MergeCandidate[];
+  producingClaimOrigin?: NewPatchProposal["producingClaimOrigin"];
+  producingSpeaker?: string | null;
+  nearNodeId?: string;
+  receipt?: CreationReceipt;
+  receiptBody?: (result: PatchProposalResult) => unknown;
+  /** Set for a conversation turn (#9): it owns the proposal, covers several source occurrences and may refine a draft. */
+  turn?: {
+    turnId: string;
+    /** Every readable source occurrence of the turn, in order. The first is the proposal's primary source. */
+    sourceIds: string[];
+    supersedes?: { proposalId: string; retainedNodeIds: ReadonlySet<string>; retainedEdgeIds: ReadonlySet<string> };
+  };
+}
+
+export interface PreparedProposal extends PatchProposalResult {
+  /** The proposal INSERT. A refinement places its review CAS between this and `rows`. */
+  header: SqlStatement;
+  rows: SqlStatement[];
 }
 
 type DraftContent = { node?: ExplorationNode; edge?: ExplorationEdge };
@@ -204,7 +242,9 @@ export class SqlGraphRepository implements GraphRepository {
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly beforeDecisionCommit?: () => Promise<void>;
+  private readonly lockTimeoutMs: number;
   private revisionSchemaCache: boolean | null = null;
+  private conversationPort: SqlConversationRepository | null = null;
 
   constructor(
     private readonly db: SqlDatabase,
@@ -214,6 +254,40 @@ export class SqlGraphRepository implements GraphRepository {
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => crypto.randomUUID());
     this.beforeDecisionCommit = options.beforeDecisionCommit;
+    this.lockTimeoutMs = options.lockTimeoutMs ?? PRODUCER_TIMEOUT_MS + LOCK_TIMEOUT_MARGIN_MS;
+  }
+
+  /** The conversation port (#9): turns, messages and the atomic turn outcome, over the same database and workspace. */
+  get conversation(): SqlConversationRepository {
+    this.conversationPort ??= new SqlConversationRepository(this.db, this, {
+      workspaceId: this.ws,
+      now: this.now,
+      newId: this.newId,
+      lockTimeoutMs: this.lockTimeoutMs,
+    });
+    return this.conversationPort;
+  }
+
+  /**
+   * Accepted graph and evidence exactly as they stood at revision `seq` (the head by default), without writing
+   * anything: a turn's proposal is normalized and validated against its pinned base (#9 §4.1 step 2).
+   */
+  async acceptedStateAt(seq?: number): Promise<{
+    head: GraphRevision;
+    graph: Graph;
+    anchors: NodeSourceAnchor[];
+    sourceHashes: Map<string, string>;
+    liveNodeIds: Set<string>;
+  }> {
+    const current = await this.ensureBaseline();
+    const target = seq ?? current.seq;
+    const head = target === current.seq ? current : await this.requireGraphRevision(target);
+    const state = await this.snapshotAt(target);
+    const rows = await this.db.all<SourceRow>(`SELECT * FROM sources WHERE workspace_id = ?`, [this.ws]);
+    const sourceHashes = new Map<string, string>();
+    for (const row of rows) sourceHashes.set(row.id, row.content_hash ?? (await hashSourceContent(row.content)));
+    const live = await this.db.all<{ id: string }>(`SELECT id FROM nodes WHERE workspace_id = ?`, [this.ws]);
+    return { head, graph: state.graph, anchors: state.anchors, sourceHashes, liveNodeIds: new Set(live.map((n) => n.id)) };
   }
 
   private async reviewConflict(proposalId: string, reviewSeq: number): Promise<never> {
@@ -1574,30 +1648,40 @@ export class SqlGraphRepository implements GraphRepository {
   }
 
   /** The single creation batch for imports, explore-next and typed patches (§4.1). */
-  private async persistProposal(draft: {
-    head: GraphRevision;
-    graph: Graph;
-    ts: string;
-    source: ProposalSource;
-    domain: string;
-    extractor: Proposal["extractor"];
-    inputKind: NonNullable<Proposal["inputKind"]>;
-    operations: readonly NewPatchOpInput[];
-    mergeCandidates: MergeCandidate[];
-    producingClaimOrigin?: NewPatchProposal["producingClaimOrigin"];
-    producingSpeaker?: string | null;
-    nearNodeId?: string;
-    receipt?: CreationReceipt;
-    receiptBody: (result: PatchProposalResult) => unknown;
-  }): Promise<PatchProposalResult> {
+  private async persistProposal(draft: ProposalDraft): Promise<PatchProposalResult> {
+    const { header, rows, ...created } = await this.prepareProposal(draft);
+    const statements: SqlStatement[] = [];
+    if (draft.source.insert) statements.push(draft.source.insert);
+    statements.push(header, ...rows);
+    if (draft.receipt) {
+      statements.push(this.creationReceipt(draft.receipt, created.proposal.id, draft.receiptBody?.(created) ?? created));
+    }
+    try {
+      await this.db.batch(statements);
+    } catch (err) {
+      if (isUniqueConstraintError(err)) throw new UnprocessableError("an id in this patch is already in use", "INVALID_PATCH");
+      throw err;
+    }
+    return created;
+  }
+
+  /**
+   * Builds, without running, every statement that creates a draft proposal (#9 §4.6): the header, the draft rows,
+   * the operation rows and the audit event. A conversation turn runs them inside its own outcome batch so the
+   * proposal and the turn can never be half written.
+   */
+  async prepareProposal(draft: ProposalDraft): Promise<PreparedProposal> {
     const { head, graph: acceptedGraph, ts, source, domain, extractor } = draft;
     const sourceId = source.id;
+    const turn = draft.turn;
     const session = await this.getActiveSession();
     const acceptedNodes = new Map(acceptedGraph.nodes.map((n) => [n.id, n]));
     const acceptedEdges = new Map(acceptedGraph.edges.map((e) => [e.id, e]));
     const existingSources = await this.db.all<{ id: string }>(`SELECT id FROM sources WHERE workspace_id = ?`, [this.ws]);
     const validSourceIds = new Set([...existingSources.map((s) => s.id), sourceId]);
-    const proposalId = this.newId();
+    const proposalId = draft.proposalId ?? this.newId();
+    const retainedNodes = new Set(turn?.supersedes?.retainedNodeIds ?? []);
+    const retainedEdges = new Set(turn?.supersedes?.retainedEdgeIds ?? []);
 
     const near = draft.nearNodeId ? (acceptedNodes.get(draft.nearNodeId) ?? null) : null;
     const occupied = acceptedGraph.nodes.map((n) => ({ x: n.x, y: n.y }));
@@ -1636,6 +1720,7 @@ export class SqlGraphRepository implements GraphRepository {
         case "add_node": {
           const spec = item.node;
           const nodeId = spec.id ?? this.newId();
+          const nodeSourceId = spec.sourceId ?? sourceId;
           const generationType = spec.generationType ?? "import";
           const authorship = authorshipOf(generationType);
           let x = spec.x ?? null;
@@ -1655,7 +1740,7 @@ export class SqlGraphRepository implements GraphRepository {
             stopNote: spec.stopNote ?? null,
             confidence: spec.confidence ?? null,
             domain: spec.domain ?? domain,
-            sourceRefs: [sourceId],
+            sourceRefs: [nodeSourceId],
             claimAttribution: sanitizeClaimAttribution(spec.claimAttribution, generationType),
             x,
             y,
@@ -1678,7 +1763,7 @@ export class SqlGraphRepository implements GraphRepository {
             authorship,
             provenance: {
               generationType,
-              sourceId,
+              sourceId: nodeSourceId,
               ...extractorProvenance(extractor),
               ...(session ? { sessionId: session.id } : {}),
               ...(spec.anchor ? { anchor: spec.anchor } : {}),
@@ -1834,7 +1919,7 @@ export class SqlGraphRepository implements GraphRepository {
       );
     }
 
-    const acceptedAnchors = await this.loadAcceptedAnchors();
+    const acceptedAnchors = draft.anchors ?? (await this.loadAcceptedAnchors());
     const effect = applyPatch(acceptedGraph, allOps, draftNodes, draftEdges, {
       ts,
       revisionId: "",
@@ -1863,45 +1948,49 @@ export class SqlGraphRepository implements GraphRepository {
       inputPatchHash,
       inputKind: draft.inputKind,
       operationCount: allOps.length,
+      ...(turn ? { turnId: turn.turnId } : {}),
+      ...(turn?.supersedes ? { supersedesProposalId: turn.supersedes.proposalId } : {}),
       createdAt: ts,
       resolvedAt: status === "no_change" ? ts : null,
     };
 
-    const statements: SqlStatement[] = [];
-    if (source.insert) statements.push(source.insert);
-    statements.push({
-      sql: `INSERT INTO proposals (id, workspace_id, source_id, status, domain, extractor, merge_candidates, base_revision_seq, input_base_revision_seq, review_base_revision_seq, input_base_kind, input_patch_hash, input_kind, created_at, resolved_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', ?, ?, ?, ?)`,
-      params: [
-        proposalId,
-        this.ws,
-        sourceId,
-        status,
-        domain,
-        JSON.stringify(extractor),
-        JSON.stringify(proposal.mergeCandidates),
-        head.seq,
-        head.seq,
-        head.seq,
-        inputPatchHash,
-        draft.inputKind,
-        ts,
-        proposal.resolvedAt,
-      ],
-    });
+    const columns = ["id", "workspace_id", "source_id", "status", "domain", "extractor", "merge_candidates", "base_revision_seq", "input_base_revision_seq", "review_base_revision_seq", "input_base_kind", "input_patch_hash", "input_kind", "created_at", "resolved_at"];
+    const values: SqlValue[] = [proposalId, this.ws, sourceId, status, domain, JSON.stringify(extractor), JSON.stringify(proposal.mergeCandidates), head.seq, head.seq, head.seq, "recorded", inputPatchHash, draft.inputKind, ts, proposal.resolvedAt];
+    if (turn) {
+      columns.push("turn_id", "supersedes_proposal_id");
+      values.push(turn.turnId, turn.supersedes?.proposalId ?? null);
+    }
+    const header: SqlStatement = {
+      sql: `INSERT INTO proposals (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      params: values,
+    };
 
+    const rows: SqlStatement[] = [];
     for (const node of draftNodes.values()) {
       const actor: ActorType = node.authorship === "ai" ? "ai" : "human";
-      statements.push(...this.insertNode(node, actor, session, null, ts));
-      if (node.frontier) statements.push(this.insertFrontier(node.id, node.frontier, ts));
+      if (retainedNodes.has(node.id) && turn?.supersedes) {
+        rows.push(...(await this.transferNodeStmts(node, turn.supersedes.proposalId, actor, session, ts)));
+        continue;
+      }
+      rows.push(...this.insertNode(node, actor, session, null, ts));
+      if (node.frontier) rows.push(this.insertFrontier(node.id, node.frontier, ts));
     }
     for (const edge of draftEdges.values()) {
       const actor: ActorType = edge.authorship === "ai" ? "ai" : "human";
-      statements.push(...this.insertEdge(edge, actor, session, ts));
+      if (retainedEdges.has(edge.id) && turn?.supersedes) {
+        rows.push(this.transferEdgeStmt(edge, turn.supersedes.proposalId), this.event(session, actor, "updated", "edge", edge.id, null, edge, ts));
+        continue;
+      }
+      rows.push(...this.insertEdge(edge, actor, session, ts));
     }
-    for (const anchor of draftAnchors) statements.push(this.insertAnchorStmt(anchor, proposalId));
-    allOps.forEach((op, i) => statements.push(this.insertProposalOpStmt(op, originals[i]!, draftContent(op.op, draftNodes, draftEdges))));
-    statements.push(this.event(session, extractor.model ? "ai" : "human", "created", "proposal", proposalId, null, proposal, ts));
+    for (const anchor of draftAnchors) rows.push(this.insertAnchorStmt(anchor, proposalId));
+    allOps.forEach((op, i) => rows.push(this.insertProposalOpStmt(op, originals[i]!, draftContent(op.op, draftNodes, draftEdges))));
+    rows.push(this.event(session, extractor.model ? "ai" : "human", "created", "proposal", proposalId, null, proposal, ts));
+    if (turn) {
+      turn.sourceIds.forEach((id, ord) =>
+        rows.push({ sql: `INSERT INTO proposal_sources (proposal_id, source_id, ord) VALUES (?, ?, ?)`, params: [proposalId, id, ord] }),
+      );
+    }
 
     const preview = this.buildDraftPreview({
       proposal,
@@ -1910,17 +1999,68 @@ export class SqlGraphRepository implements GraphRepository {
       reviewLogSeq: 0,
       context: { graph: acceptedGraph, draftNodes, draftEdges, changes: [], anchors: acceptedAnchors, validSourceIds },
     });
-    const created = { proposal, operations: allOps, preview };
-    if (draft.receipt) {
-      statements.push(this.creationReceipt(draft.receipt, proposalId, draft.receiptBody(created)));
-    }
-    try {
-      await this.db.batch(statements);
-    } catch (err) {
-      if (isUniqueConstraintError(err)) throw new UnprocessableError("an id in this patch is already in use", "INVALID_PATCH");
-      throw err;
-    }
-    return created;
+    return { proposal, operations: allOps, preview, header, rows };
+  }
+
+  /** A refinement keeps the draft entity's identity: the row changes owner and content, never its id (I5). */
+  private async transferNodeStmts(
+    node: ExplorationNode,
+    fromProposalId: string,
+    actor: ActorType,
+    session: ExplorationSession | null,
+    ts: string,
+  ): Promise<SqlStatement[]> {
+    return [
+      {
+        sql: `UPDATE nodes SET proposal_id = ?, type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?, source_refs = ?,
+                claim_origin = ?, claim_speaker = ?, claim_evidence = ?, authorship = ?, generation_type = ?, provenance = ?, updated_at = ?
+              WHERE id = ? AND workspace_id = ? AND proposal_id = ?`,
+        params: [
+          node.proposalId,
+          node.type,
+          node.title,
+          node.body,
+          node.status,
+          node.stopNote,
+          node.confidence,
+          node.domain,
+          JSON.stringify(node.sourceRefs),
+          node.claimAttribution.origin,
+          node.claimAttribution.speaker,
+          node.claimAttribution.evidence,
+          node.authorship,
+          node.provenance.generationType,
+          JSON.stringify(node.provenance),
+          ts,
+          node.id,
+          this.ws,
+          fromProposalId,
+        ],
+      },
+      { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [node.id] },
+      ...(node.frontier ? [this.insertFrontier(node.id, node.frontier, ts)] : []),
+      this.revision(node, actor, node.provenance, session, await this.latestRevisionId(node.id), ts),
+      this.event(session, actor, "updated", "node", node.id, null, node, ts),
+    ];
+  }
+
+  private transferEdgeStmt(edge: ExplorationEdge, fromProposalId: string): SqlStatement {
+    return {
+      sql: `UPDATE edges SET proposal_id = ?, source_node_id = ?, target_node_id = ?, type = ?, authorship = ?, generation_type = ?, provenance = ?
+            WHERE id = ? AND workspace_id = ? AND proposal_id = ?`,
+      params: [
+        edge.proposalId,
+        edge.sourceId,
+        edge.targetId,
+        edge.type,
+        edge.authorship,
+        edge.provenance.generationType,
+        JSON.stringify(edge.provenance),
+        edge.id,
+        this.ws,
+        fromProposalId,
+      ],
+    };
   }
 
   private buildDraftPreview(input: {
@@ -2117,6 +2257,12 @@ export class SqlGraphRepository implements GraphRepository {
       if (!isUniqueConstraintError(err)) throw err;
     }
     return { proposal: await this.requireProposal(proposal.id), operations: await this.loadOperations(proposal.id) };
+  }
+
+  /** The draft nodes and edges a proposal currently holds, for a refinement to carry forward (#9 §7.2). */
+  async draftRows(proposalId: string): Promise<{ nodes: Map<string, ExplorationNode>; edges: Map<string, ExplorationEdge> }> {
+    const { draftNodes, draftEdges } = await this.loadDraftMaps(proposalId);
+    return { nodes: draftNodes, edges: draftEdges };
   }
 
   private async loadDraftMaps(proposalId: string): Promise<{ draftNodes: Map<string, ExplorationNode>; draftEdges: Map<string, ExplorationEdge> }> {
@@ -3484,6 +3630,7 @@ export class SqlGraphRepository implements GraphRepository {
     let sourceAnchors: NodeSourceAnchor[] = [];
     let cursors: ReturnType<typeof toGraphCursor>[] = [];
     let proposalReviewLog: ReviewLogEntry[] = [];
+    const conversation = await this.exportConversation();
 
     if (hasRev) {
       const [grRows, chRows, opRows, anRows, cuRows, logRows] = await Promise.all([
@@ -3527,7 +3674,15 @@ export class SqlGraphRepository implements GraphRepository {
       proposalReviewLog,
       sourceAnchors,
       cursors,
+      ...conversation,
     };
+  }
+
+  /** Conversation rows, or empty lists on a database that has not applied 0005. */
+  private async exportConversation(): Promise<Pick<GraphExport, "conversationThreads" | "conversationTurns" | "conversationMessages" | "proposalSources">> {
+    const present = await this.db.first<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversation_turns'`);
+    if (!present) return { conversationThreads: [], conversationTurns: [], conversationMessages: [], proposalSources: [] };
+    return this.conversation.exportRows();
   }
 
   // ==================== Private Helpers ====================

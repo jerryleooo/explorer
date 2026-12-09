@@ -163,8 +163,8 @@ export interface MergeCandidate {
   reason: string;
 }
 
-export type ProposalStatus = "open" | "accepted" | "discarded" | "no_change";
-export type ProposalInputKind = "import" | "explore_next" | "patch";
+export type ProposalStatus = "open" | "accepted" | "discarded" | "no_change" | "superseded";
+export type ProposalInputKind = "import" | "explore_next" | "patch" | "conversation";
 
 export interface Proposal {
   id: string;
@@ -183,6 +183,10 @@ export interface Proposal {
   resultRevisionSeqs?: number[];
   inputKind: ProposalInputKind;
   operationCount?: number;
+  /** Set for proposals produced by a conversation turn (#9). */
+  turnId?: string;
+  /** The earlier draft this one refines; that draft is `superseded`. */
+  supersedesProposalId?: string;
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -703,4 +707,59 @@ export interface GraphExport extends Graph {
   proposalReviewLog: ReviewLogEntry[];
   sourceAnchors: NodeSourceAnchor[];
   cursors: GraphCursor[];
+  /** Conversation rows (#9). Empty on a database that has not applied 0005. */
+  conversationThreads: ConversationThreadRecord[];
+  conversationTurns: ConversationTurnRecord[];
+  conversationMessages: ConversationMessageRecord[];
+  proposalSources: ProposalSourceLink[];
+}
+
+export interface ConversationThreadRecord {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationTurnRecord {
+  id: string;
+  threadId: string;
+  seq: number;
+  clientTurnId: string;
+  intent: string;
+  mode: string;
+  status: string;
+  attempt: number;
+  focus: unknown;
+  includeDrafts: boolean;
+  refinesProposalId: string | null;
+  copiedFromTurnId: string | null;
+  refinementSnapshot: unknown;
+  baseRevisionSeq: number | null;
+  contextManifest: unknown;
+  producer: unknown;
+  error: unknown;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface ConversationMessageRecord {
+  id: string;
+  threadId: string;
+  turnId: string;
+  ord: number;
+  role: string;
+  kind: string;
+  sourceId: string | null;
+  proposalId: string | null;
+  revisionId: string | null;
+  body: string;
+  payload: unknown;
+  createdAt: string;
+}
+
+export interface ProposalSourceLink {
+  proposalId: string;
+  sourceId: string;
+  ord: number;
 }

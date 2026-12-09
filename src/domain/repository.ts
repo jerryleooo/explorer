@@ -65,6 +65,8 @@ export interface ReviewOptions {
 
 export interface NewDraftNodeSpec {
   id?: string;
+  /** The source occurrence this claim comes from; defaults to the proposal's source. */
+  sourceId?: string;
   type: NodeType;
   title: string;
   body?: string;
