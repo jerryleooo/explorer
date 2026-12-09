@@ -41,7 +41,10 @@ export function ImportPanel({ domains }: { domains: string[] }) {
       setBusy(null);
       await refresh();
     }
-    if (last) navigate(`/proposals/${last.id}`);
+    if (last) {
+      if (last.status === "no_change") setNotice(`No new knowledge changes detected in “${last.sourceName}”.`);
+      else navigate(`/proposals/${last.id}`);
+    }
   };
 
   const onFiles = async (files: FileList | null) => {

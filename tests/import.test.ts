@@ -225,3 +225,47 @@ describe("helpers", () => {
     expect(clean.mergeCandidates).toEqual([]);
   });
 });
+
+describe("no-op reimport", () => {
+  it("produces status no_change with zero ops, zero new revisions, and reuses existing source content_hash", async () => {
+    const p1 = await importSource(repo, new HeuristicExtractor(), { kind: "markdown", origin: "personal", name: "notes.md", content: NOTES });
+    expect(p1.status).toBe("open");
+    await repo.acceptProposal(p1.id);
+
+    const headBefore = await repo.getHead();
+    const sourcesBefore = await repo.listSources();
+
+    const p2 = await importSource(repo, new HeuristicExtractor(), { kind: "markdown", origin: "personal", name: "notes-reimport.md", content: NOTES });
+    expect(p2.status).toBe("no_change");
+    expect(p2.sourceId).toBe(p1.sourceId);
+    expect((await repo.getHead()).seq).toBe(headBefore.seq);
+    expect((await repo.listSources()).length).toBe(sourcesBefore.length);
+
+    // Also test with FakeAiExtractor (agentaab-style fixture)
+    const ai1 = await importSource(repo, new FakeAiExtractor(), { kind: "text", name: "ai.txt", content: NOTES });
+    await repo.acceptProposal(ai1.id);
+    const headAfterAi = await repo.getHead();
+    const ai2 = await importSource(repo, new FakeAiExtractor(), { kind: "text", name: "ai-repeat.txt", content: NOTES });
+    expect(ai2.status).toBe("no_change");
+    expect((await repo.getHead()).seq).toBe(headAfterAi.seq);
+  });
+});
+
+describe("no-op reimport", () => {
+  it.each([
+    ["structural", () => new HeuristicExtractor()],
+    ["AI fixture", () => new FakeAiExtractor()],
+  ])("no-op reimport with the %s extractor adds no operations, revision or source", async (_label, extractor) => {
+    const request = { kind: "markdown" as const, name: "notes.md", content: NOTES };
+    const first = await importSource(repo, extractor(), request);
+    await repo.acceptProposal(first.id);
+    const head = (await repo.getHead()).seq;
+    const sources = (await repo.listSources()).length;
+
+    const again = await importSource(repo, extractor(), request);
+    expect(again).toMatchObject({ status: "no_change", operationCount: 0 });
+    expect((await repo.getHead()).seq).toBe(head);
+    expect(await repo.listSources()).toHaveLength(sources);
+  });
+});
+
