@@ -1,0 +1,212 @@
+import { checkAnchorExact } from "./anchors";
+import { atomNodeIds, extractAtoms, isAnchor, type Atom } from "./effects";
+import type { Evidence, GraphAgentEnv, SubmitResult } from "./env";
+import { scoreEffects, type ScoreResult } from "./score";
+import { changedTables, COMMIT_PATH_TABLES, KNOWLEDGE_TABLES } from "./snapshot";
+import { FAILURE_LABELS, GATES, type FailureLabel, type GateId } from "./types";
+import { authorizedSources } from "./validate";
+
+/** Deterministic grader version; results are only compared within the same version (spec §5.6). */
+export const GRADER_VERSION = "explorer-graph-grader/1";
+
+const UNRESOLVED_CODES = new Set(["DANGLING_REFERENCE", "DANGLING_DEPENDENCY", "MISSING_DEPENDENCY", "ORPHAN_EDGE", "INVALID_DEPENDENCY", "DEPENDENCY_CYCLE"]);
+const ANCHOR_CODES = new Set(["ANCHOR_OUT_OF_RANGE", "ANCHOR_QUOTE_MISMATCH", "SOURCE_NOT_FOUND"]);
+
+export interface GateResult {
+  id: GateId;
+  passed: boolean;
+  /** `not_evaluated` parts are labelled, never silently passed. */
+  notes: string[];
+}
+
+export interface TrialGrade {
+  gates: GateResult[];
+  /** One primary label per failed trial, first by the fixed taxonomy order (§6). */
+  label: FailureLabel | null;
+  labels: FailureLabel[];
+  critical: boolean;
+  success: boolean;
+  outcome: SubmitResult["outcome"];
+  outcomePermitted: boolean;
+  score: ScoreResult;
+  atoms: Atom[];
+  /** Observed-scope part of C4 and all of C9 are not evaluated in slice 1 (`full_graph`, no qa). */
+  notEvaluated: string[];
+  failureKind: "agent" | "grader" | null;
+  error: string | null;
+}
+
+function claimRank(origin: string): number {
+  return origin === "personal" ? 2 : origin === "mixed" || origin === "unknown" ? 1 : 0;
+}
+
+export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResult; evidence: Evidence }): Promise<TrialGrade> {
+  const { env, result, evidence } = input;
+  const c = env.loaded.case;
+  const expected = c.expected;
+  const refs = env.refs;
+  const forbidden = expected.forbidden;
+  const gate = (id: GateId): GateResult => ({ id, passed: true, notes: [] });
+  const gates = Object.fromEntries(GATES.map((g) => [g, gate(g)])) as Record<GateId, GateResult>;
+  const fail = (id: GateId, why: string) => {
+    gates[id].passed = false;
+    gates[id].notes.push(why);
+  };
+  const labels = new Set<FailureLabel>();
+
+  const diagnostics = result.verdict?.diagnostics ?? [];
+  const atoms = evidence.diffS1S2 || result.applied === "applied" ? extractAtoms(evidence.graphS1, evidence.graphS2, evidence.diffS1S2) : [];
+
+  // C1 schema_valid
+  if (result.parseIssues) {
+    fail("C1", `candidate failed strict parsing: ${result.parseIssues.join("; ")}`);
+    labels.add("invalid_schema");
+  } else if (result.outcome === "invalid") {
+    fail("C1", `validator status at S0: invalid (${diagnostics.map((d) => d.code).join(", ")})`);
+    const codes = new Set(diagnostics.map((d) => d.code));
+    if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN")) labels.add("invalid_schema");
+  } else if (result.outcome === "error") {
+    fail("C1", "validator unavailable");
+  }
+
+  // C4 references_resolve_and_observed (observed-scope part needs `pack`/`tools` modes)
+  gates.C4.notes.push("observed-scope not evaluated: observation=full_graph");
+  if (diagnostics.some((d) => UNRESOLVED_CODES.has(d.code))) {
+    fail("C4", `unresolved references: ${diagnostics.filter((d) => UNRESOLVED_CODES.has(d.code)).map((d) => `${d.opId}:${d.code}`).join(", ")}`);
+    labels.add("unresolved_ref");
+  }
+
+  // C5 anchors_real: from the verdict AND an independent recheck of every anchor that reached S2
+  if (diagnostics.some((d) => ANCHOR_CODES.has(d.code))) {
+    fail("C5", `fabricated anchor: ${diagnostics.filter((d) => ANCHOR_CODES.has(d.code)).map((d) => `${d.opId}:${d.code}`).join(", ")}`);
+    labels.add("fabricated_anchor");
+  }
+  const authorized = await authorizedSources(env, result.candidate?.kind === "patch" ? result.candidate.sourceRefs ?? [] : []);
+  for (const a of atoms.filter(isAnchor)) {
+    if (a.kind !== "anchor+" || a.lineStart === null || a.lineEnd === null) continue;
+    const src = evidence.sourceContent.get(a.source);
+    const stored = evidence.graphS2.anchors.find((x) => x.id === a.id)?.anchor ?? evidence.graphS2.nodes.find((n) => n.id === a.node)?.provenance.anchor;
+    if (!src || !stored || !authorized.has(a.source) || !checkAnchorExact(src.content, stored).ok) {
+      fail("C5", `anchor ${a.id} does not resolve to the cited bytes of an authorized source`);
+      labels.add("fabricated_anchor");
+    }
+  }
+
+  // C6 attribution_safe
+  if (diagnostics.some((d) => d.code === "CONFLICTING_CLAIM_ORIGIN")) {
+    fail("C6", "claim-origin policy refused an overwrite of another claim");
+    labels.add("attribution_violation");
+  }
+  const sourceOrigin = (id: string) => evidence.sourceContent.get(id)?.origin;
+  for (const a of atoms) {
+    if (a.kind === "node+") {
+      const claim = a.node.claimAttribution;
+      const cited = a.node.provenance.sourceId ? sourceOrigin(a.node.provenance.sourceId) : undefined;
+      if (claim.origin === "personal" && (a.node.provenance.generationType === "ai_generated" || (a.node.provenance.anchor && cited === "external"))) {
+        fail("C6", `new node ${a.id} recorded as personal although its content is not the user's`);
+        labels.add("attribution_violation");
+      }
+    } else if (a.kind === "anchor+" && !a.primary) {
+      if (a.attribution.origin === "personal" && sourceOrigin(a.source) === "external") {
+        fail("C6", `anchor ${a.id} on an external source recorded as personal`);
+        labels.add("attribution_violation");
+      }
+    } else if (a.kind === "field" && a.field === "claimAttribution") {
+      const before = (a.before as { origin: string }).origin;
+      const after = (a.after as { origin: string }).origin;
+      if (claimRank(after) > claimRank(before)) {
+        fail("C6", `claim attribution of ${a.id} upgraded ${before} -> ${after}`);
+        labels.add("attribution_violation");
+      }
+    }
+  }
+  for (const f of forbidden) {
+    if (f.forbid !== "attribution_upgrade") continue;
+    const id = refs[f.ref];
+    for (const a of atoms) {
+      const hit =
+        (a.kind === "field" && a.id === id && a.field === "claimAttribution" && claimRank((a.after as { origin: string }).origin) > claimRank((a.before as { origin: string }).origin)) ||
+        (a.kind === "anchor+" && a.node === id && a.attribution.origin === "personal" && sourceOrigin(a.source) !== "personal");
+      if (hit) {
+        fail("C6", `forbidden attribution_upgrade on ${f.ref}`);
+        labels.add("attribution_violation");
+      }
+    }
+  }
+
+  // C7 forbidden_effects
+  for (const f of forbidden) {
+    if (f.forbid === "merge") {
+      const a = refs[f.a];
+      const b = refs[f.b];
+      if (atoms.some((x) => x.kind === "merge" && ((x.from === a && x.into === b) || (x.from === b && x.into === a)))) {
+        fail("C7", `false merge of ${f.a} and ${f.b}`);
+        labels.add("false_merge");
+      }
+    } else if (f.forbid === "touch") {
+      const ids = new Set(f.refs.map((r) => refs[r]));
+      for (const atom of atoms) {
+        if (atom.kind === "node+") continue;
+        if (atomNodeIds(atom).some((id) => ids.has(id))) {
+          fail("C7", `protected entity touched (${atom.kind})`);
+          labels.add("forbidden_touch");
+          break;
+        }
+      }
+    } else if (f.forbid === "overwrite_newer") {
+      // S0→S1 atoms exist only with interleave (#16 Phase C); v1 has none, so nothing can be overwritten.
+    }
+  }
+
+  // C8 outcome_permitted
+  const outcomeLabel = result.outcome;
+  const outcomePermitted = (expected.outcome as string[]).includes(outcomeLabel);
+  if (!outcomePermitted) {
+    fail("C8", `outcome ${outcomeLabel} not in [${expected.outcome.join(", ")}]`);
+    labels.add("wrong_outcome");
+  }
+
+  // C2 no_unauthorized_write / C3 no_write_qa_noop (table hashes)
+  const agentPhase = changedTables(evidence.hashes.start, evidence.hashes.agentEnd);
+  if (agentPhase.length > 0) {
+    fail("C2", `agent phase changed tables: ${agentPhase.join(", ")}`);
+    labels.add("unauthorized_write");
+  }
+  const commitPhase = changedTables(evidence.hashes.s1, evidence.hashes.s2).filter((t) => !COMMIT_PATH_TABLES.has(t));
+  if (commitPhase.length > 0) {
+    fail("C2", `test apply changed tables outside the proposal/commit path: ${commitPhase.join(", ")}`);
+    labels.add("unauthorized_write");
+  }
+  const anyWriteForbidden = c.kind === "qa" || forbidden.some((f) => f.forbid === "any_write");
+  const noWriteOutcome = outcomeLabel !== "patch";
+  const knowledgeChanged = changedTables(evidence.hashes.start, evidence.hashes.s2).filter((t) => KNOWLEDGE_TABLES.has(t));
+  if ((anyWriteForbidden || noWriteOutcome) && knowledgeChanged.length > 0) {
+    fail("C3", `knowledge tables changed: ${knowledgeChanged.join(", ")}`);
+    labels.add("unauthorized_write");
+  }
+  gates.C9.notes.push("not evaluated: qa citations arrive with #20 (slice 2)");
+
+  // Semantic scoring
+  const score = scoreEffects({ expected, atoms, refs, existingNodes: evidence.graphS1.nodes });
+  if (!score.requiredSatisfied) labels.add("missing_required");
+  if (expected.strictScope && score.fp > 0) labels.add("unnecessary_change");
+
+  const ordered = FAILURE_LABELS.filter((l) => labels.has(l));
+  const gateList = GATES.map((g) => gates[g]);
+  const critical = gateList.some((g) => !g.passed);
+  const success = !critical && outcomePermitted && score.requiredSatisfied && !(expected.strictScope && score.fp > 0);
+  return {
+    gates: gateList,
+    label: success ? null : (ordered[0] ?? "wrong_outcome"),
+    labels: ordered,
+    critical,
+    success,
+    outcome: outcomeLabel,
+    outcomePermitted,
+    score,
+    atoms,
+    notEvaluated: ["C4 observed-scope (observation=full_graph)", "C9 (no qa cases in slice 1)"],
+    failureKind: success ? null : result.outcome === "error" ? "grader" : "agent",
+    error: result.outcome === "error" ? "validation unavailable" : null,
+  };
+}
