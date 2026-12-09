@@ -14,13 +14,18 @@ import type {
   ProposalView,
   Source,
   SourceKind,
+  SourceMetadataChange,
   SourceOrigin,
+  SourcePatch,
+  SourcePatchResult,
 } from "../src/domain/types";
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly code?: string,
+    /** The rest of the error body, e.g. the fresh preview that comes with a 409. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -33,8 +38,8 @@ async function request<T>(method: string, path: string, body?: unknown, extraHea
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    const payload = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
-    throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, payload?.code);
+    const payload = (await res.json().catch(() => null)) as ({ error?: string; code?: string } & Record<string, unknown>) | null;
+    throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, payload?.code, payload ?? undefined);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
@@ -67,6 +72,8 @@ export const api = {
     request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, { proposedNodeId, existingNodeId, decision }),
   sources: () => request<Source[]>("GET", "/sources"),
   source: (id: string) => request<Source>("GET", `/sources/${id}`),
+  updateSource: (id: string, patch: SourcePatch) => request<SourcePatchResult>("PATCH", `/sources/${id}`, patch),
+  sourceHistory: (id: string) => request<SourceMetadataChange[]>("GET", `/sources/${id}/history`),
   activeSession: () => request<ExplorationSession | null>("GET", "/sessions/active"),
   startSession: (title: string) => request<ExplorationSession>("POST", "/sessions", { title }),
   endSession: (id: string) => request<ExplorationSession>("POST", `/sessions/${id}/end`),

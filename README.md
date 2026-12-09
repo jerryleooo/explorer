@@ -12,6 +12,10 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
 - **Whose perspective.** Each source has an origin, set per file when you import several at once. The map sidebar can
   filter to *My thinking*, *External perspectives*, *AI suggestions* or *Mixed / unknown*; search follows the filter,
   which lives in the URL (`?perspective=external,ai`) and only changes what you see.
+  Wrong attribution is correctable and audited: **Correct** in the node inspector changes a node's perspective (the
+  original extraction stays visible as "Originally extracted as"), and **Edit source details** on a source page sets its
+  origin, author, publisher, link and date, optionally re-deriving only the nodes that merely inherited the source's
+  origin. An AI-generated claim can never be relabelled as your own thinking.
 - **Source anchors.** Every extracted node cites line ranges; anchors are rebuilt from the real source text, so they can't
   point at text that isn't there. "Open source" jumps to the highlighted lines.
 - **Authorship ≠ approval ≠ provenance.** Nodes, edges and frontiers store `authorship` (human / ai / mixed),

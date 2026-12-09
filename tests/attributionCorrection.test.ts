@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { STRUCTURAL_EVIDENCE, allowedClaimBasis, attributionViolation } from "../src/domain/attribution";
+import { STRUCTURAL_EVIDENCE, allowedClaimBasis, attributionViolation, originallyExtractedAs } from "../src/domain/attribution";
 import { ConflictError, UnprocessableError, ValidationError, type GraphRepository } from "../src/domain/repository";
 import { SOURCE_ORIGINS, type ExplorationNode, type Extraction, type SourceOrigin } from "../src/domain/types";
 import type { GraphExtractor } from "../src/import/extraction";
@@ -576,5 +576,17 @@ describe.each(DRIVERS)("[%s] C6a: source details at a revision", (_name, make) =
     await repo.updateSource(sourceId, { origin: "unknown" });
     await expect(repo.getSourceMetadataAt({ revision: r, sourceMetadataCutoff: { [sourceId]: 3 } })).rejects.toBeInstanceOf(ValidationError);
     await expect(repo.getSourceMetadataAt({ revision: 99 })).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe("originallyExtractedAs", () => {
+  it("reads the value before the first human correction, and nothing for an uncorrected node", async () => {
+    const repo = new SqlGraphRepository(new NodeSqliteDatabase(), { now: NOW });
+    const { byLine } = await importAccepted(repo, "hbm-mixed.md", "mixed", MIXED);
+    const l3 = byLine(3);
+    expect(originallyExtractedAs(await repo.listEvents({ entityId: l3.id }))).toBeNull();
+    await repo.updateNode(l3.id, { claimAttribution: { origin: "personal" } });
+    await repo.updateNode(l3.id, { claimAttribution: { origin: "mixed" } });
+    expect(originallyExtractedAs(await repo.listEvents({ entityId: l3.id }))).toMatchObject({ origin: "external", speaker: "Analyst (SemiAnalysis)" });
   });
 });

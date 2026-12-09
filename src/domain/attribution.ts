@@ -1,4 +1,4 @@
-import type { ClaimAttribution, ClaimBasis, ClaimOrigin, ExplorationNode, GenerationType, SourceOrigin } from "./types";
+import type { ClaimAttribution, ClaimBasis, ClaimOrigin, ExplorationNode, GenerationType, GraphEvent, SourceOrigin } from "./types";
 
 export const SOURCE_ORIGIN_LABEL: Record<SourceOrigin, string> = {
   personal: "My thinking",
@@ -150,6 +150,20 @@ export function attributionViolation(
 ): string | null {
   if (generationType === "ai_generated" && attribution?.origin === "personal") {
     return 'an AI-generated claim cannot be labelled "My thinking"; use "Make my own version" to write your own claim linked to it';
+  }
+  return null;
+}
+
+/**
+ * What a node was originally extracted as, read from its audit trail: the value before the first human correction.
+ * Null when the node was never corrected. Events are in chronological order.
+ */
+export function originallyExtractedAs(events: readonly GraphEvent[]): ClaimAttribution | null {
+  for (const event of events) {
+    if (event.entityType !== "node" || event.eventType !== "updated") continue;
+    const before = (event.before as { claimAttribution?: ClaimAttribution } | null)?.claimAttribution;
+    const after = (event.after as { claimAttribution?: ClaimAttribution } | null)?.claimAttribution;
+    if (before && after?.basis === "human" && before.basis !== "human") return before;
   }
   return null;
 }
