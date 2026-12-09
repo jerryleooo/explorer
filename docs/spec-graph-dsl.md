@@ -34,7 +34,7 @@ The Workspace Archive stays JSON/JSONL (#16 §4.2.3); it is not a DSL target.
 | **Profile** | `full` — every #16 `knowledge`-profile field, lossless round trip. `readable` — omits attribution metadata, timestamps, layout and extensions; lossy by declaration, printed in the header |
 | **Statement** | One top-level declaration: `node`, `edge`, `source`, `op` (patch) or header metadata |
 | **Canonical ID** | An existing entity ID in the document's namespace, written bare (`n_7f3…`) or quoted if it contains other characters |
-| **Temp ID** | `$name`, patch documents only; introduced by an `add` op and minted at import (#16 §4.2.2) |
+| **Temp ID** | `$name`, patch documents only; declared at a *created-ID* position (§4.4) and minted at import (#16 §4.2.2) |
 | **Source map** | For each EGF JSON Pointer produced by the compiler, the DSL span `{line, column, endLine, endColumn}` it came from. Used to put #16/#6 diagnostics back onto text |
 | **Lowering** | DSL AST → EGF JSON object. Pure, total on valid ASTs, no I/O |
 | **Printing** | EGF JSON object → DSL text in a chosen profile. Pure, deterministic |
@@ -42,7 +42,7 @@ The Workspace Archive stays JSON/JSONL (#16 §4.2.3); it is not a DSL target.
 **Invariants**
 
 - **D1 – One authority.** Lowering targets the #16 zod schemas; the DSL defines no field, enum, limit or validation rule of its own. A new EGF field is DSL-visible only after the grammar adds a keyword for it (§4.6 coverage test).
-- **D2 – Parse, preview and reject write nothing.** Parsing, formatting, lowering, validation and preview never touch the database. Only #16 import creates a draft proposal; only #6 decisions commit.
+- **D2 – Text handling writes nothing.** Parsing, formatting, lowering, validation, preview and closing/discarding the text panel never touch the database. Only #16 import creates a draft proposal; only #6 decisions commit. (Rejecting an *already created* op in #7 is a #6 decision: it writes the #6 review log but changes no accepted row, revision or cursor.)
 - **D3 – No authority from text.** There is no syntax for approval, decisions, op status, committed revisions or review log. Reserved words (`approved`, `accepted`, `decision`, `status:` inside an op header, `commit`) are syntax errors with `FORGED_APPROVAL`.
 - **D4 – No deletion by omission.** A graph document never removes anything. Removal only exists as an explicit `remove` op in a patch document.
 - **D5 – Deterministic.** Printing the same EGF object in the same profile yields byte-identical text; `format(parse(text))` is idempotent.
@@ -68,28 +68,41 @@ The Workspace Archive stays JSON/JSONL (#16 §4.2.3); it is not a DSL target.
 - **IDs:** bare if they match `[A-Za-z0-9._:-]+` and are not a keyword; otherwise a quoted string. Temp IDs: `$` + `[A-Za-z0-9_]+`.
 - **Strings:**
   - `"…"` single-line, escapes `\"` `\\` `\n` `\t` `\r` and `\u{1F600}` (1–6 hex digits, Unicode scalar values only; surrogates rejected). Any other escape is an error. Raw control characters other than tab are rejected.
-  - `"""` block strings: the opening `"""` ends its line; content runs to a line whose only non-blank content is `"""`. The common leading indentation of content lines (spaces only; tabs in indentation are an error) is removed. The final newline before the closing line is not part of the value. Escapes work the same as in `"…"`; `\"""` escapes a literal triple quote.
+  - `"""` block strings (line continuation with a trailing `\`, §4.7): the opening `"""` ends its line; content runs to a line whose only non-blank content is `"""`. The common leading indentation of content lines (spaces only; tabs in indentation are an error) is removed. The final newline before the closing line is not part of the value. Escapes work the same as in `"…"`; `\"""` escapes a literal triple quote.
   - Text values are preserved exactly after these rules; no Unicode normalization (#16 §4.1).
 - **Numbers:** decimal (`0.7`, `-12.5`, `3e2`), finite, no hex. Integers for `seq` and line numbers.
 - **`null`** is a literal; it is distinct from an absent field (§4.4).
-- **JSON literal** (only for `provenance` extras and `extensions`): `json """ … """` containing one JSON value, parsed with the #16 bounded JSON parser and kept opaque.
+- **JSON literal** (only for `provenance` extras, `extensions`, `scope` and `generator-json`): `json """…"""` containing one JSON value — either on one line (opening and closing `"""` on the same line) or as a block — taken raw (no DSL escapes; JSON's own escapes apply), parsed with the #16 bounded JSON parser and kept opaque.
 
 ### 4.2 Document header
 
 ```
 egdl 1.0 graph profile=full
+format-version 1.0                                   # EGF formatVersion
 namespace 6f1c2a9e-…
-revision 12 rev_9d1c…            # graph only; optional for hand-written documents
-scope root n_Q depth 2           # graph only; optional
+generator explorer "3f2a9c1" schema-level "0005"     # EGF generator {name, version, schemaLevel}
+generated-at "2026-12-08T10:00:00.000Z"              # optional (absent in deterministic exports)
+revision 12 rev_9d1c… history-complete true          # graph only
+scope json """{"rootNodeIds":["n_Q"],"depth":2,"domains":["chips"],"edgeTypes":null}"""   # graph only; `scope none` = null
+features layout:live, frontier, anchors
+requires
+extensions json """{}"""
+digest sha256:9b1…                                   # EGF contentDigest at print time
 ```
 
 ```
 egdl 1.0 patch profile=full
+format-version 1.0
 namespace 6f1c2a9e-…
+generator explorer "3f2a9c1" schema-level "0005"
 base 12 rev_9d1c…                # required (#16 §4.2.2); "base unknown" is not a value
+digest sha256:4c7…
 ```
 
 - `egdl MAJOR.MINOR` is the **grammar version**; each grammar version lowers to a declared EGF `formatVersion` range (1.0 → EGF 1.x). Grammar negotiation follows #16 §4.5: higher major → `UNSUPPORTED_VERSION`; `requires feature-name` lines → `UNSUPPORTED_REQUIRED_FEATURE` if unknown.
+- **Envelope mapping (full profile, lossless).** Every #16 envelope field has exactly one header line: `format-version` ↔ `formatVersion`, `namespace`, `generator` ↔ `generator` (all keys; extra keys via `generator-json json """…"""`), `generated-at` ↔ `generatedAt` (absent line = absent field), `revision <seq> <id> history-complete <bool>` ↔ `revision` incl. `historyComplete`, `scope` ↔ `scope` (the #16 object verbatim as a bounded JSON literal, or `none` for `null`, so new scope keys need no grammar change), `features`/`requires` ↔ arrays (an empty `requires` line = `[]`, a missing line = absent), `extensions` ↔ `extensions`, `digest` ↔ `contentDigest`. `format`, `kind` and `profile` (`knowledge`) are implied by `egdl … graph|patch`. The coverage test (§4.6) includes the envelope, `RevisionRef` and `scope` schemas.
+- **Digest rule.** `contentDigest` is derived data. Lowering always **recomputes** it from the lowered artifact with #16 §4.3 (JCS without `generatedAt`/`contentDigest`); the lowered artifact carries the recomputed value, so an edited document never fails #16 `DIGEST_MISMATCH`. If the document has a `digest` line, lowering compares: equal → the document is an unedited export (`unedited: true` in the result); different → info `DOCUMENT_EDITED` (not an error — text has no tamper protection; integrity of the import is the #6/#7 review, not the digest). `egf fmt` leaves the `digest` line as written; `egf dsl from-json` and exports write the current one.
+- **Array order.** Lowering emits set-semantic arrays (`nodes`, `edges`, `boundary`, `frontiers`, `anchors`, `sources`, `features`, `requires`) sorted by the #16 record sort key (§4.3 of #16), whatever the statement order in the text; order-semantic arrays (`operations`, `dependsOn`, `sourceRefs`) keep their written order. The printer emits statements in the same #16 record order, so text order and JSON order agree and `JCS(lower(parse(print(x))))` equals `JCS(x)` for every #16-canonical `x`.
 - `profile=readable` documents are accepted for graph and patch documents (§5.3).
 
 ### 4.3 Graph document statements
@@ -160,12 +173,23 @@ op drop: remove edge e_9 expect type blocked_by
 op gone: remove node n_old expect title "Obsolete question"
 op fold: merge n_dup into n_H
 op cite: attach n_E1 source s_new lines 1-1 quote "Analyst: HBM3E yields improved in Q3." claim external speaker "Analyst" anchor-id $a1
+op front2: set-frontier n_Q set potential medium expect none     # expect no frontier
+op unfront2: clear-frontier n_Y                                  # expect omitted
 ```
 
 - `op <opId>: <verb> …` maps to one #6 `PatchOp`; `opId` is the EGF `opId` (unique, `DUPLICATE_OP_ID` otherwise). `after <opId>[, <opId>…]` is `dependsOn`. Op order in the file is EGF `operations` order.
 - Verbs: `add node`, `add edge`, `update node`, `update edge`, `remove node`, `remove edge`, `merge … into …`, `attach … source …`, `set-frontier`, `clear-frontier`, `set-status`. Exactly the #6 union; no other verbs.
-- **`set` / `expect`:** a field not written is **absent** (not touched / not asserted). `field null` is an **explicit null**, allowed only on nullable fields; otherwise `INVALID_NULL`. `expect none` (frontier) means "expect no frontier" (EGF `expect: null`).
-- **Temp vs canonical IDs:** `$name` must be introduced by an `add` op in the same document before it is referenced by a later op (otherwise `UNKNOWN_TEMP_ID`); canonical IDs are resolved by #16 at import, never created implicitly.
+- **`set` / `expect`:** a field not written is **absent** (not touched / not asserted). `field null` is an **explicit null**, allowed only on nullable fields; otherwise `INVALID_NULL`. The DSL lowers to the **EGF wire op** (#16 §4.2.2), whose `expect` shapes are exactly what #6's `POST /api/patches` parser accepts (`worker/validation.ts` L346–372): `set-frontier … expect none` = `expect: null` ("expect no frontier"), `expect <fields>` = object, no `expect` = absent; `clear-frontier` accepts only `expect <fields>` or no `expect` — `clear-frontier … expect none` is `INVALID_NULL` (#6 rejects `null` there). The same per-verb table (keywords.ts) drives parser, printer and the coverage test.
+- **ID positions.** Each verb's keyword table entry marks every ID slot as **created** or **referenced**, matching #16's reference kinds (#16 §6.2 step 3):
+  | Verb | Created ID (temp only) | Referenced IDs (canonical or earlier temp) |
+  | --- | --- | --- |
+  | `add node $x` | node ID | `refs`/`anchor` source IDs (document `source` statements or canonical sources) |
+  | `add edge $x A type B` | edge ID | endpoints `A`, `B` |
+  | `attach N source S … [anchor-id $a]` | anchor ID (optional) | node `N`, source `S` |
+  | `update`/`remove`/`set-status`/`set-frontier`/`clear-frontier` | — | target ID |
+  | `merge A into B` | — | `A`, `B` |
+- A created-ID slot accepts **only a temp ID** (a canonical value → `INVALID_CREATED_ID`: a patch cannot choose real IDs; they are minted at import, #6 I5). A temp ID must be declared exactly once (`DUPLICATE_TEMP_ID`) and before any reference (`UNKNOWN_TEMP_ID`). `attach … anchor-id` is optional: #6's HTTP input has no anchor ID (the stored op gets a minted one), so an omitted `anchor-id` lowers to an op without `anchorId` and the printer omits it when the EGF op has none; when present it lowers to the EGF `anchorId` temp ID that #16 treats as a created ID and mints. No op can reference an anchor by ID, so an anchor temp ID only names the created anchor in diagnostics and `candidateDigest` normalization.
+- Canonical IDs are resolved by #16 at import, never created implicitly.
 - `remove node` without explicit `remove edge` ops for incident edges is allowed: #6 auto-generates dependent edge removals (#16 §4.2.2); the preview shows them.
 
 ### 4.5 Grammar (EBNF, v1.0 core)
@@ -174,8 +198,13 @@ op cite: attach n_E1 source s_new lines 1-1 quote "Analyst: HBM3E yields improve
 document      = header , { blank | comment | statement } ;
 header        = "egdl" , version , ( "graph" | "patch" ) , [ "profile=" , ( "full" | "readable" ) ] , nl ,
                 { header-line } ;
-header-line   = ( "namespace" , id | "revision" , int , id | "base" , int , id
-                | "scope" , scope-spec | "requires" , feature | "features" , feature , { "," , feature } ) , nl ;
+header-line   = ( "format-version" , version | "namespace" , id
+                | "generator" , id , string , [ "schema-level" , string ] | "generator-json" , json-literal
+                | "generated-at" , string | "revision" , int , id , "history-complete" , bool
+                | "base" , int , id | "scope" , ( json-literal | "none" )
+                | "requires" , [ feature , { "," , feature } ] | "features" , [ feature , { "," , feature } ]
+                | "extensions" , json-literal | "digest" , digest
+                | "generator" , ( "app" | "human" | "ai" ) , string ) , nl ;   (* last form: readable submitter, §5.3 *)
 statement     = ( source-stmt | node-stmt | edge-stmt | anchor-stmt | boundary-stmt | op-stmt ) ;
 node-stmt     = "node" , id , node-type , string , { field } , nl , { indent , field , { field } , nl } ;
 edge-stmt     = "edge" , id , id , edge-type , id , { field } , nl , { indent , field , nl } ;
@@ -196,7 +225,8 @@ The full grammar (every `field` keyword with its value shape, every `verb-clause
 
 - Header first; then `source` statements by ID; then `node` statements ordered by `(domain, id)`; then `edge` by ID; then standalone `anchor` by ID; then `boundary` by edge ID. Patch documents keep op order.
 - Fields in a fixed order (type/title on the first line; then `status`, `domain`, `claim`, `body`, `confidence`, `stop`, `refs`, `anchor`, `frontier`, `by`, `provenance`, `approved-history`, `created/updated`, `at`, `extension`).
-- Strings: single-line `"…"` unless the value contains `\n`, then a `"""` block indented 4 spaces. Minimal escaping; non-ASCII printed literally. Numbers in ECMAScript shortest form (same as JCS).
+- Strings: single-line `"…"` unless the value contains `\n` or is longer than 4,096 characters, then a `"""` block indented 4 spaces. Minimal escaping; non-ASCII printed literally. Numbers in ECMAScript shortest form (same as JCS).
+- **Line folding.** Inside `"""` blocks a backslash immediately before the line end is a *line continuation*: the line break and the next line's block indentation are not part of the value. The printer folds every block line longer than 4,096 characters at a code-point boundary (never inside an escape), so a legal 100,000-character single-line body (#16 limit) prints as ≤ 4,096-character lines and stays under the §4.8 line limit; parsing restores the exact value. `json` literals are printed compactly on one line when ≤ 4,096 bytes, otherwise pretty-printed; a JSON literal is ≤ 64 KiB in total, so no line exceeds the limit.
 - Defaults are **not** elided in `full` (no ambiguity about absent vs default). In `readable`, absent-means-default is documented per field.
 - `egf fmt` = parse → print in the document's own profile, preserving comments attached to the statement or field line they preceded. Idempotent (D5).
 
@@ -207,7 +237,7 @@ Enforced while lexing/parsing, before lowering; limits come from #16 `limits.ts`
 | Limit | API | CLI |
 | --- | --- | --- |
 | Document size | 10 MiB (= #16 Snapshot/Patch body) | 256 MiB |
-| Line length | 64 KiB | 1 MiB |
+| Line length | 72 KiB (≥ 64 KiB `json` literal + indentation and keyword) | 1 MiB |
 | Statements | #16 node + edge + anchor + source limits; ops ≤ 5,000 | 10× |
 | Tokens | 2,000,000 | 20,000,000 |
 | String/block length | #16 field limits (title 280, body 100k, quote 600, …); source text ≤ `MAX_SOURCE_CHARS` | same |
@@ -236,15 +266,25 @@ text ──lex/parse──▶ AST ──lower──▶ EGF JSON (+ source map) �
 ### 5.3 Profiles on import
 
 - `full`: everything as declared; approval metadata never applied (#16 F3).
-- `readable`: absent attribution/provenance/timestamps/layout are **absent**, never defaulted onto existing entities, so editing a readable export cannot rewrite authorship. New entities from a readable document get the attribution of the *actual submitter*: a user's text edit in the app → `authorship: human, generationType: human`; an API/CLI submission declaring a producer (`generator` in the header, e.g. `generator ai "capability@1.2"`) → `ai` with `ai_generated`/`ai_extracted` as declared; undeclared external submissions → `generationType: import` (#3: deterministic import of human content) with `claim` defaulting to `unknown`, never `personal` (#3 guard). The loss report lists every field the profile omitted.
+- `readable`: a readable document is **not** lowered to a full EGF record set by guessing defaults (#16 has no partial-record contract). It is compiled as an edit against a **fixed baseline**:
+  - **Baseline required for existing entities.** A readable graph document must carry `revision <seq> <id>` to edit existing entities; the server resolves it exactly like #16 §7.4 (same namespace, revision exists with that id, ≥ baseline). Without a resolvable revision only statements whose IDs are new to the workspace are compiled; every statement naming an existing ID is rejected with `READABLE_BASE_REQUIRED` (no fallback to head).
+  - **Completion from the baseline.** `completeReadable(ast, graphAt(revision))` (pure; the graph is passed in) builds each existing entity's full #16 record from its record **at that revision** and overlays only the fields the statement writes. Fields the profile omits (attribution, provenance, timestamps, layout, anchor IDs) and profile fields the statement does not write are taken from the baseline unchanged; `field null` is the only way to clear a value. Standalone anchors are matched to baseline anchors by `(node, resolved source, lines, quote, claimAttribution)` and keep the baseline anchor ID; an unmatched anchor is a new `attach_source`; baseline anchors not written are untouched (D4).
+  - The completed records form a #16 `knowledge` Snapshot pinned to that revision, which #16 §7.2 compiles **three-way**: every field taken from the baseline equals `graphAt(revision)`, so it produces no op and cannot rewrite authorship, timestamps, layout or anchors; only written changes become ops (with `expect` from the baseline; later head changes surface as #6 conflicts).
+  - Readable patch documents are already sparse (`set`/`expect`); the profile only drops `by/generation/provenance` on `add` ops, filled by the submitter rule below. New entities from a readable document get the attribution of the *actual submitter*: a user's text edit in the app → `authorship: human, generationType: human`; an API/CLI submission declaring a producer (`generator` in the header, e.g. `generator ai "capability@1.2"`) → `ai` with `ai_generated`/`ai_extracted` as declared; undeclared external submissions → `generationType: import` (#3: deterministic import of human content) with `claim` defaulting to `unknown`, never `personal` (#3 guard). The loss report lists every field the profile omitted and states that it was taken from the baseline (existing entities) or the submitter rule (new entities).
 
 ### 5.4 Patch documents
 
-Lowered to an EGF Patch and imported through #16 §7.4 unchanged: known base → #6 explicit-base proposal with (base, head] conflict detection; unknown/diverged base → ops touching existing entities rejected unless `rebaseToCurrentHead` is explicitly requested (#16). Repeated submission of the same patch → #16 idempotency (`ALREADY_PENDING` / `no_change`). Forged approval → `FORGED_APPROVAL` at parse time (D3).
+Lowered to an EGF Patch and imported through #16 §7.4 unchanged (options below, §5.5): known base → #6 explicit-base proposal with (base, head] conflict detection; unknown/diverged base → ops touching existing entities rejected unless `rebaseToCurrentHead` is explicitly requested (#16). Repeated submission of the same patch → #16 idempotency (`ALREADY_PENDING` / `no_change`). Forged approval → `FORGED_APPROVAL` at parse time (D3).
 
 ### 5.5 Preview without writes
 
-`POST /api/interchange/validate` with `Content-Type: text/x-egdl` (or the CLI `egf validate x.egdl`) returns parse + #16 diagnostics with locations and an in-memory `DiffSummary` computed by #6 `applyPatch` against the current head (#16 §7.5). It writes nothing (D2). The UI preview shows this summary and the diagnostics list; "Create review" calls #16 import, which creates the #6 draft; the user then reviews in #7. "Discard" writes nothing.
+**One compile path for preview and import.** `/validate` (dry run) and `/imports` (create review) for a DSL body both run the same pure pipeline `parse → lower → (completeReadable) → #16 compileImport(artifact, ctx, options)` with the **same options** and the **same base resolution**; they differ only in whether #6 creation runs afterwards.
+
+- **Options** for text bodies are query parameters accepted identically by both endpoints and mapped to #16 `options`: `layout=keep|ignore`, `rebaseToCurrentHead=1` (#16 §7.4; never implied). The CLI passes the same flags (`--rebase-to-current-head`, `--layout`). The `Idempotency-Key` header is the #16 `idempotencyKey`.
+- **Baseline.** Known base (patch `base` / graph `revision`) → compiled against `graphAt(base)`, and the preview is the **#6 pending preview the proposal would get with `input_base = base`** (each op `pending`/`conflict` from the change rows in `(base, head]`, #6 §4.4–4.5) — not `applyPatch` at head. Unknown base without the flag → the same `BASE_REVISION_UNKNOWN` diagnostics as import; with the flag → compiled at head, the same `EXPECT_MISMATCH` errors and the `rebasedFromUnknownBase` banner. Example: a patch at r12 with `expect confidence 0.5`, head r14 where n_H became 0.6: preview and the created proposal both show that op as `conflict`; neither silently re-expects 0.6.
+- **Response** (#16 §7.5 shape, plus DSL fields): `{ valid, diagnostics (with locations), lossReport, preview: DiffSummary, compiledAgainst: RevisionRef, head: RevisionRef, candidateDigest }`.
+- **Drift between Preview and Create review.** The UI/CLI sends the preview's `head.revisionId` and `candidateDigest` with Create review (`expectedHead`, `expectedCandidateDigest` query parameters on the DSL path). Before calling #16 import the DSL handler recompiles; if the head or the digest differs it returns `409 PREVIEW_STALE { preview }` without writing, and the UI shows the new preview and asks again. This is a UX check, not a lock: a head move after the check is handled by #6 itself (the created proposal's pending preview marks conflicts against `(base, head]`).
+- Writes: `/validate` writes nothing (D2); "Discard" writes nothing; "Create review" calls #16 import, which creates the #6 draft; the user then reviews in #7.
 
 ## 6. Surfaces
 
@@ -322,11 +362,11 @@ New tests: `tests/dslLexer.test.ts`, `tests/dslParser.test.ts`, `tests/dslPrint.
 ### 11.2 Mapping to issue #17 acceptance criteria
 
 **AC1 — Grammar, versioning, field matrix, fixtures, round trip.**
-Done when: `docs/egdl/` contains the grammar, versioning rules, generated field matrix and examples; fixtures cover Chinese/English, quoted and multiline text with `"""` and escapes, cycles, parallel edges, multiple source refs and anchors, contradictory claims (personal vs external `contradicts`); for each fixture and 1,000 generated EGF objects, `JCS(lower(parse(print(x, full)))) == JCS(x)`; `readable` output declares its omissions and re-imports without changing attribution; `fmt` is idempotent and printing is byte-stable.
+Done when: `docs/egdl/` contains the grammar, versioning rules, generated field matrix and examples; fixtures cover Chinese/English, quoted and multiline text with `"""` and escapes, cycles, parallel edges, multiple source refs and anchors, contradictory claims (personal vs external `contradicts`); for each fixture and 1,000 generated EGF objects (including `generator` with extra keys, `generatedAt` present and absent, `historyComplete: false`, a full `scope` object and `scope: null`, `extensions`, and a 100,000-character single-line ASCII body plus a 100,000-character CJK body), `JCS(lower(parse(print(x, full)))) == JCS(x)` and every printed line is within §4.8; an edited `full` document lowers with a recomputed `contentDigest` that #16 `validateArtifact` accepts (and `DOCUMENT_EDITED` info), an unedited one reports `unedited: true`; statements written in a shuffled order lower to the same canonical JSON; `readable`: on a Graph F node with existing attribution, provenance, a standalone anchor and layout, export readable, change only its confidence, import → exactly one `update_node { set: { confidence } }` op and no other field, anchor or layout op; the same document without `revision` → `READABLE_BASE_REQUIRED` for that statement; a readable statement with a new ID becomes an `add_node` with the submitter attribution; the full patch example of §4.4 runs parse → #16 validate → #6 draft (positive: `attach … anchor-id $a1` declares a temp anchor ID; `attach` without `anchor-id`; `set-frontier … expect none`; `clear-frontier` without `expect`; negative: `anchor-id a_9` (canonical) → `INVALID_CREATED_ID`, `$a1` declared twice → `DUPLICATE_TEMP_ID`, `clear-frontier … expect none` → `INVALID_NULL`); `fmt` is idempotent and printing is byte-stable.
 Verified by: `pnpm test -- tests/dslRoundTrip.test.ts tests/dslPrint.test.ts tests/dslCoverage.test.ts -t "AC1"`.
 
 **AC2 — Patch over existing nodes, real diff, selective commit.**
-Done when: on a persisted graph (#16 Graph F), a patch document that references existing nodes, adds evidence + edge, updates a hypothesis, removes an entity, merges two nodes and reopens a frontier parses, previews (`/validate`) with source refs and the exact #6 summary, and imports as a draft; accepted graph, head, revisions and `last_seen` are unchanged by parse/preview/import/reject; accepting a selection (with `includeDependencies`) produces exactly the selected ops in one revision, with history showing them.
+Done when: on a persisted graph (#16 Graph F), a patch document that references existing nodes, adds evidence + edge, updates a hypothesis, removes an entity, merges two nodes and reopens a frontier parses, previews (`/validate`) with source refs and the exact #6 summary, and imports as a draft; **preview = created proposal:** for a known stale base (r12 `expect confidence 0.5`, head changed to 0.6) both show the op as `conflict` against `(base, head]`, and for an unknown base with `rebaseToCurrentHead=1` both report the same `EXPECT_MISMATCH`/banner (without the flag both report `BASE_REVISION_UNKNOWN`), with equal `candidateDigest`; a write between Preview and Create review yields `409 PREVIEW_STALE` and no proposal; accepted graph, head, revisions and `last_seen` are unchanged by parse/preview/import/reject; accepting a selection (with `includeDependencies`) produces exactly the selected ops in one revision, with history showing them.
 Verified by: `pnpm test -- tests/dslImport.test.ts -t "AC2"`, smoke step AC2.
 
 **AC3 — Failure cases.**
