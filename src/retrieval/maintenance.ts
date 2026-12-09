@@ -11,6 +11,7 @@ export function withIndexMaintenance(db: SqlDatabase, workspaceId: string, opts:
     all: (sql, params) => db.all(sql, params),
     first: (sql, params) => db.first(sql, params),
     readBatch: (statements: SqlStatement[]): Promise<ReadResult[]> => db.readBatch(statements),
+    readSnapshot: (statements: SqlStatement[]) => db.readSnapshot(statements),
     async batch(statements: SqlStatement[]): Promise<void> {
       await db.batch(statements);
       if (!statements.some((s) => s.sql.startsWith("INSERT INTO graph_revisions ("))) return;

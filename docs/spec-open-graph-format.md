@@ -160,7 +160,7 @@ manifest.json
 graph/nodes.jsonl            graph/edges.jsonl          graph/frontiers.jsonl     graph/anchors.jsonl
 history/revisions.jsonl      history/revision-changes.jsonl
 proposals/proposals.jsonl    proposals/operations.jsonl proposals/review-log.jsonl
-sources/sources.jsonl        sources/contents.jsonl
+sources/sources.jsonl        sources/contents.jsonl     sources/metadata-changes.jsonl   (#3 S3 `source_metadata_changes`)
 audit/node-revisions.jsonl   audit/events.jsonl         audit/sessions.jsonl
 state/cursors.jsonl
 conversations/threads.jsonl  conversations/turns.jsonl  conversations/attempts.jsonl  conversations/outcomes.jsonl  conversations/messages.jsonl  proposals/proposal-sources.jsonl   (when #9 is on main)
@@ -170,16 +170,16 @@ view/placements.jsonl        view/layout-versions.jsonl                         
 - `graph/*` hold **every** row of the workspace, accepted *and* draft (`proposalId` is a field), so open proposals restore exactly.
 - `history/*` hold all #6 `graph_revisions` and `graph_revision_changes` (full `before`/`after` JSON, `cause`, `opId`).
 - `proposals/*` hold proposals (incl. `inputBaseRevisionSeq`, `inputBaseKind`, `reviewBaseRevisionSeq`, `inputPatchHash`, `inputKind`, `extractor`, `mergeCandidates`), operations (current **and** `original*` payloads, `expect`, `dependsOn`, `status`, `conflict`, `decision`, `committedRevisionId`) and the review log (incl. `requestHash`, `result`).
-- `sources/sources.jsonl` holds one record **per source row** with its full metadata (`id`, `kind`, `origin`, `name`, `contentHash`, `createdAt`). Two sources with identical text but different `origin`/`name`/`kind` stay two records. `sources/contents.jsonl` holds the text once per distinct hash (`{ contentHash, content }`, sorted by hash): byte-level deduplication only, never a merge of source identity. The number of entries never depends on how many sources there are. "Original source bytes" today means the UTF-8 text Explorer stored; binary attachments are not implemented and are listed under `unavailable` (§5.4).
+- `sources/sources.jsonl` holds one record **per source row** with its full metadata (`id`, `kind`, `origin`, `name`, `contentHash`, `createdAt`). Two sources with identical text but different `origin`/`name`/`kind` stay two records. `sources/contents.jsonl` holds the text once per distinct exact text (`{ contentDigest, content }`, sorted by digest, where `contentDigest` is `sha256:` of the UTF-8 bytes; each source record carries it, and also its stored `contentHash`, which is the importer's normalized-text hash and may be NULL on legacy rows, unchanged): byte-level deduplication only, never a merge of source identity. The number of entries never depends on how many sources there are. "Original source bytes" today means the UTF-8 text Explorer stored; binary attachments are not implemented and are listed under `unavailable` (§5.4).
 - `audit/*` carry legacy `node_revisions`, `session_events` (with `revisionId`) and `exploration_sessions` unchanged.
 - `state/cursors.jsonl` carries `graph_cursors` (`last_seen`).
 - **Exact allowed path set.** The allowed entries are the union of fixed per-feature sets, and the manifest's `features` must list exactly the optional sets present:
   | Set | Paths | Count |
   | --- | --- | --- |
-  | core (always) | `manifest.json`; `graph/{nodes,edges,frontiers,anchors}.jsonl`; `history/{revisions,revision-changes}.jsonl`; `proposals/{proposals,operations,review-log}.jsonl`; `sources/{sources,contents}.jsonl`; `audit/{node-revisions,events,sessions}.jsonl`; `state/cursors.jsonl` | 16 |
+  | core (always) | `manifest.json`; `graph/{nodes,edges,frontiers,anchors}.jsonl`; `history/{revisions,revision-changes}.jsonl`; `proposals/{proposals,operations,review-log}.jsonl`; `sources/{sources,contents,metadata-changes}.jsonl`; `audit/{node-revisions,events,sessions}.jsonl`; `state/cursors.jsonl` | 17 |
   | `conversations` | `conversations/{threads,turns,attempts,outcomes,messages}.jsonl`; `proposals/proposal-sources.jsonl` | 6 |
   | `map-placements` | `view/{placements,layout-versions}.jsonl` | 2 |
-  Every path of each declared set must be present (empty files allowed), no other path may appear (`UNEXPECTED_ENTRY`), and a set's paths without its feature declared are rejected. With both optional features the archive has 24 entries; the entry-count limit is the size of the allowed set for the declared features (max 24 in format 1.0), and any future feature adds its own fixed set in a MINOR version. AC1 round-trips an archive with **both** features.
+  Every path of each declared set must be present (empty files allowed), no other path may appear (`UNEXPECTED_ENTRY`), and a set's paths without its feature declared are rejected. With both optional features the archive has 25 entries; the entry-count limit is the size of the allowed set for the declared features (max 25 in format 1.0), and any future feature adds its own fixed set in a MINOR version. AC1 round-trips an archive with **both** features.
 - **Feature-gated entries.** `conversations/*` and `proposals/proposal-sources.jsonl` carry the #9 tables (and `proposals.turn_id` / `supersedes_proposal_id` as proposal fields); `view/*` carries the #8 `map_placements` (per `view_id`, including rows for removed/draft nodes, which have no FK by #8 design) and `map_layout_versions`. Each set is written, and listed in `features` (`conversations`, `map-placements`), exactly when the owning migration is on the exporting database; an archive from a database without them lists the feature under `unavailable`. A reader that does not know a feature an archive *uses* refuses restore (§4.5 rule 5).
 - **No in-flight work is archived.** If the read snapshot contains a #9 `conversation_thread_locks` row (a turn still `processing`), archive export returns `409 TURN_IN_PROGRESS` instead of exporting a turn that could never complete after restore. Transient guard/lock tables are excluded (§5.4).
 
@@ -540,7 +540,7 @@ CREATE TABLE interchange_job_steps (
 | Archive compressed upload | 25 MiB | 1 GiB |
 | Archive total uncompressed | 100 MiB | 4 GiB |
 | Single archive entry uncompressed | 25 MiB | 1 GiB |
-| Entries in archive | exactly the allowed path set for the declared features (§4.2.3; 16 core + 6 `conversations` + 2 `map-placements` = max 24 in 1.0); anything else → `UNEXPECTED_ENTRY` | same |
+| Entries in archive | exactly the allowed path set for the declared features (§4.2.3; 17 core + 6 `conversations` + 2 `map-placements` = max 25 in 1.0); anything else → `UNEXPECTED_ENTRY` | same |
 | Compression ratio per entry / total | ≤ 50:1 | ≤ 200:1 |
 | Nodes / edges / anchors / revisions / change rows | 50k / 200k / 200k / 100k / 1M | 10× |
 | Operations per Patch | 5,000 | 50,000 |

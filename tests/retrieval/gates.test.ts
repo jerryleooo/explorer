@@ -26,6 +26,7 @@ function spyOn(inner: NodeSqliteDatabase, sink: Map<string, SqlStatement>, write
       for (const s of statements) if (!sink.has(s.sql)) sink.set(s.sql, s);
       return inner.readBatch(statements);
     },
+    readSnapshot: (statements) => inner.readSnapshot(statements),
   };
 }
 

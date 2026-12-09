@@ -191,7 +191,8 @@ describe.each(drivers)("export is held to the format's own validation (%s)", (_n
     const { deps } = await setup();
     const tight = { ...API_LIMITS, documentBytes: 2_000 };
     await expect(exportSnapshotText({ ...deps, limits: tight }, { revision: "head", deterministic: true })).rejects.toBeInstanceOf(LimitExceededError);
-    await expect(exportSnapshotText({ ...deps, limits: { ...API_LIMITS, nodes: 2 } }, { revision: "head", deterministic: true })).rejects.toBeInstanceOf(LimitExceededError);
+    await expect(exportSnapshotText({ ...deps, limits: { ...API_LIMITS, nodes: 2 } }, { revision: "head", deterministic: true })).rejects.toMatchObject({ limit: "nodes", max: 2 });
+    await expect(exportSnapshotText({ ...deps, limits: tight }, { revision: "head", deterministic: true })).rejects.toMatchObject({ limit: "documentBytes", max: 2_000 });
     const ok = await exportSnapshotText({ ...deps, limits: CLI_LIMITS }, { revision: "head", deterministic: true });
     expect(ok.text.length).toBeGreaterThan(2_000);
     expect(CLI_LIMITS.documentBytes).toBeGreaterThan(API_LIMITS.documentBytes);

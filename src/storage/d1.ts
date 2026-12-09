@@ -25,4 +25,10 @@ export class D1SqlDatabase implements SqlDatabase {
       return { rows: (r.results ?? []) as unknown[], rowsRead: typeof rowsRead === "number" ? rowsRead : null };
     });
   }
+
+  async readSnapshot(statements: SqlStatement[]): Promise<Array<Array<Record<string, unknown>>>> {
+    if (statements.length === 0) return [];
+    const results = await this.db.batch<Record<string, unknown>>(statements.map((s) => this.db.prepare(s.sql).bind(...(s.params ?? []))));
+    return results.map((result) => result.results ?? []);
+  }
 }

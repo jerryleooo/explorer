@@ -29,6 +29,7 @@ export function gated(db: SqlDatabase, gate: Gate): SqlDatabase {
     all: (sql, params) => db.all(sql, params),
     first: (sql, params) => db.first(sql, params),
     readBatch: (statements) => db.readBatch(statements),
+    readSnapshot: (statements) => db.readSnapshot(statements),
     batch: async (statements) => {
       const run = gate.run;
       gate.run = undefined;

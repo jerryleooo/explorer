@@ -1,13 +1,17 @@
 /**
  * `egf` — portable Explorer Graph Format CLI (spec §7.6). Local files only: it never opens a network connection.
  *
- *   pnpm egf validate <file>
+ *   pnpm egf validate <file | archive.egf.zip | archive directory>
  *   pnpm egf export snapshot --db <sqlite file> [--workspace default] [--revision n|head] [--root id[,id]] [--depth d]
  *                            [--domain d] [--layout] [--deterministic] [-o <path>]
+ *   pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <archive.egf.zip | new directory>
  *   pnpm egf schemas
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { ValidationError } from "../src/domain/repository";
+import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { validateArchiveFiles } from "../src/interchange/archive/validate";
+import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
@@ -15,6 +19,7 @@ import { EGF_VERSION } from "../src/interchange/schema";
 import { describeValidation, validateArtifact } from "../src/interchange/validate";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
+import { readArchiveDir, writeArchiveDir } from "./lib/archiveDir";
 import { FileSqliteDatabase } from "./lib/nodeSqliteDb";
 
 interface Parsed {
@@ -44,9 +49,10 @@ function parseArgs(args: string[]): Parsed {
 }
 
 const USAGE = `usage:
-  egf validate <file> [--json]
+  egf validate <file | archive.egf.zip | archive directory> [--json]
   egf export snapshot --db <sqlite file> [--workspace <id>] [--revision <n|head>] [--root <id>] [--depth <0-5>]
                       [--domain <name>] [--layout] [--deterministic] [-o <path>]
+  egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] -o <archive.egf.zip | new directory>
   egf schemas`;
 
 export async function main(args: string[]): Promise<number> {
@@ -61,8 +67,24 @@ export async function main(args: string[]): Promise<number> {
     }
     if (command === "validate") {
       const file = sub;
-      if (!file || !existsSync(file)) throw new ValidationError("validate needs an existing file");
-      const result = await validateArtifact(new Uint8Array(readFileSync(file)), { limits: CLI_LIMITS });
+      if (!file || !existsSync(file)) throw new ValidationError("validate needs an existing file or directory");
+      const isDir = lstatSync(file).isDirectory();
+      const bytes = isDir ? null : new Uint8Array(readFileSync(file));
+      if (isDir || (bytes && bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+        const read = isDir ? readArchiveDir(file, CLI_LIMITS) : readZip(bytes!, CLI_LIMITS);
+        const result = read.files
+          ? await validateArchiveFiles(read.files, { limits: CLI_LIMITS })
+          : { valid: false, level: "structural" as const, deferred: [] as string[], counts: {}, diagnostics: read.diagnostics, manifest: undefined };
+        if (flag("json")) {
+          console.log(JSON.stringify({ valid: result.valid, kind: "archive-manifest", level: result.level, deferred: result.deferred, namespace: result.manifest?.namespace ?? null, head: result.manifest?.head ?? null, manifestDigest: result.manifest?.manifestDigest ?? null, counts: result.counts, diagnostics: result.diagnostics }, null, 2));
+        } else {
+          console.log(`${result.valid ? "valid" : "INVALID"}  kind=archive-manifest  version=${result.manifest?.formatVersion ?? "-"}  level=${result.level} (not yet checked: ${result.deferred.join(", ") || "-"})`);
+          console.log(`counts: ${JSON.stringify(result.counts)}`);
+          for (const d of result.diagnostics) console.log(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
+        }
+        return result.valid ? 0 : 1;
+      }
+      const result = await validateArtifact(bytes!, { limits: CLI_LIMITS });
       const description = describeValidation(result, CLI_LIMITS);
       if (flag("json")) console.log(JSON.stringify(description, null, 2));
       else {
@@ -72,6 +94,27 @@ export async function main(args: string[]): Promise<number> {
         for (const l of description.lossReport) console.log(`LOSS ${l.code} ${l.message}`);
       }
       return description.valid ? 0 : 1;
+    }
+    if (command === "export" && sub === "archive") {
+      const dbPath = flag("db");
+      if (!dbPath || !existsSync(dbPath)) throw new ValidationError("--db must name an existing SQLite file (run `pnpm db:migrate:local` first)");
+      const output = flag("output");
+      if (!output) throw new ValidationError("export archive needs -o <archive.egf.zip | new directory>");
+      const db = new FileSqliteDatabase(dbPath);
+      try {
+        const workspaceId = flag("workspace") ?? "default";
+        const { files, manifest } = await exportArchiveFiles(
+          { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS },
+          { deterministic: flags.has("deterministic") },
+        );
+        if (output.endsWith(".zip")) writeFileSync(output, encodeZip(files, CLI_LIMITS));
+        else writeArchiveDir(output, files);
+        console.error("warning: this archive contains the full text of every source, all drafts and review history; anyone with the file can read it. It contains no passwords or API keys.");
+        console.error(`wrote ${output} (head r${manifest.head.seq}, ${manifest.counts.nodes} nodes, ${manifest.counts.sources} sources, manifestDigest ${manifest.manifestDigest})`);
+      } finally {
+        db.close();
+      }
+      return 0;
     }
     if (command === "export" && sub === "snapshot") {
       const dbPath = flag("db");
