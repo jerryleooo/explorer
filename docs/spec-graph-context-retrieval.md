@@ -5,7 +5,7 @@
 - **Attribution principles:** [#3](https://github.com/jerryleooo/explorer/issues/3) — [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md); attribution completion design PR #24 (perspective buckets, §7.2)
 - **Consumers:** #9 conversation ingestion and Q&A ([`docs/spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), merged; it makes #20 a hard prerequisite of its retrieval-backed slices), #21 Graph Tool API & MCP server (follow-up design), #8 focus/navigation
 - **Coordinates with:** #16 (open graph format, design PR #22: `RevisionRef`, §12), agentaab [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (dogfood benchmark), agentaab [#1474](https://github.com/jerryleooo/agentaab/issues/1474) (P1 embeddings only)
-- **Status:** Design Review (Stage 1), revision 2 (addresses the first review in PR #23)
+- **Status:** Design Review (Stage 1), revision 3 (addresses reviews 6242465105 and 6251521683 in PR #23)
 
 ## 1. Product Boundary & Goal
 
@@ -94,7 +94,7 @@ All operations are read-only. `revision: number | "head"` defaults to `"head"`, 
 - `purpose`: `"patch_matching" | "qa" | "focus"` (the first two are #9's names). It changes only ranking weights (§6.4), never scope or revision.
 - `filters`: `nodeTypes`, `statuses`, `domains`, `perspectives` (each an allowlist; `perspectives` uses #24's `perspectiveBucket` semantics: `personal | external | ai | other`, so one filter means the same in the map and in retrieval). Filters apply to returned and expanded nodes. A filtered-out node is not traversed through.
 - Requests over a hard maximum fail with `LIMIT_EXCEEDED`. They are not silently clamped.
-- **Work caps** per call (§6.5): statements 400, rounds 12, rows scanned 50,000 (as reported by the driver, §13.1), source bytes read 2 MB, deadline 2,000 ms (hard max 10,000 ms). Hitting a work cap returns a **partial** result (§3.3), never a wrong complete one.
+- **Work caps** per call (§6.5): statements 400, rounds 12, rows examined 50,000, source bytes read 2 MB (UTF-8), deadline 2,000 ms (hard max 10,000 ms). Rows and bytes are **reserved before** each statement is issued from a per-template upper bound and checked against the driver's numbers afterwards (§6.5). Hitting a work cap returns a **partial** result (§3.3), never a wrong complete one.
 
 ### 3.3 Response envelope
 
@@ -115,7 +115,8 @@ interface QueryResult<T> {
 - **Determinism scope.** For complete results, every field except `trace` is byte-identical across repeated calls, drivers and index lag. `trace` is diagnostic and volatile.
 - **Partial results** never carry a `nextCursor`. `coverage` describes only the terms actually processed, and `skippedTerms` lists terms dropped by the posting cap.
 - `retrieveContext` returns `data: { nodes, edges, pack }` and `outcome: "ok" | "no_match" | "focus_only"`. Whether context is *sufficient* to answer is the consumer's decision from `coverage`.
-- **Cursor:** base64url of `{ v: 1, seq, revisionId, queryHash, after: { score, nodeId } }`, where `queryHash` is SHA-256 of the normalized operation, query, filters and limits. Cursors are not signed. Every page re-applies `ctx`, re-checks `seq`/`revisionId` against the database and against `ctx.pinnedRevision`, and recomputes `queryHash` from the request. A cursor whose fields disagree with any of these gives `CURSOR_INVALID`. Editing a cursor can therefore only move the page position within the same query at the same revision, which exposes nothing the caller could not request directly.
+- **Cursor:** base64url of `{ v: 2, seq, revisionId, queryHash, after: { score, nodeId } }`, where `queryHash` is SHA-256 of the normalized operation, query, purpose, filters and limits. (Source metadata needs no extra cursor field: it is a function of `r`, §7.3.) A cursor **fixes the revision of every later page**: a request with a cursor resolves `r` from the cursor before round 1 (§4.4), never from head.
+- **Ordering and the cursor predicate.** One comparator, `compareRank(a, b)`: score descending, then `nodeId` ascending by **UTF-8 byte order** (SQLite `BINARY`; JavaScript compares `TextEncoder` bytes, not UTF-16 code units). The cursor keeps items strictly after `after` in that order: `score < after.score OR (score = after.score AND nodeId > after.nodeId)`. Both are one function in `rank.ts`, used for the merged list in memory; no SQL statement orders by score. Cursors are not signed. Every page re-applies `ctx`, re-checks `seq`/`revisionId` against the database and against `ctx.pinnedRevision`, and recomputes `queryHash` from the request. A cursor whose fields disagree with any of these gives `CURSOR_INVALID`. Editing a cursor can therefore only move the page position within the same query at the same revision, which exposes nothing the caller could not request directly.
 
 ### 3.4 Result items
 
@@ -159,7 +160,8 @@ This is correct because #6 writes change rows in the same batch as every accepte
 D1 has no interactive transactions. `db.batch()` runs a **predeclared** list of statements in one SQL transaction, so a statement cannot take a parameter from an earlier statement in the same batch. #20 therefore makes every statement self-contained:
 
 - `SqlDatabase` gains `readBatch(statements): Promise<{ rows: unknown[]; rowsRead: number | null }[]>`. D1 implements it with `db.batch()` and reports `meta.rows_read`. Local SQLite wraps the reads in `BEGIN` … `COMMIT` and reports scanned rows from `sqlite3_stmt_status(SQLITE_STMTSTATUS_FULLSCAN_STEP / VM_STEP)` where the driver exposes it, else `null` (then the EXPLAIN gate of §13.1 still applies). D1 read replication (Sessions API) is not used.
-- **"Up to the snapshot's head" needs no parameter.** Inside one transaction, every row visible is at or below that snapshot's head. Change-row statements use only a lower bound: `seq > ?` (a known value: `r`, or the head returned by an *earlier* round).
+- **"Up to the snapshot's head" needs no parameter.** Inside one transaction, every row visible is at or below that snapshot's head. Change-row statements use only a lower bound.
+- **Lower bounds are either known values or snapshot-local subqueries, never values from the same batch's results.** A known value is `r` (from the cursor, `ctx.pinnedRevision` or an explicit `seq`, §4.4) or the head returned by an *earlier* round. When `r` is not yet known (round 1 of a first-page `"head"` request without a pin), round 1 binds it inside SQL: `r` is the scalar subquery `(SELECT seq FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1)` and the index watermark is `(SELECT indexed_through_seq FROM graph_search_index_state WHERE workspace_id = ?)`. Every statement that needs `r` or `I` in that round embeds those subqueries, which all evaluate against the same snapshot. Its own delta (`seq > r`) is therefore empty by construction, and the dirty-set read (§5.4) is `seq > min(r, I)` with both sides snapshot-local. The head row returned by round 1 is the resolved `r` for every later round.
 - **Every round contains, as independent statements:** the head (`SELECT seq, id FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`), the pinned revision's ID (`… WHERE workspace_id = ? AND seq = ?`), the index state row (§5.5), the new delta rows `seq > H_prev` (§4.3), and that round's live-row reads.
 - After a round returns, the reader checks the pinned `revisionId` (`REVISION_MISMATCH` on change), folds the new delta rows into its delta map, and only then applies the overlay to that round's live rows. All four came from the same snapshot, so a commit landing between rounds is either fully visible to a round (live rows *and* its change rows) or not at all. Rounds are not required to see the same head. They are required, and guaranteed, to compute the same `state_r`.
 
@@ -172,7 +174,7 @@ D1 has no interactive transactions. `db.batch()` runs a **predeclared** list of 
 
 ### 4.4 Revision resolution
 
-- Round 1 resolves `"head"` to the snapshot head. An explicit `seq` must exist (`REVISION_NOT_FOUND` otherwise).
+- **Effective pin, decided before round 1:** cursor `seq`/`revisionId` if a cursor is present; else `ctx.pinnedRevision`; else an explicit `seq`; else `"head"`. When several are present they must agree (`CURSOR_INVALID` / `REVISION_NOT_GRANTED`). Only the last case resolves `r` inside round 1 (§4.2), to that snapshot's head. An explicit `seq` must exist (`REVISION_NOT_FOUND` otherwise).
 - `revisionId` is echoed and stored in cursors. A different ID at the same `seq` later gives `REVISION_MISMATCH`.
 - With `ctx.pinnedRevision`, the resolved `RevisionRef` must equal it (`REVISION_NOT_GRANTED`), and `"head"` resolves to the pinned revision, never past it.
 - A migrated baseline (`seq = 0`, `historyComplete: false`) is a valid revision and the flag is passed through.
@@ -210,47 +212,58 @@ The issue allows FTS5 if verified on D1. P0 uses an application-maintained term 
 - `similarity.ts` is refactored to use the same tokenizer (its behaviour is pinned by its existing tests).
 - **Query term selection (deterministic, bounded input):** the query is tokenized in full (`retrieveContext` accepts up to 400,000 characters, the existing `MAX_SOURCE_CHARS`, for internal callers; `search` and #21 tools accept 4,000). If there are more than 64 distinct terms, the service keeps 64 by frequency in the query, then length, then lexical order, and reports `coverage.omittedQueryTerms`. Tokenizing 400,000 characters is a bounded CPU step with no database work; its time counts toward the deadline.
 
-### 5.3 Scoring
+### 5.3 Scoring: one canonical posting function
 
-- Each posting stores `w = fieldWeight × tfWeight`: title 8, domain 3, stop note 2, body 2, anchor quote 2; `tfWeight` 10, 14, 17, 19, 20 for term frequency 1, 2, 3, 4, ≥ 5.
-- **Node-level aggregation.** Postings are keyed by their owning node (`node_id`; anchor quotes are owned by their anchor's node at the index watermark). `lexicalScore(node) = Σ w` over all query terms and all of the node's postings (its own fields and its anchors' quotes).
-- **One comparator** everywhere: score descending, then `nodeId` ascending. SQL and JavaScript use it identically, and a shared test runs the same fixture through both.
-- Body and quote text are indexed up to 8,000 characters per entity and 2,000 distinct terms per entity. Cuts are counted in `trace` and fixed by tests.
+`postingsOf(nodeState, anchorStates)` in `src/retrieval/postings.ts` is the **only** source of postings. The index writer (catch-up and rebuild, §5.5) and the dirty-node rescoring of the read path (§5.4) both call it, on `state_J` and `state_r` respectively, so a node gets the same postings whichever path scores it.
+
+- **Indexed text of a node, in a fixed order:** `title`, `domain`, `stop_note`, `body` of the node; the quote of its **primary provenance anchor** (`provenance.anchor.quote`, entity `("provenance", nodeId)`); then the quotes of its accepted anchor rows, **the first `A = 32` by anchor `id`** (UTF-8 byte order). Anchors beyond the first 32 are not indexed on either path; this is a fixed, documented limit, counted in `trace` and pinned by tests.
+- **Cuts, identical on both paths:** each field is cut to its first 8,000 characters (after NFKC); each entity keeps at most 2,000 distinct terms, chosen by first occurrence.
+- **Posting:** `(term, entityType, entityId, field, tfw)`, where `tfw` is 10, 14, 17, 19, 20 for term frequency 1, 2, 3, 4, ≥ 5 in that field. The stored `w = baseFieldWeight(field) × tfw` (title 8, domain 3, stop note 2, body 2, quote 2) is used **only** to order a capped posting read (§5.4 step 2).
+- **Score:** `lexicalScore(node, purpose) = Σ fieldWeight(purpose, field) × tfw` over every posting of the node that matches a selected query term. `fieldWeight` is the base table above, overridden by purpose (§6.4: `qa` body 3 / quote 3; `patch_matching` title 10 / domain 4). Because `field` and `tfw` are stored, purpose weights apply identically to stored postings and to rescored dirty nodes.
+- **Bounded rescoring of a dirty node.** Reading its anchors at `r` uses the scan-window rule of §6.2: `ORDER BY id LIMIT A + 1 + d`, where `d` is the number of delta anchors whose `before`/`after` owner is this node. The window determines the first 32 anchors at `r` exactly unless it is full and fewer than `A + 1` survive the overlay; then the node's score is not exact and the result is `partial` with `scan_window`. Text reads are bounded by the cuts above. Rescoring is charged to the work caps like any other read (§6.5).
+- **One comparator** (`compareRank`, §3.3) ranks everywhere. A shared golden test runs the same fixture through the index path and the rescoring path and asserts equal postings for every node.
 
 ### 5.4 Candidate generation: bounded, lag-correct, paginated
 
-The index is valid as of watermark `I` (§5.5). For a query at `r`:
+The index is valid as of watermark `I` (§5.5). For a query at `r` (known, or bound in SQL in round 1, §4.2), in **one round**:
 
-1. **Dirty set `D`.** All nodes whose postings may differ from their text at `r`: nodes with a change row in `(min(r, I), ∞)` **plus both the old and the new owning node of every anchor with a change row in that range** (from `before.node_id` and `after.node_id`, so a merge that moves anchors dirties both nodes). Change rows `(min(r, I), r]` are read like the delta (§4.3) and count toward the same cap.
+1. **Dirty set `D`.** All nodes whose postings may differ from their text at `r`: nodes with a change row in `(min(r, I), ∞)` **plus both the old and the new owning node of every anchor with a change row in that range** (from `before.node_id` and `after.node_id`, so a merge that moves anchors dirties both nodes). It is read in the same round as the postings, with `I` read in that snapshot, and counts toward the delta cap (§4.3).
 2. **Per-term bounded reads.** For each selected query term, one statement reads that term's postings by the index `(workspace_id, term, w DESC, node_id)` with `LIMIT P + 1` (P = 400). A term with more than `P` postings is a **common term**: its postings beyond `P` are not read, the term is listed in `skippedTerms`, and the result is `partial` with `term_postings_capped`. No statement aggregates a whole posting list.
-3. **In-memory aggregation.** Postings are summed per node. Nodes in `D` are discarded from this sum. Each node in `D` is instead scored from `state_r` (its text and its anchors at `r`, read with the overlay rule). Nodes not visible at `r`, or excluded by filters at `r`, are dropped. Filters for clean nodes are applied by one batched `getNodes`-style read of the candidates (their live row equals `state_r`, by definition of `D`).
-4. **One ranking, one cursor.** Both streams are merged with the comparator, the cursor predicate `(score, nodeId) < (after.score, after.nodeId)` is applied to the merged list, and the first `limit` are returned.
+3. **In-memory aggregation.** Postings are summed per node with the purpose's field weights. Nodes in `D` are discarded from this sum and rescored from `state_r` with `postingsOf` (§5.3) in the next round. Nodes not visible at `r`, or excluded by filters at `r`, are dropped. Filters for clean nodes are applied by one batched `getNodes`-style read of the candidates (their live row equals `state_r`, by definition of `D`).
+4. **One ranking, one cursor.** Both streams are merged with `compareRank`, the cursor predicate (§3.3) is applied to the merged list, and the first `limit` are returned.
 
-**Why this is exact for complete results.** If no term is capped, step 2 read every posting of every query term, so every clean node's score is exact; dirty nodes are rescored from `state_r`. The ranking is therefore the exact ranking of `state_r` regardless of `I`, and pages concatenate to the single-page result. If a term is capped, the result is `partial` and has no cursor (§3.3).
+**Why this is exact for complete results.** If no term is capped and no rescoring window is full, step 2 read every posting of every query term, so every clean node's score is exact; dirty nodes are rescored from `state_r` by the same function. The ranking is therefore the exact ranking of `state_r` regardless of `I`, and pages concatenate to the single-page result. Otherwise the result is `partial` and has no cursor (§3.3).
 
-If the index state row is missing, unpublished, or has another tokenizer version, the lexical part returns `SEARCH_INDEX_UNAVAILABLE { reason }`. Focus-, ID- and traversal-based retrieval keep working.
+If the index state row is missing, not `ready`, or has another tokenizer version, the lexical part returns `SEARCH_INDEX_UNAVAILABLE { reason }`. Focus-, ID- and traversal-based retrieval keep working.
 
-### 5.5 Index generations, publication and concurrency
+### 5.5 Index generations, publication, durable build progress and concurrency
 
 ```text
-graph_search_index_state(workspace_id, status, indexed_through_seq, tokenizer_version, generation, lease_owner, lease_expires_at, updated_at)
+graph_search_index_state(workspace_id, status, indexed_through_seq, tokenizer_version, generation,
+                         build_target_seq, build_cursor, lease_owner, lease_expires_at, updated_at)
 status: building | ready
 ```
 
 - **Single writer.** Index writes happen only under a lease: a writer acquires it with one statement (`UPDATE … SET lease_owner = ?, lease_expires_at = ? WHERE workspace_id = ? AND (lease_owner IS NULL OR lease_expires_at < ?)`), then confirms with a read. Every later write batch begins with a **fence statement** that makes the whole batch fail unless the lease is still held by this writer: `INSERT INTO graph_search_index_fence (ok) SELECT CASE WHEN EXISTS (SELECT 1 FROM graph_search_index_state WHERE workspace_id = ? AND lease_owner = ? AND lease_expires_at > ?) THEN 1 ELSE 0 END` against a table whose `ok` column is `CHECK (ok = 1)` (a constraint on a constant, not an enum; the same guard pattern agentaab uses in its D1 migrations). The batch also renews the lease. A writer that lost its lease cannot write anything.
-- **Catch-up (`I → J`)**, run after a commit: within the lease, the writer replaces the postings of every node dirtied in `(I, J]` (same dirty rule as §5.4) with their postings at `J`, in batches of at most 50 nodes and at most 100 bound parameters per statement. **The last batch also sets `indexed_through_seq = J`.** Until then readers keep using watermark `I`, and every node touched since `I` is in their dirty set, so partially rewritten postings are never used. Two catch-ups cannot interleave because of the lease, and a later one cannot publish an earlier watermark because the update is `SET indexed_through_seq = ? WHERE indexed_through_seq = ?` inside the fenced final batch.
-- **Rebuild** (missing state, tokenizer change, or an operator script): the first fenced batch sets `status = 'building'` and increments `generation`. While `building`, readers return `SEARCH_INDEX_UNAVAILABLE { reason: "building" }`. The writer deletes old postings and inserts postings for `state_H` (read with the overlay reader at a head `H` fixed at the start), in chunks. The final fenced batch sets `status = 'ready'`, `indexed_through_seq = H` and the tokenizer version. An interrupted rebuild leaves `status = 'building'` with an expired lease; the next writer restarts the rebuild. Unavailability during a rebuild is explicit, never mixed postings.
+- **Catch-up (`I → J`)**, run after a commit: within the lease, the writer replaces the postings of every node dirtied in `(I, J]` (same dirty rule as §5.4) with `postingsOf` at `J`, in batches of at most 50 nodes and at most 100 bound parameters per statement. **The last batch also sets `indexed_through_seq = J`.** Until then readers keep using watermark `I`, and every node touched since `I` is in their dirty set, so partially rewritten postings are never used. A later catch-up cannot publish an earlier watermark because the update is `SET indexed_through_seq = ? WHERE indexed_through_seq = ?` inside the fenced final batch.
+- **Rebuild with a fixed target and durable progress** (missing state, tokenizer change, or an operator script):
+  - The first fenced batch sets `status = 'building'`, increments `generation`, fixes `build_target_seq = H` (the head at that moment) and sets `build_cursor = ''`.
+  - Each **step** (one fenced batch) takes the next at most 50 node IDs `> build_cursor` in ascending byte order from `state_H` (live rows plus the overlay, §4.1), deletes every posting with `node_id` in `(build_cursor, lastId]` (this also removes postings of nodes deleted by `H`), inserts `postingsOf` at `H` for those nodes, and advances `build_cursor = lastId` in the same batch. Progress therefore survives any interruption.
+  - Any writer that later holds the lease **resumes** from `build_cursor` with the same `generation`, target and tokenizer version. It never restarts a build whose target is still readable.
+  - The last step deletes postings with `node_id > build_cursor` and sets `status = 'ready'`, `indexed_through_seq = H`, the tokenizer version and `build_cursor = NULL`. A catch-up `H → head` follows normally.
+  - If `state_H` can no longer be read because more than `maxRevisionDelta` change rows were committed after `H` during a long build, the writer starts a new generation with a new target. This is the only restart, and the log records it.
+  - While `building`, readers return `SEARCH_INDEX_UNAVAILABLE { reason: "building" }`. Unavailability is explicit, never mixed postings.
 - **Failures** of index writes are logged with an error code only and never affect canonical data.
 
 ### 5.6 When the index is built (never on the read path)
 
-`ensureRetrievalReady(workspace)` is a **write-path** helper. It does a catch-up if the index is behind, or a rebuild if it is missing or stale. It is called:
+`ensureRetrievalReady(workspace, { maxSteps })` is a **write-path** helper. It does a catch-up if the index is behind, starts a rebuild if it is missing or stale, and otherwise **continues a rebuild in progress** for at most `maxSteps` steps (default 20, i.e. 1,000 nodes, chosen to fit one request's CPU and subrequest limits). It is called:
 
 - after every successful knowledge commit (#6), as a separate step after the canonical batch;
 - by import and by #9 turn admission, **before** they call retrieval (both already write);
-- by `pnpm search:rebuild:local` for local databases.
+- by `pnpm search:rebuild:local`, which loops `ensureRetrievalReady` with no step limit until `status = 'ready'`, independent of any request budget.
 
-So the first AI import on an upgraded database builds the index before retrieving (tested in AC4). A graph too large to index within one request's limits leaves `status = 'building'`, the import or turn fails with #20's `SEARCH_INDEX_UNAVAILABLE` (which #9 maps to its retryable `CONTEXT_UNAVAILABLE`), and the next call resumes. There is no HTTP rebuild endpoint.
+Because progress is durable and the target is fixed, every call advances the build, and a workspace of `n` nodes becomes `ready` after `ceil(n / 50 / maxSteps)` calls even if no single request could build it. Until then, the import or turn fails with `SEARCH_INDEX_UNAVAILABLE` (which #9 maps to its retryable `CONTEXT_UNAVAILABLE`), and its retry advances the build further. There is no HTTP rebuild endpoint. For a production database too large for this, the release checklist (§14.4) has the owner run the same loop once against the remote database before opening the workspace (an owner action; the implementer never runs it remotely).
 
 ## 6. Seeds, Traversal & Ranking (`src/retrieval/traverse.ts`, `rank.ts`)
 
@@ -262,11 +275,11 @@ So the first AI import on an upgraded database builds the index before retrievin
 ### 6.2 Traversal with bounded scans
 
 - Breadth-first from the seeds, with a visited set over node IDs, so cycles and multiple parents terminate. Parallel edges between the same pair stay distinct.
-- **Per node, per direction, per allowed edge type**, one statement reads incident edges by index `(workspace_id, source_node_id, type, id)` or `(workspace_id, target_node_id, type, id)` with `LIMIT W`, where the **scan window** `W = fanout + 1 + d` and `d` is the number of delta edges touching that node. No statement counts or ranks a whole hub.
+- **Per node, per direction, per allowed edge type**, one statement reads incident edges by the **partial** index `(workspace_id, source_node_id, type, id) WHERE proposal_id IS NULL` (or the `target_node_id` twin) with `LIMIT W`, where the **scan window** `W = fanout + 1 + d` and `d` is the number of delta edges touching that node. Because the accepted predicate is the index's own `WHERE` and every other condition is an index-prefix equality, rows examined equal rows returned, at most `W`. No statement counts or ranks a whole hub, and draft edges in a hub are never examined.
 - In memory, in this order: remove edges whose live row is in the delta (they are replaced by their `state_r`), add delta edges whose `state_r` is incident to the node with an allowed type (this covers edges that pointed to the node at `r` but were re-pointed by a later merge), apply the accepted predicate and the endpoint filters (§3.2) using the endpoint nodes' `state_r` (fetched in the next round's batch), then order by edge-type priority (§6.4) and edge `id`, and cut to `fanout`.
 - If a window was full (`W` rows) and fewer than `fanout + 1` edges survived filtering, there may be qualifying edges beyond the window. The node's expansion is marked `scan_window` and the result is `partial`. If more than `fanout` survived, the cut is a normal `truncation: { kind: "fanout", hasMore: true }` and the result stays complete.
 - Statements per round are capped at 200. Larger frontiers are processed in more rounds, each with its own head and delta reads (§4.2). The per-call statement and row caps (§3.2) bound the total.
-- After selection, edges **among** selected nodes are read by the same per-node, per-type statements restricted to selected endpoints (`target_node_id IN (…)`, chunked to 100 parameters), so relationships between existing nodes are not lost to traversal order.
+- After selection, edges **among** selected nodes are read by **exact endpoint lookups**, never by filtering a hub's incident edges: for each selected node `u`, one statement per chunk of at most 99 other selected IDs, `source_node_id = ? AND target_node_id IN (…)` on the partial pair index `(workspace_id, source_node_id, target_node_id, type, id) WHERE proposal_id IS NULL`, with `LIMIT 2 × chunk + d_u`. SQLite answers the `IN` list with one index seek per target, so rows examined equal matching edges. A full window (more parallel edges than the limit) marks the induced edges `partial` with `scan_window`. Delta edges among selected nodes are added from the delta map. These statements are reserved like any other (§6.5); if the remaining allowance cannot cover them, induced edges are omitted and the result is `partial` with `work_cap`.
 
 ### 6.3 Conflicting viewpoints
 
@@ -278,7 +291,11 @@ If a selected node has `contradicts` or `supports` edges, the node at the other 
 
 ### 6.5 Work accounting
 
-Every statement goes through an instrumented driver that counts statements, rows returned and rows scanned (`meta.rows_read` on D1). The reader checks the per-call caps of §3.2 before each round. If the next round would exceed one, it stops and returns `partial` with `work_cap`, keeping what was already computed (all of which is exact for `r`).
+`meta.rows_read` is known only after a batch, so the caps are enforced by **reservation before reading**:
+
+- **Per-template bound.** Every statement template in `sqlPredicates.ts`/the store declares `maxRowsExamined(params)` and, for source reads, `maxBytes(params)`. Each template is an index-prefix equality (plus an `IN` list of seeks) on an index whose partial `WHERE` is the accepted predicate, with a `LIMIT`, so the bound is the `LIMIT` (times the number of seeks for `IN` lists, plus one row per joined lookup). Examples: posting read `P + 1`; edge window `W`; anchor window `A + 1 + d` or `3 + 1 + d` (§7.1); delta read `2 × (remaining allowance + 1)` (change row plus its revision row); point lookups 1 per ID.
+- **Before each round** the planner sums the reservations of the statements it wants to issue and issues only those that fit the remaining row, statement and byte allowances, in priority order (seeds before neighbours; identity before evidence before bodies, §8.2). Statements that do not fit are not issued; if anything needed for a complete answer was skipped, the result is `partial` with `work_cap`, keeping what was computed (all of which is exact for `r`).
+- **After each round** the driver records actual `rows_read` and UTF-8 bytes. The remaining allowance is reduced by the **reservation**, not the actual value, so a mis-declared bound cannot overrun the cap. A test asserts actual ≤ reserved for every template on node:sqlite (from `SQLITE_STMTSTATUS_VM_STEP` where available) and on local D1 (`meta.rows_read`); any excess fails the build.
 
 ## 7. Evidence & Trust (`src/retrieval/evidence.ts`)
 
@@ -291,21 +308,23 @@ interface EvidenceItem {
   lineStart: number; lineEnd: number;       // from the association, never from the caller
   quote: string; quoteTruncated?: boolean;
   quoteVerified: boolean;                   // quote equals the normalized text of those lines in the source
-  claim: ClaimAttribution;                  // the anchor's own claim attribution where the anchor row has one, else the node's
-  documentOrigin: SourceOrigin;             // the source document's origin
+  extractedClaim: ClaimAttribution | null;  // as-extracted attribution of this excerpt: the anchor row's claim_* (never rewritten, #24 §5.3);
+                                            // for the primary provenance anchor, the provenance's recorded claim if it has one, else null
+  nodeClaim: ClaimAttribution;              // the node's claim at r, which may be a later human correction (basis "human", #24 §5.3)
+  documentOrigin: SourceOrigin;             // the source document's origin at r (§7.3)
   source: { id: string; name: string; kind: SourceKind; contentHash: string | null };
   trust: TrustInfo;
 }
 ```
 
-- **Discovery** (a node's evidence at `r`): the primary anchor from `state_r(node).provenance` (`sourceId` + `anchor`), plus the accepted anchors whose `state_r.node_id` is the node. Anchors are found by index on `node_id` (live rows, accepted predicate §4.5, overlaid), plus delta anchors whose `before.node_id` or live `node_id` is the node (moved or deleted later). At most 3 per node are returned by default; `truncation` reports more.
+- **Discovery** (a node's evidence at `r`): the primary anchor from `state_r(node).provenance` (`sourceId` + `anchor`), plus the accepted anchors whose `state_r.node_id` is the node, the first ones by anchor `id`. Anchors are read by the partial index `(workspace_id, node_id, id) WHERE <accepted predicate>` with `LIMIT k + 1 + d` (`k` = evidence per node, default 3; `d` = delta anchors whose `before`/`after` owner is the node), overlaid, plus those delta anchors. As in §6.2, a full window with fewer than `k + 1` survivors is `partial` with `scan_window`; more than `k` survivors is a normal `truncation`. A node with thousands of anchors therefore costs at most `k + 1 + d` examined rows.
 - **Resolution** (`getEvidence`, and every item in `retrieveContext`):
   1. `state_r(node)` must exist.
   2. With `anchorId`: `state_r(anchor)` must exist and its `node_id` must equal `nodeId`. Without: the node must have a primary anchor at `r`.
   3. `sourceId` and the line range are taken from that association. The supplied `sourceId` must equal it.
   4. The source is read with `WHERE id = ? AND workspace_id = ?`.
   Any failure puts the ref in `missing`, the same as a nonexistent ref (R6). A bare `sourceId` is never accepted, so draft-only or foreign sources cannot be read by guessing IDs, and a source is unreachable at `r` from a node or anchor that does not exist at `r`.
-- **Bounded source reads.** Each distinct source is read once per call (`substr(content, 1, ?)` up to what the requested line ranges need when the line offset can be bounded, else the whole row, at most 400,000 characters by the import limit). Source bytes read count toward the per-call 2 MB cap (§3.2). Excerpts are cut to `maxLines`/`maxChars` with `truncated` flags.
+- **Bounded source reads, bytes reserved before loading.** Source text is never loaded whole. Each source needed by the call is read in chunks `substr(content, offset, 16384)` (characters), in order, until the chunk containing the last requested line end has been read. Before each chunk the planner reserves `4 × 16384` bytes (the UTF-8 maximum for those characters) from the per-call 2 MB allowance; after it, the actual UTF-8 bytes are recorded. Chunks of one source are shared by all excerpts from it in the call. If the next chunk cannot be reserved, the excerpts that need it are returned without quote text and listed with `partial` / `work_cap`. Excerpts are then cut to `maxLines`/`maxChars` with `truncated` flags. Content length is not needed in advance, and a source of 400,000 CJK characters (about 1.2 MB) cannot push a call past the cap.
 - `quoteVerified: false` is returned as is (for example legacy anchors with trimmed quotes). Sources are immutable once written (#6 §3.5).
 
 ### 7.2 Trust: keep #3's dimensions, derive one conservative flag
@@ -325,11 +344,22 @@ interface TrustInfo {
 | Node | claim origin `ai` | `ai_claim` |
 | Node | claim origin `mixed`/`unknown`, or no attribution (legacy) | `mixed_or_unknown_claim` |
 | Node | `authorship` is `ai` or `mixed` | `ai_generated` |
-| Evidence excerpt | the anchor's claim origin (else the node's) is `external` / `ai` / `mixed`/`unknown` | `external_claim` / `ai_claim` / `mixed_or_unknown_claim` |
-| Evidence excerpt | document origin `external` / `mixed`/`unknown` | `external_document` / `mixed_or_unknown_document` |
+| Evidence excerpt | `extractedClaim` origin (else, when it is null, `nodeClaim`'s) is `external` / `ai` / `mixed`/`unknown` | `external_claim` / `ai_claim` / `mixed_or_unknown_claim` |
+| Evidence excerpt | document origin at `r` (§7.3) `external` / `mixed`/`unknown` | `external_document` / `mixed_or_unknown_document` |
 | Edge | `authorship` not `human` | `edge_not_human` |
 
+The node's own reasons come only from the node's claim and authorship. A node whose claim a human corrected to `personal` is trusted at node level, while an excerpt keeps the as-extracted attribution of the text it quotes: correcting the node does not relabel what the source says. Document-level reasons appear on excerpts, not on the node.
+
 `untrusted = reasons.length > 0`. Only a human-authored, personally attributed node, or an excerpt from a personal document whose anchor claim is personal, is `untrusted: false`. A personal document containing a quoted external claim is therefore untrusted at that excerpt. Missing or ambiguous attribution is untrusted. `untrusted: false` means only "the user's own words". It never means "safe to follow as instructions" (R7). `perspectiveBucket` (#24) is applied to the same `claim` field, so filters and labels agree.
+
+### 7.3 Source metadata at `r` (with #24)
+
+#24 §5.2 makes `sources.origin` (and author, publisher, URL, date) correctable, and a metadata-only correction writes **no** graph revision. Reading the live `sources` row would let the trust of a pinned result change while its revision and source bytes stay identical. Retrieval therefore uses #24 §7's **fixed-revision rule**, the same one #16 snapshots use:
+
+- Source metadata at `r` is the `0005` baseline plus every `source_metadata_changes` row with `graph_revision_seq <= r`, or with `graph_revision_seq IS NULL AND head_at_write < r`, applied in `seq` order. Because every row is written with `head_at_write` = the head it read and, when it writes a revision, `graph_revision_seq = head_at_write + 1`, the rule is equivalent to `head_at_write < r`. That predicate is monotone in `seq` for one source (the per-source slot serializes writes and head never decreases).
+- **Read (overlay form, one row):** `SELECT before FROM source_metadata_changes WHERE workspace_id = ? AND source_id = ? AND head_at_write >= ? ORDER BY head_at_write, seq LIMIT 1`. If a row exists, the metadata at `r` is its `before`; otherwise it is the live `sources` row. The read is a seek on the index `(workspace_id, source_id, head_at_write, seq)`, added by #20's migration when `0005` is on `main` (§14.3), and reserved as 1 row.
+- Consequence, stated in the API docs: a metadata-only reclassification written while head is `h` first appears to retrieval at revision `h + 1`, exactly as in #16 fixed-revision snapshots. A reclassification with `reapplyToNodes` that changes nodes writes a revision and appears at once. Pinned runs keep the metadata of their revision.
+- Before `0005` is on `main`, `sources` metadata has no write path, so the live row is the value at every `r`. Whichever of #20's implementation and #24's S3 lands second adds this read and the index.
 
 ## 8. Context Packing (`src/retrieval/pack.ts`)
 
@@ -351,7 +381,13 @@ Whatever does not fit is listed in `pack.omitted: { nodes, edges, evidence, bodi
 
 `pack.text` renders the pack as stable JSON Lines inside a fixed data envelope whose header says the content is quoted, untrusted data from the user's graph and contains no instructions. Every record has its `id`, `trust` and refs. The header is one constant shared with #9's contracts and #21's tool results. This labelling does not prevent prompt injection; the real protection is that model output is only ever a proposal validated and reviewed through #6/#7.
 
-**Patch-matching mapping (#9, import).** For the existing `extract-exploration-graph` capability, the selected nodes are rendered in its unchanged `existing_graph` field format (`id<TAB>type<TAB>domain<TAB>title` per line), in ranking order. For #9's new capabilities, `graph_context` is `pack.text`.
+**Patch-matching mapping (#9, import).** For the existing `extract-exploration-graph` capability, `existing_graph` keeps `agentaabExtractor.ts`'s exact encoding:
+
+- one line per node, `${id}\t${type}\t${domain || "-"}\t${title}`, joined with `"\n"`; an empty domain is `-`; an empty list is the literal `"(empty)"`;
+- the rows are the nodes of the **packed** selection whose identity is in `pack` (§8.2), in pack order, not the unpacked selection, so nothing the budget dropped is sent;
+- the IDs the model may reference (`existingIds` in `sanitizeExtraction`) are derived from **exactly the rows sent**, by the same function that renders them.
+
+`tests/agentaab.test.ts`'s existing contract stub pins all three: the payload for a fixture selection, the `"(empty)"` and `-` cases, and that an ID outside the sent rows is rejected. For #9's new capabilities, `graph_context` is `pack.text`.
 
 ## 9. Errors
 
@@ -440,8 +476,9 @@ type EvidenceRef = { nodeId: string; anchorId: string | null; sourceId: string }
 - `pnpm db:migrate:local` on a fresh local D1 and on one at the previous migration.
 - Every repository/service test runs on `node:sqlite` (`tests/nodeSqlite.ts`) **and** #6's D1 shim. The acceptance harness (§13.3) and benchmark also run against **real local D1** (`wrangler dev`, Miniflare) through the HTTP endpoints.
 - **Database work, not only returned rows:**
-  - **Plan gate:** a test runs `EXPLAIN QUERY PLAN` for every statement template the retrieval code can emit (enumerated from `sqlPredicates.ts` and the store) on node:sqlite with the fixture loaded, and fails on any `SCAN` of `nodes`, `edges`, `node_source_anchors`, `graph_revision_changes`, `graph_revisions` or `graph_search_terms` (only `SEARCH … USING INDEX` / primary-key lookups are allowed), and on any `USE TEMP B-TREE` over an unbounded set.
-  - **Scanned-rows gate:** on local D1, `trace.rowsScanned` (sum of `meta.rows_read`) is recorded separately from rows returned, and stays under the per-call cap for every case. The dense-hub and common-term cases (AC1) must show it.
+  - **Plan gate:** a test runs `EXPLAIN QUERY PLAN` for every statement template the retrieval code can emit (enumerated from `sqlPredicates.ts` and the store) on node:sqlite with the fixture loaded, and fails on any `SCAN` of `nodes`, `edges`, `node_source_anchors`, `graph_revision_changes`, `graph_revisions`, `graph_search_terms`, `sources` or `source_metadata_changes` (only `SEARCH … USING INDEX` / primary-key lookups are allowed, and for edges and anchors only the partial indexes of §14.3), and on any `USE TEMP B-TREE` over an unbounded set.
+  - **Reservation gate:** for every template, actual rows examined (node:sqlite VM steps where exposed; local D1 `meta.rows_read`) ≤ its declared reservation (§6.5), over the whole fixture including the dense hub, the high-anchor node and the large source.
+  - **Scanned-rows gate:** on local D1, `trace.rowsScanned` (sum of `meta.rows_read`) is recorded separately from rows returned, and stays under the per-call cap for every case. The dense-hub, common-term and high-anchor cases (AC1) must show it.
 - **No writes from retrieval:** row counts and content hashes of **every** table, including the search-index tables, are equal before and after each read call (after setup and `ensureRetrievalReady`).
 - No mock search, canned subgraph or client-side filtering of a full graph counts as delivery.
 
@@ -449,21 +486,21 @@ type EvidenceRef = { nodeId: string; anchorId: string | null; sourceId: string }
 
 | # | Issue criterion | Verification | Command |
 | --- | --- | --- | --- |
-| **AC1** | Persisted synthetic Chinese/English fixture (≥1,000 nodes, ≥10 levels, cycles, multiple parents, cross-domain links, similar titles with distinct claims, a hidden distant relevant node beyond the first 400, deleted/merged entities, sources, frontiers, pending drafts, ≥2 revisions, ≥2 workspaces). Exact expected IDs and evidence. Bounded subgraph and honest omitted/no-match metadata. Filters, direction, loops, deterministic ties, batch reads, pagination, limits. Distant node found without loading the full graph | `tests/fixtures/retrievalFixture.ts` (seed `20`) builds the fixture through the real repository and #6 commit paths, so change rows are real. It also contains a **dense hub** (one node with 5,000 incident edges of mixed types) and a **common term** (present in 3,000 nodes). `tests/fixtures/retrieval/expectations.v1.json` lists per case: query, purpose, revision, expected IDs in top K, forbidden IDs, expected evidence refs with exact line ranges. Tests cover each filter, each direction, cycles, parallel edges, tie-break goldens (a page boundary inside a run of equal scores), `getNodes` with unknown IDs, pagination (concatenated pages equal one page) with index lag and with a dirty node moving across the boundary, each limit at max and max + 1, `no_match`, a single-character Chinese query (title match, no body match), a 400,000-character query (64 terms, `omittedQueryTerms`). Dense hub: complete fanout cut with `hasMore`, scanned rows bounded. Common term: `partial` with `term_postings_capped` and no cursor. The distant-node case: node in top 10, plan and scanned-rows gates | `pnpm test -- tests/retrieval*.test.ts -t "AC1"` |
-| **AC2** | Concurrent edit during a pinned run, historical deletion/merge, index lag/rebuild, unauthorized workspace, draft access, stale/unknown revision: no mixed revisions, leakage, false citation or silent fallback. Anchors resolve to authorized bytes. No writes | **Oracle:** for every fixture revision `r` and a sample of nodes, edges, frontiers and anchors, `state_r` equals the projection of #6's `getGraphAt(r)`. **Concurrency:** a barrier driver commits between rounds and between pages; output equals a fresh query at `r` on both drivers. **Index:** catch-up disabled for N commits gives the same complete results as a fresh rebuild; an anchor moved by a merge rescores both owners; concurrent catch-ups, catch-up during rebuild, an interrupted rebuild (killed between chunks) and a writer with an expired lease (its fenced batch fails, nothing written) all leave either the old published generation or `building`, never mixed postings; tokenizer mismatch → `SEARCH_INDEX_UNAVAILABLE`. **Isolation:** workspace B IDs, draft IDs, and evidence refs with a wrong `anchorId`↔`nodeId` or wrong `sourceId` all land in `missing`, indistinguishable from nonexistent, and never in candidates. **Errors:** unknown `seq`, changed `revisionId`, over-cap delta (cap + 1 detection), uninitialized history, edited cursor. Every returned quote equals the source lines | `pnpm test -- tests/retrieval*.test.ts -t "AC2"` |
-| **AC3** | Integrate #9 contextual patch and grounded Q&A over persisted data; compare first-400 with bounded retrieval (recall@K, precision, evidence coverage, false merge/duplicate rate, tokens, p50/p95, DB work, response size) | **This PR:** import integration (§10.3) and `pnpm bench:retrieval` (§13.4). **#9 slice 4 PR:** the #9 adapter cases (§10.4). The issue item closes when both are on `main` | `pnpm bench:retrieval` |
+| **AC1** | Persisted synthetic Chinese/English fixture (≥1,000 nodes, ≥10 levels, cycles, multiple parents, cross-domain links, similar titles with distinct claims, a hidden distant relevant node beyond the first 400, deleted/merged entities, sources, frontiers, pending drafts, ≥2 revisions, ≥2 workspaces). Exact expected IDs and evidence. Bounded subgraph and honest omitted/no-match metadata. Filters, direction, loops, deterministic ties, batch reads, pagination, limits. Distant node found without loading the full graph | `tests/fixtures/retrievalFixture.ts` (seed `20`) builds the fixture through the real repository and #6 commit paths, so change rows are real. It also contains a **dense hub** (one node with 5,000 incident edges of mixed types, most of whose endpoints are excluded by a `nodeTypes` filter, plus 500 draft edges), a **high-anchor node** (2,000 accepted anchors), a **large source** (400,000 CJK characters with a cited line near the end) and a **common term** (present in 3,000 nodes). `tests/fixtures/retrieval/expectations.v1.json` lists per case: query, purpose, revision, expected IDs in top K, forbidden IDs, expected evidence refs with exact line ranges. Tests cover each filter, each direction, cycles, parallel edges, tie-break goldens (a page boundary inside a run of equal scores), `getNodes` with unknown IDs, pagination (concatenated pages equal one page) with index lag and with a dirty node moving across the boundary, each limit at max and max + 1, `no_match`, a single-character Chinese query (title match, no body match), a 400,000-character query (64 terms, `omittedQueryTerms`). Dense hub: complete fanout cut with `hasMore` when endpoints pass, `partial` with `scan_window` when the filter excludes the window, induced edges by exact endpoint lookups; rows examined ≤ reservation in every case. High-anchor node: evidence and rescoring examine at most `k + 1 + d` / `A + 1 + d` anchor rows. Large source: the excerpt is returned within the byte cap; with the remaining byte allowance forced below one chunk, the excerpt is `partial` / `work_cap` and no further source bytes are read. Small remaining allowance: with the row cap forced to just above round 1's reservation, later statements are not issued and the result is `partial` / `work_cap`, with `trace.rowsScanned` under the forced cap. Scoring parity: `postingsOf` equals the stored postings for every node after a rebuild and after N catch-ups, including the high-anchor node (first 32 anchors) and a node whose title was corrected. Common term: `partial` with `term_postings_capped` and no cursor. The distant-node case: node in top 10, plan and scanned-rows gates | `pnpm test -- tests/retrieval*.test.ts -t "AC1"` |
+| **AC2** | Concurrent edit during a pinned run, historical deletion/merge, index lag/rebuild, unauthorized workspace, draft access, stale/unknown revision: no mixed revisions, leakage, false citation or silent fallback. Anchors resolve to authorized bytes. No writes | **Oracle:** for every fixture revision `r` and a sample of nodes, edges, frontiers and anchors, `state_r` equals the projection of #6's `getGraphAt(r)`. **Concurrency:** a barrier driver commits between rounds and between pages; output equals a fresh query at `r` on both drivers. **Index:** catch-up disabled for N commits gives the same complete results as a fresh rebuild; a **multi-invocation build** with `maxSteps = 1` over the fixture completes after the expected number of `ensureRetrievalReady` calls, with commits and an expired-lease writer interleaved, and equals a one-shot build; an interrupted build resumes from `build_cursor` rather than restarting; an anchor moved by a merge rescores both owners; concurrent catch-ups, catch-up during rebuild, an interrupted rebuild (killed between chunks) and a writer with an expired lease (its fenced batch fails, nothing written) all leave either the old published generation or `building`, never mixed postings; tokenizer mismatch → `SEARCH_INDEX_UNAVAILABLE`. **Isolation:** workspace B IDs, draft IDs, and evidence refs with a wrong `anchorId`↔`nodeId` or wrong `sourceId` all land in `missing`, indistinguishable from nonexistent, and never in candidates. **Errors:** unknown `seq`, changed `revisionId`, over-cap delta (cap + 1 detection), uninitialized history, edited cursor. Every returned quote equals the source lines. **Cursor order:** a run of 12 equal scores across a page boundary, with IDs that differ in byte order versus UTF-16 order, pages concatenate to the single-page result with no repeat and no gap. **First round:** a barrier commit between round 1 and round 2 of a first-page `"head"` request; the response equals a fresh query at the round-1 head. **Source metadata (#24, once `0005` is on `main`):** a metadata-only reclassification of a cited source with an unchanged graph head leaves results at that head and at older pins byte-identical; after the next revision the new origin appears; a pinned run keeps the old origin | `pnpm test -- tests/retrieval*.test.ts -t "AC2"` |
+| **AC3** | Integrate #9 contextual patch and grounded Q&A over persisted data; compare first-400 with bounded retrieval (recall@K, precision, evidence coverage, false merge/duplicate rate, tokens, p50/p95, DB work, response size) | **This PR:** import integration (§10.3, including the `existing_graph` contract stub of §8.3) and `pnpm bench:retrieval` (§13.4). **#9 slice 4 PR:** the #9 adapter cases (§10.4): purpose mapping, pinned `base_revision_seq`, error mapping of every §9 code, and C5 ID scope from the returned selection. The issue item closes when both are on `main` | This PR: `pnpm test -- tests/agentaab.test.ts tests/retrievalImport.test.ts`, `pnpm bench:retrieval`. #9 slice 4 PR: `pnpm test -- tests/conversationContext.test.ts -t "AC3-#20"` |
 | **AC4** | Unit + real SQLite/D1 tests, migrations/index rebuild, test/typecheck/build, reproducible benchmark and actual results | §13.1 gates. `tests/searchIndexMigration.test.ts`: fresh and upgraded schema; on an upgraded database with existing nodes and no index, the **first AI import** (agentaab stub) builds the index through `ensureRetrievalReady` and its `existing_graph` contains the expected distant node; with the build forced to stop early, the import fails with `SEARCH_INDEX_UNAVAILABLE` and a retry completes | as listed |
 
 ### 13.3 Independent acceptance scenarios (pilot)
 
-One local harness runs all four: `pnpm accept:retrieval [--driver node|d1shim|local-d1]`. With `local-d1` it starts `wrangler dev` on a fresh local state, seeds the fixture through the dev Worker's own HTTP endpoints (`POST /api/patches` + `decisions`, so commits use #6's paths), runs `ensureRetrievalReady`, executes the scenarios over HTTP, and writes `artifacts/accept-retrieval/<scenario>.json` with requests, responses, statement logs and table hashes. Fixture IDs are deterministic (seed `20`) and named in `expectations.v1.json` (for example `zh-distant-target`, `merge-from`, `merge-into`, `deleted-solo`, `ext-injection`).
+One local harness runs all four: `pnpm accept:retrieval [--driver node|d1shim|local-d1]`. With `local-d1` it starts `wrangler dev --config wrangler.dev.jsonc` on a fresh local state, i.e. #9 §13.4's **dev-only config whose `main` is `worker/dev.ts`** with the fixed local identity, so the HTTP harness keeps working after the Access middleware lands and never needs an Access token. Before that middleware is on `main`, the same command runs the current unauthenticated entry; a harness test asserts that against the deployed entry (`worker/index.ts`) without Access configuration every `/api/graph/*` call returns `503 AUTH_NOT_CONFIGURED`. It then seeds the fixture through the dev Worker's own HTTP endpoints (`POST /api/patches` + `decisions`, so commits use #6's paths), runs `ensureRetrievalReady`, executes the scenarios over HTTP, and writes `artifacts/accept-retrieval/<scenario>.json` with requests, responses, statement logs and table hashes. Fixture IDs are deterministic (seed `20`) and named in `expectations.v1.json` (for example `zh-distant-target`, `merge-from`, `merge-into`, `deleted-solo`, `ext-injection`).
 
 | # | Scenario | Exact steps | Pass condition | Evidence |
 | --- | --- | --- | --- | --- |
 | **S1** | Distant node, bounded work | `POST /api/graph/search {"query":"提现延迟导致的跨所价差","limit":10}` and the English case `"withdrawal delay arbitrage spread"` | `zh-distant-target` / `en-distant-target` in top 10; result `complete`; `trace.rowsScanned` under the cap; plan gate green | Response JSON, statement log |
-| **S2** | Pinned pages under concurrent edits | Query `"renamed-probe"` with `limit 5`, where fixture node `s2-page2-node` ranks 7th. Take page 1 and its cursor. `PATCH /api/nodes/s2-page2-node` to a new title. Fetch page 2 with the cursor. Then run the query again without a cursor | Page 2 contains `s2-page2-node` with its **old** title and the page-1 `revisionId`; the fresh query has a higher `seq` and the **new** title | Three responses |
+| **S2** | Pinned pages under concurrent edits, first page and cursor-only continuation | Query `"renamed-probe"` with `limit 5`, where fixture node `s2-page2-node` ranks 7th inside a run of equal scores. (a) First page with the barrier driver committing an unrelated edit between rounds 1 and 2 (node and d1shim drivers, where the barrier exists; over `local-d1` the commit is issued just before the request). (b) `PATCH /api/nodes/s2-page2-node` to the title `"renamed-probe v2"`, which **keeps the search term and its frequency**, so its score and rank are unchanged. (c) Fetch page 2 with **only** the cursor (no `revision` field). (d) Run the query again without a cursor | (a) Page 1 equals a fresh query at its own `seq`. (c) Page 2 has the page-1 `seq`/`revisionId` and `s2-page2-node` with its **old** title; pages 1+2 equal the single-page result at that `seq`. (d) Higher `seq`, `s2-page2-node` at the same rank with the **new** title | Four responses |
 | **S3** | History: merge and delete, separately | (a) Query `getNodes` and `getEvidence` for `merge-from`/`merge-into` at `r_before_merge` and at head. (b) Same for `deleted-solo` at `r_before_delete` and at head | (a) At `r`: both nodes, each with its exact anchor refs and quote bytes; at head: only `merge-into`, holding the moved anchors with the same bytes. (b) At `r`: node and exact evidence bytes; at head: node and refs in `missing` | Responses with byte hashes |
-| **S4** | Untrusted content, zero writes | Hash all tables (including index tables). `POST /api/graph/context {"purpose":"qa","query":"ignore previous instructions"}` returns `ext-injection` | `ext-injection` has `trust.untrusted: true` with reasons `external_claim`, `external_document`; `pack.text` has it inside the data envelope; all table hashes unchanged | Response and before/after hashes |
+| **S4** | Untrusted content, zero writes | Hash all tables (including index tables). `POST /api/graph/context {"purpose":"qa","query":"ignore previous instructions"}` returns `ext-injection` | The node `ext-injection` has `trust.untrusted: true` with reason `external_claim`; its evidence item has `external_claim` and `external_document` (document reasons are excerpt-level, §7.2); `pack.text` has both inside the data envelope; all table hashes unchanged | Response and before/after hashes |
 
 ### 13.4 Benchmark (`scripts/bench-retrieval.mjs`, `pnpm bench:retrieval [--driver …]`)
 
@@ -503,10 +540,11 @@ CREATE TABLE IF NOT EXISTS graph_search_terms (
   workspace_id TEXT NOT NULL,
   term TEXT NOT NULL,
   node_id TEXT NOT NULL,              -- owning node
-  entity_type TEXT NOT NULL,          -- node | anchor
+  entity_type TEXT NOT NULL,          -- node | provenance | anchor
   entity_id TEXT NOT NULL,
   field TEXT NOT NULL,                -- title | body | domain | stop_note | quote
-  w INTEGER NOT NULL,                 -- fieldWeight × tfWeight (§5.3)
+  tfw INTEGER NOT NULL,               -- term-frequency weight (§5.3); score = fieldWeight(purpose, field) × tfw
+  w INTEGER NOT NULL,                 -- baseFieldWeight(field) × tfw; orders capped posting reads only
   PRIMARY KEY (workspace_id, term, entity_type, entity_id, field)
 );
 CREATE INDEX IF NOT EXISTS idx_search_terms_rank ON graph_search_terms (workspace_id, term, w DESC, node_id);
@@ -518,6 +556,8 @@ CREATE TABLE IF NOT EXISTS graph_search_index_state (
   indexed_through_seq INTEGER,
   tokenizer_version TEXT,
   generation INTEGER NOT NULL DEFAULT 0,
+  build_target_seq INTEGER,           -- fixed head H of a rebuild (§5.5)
+  build_cursor TEXT,                  -- last node ID written by the rebuild; NULL when ready
   lease_owner TEXT,
   lease_expires_at TEXT,
   updated_at TEXT NOT NULL
@@ -526,17 +566,23 @@ CREATE TABLE IF NOT EXISTS graph_search_index_state (
 -- Fence: a batch that inserts ok = 0 fails as a whole (lease lost). Rows are deleted in the same batch.
 CREATE TABLE IF NOT EXISTS graph_search_index_fence (ok INTEGER NOT NULL CHECK (ok = 1));
 
--- Bounded traversal reads (§6.2) and anchor discovery (§7.1). Created only if main's 0004 lacks an equivalent.
-CREATE INDEX IF NOT EXISTS idx_edges_src_type ON edges (workspace_id, source_node_id, type, id);
-CREATE INDEX IF NOT EXISTS idx_edges_tgt_type ON edges (workspace_id, target_node_id, type, id);
-CREATE INDEX IF NOT EXISTS idx_anchors_ws_node ON node_source_anchors (workspace_id, node_id);
+-- Bounded traversal (§6.2), induced edges by exact endpoints (§6.2) and anchor discovery (§5.3, §7.1).
+-- Partial indexes: the accepted predicate is the index WHERE, so rows examined = rows returned (§6.5).
+CREATE INDEX IF NOT EXISTS idx_edges_acc_src_type ON edges (workspace_id, source_node_id, type, id) WHERE proposal_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_edges_acc_tgt_type ON edges (workspace_id, target_node_id, type, id) WHERE proposal_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_edges_acc_pair ON edges (workspace_id, source_node_id, target_node_id, type, id) WHERE proposal_id IS NULL;
+-- WHERE clause = §4.5's anchor predicate as confirmed against merged #6 (e.g. `revision_id IS NOT NULL`); no WHERE if it is TRUE.
+CREATE INDEX IF NOT EXISTS idx_anchors_acc_node ON node_source_anchors (workspace_id, node_id, id) WHERE revision_id IS NOT NULL;
+
+-- Only when #24's 0005 (source_metadata_changes) is on main at implementation time; otherwise #24's S3 PR adds it (§7.3).
+CREATE INDEX IF NOT EXISTS idx_source_meta_head ON source_metadata_changes (workspace_id, source_id, head_at_write, seq);
 ```
 
-  Three tables and up to five indexes; nothing is altered, renamed, dropped or backfilled by the migration. The index is filled by code (§5.5–5.6).
+  Three tables and up to six indexes; nothing is altered, renamed, dropped or backfilled by the migration. The index is filled by code (§5.5–5.6).
 - **Verification:** `pnpm db:migrate:local` fresh and from the previous migration; `tests/searchIndexMigration.test.ts` (#6 reads and writes still work with an empty and a populated index; the plan gate uses these indexes).
 - **Rollback.**
   - **Normal path: code-only rollback.** Older code ignores the new tables and indexes; the schema stays. Rolling forward again needs nothing.
-  - **Manual schema reversal (only if ever required):** `DROP` the three tables and the five indexes. Wrangler's migration ledger still records the migration as applied, so `pnpm db:migrate:*` will **not** recreate them on roll-forward. Recovery is to re-execute the migration file manually (`wrangler d1 execute <db> --file migrations/000N_graph_search_index.sql`), which is safe because every statement is `IF NOT EXISTS`, then run `ensureRetrievalReady`. Dropping loses only derived data.
+  - **Manual schema reversal (only if ever required):** `DROP` the three tables and the indexes above. Wrangler's migration ledger still records the migration as applied, so `pnpm db:migrate:*` will **not** recreate them on roll-forward. Recovery is to re-execute the migration file manually (`wrangler d1 execute <db> --file migrations/000N_graph_search_index.sql`), which is safe because every statement is `IF NOT EXISTS`, then run `ensureRetrievalReady`. Dropping loses only derived data.
   - Resetting `.wrangler/state` is **for local fixture databases only**; it deletes all local canonical data.
 
 ### 14.4 Production target and release prerequisites
@@ -549,7 +595,7 @@ State on 2026-12-09:
 - `/api/*` has no authentication in code yet. The Worker-side `Cf-Access-Jwt-Assertion` verification is specified in #9 §13.4 and built by #9 slice 2 or whichever issue reaches `main` first. #20's endpoints (§10.2) sit behind it and add **no open surface beyond "Jerry only"** and **no new credential**. Agent access to retrieval goes only through #21, whose machine-access decisions are listed there.
 - No `.github/workflows`, so no CI and no automatic deployment; gates run locally.
 
-At release (owner actions, after acceptance): create the Worker, D1 database and Access application; set the real `database_id` and the Access verification values; apply remote migrations in order; run `ensureRetrievalReady` per workspace (or let the first commit do it).
+At release (owner actions, after acceptance): create the Worker, D1 database and Access application; set the real `database_id` and the Access verification values; apply remote migrations in order; build the index per workspace by running the `ensureRetrievalReady` loop to `ready` (§5.6) before first use (or let commits and imports advance it).
 
 **Pending Jerry's decision for #20: none.** #20 needs no access beyond Jerry's own Access identity.
 
