@@ -40,6 +40,27 @@ describe("AC2: review sequences the workspace sends", () => {
     expect(res.body.code).toBe("STALE_CONFLICT");
     expect(await get("/revisions/head")).toEqual(head);
   });
+
+  it("AC7: the displayed operations carry the review version a decision must match", async () => {
+    const { api, view, get } = apiHarness();
+    const seed = await seedSmall(api, "v");
+    const id = seed.proposals.b1;
+    const shown = (await view(`input:${id}`)).inputReview!;
+    expect(shown.seq).toBe(0);
+    expect(shown.proposal.operations).toEqual((await get(`/proposals/${id}`)).operations);
+
+    const edit = { node: { title: "rewritten elsewhere" }, idempotencyKey: "v-edit", expectedReviewSeq: shown.seq };
+    expect((await api("PATCH", `/proposals/${id}/operations/v-b1-e2`, edit)).status).toBe(200);
+    const head = await get("/revisions/head");
+    const stale = await api("POST", `/proposals/${id}/decisions`, { accept: "all", idempotencyKey: "v-old", expectedReviewSeq: shown.seq });
+    expect(stale).toMatchObject({ status: 409, body: { code: "REVIEW_CHANGED" } });
+    expect(await get("/revisions/head")).toEqual(head);
+
+    const reread = (await view(`input:${id}`)).inputReview!;
+    expect(reread.seq).toBeGreaterThan(shown.seq);
+    const fresh = await api("POST", `/proposals/${id}/decisions`, { accept: "all", idempotencyKey: "v-new", expectedReviewSeq: reread.seq });
+    expect(fresh.status).toBe(200);
+  });
 });
 
 describe("AC3: the comparison endpoint only reads", () => {
