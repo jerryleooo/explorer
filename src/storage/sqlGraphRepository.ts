@@ -1,3 +1,5 @@
+import { assembleInputComparison, assembleRevisionComparison, parseCompare } from "../domain/comparisonView";
+import type { CompareSpec, ComparisonQuery, ComparisonView } from "../domain/comparisonView";
 import { snapshotHistory, type DiffProjection, type SnapshotHistory, type TimeResolution } from "../domain/canonicalDiff";
 import {
   composeCommitted,
@@ -2077,8 +2079,8 @@ export class SqlGraphRepository implements GraphRepository {
     return { graph, ...drafts, anchors, changes, validSourceIds: new Set(sources.map((s) => s.id)) };
   }
 
-  /** What the input proposed: only the replayed input base and the immutable original payloads (I10). */
-  private async buildProposedDiff(proposal: Proposal): Promise<GraphDiff> {
+  /** Replays only the immutable original payloads on the recorded input base (I10), never draft rows. */
+  private async projectOriginal(proposal: Proposal) {
     const inputBase = proposal.inputBaseRevisionSeq ?? proposal.baseRevisionSeq ?? 0;
     const [baseRev, base, rows] = await Promise.all([
       this.requireGraphRevision(inputBase),
@@ -2115,6 +2117,12 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => `proposed-${proposal.id}-${n++}`,
       anchors: base.anchors,
     });
+    return { inputBase, baseRev, base, applied };
+  }
+
+  /** What the input proposed. */
+  private async buildProposedDiff(proposal: Proposal): Promise<GraphDiff> {
+    const { inputBase, baseRev, base, applied } = await this.projectOriginal(proposal);
     const proposed = computeGraphDiff({
       from: toRevisionRef(baseRev),
       to: { kind: "draft", proposalId: proposal.id, baseSeq: inputBase, headSeq: inputBase, part: "proposed", reviewLogSeq: 0 },
@@ -3457,6 +3465,97 @@ export class SqlGraphRepository implements GraphRepository {
       preview,
       committed,
     };
+  }
+
+  async getComparisonView(query: ComparisonQuery): Promise<ComparisonView | { available: false; reason: string }> {
+    const spec = parseCompare(query.compare);
+    // Assemble at one read point: if the head or the review log moves underneath us, start over.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const point = await this.readPoint(spec);
+      const view = await this.assembleComparison(spec, query);
+      if ((await this.readPoint(spec)) === point) return view;
+    }
+    throw new ConflictError("the graph kept changing while the comparison was read; retry", "HEAD_MOVED");
+  }
+
+  private async readPoint(spec: CompareSpec): Promise<string> {
+    const head = await this.ensureBaseline();
+    if (spec.kind !== "input") return `${head.seq}`;
+    const row = await this.db.first<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
+      [spec.proposalId],
+    );
+    const ops = await this.db.all<{ status: string; payload: string }>(
+      `SELECT status, payload FROM proposal_operations WHERE workspace_id = ? AND proposal_id = ? ORDER BY ord`,
+      [this.ws, spec.proposalId],
+    );
+    return `${head.seq}:${row?.seq ?? -1}:${ops.map((op) => `${op.status}${op.payload}`).join("|")}`;
+  }
+
+  private async assembleComparison(spec: CompareSpec, query: ComparisonQuery): Promise<ComparisonView | { available: false; reason: string }> {
+    const head = await this.ensureBaseline();
+    if (spec.kind === "input") {
+      const diff = await this.getProposalDiff(spec.proposalId);
+      if (!diff.available) return diff;
+      const seqs = new Set<number>([diff.inputBaseSeq, diff.headSeq, ...diff.resultRevisionSeqs]);
+      if (query.segment !== undefined && diff.resultRevisionSeqs.includes(query.segment)) seqs.add(query.segment - 1);
+      const graphs = new Map<number, Graph>();
+      for (const seq of seqs) graphs.set(seq, await this.getGraphAt(seq));
+      const proposal = await this.requireProposal(spec.proposalId);
+      const [{ draftNodes, draftEdges }, { operations }] = await Promise.all([
+        this.loadDraftMaps(spec.proposalId),
+        this.ensureProposalOperations(proposal),
+      ]);
+      // Exactly the operations #6 previews: pending and not blocked.
+      const blocked = new Set((diff.pending?.blocked ?? []).map((item) => item.opId));
+      const effective = operations.filter((op) => op.status === "pending" && !blocked.has(op.id));
+      const pendingAfter = applyPatch(graphs.get(diff.headSeq)!, effective, draftNodes, draftEdges, {
+        ts: proposal.createdAt,
+        revisionId: `preview:${spec.proposalId}`,
+        revisionSeq: diff.headSeq + 1,
+        newId: () => this.newId(),
+      }).nextGraph;
+      const originalAfter = query.part === "original" ? (await this.projectOriginal(proposal)).applied.nextGraph : undefined;
+      const view = assembleInputComparison({
+        diff,
+        graphs,
+        pendingAfter,
+        originalAfter,
+        layer: query.layer,
+        part: query.part,
+        segment: query.segment,
+      });
+      return { ...view, inputReview: { seq: await this.lastReviewSeq(spec.proposalId), proposal: await this.getProposal(spec.proposalId) } };
+    }
+    const fromSeq = spec.kind === "revisions" ? spec.from : (query.from ?? (await this.getCursor("last_seen")).revisionSeq);
+    const toSeq = spec.kind === "revisions" ? spec.to : (query.to ?? head.seq);
+    // diffRevisions validates the bounds, so it has to run before the snapshots are read.
+    const first = await this.diffRevisions(fromSeq, toSeq, { limit: 1000 });
+    const entries = [...first.entries];
+    for (let cursor = first.page.nextCursor; cursor; ) {
+      const page = await this.diffRevisions(fromSeq, toSeq, { limit: 1000, cursor });
+      entries.push(...page.entries);
+      cursor = page.page.nextCursor;
+    }
+    const [before, after] = await Promise.all([this.getGraphAt(fromSeq), this.getGraphAt(toSeq)]);
+    const label =
+      spec.kind === "revisions"
+        ? first.label
+        : first.historyComplete
+          ? `Since last seen (rev ${fromSeq} → ${toSeq})`
+          : `Since last seen (rev ${fromSeq} → ${toSeq}) · earlier history is not reconstructable`;
+    return assembleRevisionComparison({
+      kind: spec.kind === "last_seen" ? "since-last-seen" : "revisions",
+      fromSeq,
+      toSeq,
+      before,
+      after,
+      entries,
+      totalSummary: first.totalSummary,
+      historyComplete: first.historyComplete,
+      label,
+      headSeq: head.seq,
+    });
   }
 
   async getCursor(name = "last_seen"): Promise<CursorStatus> {
