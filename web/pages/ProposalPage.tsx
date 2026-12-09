@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { indexGraph } from "../../src/domain/graph";
 import { NODE_TYPES, type ProposalView } from "../../src/domain/types";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
 import { ShortcutHelp, Workspace } from "../components/Workspace";
@@ -80,6 +80,9 @@ export function ProposalPage() {
   const frontierCount = draft.filter((n) => n.frontier).length;
   const aiGenerated = draft.filter((n) => n.provenance.generationType === "ai_generated").length;
   const byId = new Map([...graph.nodes, ...view.mergeTargets].map((n) => [n.id, n]));
+  // Evidence and updates to existing nodes create no draft node but still need approval.
+  const open = view.operations.filter((o) => o.status === "pending" || o.status === "conflict");
+  const otherChanges = open.filter((o) => o.op.kind !== "add_node" && o.op.kind !== "add_edge").length;
 
   const accept = async (nodeIds?: string[]) => {
     try {
@@ -97,6 +100,11 @@ export function ProposalPage() {
         setNotice(`Accepted ${nodeIds?.length ?? 0} node(s). Remaining drafts are still open for review.`);
       }
     } catch (e) {
+      if (e instanceof ApiError && e.code === "STALE_CONFLICT") {
+        await mutate(() => api.refreshProposal(proposal.id));
+        setNotice("The graph changed since this was proposed. Check the proposal, then accept again to apply it over the newer version.");
+        return;
+      }
       setNotice((e as Error).message);
     }
   };
@@ -143,6 +151,7 @@ export function ProposalPage() {
                 <span key={t} className={`diff-chip type-${t}`}>+ {NODE_TYPE_LABEL[t]} {n}</span>
               ))}
               {frontierCount > 0 && <span className="diff-chip">+ Frontier {frontierCount}</span>}
+              {otherChanges > 0 && <span className="diff-chip">Changes to existing {otherChanges}</span>}
               <span className="diff-chip">+ Edges {graph.edges.length}</span>
               {aiGenerated > 0 && <span className="ai-tag">✦ {aiGenerated} AI generated</span>}
               <span className="muted small">via {proposal.extractor.capabilityId}{proposal.extractor.model ? ` · ${proposal.extractor.model}` : ""}</span>
@@ -150,7 +159,7 @@ export function ProposalPage() {
             <div className="row">
               <button className="btn ghost" onClick={discard}>Discard</button>
               <button className="btn" onClick={openDiffModal} disabled={draft.length === 0}>Review diff</button>
-              <button className="btn primary" onClick={() => void accept()} disabled={draft.length === 0}>Accept graph</button>
+              <button className="btn primary" onClick={() => void accept()} disabled={draft.length === 0 && open.length === 0}>Accept graph</button>
             </div>
           </>
         }

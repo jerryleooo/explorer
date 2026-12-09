@@ -14,7 +14,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ExplorationEdge, ExplorationNode, Graph, NodeType } from "../../src/domain/types";
 import { EDGE_TYPE_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, authorshipMark } from "../labels";
 
@@ -110,6 +110,8 @@ const nodeTypes = { card: NodeCard };
 export interface GraphCanvasProps {
   graph: Graph;
   visible?: ReadonlySet<string>;
+  /** Nodes to compute positions over, when some are hidden by a view filter that must not move the others. */
+  laidOut?: ReadonlySet<string>;
   hiddenBelow?: ReadonlyMap<string, number>;
   collapsed?: ReadonlySet<string>;
   focusId?: string;
@@ -123,7 +125,7 @@ export interface GraphCanvasProps {
 }
 
 export function GraphCanvas(props: GraphCanvasProps) {
-  const { graph, visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
+  const { graph, visible, laidOut = visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
   const { setCenter, getNode } = useReactFlow();
   const shownNodes = useMemo(() => graph.nodes.filter((n) => !visible || visible.has(n.id)), [graph.nodes, visible]);
   const shownIds = useMemo(() => new Set(shownNodes.map((n) => n.id)), [shownNodes]);
@@ -131,13 +133,21 @@ export function GraphCanvas(props: GraphCanvasProps) {
     () => graph.edges.filter((e) => shownIds.has(e.sourceId) && shownIds.has(e.targetId)),
     [graph.edges, shownIds],
   );
-  const positions = useMemo(() => layout(shownNodes, shownEdges), [shownNodes, shownEdges]);
+  const layoutNodes = useMemo(() => graph.nodes.filter((n) => !laidOut || laidOut.has(n.id)), [graph.nodes, laidOut]);
+  const positions = useMemo(() => {
+    const ids = new Set(layoutNodes.map((n) => n.id));
+    return layout(layoutNodes, graph.edges.filter((e) => ids.has(e.sourceId) && ids.has(e.targetId)));
+  }, [layoutNodes, graph.edges]);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<CardData>>([]);
+  // Where each laid-out node sits, including ones a view filter currently hides.
+  const placed = useRef(new Map<string, { x: number; y: number }>());
 
   useEffect(() => {
     setNodes((previous) => {
-      // Precedence: persisted coordinates > previously dragged in session > dagre fallback.
-      const prior = new Map(previous.map((n) => [n.id, n.position]));
+      // Precedence: persisted coordinates > previously placed or dragged in session > dagre fallback.
+      const prior = new Map(placed.current);
+      for (const n of previous) prior.set(n.id, n.position);
+      placed.current = new Map(layoutNodes.map((n) => [n.id, prior.get(n.id) ?? positions.get(n.id)!]));
       return shownNodes.map((node) => ({
         id: node.id,
         type: "card",
@@ -145,7 +155,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
         position:
           node.x != null && node.y != null
             ? { x: node.x, y: node.y }
-            : (prior.get(node.id) ?? positions.get(node.id)!),
+            : placed.current.get(node.id)!,
         selected: selection?.kind === "node" && selection.id === node.id,
         data: {
           node,
@@ -158,7 +168,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
         },
       }));
     });
-  }, [shownNodes, positions, selection, focusId, hiddenBelow, collapsed, graph.nodes, onToggleBranch, setNodes]);
+  }, [shownNodes, layoutNodes, positions, selection, focusId, hiddenBelow, collapsed, graph.nodes, onToggleBranch, setNodes]);
 
   useEffect(() => {
     if (!centerTarget) return;

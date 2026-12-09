@@ -1,5 +1,5 @@
-import { Hono } from "hono";
-import { NotFoundError, ValidationError, type GraphRepository } from "../src/domain/repository";
+import { Hono, type Context } from "hono";
+import { ConflictError, NotFoundError, UnprocessableError, ValidationError, type GraphRepository } from "../src/domain/repository";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
 import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
@@ -10,7 +10,14 @@ import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import {
   parseAcceptProposal,
+  parseExpectedReviewSeq,
+  parseAckCursor,
+  parseDecideOperations,
+  parseDiffFrom,
+  parseDiffPart,
+  parseDiffTo,
   parseEdgeType,
+  parseEditOperation,
   parseExplore,
   parseFrontier,
   parseImport,
@@ -19,6 +26,9 @@ import {
   parseNewEdge,
   parseNewNode,
   parseNodePatch,
+  parseNonNegativeInt,
+  parsePatchProposal,
+  parseRefresh,
   parseTitle,
 } from "./validation";
 
@@ -41,6 +51,8 @@ app.use(async (c, next) => {
 
 app.onError((err, c) => {
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+  if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
+  if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
   if (err instanceof AgentaabError) return c.json({ error: err.message, code: err.code }, err.status >= 500 ? 502 : 422);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (isSchemaMigrationError(err)) {
@@ -58,6 +70,18 @@ app.onError((err, c) => {
   return c.json({ error: err instanceof Error ? err.message : "internal error" }, 500);
 });
 
+function parseDiffProjection(c: { req: { query: (name: string) => string | undefined } }) {
+  const split = (raw: string | undefined) => raw?.split(",").map((part) => part.trim()).filter(Boolean);
+  const limitRaw = c.req.query("limit");
+  return {
+    domain: c.req.query("domain"),
+    kinds: split(c.req.query("kinds")),
+    entityTypes: split(c.req.query("entityTypes")),
+    limit: limitRaw === undefined ? undefined : parseNonNegativeInt(limitRaw, "limit"),
+    cursor: c.req.query("cursor"),
+  };
+}
+
 /** AI runs through the agentaab capability; without it, the no-AI structural importer is used. */
 function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined): GraphExtractor {
   const agentaab = agentaabConfigFrom(env);
@@ -70,7 +94,80 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 
 app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null }));
 
-app.get("/graph", async (c) => c.json(await c.var.repo.getGraph()));
+app.get("/graph", async (c) => {
+  const revParam = c.req.query("revision");
+  if (revParam !== undefined) {
+    const seq = parseNonNegativeInt(revParam, "revision");
+    return c.json(await c.var.repo.getGraphAt(seq));
+  }
+  return c.json(await c.var.repo.getGraph());
+});
+
+app.get("/revisions/head", async (c) => c.json(await c.var.repo.getHead()));
+app.get("/revisions", async (c) => {
+  const beforeSeqRaw = c.req.query("beforeSeq");
+  const limitRaw = c.req.query("limit");
+  const beforeSeq = beforeSeqRaw !== undefined ? parseNonNegativeInt(beforeSeqRaw, "beforeSeq") : undefined;
+  const limit = limitRaw !== undefined ? parseNonNegativeInt(limitRaw, "limit") : undefined;
+  return c.json(await c.var.repo.listGraphRevisions({ beforeSeq, limit }));
+});
+app.get("/revisions/at", async (c) => {
+  const time = c.req.query("time");
+  if (!time) throw new ValidationError("time is required");
+  return c.json(await c.var.repo.resolveRevisionAt(time));
+});
+app.get("/revisions/:seq", async (c) => {
+  const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
+  return c.json(await c.var.repo.getGraphRevision(seq));
+});
+
+app.get("/diff", async (c) => {
+  const fromTime = c.req.query("fromTime");
+  const toTime = c.req.query("toTime");
+  if (fromTime || toTime) {
+    if (!fromTime || !toTime) throw new ValidationError("fromTime and toTime are both required");
+    const bounds = await c.var.repo.resolveTimeRange(fromTime, toTime);
+    if (!bounds.available) return c.json(bounds);
+    const diff = await c.var.repo.diffRevisions(bounds.fromSeq ?? bounds.seq, bounds.toSeq ?? bounds.seq, parseDiffProjection(c));
+    // A later page is pinned to the first page's revisions by its cursor.
+    const pinned = { fromSeq: diff.from.seq, toSeq: diff.to.kind === "revision" ? diff.to.seq : diff.from.seq };
+    return c.json({ ...diff, ...bounds, ...pinned, empty: pinned.fromSeq === pinned.toSeq });
+  }
+  const from = parseDiffFrom(c.req.query("from"));
+  const to = parseDiffTo(c.req.query("to"));
+  return c.json(await c.var.repo.diffRevisions(from, to, parseDiffProjection(c)));
+});
+
+app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
+app.post("/cursors/last_seen/ack", async (c) => {
+  const { revisionSeq } = parseAckCursor(await c.req.json());
+  return c.json(await c.var.repo.ackCursor(revisionSeq, "last_seen"));
+});
+
+/** A replayed creation returns the stored body unchanged; only the header says it is a replay (§4.1.1). */
+function creationResponse<T extends { replayed?: boolean }>(c: Context<AppEnv>, { replayed, ...body }: T) {
+  if (replayed) c.header("Idempotency-Replayed", "true");
+  return c.json(body, 201);
+}
+
+/** Zero bytes means "no options". Anything else must be a JSON object: a garbled request must not run unconditionally. */
+async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
+  // Counted in bytes: decoding would already drop a byte order mark.
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength === 0) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new ValidationError("request body is not valid JSON");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new ValidationError("expected a JSON object");
+  return body;
+}
+
+const headerKey = (c: Context<AppEnv>) => ({ idempotencyKey: c.req.header("Idempotency-Key") || undefined });
+
+app.post("/patches", async (c) => creationResponse(c, await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json()))));
 
 app.post("/nodes", async (c) => c.json(await c.var.repo.createNode(parseNewNode(await c.req.json())), 201));
 app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.param("id"), parseNodePatch(await c.req.json()))));
@@ -80,10 +177,10 @@ app.delete("/nodes/:id", async (c) => {
 });
 app.post("/nodes/:id/merge", async (c) => c.json(await c.var.repo.mergeNodes(c.req.param("id"), parseMergeInto(await c.req.json()))));
 app.post("/nodes/:id/explore", async (c) => {
-  const { useAi } = parseExplore(await c.req.json().catch(() => undefined));
+  const { useAi } = parseExplore(await optionalBody(c));
   const agentaab = agentaabConfigFrom(c.env);
   const extractor = useAi && agentaab ? new AgentaabGraphExtractor(agentaab) : null;
-  return c.json(await exploreNextLayer(c.var.repo, c.req.param("id"), extractor), 201);
+  return creationResponse(c, await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, { ...headerKey(c), useAi }));
 });
 app.get("/nodes/:id/revisions", async (c) => c.json(await c.var.repo.listRevisions(c.req.param("id"))));
 
@@ -99,18 +196,46 @@ app.delete("/edges/:id", async (c) => {
 
 app.post("/imports", async (c) => {
   const { extractor, ...request } = parseImport(await c.req.json());
-  return c.json(await importSource(c.var.repo, extractorFor(c.env, extractor), request), 201);
+  const submission = { ...request, ...headerKey(c), extractorChoice: extractor };
+  return creationResponse(c, await importSource(c.var.repo, extractorFor(c.env, extractor), submission));
 });
 app.get("/proposals", async (c) => c.json(await c.var.repo.listProposals()));
 app.get("/proposals/:id", async (c) => c.json(await c.var.repo.getProposal(c.req.param("id"))));
-app.post("/proposals/:id/accept", async (c) => {
-  const nodeIds = parseAcceptProposal(await c.req.json().catch(() => undefined));
-  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), nodeIds));
+app.get("/proposals/:id/diff", async (c) => {
+  const part = parseDiffPart(c.req.query("part"));
+  const diff = await c.var.repo.getProposalDiff(c.req.param("id"));
+  if (!diff.available || part === "all") return c.json(diff);
+  const { available, proposalId, inputBaseSeq, inputBaseKind, inputPatchHash, historyComplete } = diff;
+  const bounds = { available, proposalId, inputBaseSeq, inputBaseKind, inputPatchHash, historyComplete };
+  // `proposed` carries only immutable bounds; the other parts also say which head they were read at.
+  if (part === "proposed") return c.json({ ...bounds, proposed: diff.proposed });
+  const live = { ...bounds, reviewBaseSeq: diff.reviewBaseSeq, headSeq: diff.headSeq, resultRevisionSeqs: diff.resultRevisionSeqs };
+  return c.json({ ...live, [part]: diff[part] });
 });
-app.post("/proposals/:id/discard", async (c) => c.json(await c.var.repo.discardProposal(c.req.param("id"))));
+app.patch("/proposals/:id/operations/:opId", async (c) =>
+  c.json(await c.var.repo.editOperation(c.req.param("id"), c.req.param("opId"), parseEditOperation(await c.req.json()))),
+);
+app.post("/proposals/:id/decisions", async (c) =>
+  c.json(await c.var.repo.decideOperations(c.req.param("id"), parseDecideOperations(await c.req.json()))),
+);
+app.post("/proposals/:id/refresh", async (c) => {
+  const body = await optionalBody(c);
+  return c.json(await c.var.repo.refreshProposal(c.req.param("id"), parseRefresh(body, headerKey(c).idempotencyKey)));
+});
+app.post("/proposals/:id/accept", async (c) => {
+  const body = await optionalBody(c);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), parseAcceptProposal(body), options));
+});
+app.post("/proposals/:id/discard", async (c) => {
+  const body = await optionalBody(c);
+  return c.json(await c.var.repo.discardProposal(c.req.param("id"), { ...headerKey(c), ...parseExpectedReviewSeq(body) }));
+});
 app.post("/proposals/:id/merge-candidates", async (c) => {
-  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(await c.req.json());
-  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision));
+  const body: unknown = await c.req.json();
+  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(body);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));
@@ -131,4 +256,5 @@ app.get("/export", async (c) => {
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 
+export { app };
 export default app satisfies ExportedHandler<Env>;

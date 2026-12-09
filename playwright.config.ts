@@ -2,6 +2,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "tests/e2e",
+  // App specs need the real Worker; see playwright.app.config.ts.
+  testIgnore: "**/*.app.spec.ts",
   fullyParallel: false,
   workers: 1,
   reporter: "list",

@@ -2,9 +2,9 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2023"],
-    "types": ["node"],
+    "types": ["node", "./worker-configuration.d.ts"],
     "tsBuildInfoFile": "./node_modules/.tmp/node.tsbuildinfo"
   },
-  "include": ["tests", "src", "worker/validation.ts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "prototypes/layout/vite.config.ts"],
-  "exclude": ["src/storage/d1.ts", "tests/e2e"]
+  "include": ["tests", "src", "worker", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.app.config.ts"],
+  "exclude": ["tests/e2e"]
 }
