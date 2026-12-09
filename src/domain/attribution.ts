@@ -20,6 +20,62 @@ export function formatClaimAttribution(attr: ClaimAttribution): string {
   return attr.speaker ? `${base} · ${attr.speaker}` : base;
 }
 
+export const PERSPECTIVE_BUCKETS = ["personal", "external", "ai", "other"] as const; // other = mixed | unknown
+export type PerspectiveBucket = (typeof PERSPECTIVE_BUCKETS)[number];
+/** The active perspective filter. `null` means no filter. */
+export type PerspectiveFilter = ReadonlySet<PerspectiveBucket> | null;
+
+export const PERSPECTIVE_LABEL: Record<PerspectiveBucket, string> = {
+  personal: "My thinking",
+  external: "External perspectives",
+  ai: "AI suggestions",
+  other: "Mixed / unknown",
+};
+
+/** Compact form for the map status line. */
+export const PERSPECTIVE_SHORT_LABEL: Record<PerspectiveBucket, string> = {
+  personal: "My thinking",
+  external: "External",
+  ai: "AI",
+  other: "Mixed / unknown",
+};
+
+export const PERSPECTIVE_LEGEND: Record<PerspectiveBucket, string> = {
+  personal: "Claims you hold yourself",
+  external: "Claims from other people or publications",
+  ai: "Claims an AI proposed",
+  other: "Blended or unattributed claims",
+};
+
+export function perspectiveBucket(a: ClaimAttribution): PerspectiveBucket {
+  return a.origin === "mixed" || a.origin === "unknown" ? "other" : a.origin;
+}
+
+export function sourcePerspectiveBucket(o: SourceOrigin): PerspectiveBucket {
+  return o === "mixed" || o === "unknown" ? "other" : o;
+}
+
+export function matchesPerspective(a: ClaimAttribution, filter: PerspectiveFilter): boolean {
+  return filter === null || filter.has(perspectiveBucket(a));
+}
+
+/** Reads the `?perspective=external,ai` URL value. Unknown values are ignored; nothing left means no filter. */
+export function parsePerspectiveFilter(value: string | null): PerspectiveFilter {
+  const requested = new Set((value ?? "").split(",").map((v) => v.trim()));
+  const known = PERSPECTIVE_BUCKETS.filter((b) => requested.has(b));
+  return known.length ? new Set(known) : null;
+}
+
+export function formatPerspectiveFilter(filter: PerspectiveFilter): string {
+  return PERSPECTIVE_BUCKETS.filter((b) => filter?.has(b)).join(",");
+}
+
+export function togglePerspective(filter: PerspectiveFilter, bucket: PerspectiveBucket): PerspectiveFilter {
+  const next = new Set(filter);
+  if (!next.delete(bucket)) next.add(bucket);
+  return next.size ? next : null;
+}
+
 export interface MergedAnchorNotice {
   heading: string;
   note: string;

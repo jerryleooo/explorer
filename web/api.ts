@@ -26,10 +26,10 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: body === undefined ? extraHeaders : { "content-type": "application/json", ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
@@ -53,8 +53,10 @@ export const api = {
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
   capabilities: () => request<{ aiExtraction: boolean }>("GET", "/capabilities"),
-  importSource: (input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" }) =>
-    request<Proposal>("POST", "/imports", input),
+  importSource: (
+    input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" },
+    idempotencyKey?: string,
+  ) => request<Proposal>("POST", "/imports", input, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
   proposals: () => request<Proposal[]>("GET", "/proposals"),
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),
   acceptProposal: (id: string, nodeIds?: string[]) =>
