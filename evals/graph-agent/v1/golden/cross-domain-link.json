@@ -1,0 +1,31 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "@n:x",
+          "targetId": "@n:y",
+          "type": "requires",
+          "generationType": "ai_extracted"
+        }
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "@n:x",
+          "targetId": "@n:y",
+          "type": "blocked_by",
+          "generationType": "ai_extracted"
+        }
+      }
+    ]
+  }
+}

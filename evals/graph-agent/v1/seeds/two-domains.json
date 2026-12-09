@@ -1,0 +1,24 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:x",
+      "type": "hypothesis",
+      "title": "A guided first session reduces churn",
+      "domain": "Retention",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:y",
+      "type": "question",
+      "title": "Which annual price point should we use?",
+      "domain": "Pricing",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

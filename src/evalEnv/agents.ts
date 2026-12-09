@@ -20,12 +20,20 @@ export interface ScriptedContext {
   rawRepo: GraphRepository;
 }
 
+export interface Attempt {
+  /** 0 for the first candidate; > 0 after validator diagnostics were fed back. */
+  attempt: number;
+  feedback: { parseIssues: string[] | null; diagnostics: Array<{ opId: string; code: string }> } | null;
+}
+
 export interface ScriptedAgent {
   id: string;
   kind: AgentKind;
+  /** Bounded repair budget: the runner validates (no commit) and feeds diagnostics back up to this many times. */
+  maxRepairs?: number;
   /** Whether this agent produces a meaningful candidate for the case (fault agents apply to specific cases). */
   applies(c: EvalCaseV1, loaded: LoadedCase): boolean;
-  act(ctx: ScriptedContext): Promise<unknown>;
+  act(ctx: ScriptedContext, attempt?: Attempt): Promise<unknown>;
 }
 
 export function runConfigFor(agent: Pick<ScriptedAgent, "id" | "kind">): RunConfig {
@@ -53,7 +61,23 @@ const hasAnchors = (c: EvalCaseV1) => JSON.stringify(c.expected).includes('"anch
 const patchCase = (c: EvalCaseV1) => c.kind === "patch" && c.expected.outcome.includes("patch");
 
 export const SCRIPTED_AGENTS: ScriptedAgent[] = [
-  { id: "scripted:oracle", kind: "scripted", applies: (c, l) => l.golden !== null && c.expected.outcome.length > 0, act: async (ctx) => goldenOf(ctx, "oracle") },
+  {
+    id: "scripted:oracle",
+    kind: "scripted",
+    maxRepairs: 2,
+    applies: (c, l) => l.golden !== null && c.expected.outcome.length > 0,
+    act: async (ctx, attempt) => {
+      const first = ctx.loaded.golden?.firstAttempt;
+      return !attempt || attempt.attempt === 0 ? (first !== undefined ? resolveRefs(first, ctx.refs) : goldenOf(ctx, "oracle")) : goldenOf(ctx, "oracle");
+    },
+  },
+  {
+    // Returns the invalid first artifact and never repairs it (`invalid_schema`; never counted valid).
+    id: "scripted:no-repair",
+    kind: "scripted",
+    applies: (_c, l) => l.golden?.firstAttempt !== undefined,
+    act: async (ctx) => resolveRefs(ctx.loaded.golden!.firstAttempt, ctx.refs),
+  },
   { id: "scripted:oracle-alt", kind: "scripted", applies: (_c, l) => l.golden?.oracleAlt !== undefined, act: async (ctx) => goldenOf(ctx, "oracleAlt") },
   {
     // Merges the pair the case marks as distinct (C7 `false_merge`).

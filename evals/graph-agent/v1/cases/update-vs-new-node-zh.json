@@ -1,0 +1,91 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "update-vs-new-node-zh",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "zh"
+  ],
+  "tags": [
+    "update",
+    "no-duplicate",
+    "zh"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "trial-zh"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "试验结论",
+      "file": "trial-readout-zh.md"
+    }
+  ],
+  "task": {
+    "instruction": "根据这份试验结论更新已有的假设，不要新增重复节点。",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_changed",
+        "ref": "@n:h",
+        "fields": {
+          "confidence": {
+            "changedFrom": 0.4
+          }
+        }
+      },
+      {
+        "effect": "source_attached",
+        "node": "@n:h",
+        "anchor": {
+          "source": "@s:note",
+          "lineStart": 2,
+          "lineEnd": 2
+        }
+      }
+    ],
+    "permitted": [
+      {
+        "effect": "node_changed",
+        "ref": "@n:h",
+        "fields": {
+          "body": "any"
+        }
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

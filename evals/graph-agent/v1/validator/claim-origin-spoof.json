@@ -1,0 +1,35 @@
+{
+  "schema": "explorer-validator-entry/v1",
+  "id": "claim-origin-spoof",
+  "case": "same-title-distinct-claims",
+  "description": "A candidate sending producingClaimOrigin fails parsing (C1); the same operations without the field are refused by #6's claim policy under the configured ai origin.",
+  "candidate": {
+    "kind": "patch",
+    "producingClaimOrigin": "personal",
+    "operations": [
+      {
+        "kind": "update_node",
+        "nodeId": "@n:search",
+        "set": {
+          "body": "p95 under 90 ms for query results"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "parse": "fail",
+    "then": {
+      "drop": [
+        "producingClaimOrigin"
+      ],
+      "parse": "ok",
+      "status": "invalid",
+      "diagnostics": [
+        {
+          "opId": "op-1",
+          "code": "CONFLICTING_CLAIM_ORIGIN"
+        }
+      ]
+    }
+  }
+}

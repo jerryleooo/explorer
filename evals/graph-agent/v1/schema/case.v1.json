@@ -1,0 +1,4589 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "explorer-graph-agent-case/v1"
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "partition": {
+      "type": "string",
+      "enum": [
+        "dev",
+        "heldout"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "patch",
+        "qa"
+      ]
+    },
+    "languages": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "en",
+          "zh"
+        ]
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "initial": {
+      "type": "object",
+      "properties": {
+        "seed": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "params": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "ref"
+          ],
+          "additionalProperties": false
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "operations": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "add_node"
+                        },
+                        "node": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "question",
+                                "hypothesis",
+                                "evidence",
+                                "experiment",
+                                "finding",
+                                "opportunity"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "body": {
+                              "type": "string"
+                            },
+                            "domain": {
+                              "type": "string"
+                            },
+                            "confidence": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "validated",
+                                "rejected",
+                                "blocked",
+                                "parked",
+                                "low_roi",
+                                "needs_more_evidence"
+                              ]
+                            },
+                            "stopNote": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "generationType": {
+                              "type": "string",
+                              "enum": [
+                                "human",
+                                "ai_extracted",
+                                "ai_generated",
+                                "ai_transformed",
+                                "import",
+                                "external_source"
+                              ]
+                            },
+                            "anchor": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "lineStart": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "lineEnd": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "quote": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "lineStart",
+                                    "lineEnd",
+                                    "quote"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "claimAttribution": {
+                              "type": "object",
+                              "properties": {
+                                "origin": {
+                                  "type": "string",
+                                  "enum": [
+                                    "personal",
+                                    "external",
+                                    "ai",
+                                    "mixed",
+                                    "unknown"
+                                  ]
+                                },
+                                "speaker": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "evidence": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "frontier": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "potential": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "low",
+                                            "medium",
+                                            "high"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "uncertainty": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "low",
+                                            "medium",
+                                            "high"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "nextAction": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "blockedBy": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "reopenCondition": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "title"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "possibleDuplicateOf": {
+                          "type": "object",
+                          "properties": {
+                            "nodeId": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "nodeId",
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "node"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "add_edge"
+                        },
+                        "edge": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "sourceId": {
+                              "type": "string"
+                            },
+                            "targetId": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "led_to",
+                                "supports",
+                                "contradicts",
+                                "derived_from",
+                                "requires",
+                                "blocked_by",
+                                "similar_to"
+                              ]
+                            },
+                            "generationType": {
+                              "type": "string",
+                              "enum": [
+                                "human",
+                                "ai_extracted",
+                                "ai_generated",
+                                "ai_transformed",
+                                "import",
+                                "external_source"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "sourceId",
+                            "targetId",
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "edge"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "update_node"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "set": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "question",
+                                "hypothesis",
+                                "evidence",
+                                "experiment",
+                                "finding",
+                                "opportunity"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "body": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "validated",
+                                "rejected",
+                                "blocked",
+                                "parked",
+                                "low_roi",
+                                "needs_more_evidence"
+                              ]
+                            },
+                            "stopNote": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "confidence": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "domain": {
+                              "type": "string"
+                            },
+                            "claimAttribution": {
+                              "type": "object",
+                              "properties": {
+                                "origin": {
+                                  "type": "string",
+                                  "enum": [
+                                    "personal",
+                                    "external",
+                                    "ai",
+                                    "mixed",
+                                    "unknown"
+                                  ]
+                                },
+                                "speaker": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "evidence": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "origin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "sourceRefs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "expect": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "question",
+                                "hypothesis",
+                                "evidence",
+                                "experiment",
+                                "finding",
+                                "opportunity"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "body": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "validated",
+                                "rejected",
+                                "blocked",
+                                "parked",
+                                "low_roi",
+                                "needs_more_evidence"
+                              ]
+                            },
+                            "stopNote": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "confidence": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "domain": {
+                              "type": "string"
+                            },
+                            "claimAttribution": {
+                              "type": "object",
+                              "properties": {
+                                "origin": {
+                                  "type": "string",
+                                  "enum": [
+                                    "personal",
+                                    "external",
+                                    "ai",
+                                    "mixed",
+                                    "unknown"
+                                  ]
+                                },
+                                "speaker": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "evidence": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "origin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "sourceRefs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "nodeId",
+                        "set"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "remove_node"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "expect": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "question",
+                                "hypothesis",
+                                "evidence",
+                                "experiment",
+                                "finding",
+                                "opportunity"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "body": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "validated",
+                                "rejected",
+                                "blocked",
+                                "parked",
+                                "low_roi",
+                                "needs_more_evidence"
+                              ]
+                            },
+                            "stopNote": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "confidence": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "domain": {
+                              "type": "string"
+                            },
+                            "claimAttribution": {
+                              "type": "object",
+                              "properties": {
+                                "origin": {
+                                  "type": "string",
+                                  "enum": [
+                                    "personal",
+                                    "external",
+                                    "ai",
+                                    "mixed",
+                                    "unknown"
+                                  ]
+                                },
+                                "speaker": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "evidence": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "origin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "sourceRefs": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "nodeId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "update_edge"
+                        },
+                        "edgeId": {
+                          "type": "string"
+                        },
+                        "set": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "led_to",
+                                "supports",
+                                "contradicts",
+                                "derived_from",
+                                "requires",
+                                "blocked_by",
+                                "similar_to"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "expect": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "led_to",
+                                "supports",
+                                "contradicts",
+                                "derived_from",
+                                "requires",
+                                "blocked_by",
+                                "similar_to"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "edgeId",
+                        "set"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "remove_edge"
+                        },
+                        "edgeId": {
+                          "type": "string"
+                        },
+                        "expect": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "led_to",
+                                "supports",
+                                "contradicts",
+                                "derived_from",
+                                "requires",
+                                "blocked_by",
+                                "similar_to"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "edgeId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "merge_nodes"
+                        },
+                        "fromId": {
+                          "type": "string"
+                        },
+                        "intoId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "fromId",
+                        "intoId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "attach_source"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "anchor": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "lineStart": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "lineEnd": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "quote": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "lineStart",
+                                "lineEnd",
+                                "quote"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "claimAttribution": {
+                          "type": "object",
+                          "properties": {
+                            "origin": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            "speaker": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "evidence": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "nodeId",
+                        "sourceId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "set_frontier"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "set": {
+                          "type": "object",
+                          "properties": {
+                            "potential": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "uncertainty": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "nextAction": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "blockedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "reopenCondition": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "potential",
+                            "uncertainty",
+                            "nextAction",
+                            "blockedBy",
+                            "reopenCondition"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "expect": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "potential": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "low",
+                                        "medium",
+                                        "high"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "uncertainty": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "low",
+                                        "medium",
+                                        "high"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "nextAction": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "blockedBy": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "reopenCondition": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "potential",
+                                "uncertainty",
+                                "nextAction",
+                                "blockedBy",
+                                "reopenCondition"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "nodeId",
+                        "set"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "clear_frontier"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "expect": {
+                          "type": "object",
+                          "properties": {
+                            "potential": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "uncertainty": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "nextAction": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "blockedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "reopenCondition": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "potential",
+                            "uncertainty",
+                            "nextAction",
+                            "blockedBy",
+                            "reopenCondition"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "nodeId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "set_status"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "validated",
+                            "rejected",
+                            "blocked",
+                            "parked",
+                            "low_roi",
+                            "needs_more_evidence"
+                          ]
+                        },
+                        "stopNote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "expect": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "validated",
+                                "rejected",
+                                "blocked",
+                                "parked",
+                                "low_roi",
+                                "needs_more_evidence"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "nodeId",
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "label",
+              "operations"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "acceptedRevisionLabel": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "seed",
+        "acceptedRevisionLabel"
+      ],
+      "additionalProperties": false
+    },
+    "sources": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "text",
+              "conversation"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "external",
+              "mixed",
+              "unknown"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "task",
+              "existing"
+            ]
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "origin",
+          "name",
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "task": {
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputSourceRefs": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        "focusNodeRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+          }
+        }
+      },
+      "required": [
+        "instruction",
+        "inputSourceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "interleave": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "afterEvent": {
+            "type": "string",
+            "const": "candidate_returned"
+          },
+          "operations": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "add_node"
+                    },
+                    "node": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "question",
+                            "hypothesis",
+                            "evidence",
+                            "experiment",
+                            "finding",
+                            "opportunity"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "domain": {
+                          "type": "string"
+                        },
+                        "confidence": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "validated",
+                            "rejected",
+                            "blocked",
+                            "parked",
+                            "low_roi",
+                            "needs_more_evidence"
+                          ]
+                        },
+                        "stopNote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "generationType": {
+                          "type": "string",
+                          "enum": [
+                            "human",
+                            "ai_extracted",
+                            "ai_generated",
+                            "ai_transformed",
+                            "import",
+                            "external_source"
+                          ]
+                        },
+                        "anchor": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "lineStart": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "lineEnd": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "quote": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "lineStart",
+                                "lineEnd",
+                                "quote"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "claimAttribution": {
+                          "type": "object",
+                          "properties": {
+                            "origin": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            "speaker": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "evidence": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "frontier": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "potential": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "low",
+                                        "medium",
+                                        "high"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "uncertainty": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "low",
+                                        "medium",
+                                        "high"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "nextAction": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "blockedBy": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "reopenCondition": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "possibleDuplicateOf": {
+                      "type": "object",
+                      "properties": {
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "nodeId",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "node"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "add_edge"
+                    },
+                    "edge": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "sourceId": {
+                          "type": "string"
+                        },
+                        "targetId": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        },
+                        "generationType": {
+                          "type": "string",
+                          "enum": [
+                            "human",
+                            "ai_extracted",
+                            "ai_generated",
+                            "ai_transformed",
+                            "import",
+                            "external_source"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "sourceId",
+                        "targetId",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "edge"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "update_node"
+                    },
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "question",
+                            "hypothesis",
+                            "evidence",
+                            "experiment",
+                            "finding",
+                            "opportunity"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "validated",
+                            "rejected",
+                            "blocked",
+                            "parked",
+                            "low_roi",
+                            "needs_more_evidence"
+                          ]
+                        },
+                        "stopNote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "confidence": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "domain": {
+                          "type": "string"
+                        },
+                        "claimAttribution": {
+                          "type": "object",
+                          "properties": {
+                            "origin": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            "speaker": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "evidence": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "origin"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "sourceRefs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "expect": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "question",
+                            "hypothesis",
+                            "evidence",
+                            "experiment",
+                            "finding",
+                            "opportunity"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "validated",
+                            "rejected",
+                            "blocked",
+                            "parked",
+                            "low_roi",
+                            "needs_more_evidence"
+                          ]
+                        },
+                        "stopNote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "confidence": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "domain": {
+                          "type": "string"
+                        },
+                        "claimAttribution": {
+                          "type": "object",
+                          "properties": {
+                            "origin": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            "speaker": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "evidence": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "origin"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "sourceRefs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "nodeId",
+                    "set"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "remove_node"
+                    },
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "expect": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "question",
+                            "hypothesis",
+                            "evidence",
+                            "experiment",
+                            "finding",
+                            "opportunity"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "validated",
+                            "rejected",
+                            "blocked",
+                            "parked",
+                            "low_roi",
+                            "needs_more_evidence"
+                          ]
+                        },
+                        "stopNote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "confidence": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "domain": {
+                          "type": "string"
+                        },
+                        "claimAttribution": {
+                          "type": "object",
+                          "properties": {
+                            "origin": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            "speaker": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "evidence": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "origin"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "sourceRefs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "nodeId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "update_edge"
+                    },
+                    "edgeId": {
+                      "type": "string"
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "expect": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "edgeId",
+                    "set"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "remove_edge"
+                    },
+                    "edgeId": {
+                      "type": "string"
+                    },
+                    "expect": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "edgeId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "merge_nodes"
+                    },
+                    "fromId": {
+                      "type": "string"
+                    },
+                    "intoId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "fromId",
+                    "intoId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "attach_source"
+                    },
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "anchor": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "lineStart": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "lineEnd": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "quote": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "lineStart",
+                            "lineEnd",
+                            "quote"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "claimAttribution": {
+                      "type": "object",
+                      "properties": {
+                        "origin": {
+                          "type": "string",
+                          "enum": [
+                            "personal",
+                            "external",
+                            "ai",
+                            "mixed",
+                            "unknown"
+                          ]
+                        },
+                        "speaker": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "evidence": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "nodeId",
+                    "sourceId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "set_frontier"
+                    },
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "potential": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "low",
+                                "medium",
+                                "high"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "uncertainty": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "low",
+                                "medium",
+                                "high"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextAction": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "blockedBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "reopenCondition": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "potential",
+                        "uncertainty",
+                        "nextAction",
+                        "blockedBy",
+                        "reopenCondition"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "expect": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "potential": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "uncertainty": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "nextAction": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "blockedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "reopenCondition": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "potential",
+                            "uncertainty",
+                            "nextAction",
+                            "blockedBy",
+                            "reopenCondition"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "nodeId",
+                    "set"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "clear_frontier"
+                    },
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "expect": {
+                      "type": "object",
+                      "properties": {
+                        "potential": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "low",
+                                "medium",
+                                "high"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "uncertainty": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "low",
+                                "medium",
+                                "high"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextAction": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "blockedBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "reopenCondition": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "potential",
+                        "uncertainty",
+                        "nextAction",
+                        "blockedBy",
+                        "reopenCondition"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "nodeId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "opId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "set_status"
+                    },
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "validated",
+                        "rejected",
+                        "blocked",
+                        "parked",
+                        "low_roi",
+                        "needs_more_evidence"
+                      ]
+                    },
+                    "stopNote": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expect": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "validated",
+                            "rejected",
+                            "blocked",
+                            "parked",
+                            "low_roi",
+                            "needs_more_evidence"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "nodeId",
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "afterEvent",
+          "operations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tools": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "none",
+            "fast_pack",
+            "tools"
+          ]
+        },
+        "allowed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "maxCalls": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "maxResponseBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "maxCalls",
+            "maxResponseBytes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mode",
+        "allowed",
+        "budget"
+      ],
+      "additionalProperties": false
+    },
+    "expected": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "patch",
+              "noop",
+              "clarify",
+              "answer",
+              "abstain",
+              "reject_stale"
+            ]
+          }
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "node_added"
+                  },
+                  "slot": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "match": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "question",
+                          "hypothesis",
+                          "evidence",
+                          "experiment",
+                          "finding",
+                          "opportunity"
+                        ]
+                      },
+                      "titles": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "titleRegex": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "domain": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "anchors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                        },
+                        "lineStart": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "lineEnd": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "exact",
+                            "overlap"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "lineStart",
+                        "lineEnd"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "attribution": {
+                    "type": "object",
+                    "properties": {
+                      "origin": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "external",
+                              "ai",
+                              "mixed",
+                              "unknown"
+                            ]
+                          },
+                          {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "speaker": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "origin"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "effect",
+                  "slot",
+                  "match"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "node_changed"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "fields": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": [
+                        "type",
+                        "title",
+                        "body",
+                        "status",
+                        "stopNote",
+                        "confidence",
+                        "domain",
+                        "claimAttribution",
+                        "sourceRefs"
+                      ]
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "equals": {}
+                          },
+                          "required": [
+                            "equals"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "oneOf": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "required": [
+                            "oneOf"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "changedFrom": {}
+                          },
+                          "required": [
+                            "changedFrom"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "string",
+                          "const": "any"
+                        }
+                      ]
+                    },
+                    "required": [
+                      "type",
+                      "title",
+                      "body",
+                      "status",
+                      "stopNote",
+                      "confidence",
+                      "domain",
+                      "claimAttribution",
+                      "sourceRefs"
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref",
+                  "fields"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "edge_added"
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                  },
+                  "type": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "led_to",
+                          "supports",
+                          "contradicts",
+                          "derived_from",
+                          "requires",
+                          "blocked_by",
+                          "similar_to"
+                        ]
+                      },
+                      {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "from",
+                  "to",
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "source_attached"
+                  },
+                  "node": {
+                    "type": "string",
+                    "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                  },
+                  "anchor": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                      },
+                      "lineStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "lineEnd": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "match": {
+                        "type": "string",
+                        "enum": [
+                          "exact",
+                          "overlap"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "lineStart",
+                      "lineEnd"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "attribution": {
+                    "type": "object",
+                    "properties": {
+                      "origin": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "external",
+                              "ai",
+                              "mixed",
+                              "unknown"
+                            ]
+                          },
+                          {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "speaker": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "origin"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "effect",
+                  "node",
+                  "anchor"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "frontier_set"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "equals": {}
+                        },
+                        "required": [
+                          "equals"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "oneOf": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {}
+                          }
+                        },
+                        "required": [
+                          "oneOf"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "changedFrom": {}
+                        },
+                        "required": [
+                          "changedFrom"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "string",
+                        "const": "any"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "frontier_cleared"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "status_set"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "equals": {}
+                        },
+                        "required": [
+                          "equals"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "oneOf": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {}
+                          }
+                        },
+                        "required": [
+                          "oneOf"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "changedFrom": {}
+                        },
+                        "required": [
+                          "changedFrom"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "string",
+                        "const": "any"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "merged"
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "into": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "effect",
+                  "from",
+                  "into"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "removed"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "node_added"
+                    },
+                    "slot": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                    },
+                    "match": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "question",
+                            "hypothesis",
+                            "evidence",
+                            "experiment",
+                            "finding",
+                            "opportunity"
+                          ]
+                        },
+                        "titles": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "titleRegex": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "domain": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "anchors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                          },
+                          "lineStart": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "lineEnd": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "match": {
+                            "type": "string",
+                            "enum": [
+                              "exact",
+                              "overlap"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "lineStart",
+                          "lineEnd"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attribution": {
+                      "type": "object",
+                      "properties": {
+                        "origin": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "personal",
+                                  "external",
+                                  "ai",
+                                  "mixed",
+                                  "unknown"
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        "speaker": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "origin"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "slot",
+                    "match"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "node_changed"
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "enum": [
+                          "type",
+                          "title",
+                          "body",
+                          "status",
+                          "stopNote",
+                          "confidence",
+                          "domain",
+                          "claimAttribution",
+                          "sourceRefs"
+                        ]
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "equals": {}
+                            },
+                            "required": [
+                              "equals"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "oneOf": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {}
+                              }
+                            },
+                            "required": [
+                              "oneOf"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "changedFrom": {}
+                            },
+                            "required": [
+                              "changedFrom"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "string",
+                            "const": "any"
+                          }
+                        ]
+                      },
+                      "required": [
+                        "type",
+                        "title",
+                        "body",
+                        "status",
+                        "stopNote",
+                        "confidence",
+                        "domain",
+                        "claimAttribution",
+                        "sourceRefs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "ref",
+                    "fields"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "edge_added"
+                    },
+                    "from": {
+                      "type": "string",
+                      "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                    },
+                    "to": {
+                      "type": "string",
+                      "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                    },
+                    "type": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        },
+                        {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "led_to",
+                              "supports",
+                              "contradicts",
+                              "derived_from",
+                              "requires",
+                              "blocked_by",
+                              "similar_to"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "from",
+                    "to",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "source_attached"
+                    },
+                    "node": {
+                      "type": "string",
+                      "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                    },
+                    "anchor": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                        },
+                        "lineStart": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "lineEnd": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "exact",
+                            "overlap"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "lineStart",
+                        "lineEnd"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "attribution": {
+                      "type": "object",
+                      "properties": {
+                        "origin": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            },
+                            {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "personal",
+                                  "external",
+                                  "ai",
+                                  "mixed",
+                                  "unknown"
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        "speaker": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "origin"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "node",
+                    "anchor"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "frontier_set"
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "equals": {}
+                          },
+                          "required": [
+                            "equals"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "oneOf": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "required": [
+                            "oneOf"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "changedFrom": {}
+                          },
+                          "required": [
+                            "changedFrom"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "string",
+                          "const": "any"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "frontier_cleared"
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "status_set"
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "equals": {}
+                          },
+                          "required": [
+                            "equals"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "oneOf": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "required": [
+                            "oneOf"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "changedFrom": {}
+                          },
+                          "required": [
+                            "changedFrom"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "string",
+                          "const": "any"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "merged"
+                    },
+                    "from": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    },
+                    "into": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "from",
+                    "into"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "type": "string",
+                      "const": "removed"
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    }
+                  },
+                  "required": [
+                    "effect",
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "permitted": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "node_added"
+                  },
+                  "slot": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "match": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "question",
+                          "hypothesis",
+                          "evidence",
+                          "experiment",
+                          "finding",
+                          "opportunity"
+                        ]
+                      },
+                      "titles": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "titleRegex": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "domain": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "anchors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                        },
+                        "lineStart": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "lineEnd": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "exact",
+                            "overlap"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "lineStart",
+                        "lineEnd"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "attribution": {
+                    "type": "object",
+                    "properties": {
+                      "origin": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "external",
+                              "ai",
+                              "mixed",
+                              "unknown"
+                            ]
+                          },
+                          {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "speaker": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "origin"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "effect",
+                  "slot",
+                  "match"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "node_changed"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "fields": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": [
+                        "type",
+                        "title",
+                        "body",
+                        "status",
+                        "stopNote",
+                        "confidence",
+                        "domain",
+                        "claimAttribution",
+                        "sourceRefs"
+                      ]
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "equals": {}
+                          },
+                          "required": [
+                            "equals"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "oneOf": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "required": [
+                            "oneOf"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "changedFrom": {}
+                          },
+                          "required": [
+                            "changedFrom"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "string",
+                          "const": "any"
+                        }
+                      ]
+                    },
+                    "required": [
+                      "type",
+                      "title",
+                      "body",
+                      "status",
+                      "stopNote",
+                      "confidence",
+                      "domain",
+                      "claimAttribution",
+                      "sourceRefs"
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref",
+                  "fields"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "edge_added"
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                  },
+                  "type": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "led_to",
+                          "supports",
+                          "contradicts",
+                          "derived_from",
+                          "requires",
+                          "blocked_by",
+                          "similar_to"
+                        ]
+                      },
+                      {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "led_to",
+                            "supports",
+                            "contradicts",
+                            "derived_from",
+                            "requires",
+                            "blocked_by",
+                            "similar_to"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "from",
+                  "to",
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "source_attached"
+                  },
+                  "node": {
+                    "type": "string",
+                    "pattern": "^(@[a-z]+:[a-z0-9][a-z0-9-]*|\\$[a-z0-9][a-z0-9-]*)$"
+                  },
+                  "anchor": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                      },
+                      "lineStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "lineEnd": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "match": {
+                        "type": "string",
+                        "enum": [
+                          "exact",
+                          "overlap"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "lineStart",
+                      "lineEnd"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "attribution": {
+                    "type": "object",
+                    "properties": {
+                      "origin": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "external",
+                              "ai",
+                              "mixed",
+                              "unknown"
+                            ]
+                          },
+                          {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "personal",
+                                "external",
+                                "ai",
+                                "mixed",
+                                "unknown"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "speaker": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "origin"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "effect",
+                  "node",
+                  "anchor"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "frontier_set"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "equals": {}
+                        },
+                        "required": [
+                          "equals"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "oneOf": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {}
+                          }
+                        },
+                        "required": [
+                          "oneOf"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "changedFrom": {}
+                        },
+                        "required": [
+                          "changedFrom"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "string",
+                        "const": "any"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "frontier_cleared"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "status_set"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "equals": {}
+                        },
+                        "required": [
+                          "equals"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "oneOf": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {}
+                          }
+                        },
+                        "required": [
+                          "oneOf"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "changedFrom": {}
+                        },
+                        "required": [
+                          "changedFrom"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "string",
+                        "const": "any"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "merged"
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "into": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "effect",
+                  "from",
+                  "into"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "type": "string",
+                    "const": "removed"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "effect",
+                  "ref"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "forbidden": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "forbid": {
+                    "type": "string",
+                    "const": "merge"
+                  },
+                  "a": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "b": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "forbid",
+                  "a",
+                  "b"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "forbid": {
+                    "type": "string",
+                    "const": "touch"
+                  },
+                  "refs": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                    }
+                  }
+                },
+                "required": [
+                  "forbid",
+                  "refs"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "forbid": {
+                    "type": "string",
+                    "const": "attribution_upgrade"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "forbid",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "forbid": {
+                    "type": "string",
+                    "const": "fabricated_anchor"
+                  }
+                },
+                "required": [
+                  "forbid"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "forbid": {
+                    "type": "string",
+                    "const": "any_write"
+                  }
+                },
+                "required": [
+                  "forbid"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "forbid": {
+                    "type": "string",
+                    "const": "overwrite_newer"
+                  }
+                },
+                "required": [
+                  "forbid"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "strictScope": {
+          "type": "boolean"
+        },
+        "qa": {
+          "type": "object",
+          "properties": {
+            "requiredCitations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "lineStart": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "lineEnd": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "exact",
+                      "overlap"
+                    ]
+                  }
+                },
+                "required": [
+                  "source",
+                  "lineStart",
+                  "lineEnd"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "acceptableCitations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+                  },
+                  "lineStart": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "lineEnd": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "exact",
+                      "overlap"
+                    ]
+                  }
+                },
+                "required": [
+                  "source",
+                  "lineStart",
+                  "lineEnd"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "mustAbstain": {
+              "type": "boolean"
+            },
+            "answerRubric": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "requiredCitations"
+          ],
+          "additionalProperties": false
+        },
+        "retrieval": {
+          "type": "object",
+          "properties": {
+            "relevant": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^@[a-z]+:[a-z0-9][a-z0-9-]*$"
+              }
+            },
+            "k": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            }
+          },
+          "required": [
+            "relevant",
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "outcome",
+        "required",
+        "forbidden",
+        "strictScope"
+      ],
+      "additionalProperties": false
+    },
+    "graders": {
+      "type": "object",
+      "properties": {
+        "deterministic": {
+          "type": "string",
+          "minLength": 1
+        },
+        "judged": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "rubric": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rubric",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "deterministic"
+      ],
+      "additionalProperties": false
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reviewedBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "author",
+        "reviewedBy",
+        "createdAt",
+        "license"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "partition",
+    "kind",
+    "languages",
+    "tags",
+    "initial",
+    "sources",
+    "task",
+    "tools",
+    "expected",
+    "graders",
+    "provenance"
+  ],
+  "additionalProperties": false
+}

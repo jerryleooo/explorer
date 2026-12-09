@@ -1,0 +1,88 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "contradiction-attributed",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "contradiction",
+    "attribution"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "checklist"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "conversation",
+      "origin": "external",
+      "name": "Interview with Dana Lee",
+      "file": "dana-interview-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Capture the interviewee's view next to the existing hypothesis, and keep who said it.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_added",
+        "slot": "c",
+        "match": {
+          "type": "hypothesis",
+          "titleRegex": "^(?=.*checklist)(?=.*(lower|reduce))"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 2,
+            "lineEnd": 2
+          }
+        ],
+        "attribution": {
+          "origin": "external",
+          "speaker": "Dana Lee"
+        }
+      },
+      {
+        "effect": "edge_added",
+        "from": "$c",
+        "to": "@n:h",
+        "type": "contradicts"
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

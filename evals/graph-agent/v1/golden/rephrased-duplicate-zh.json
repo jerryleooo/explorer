@@ -1,0 +1,25 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "noop",
+    "note": "same claims, already mapped"
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:e",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 3,
+          "lineEnd": 3,
+          "quote": "试点里，有引导的一组到第 30 天还剩 62%，没引导的是 41%。"
+        },
+        "claimAttribution": {
+          "origin": "personal"
+        }
+      }
+    ]
+  }
+}

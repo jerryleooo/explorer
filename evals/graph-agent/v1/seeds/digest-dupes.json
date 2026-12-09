@@ -1,0 +1,57 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:d1",
+      "type": "hypothesis",
+      "title": "Weekly digest email lifts engagement",
+      "domain": "Email",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:d2",
+      "type": "hypothesis",
+      "title": "A weekly email digest lifts engagement",
+      "domain": "Email",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:x",
+      "type": "evidence",
+      "title": "Digest open rate rose 12%",
+      "domain": "Email",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:n1",
+      "type": "hypothesis",
+      "title": "Weekly digest email lifts revenue",
+      "domain": "Email",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:n2",
+      "type": "hypothesis",
+      "title": "Weekly digest email lifts engagement for enterprise accounts",
+      "domain": "Email",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "@n:x",
+      "to": "@n:d2",
+      "type": "supports"
+    }
+  ]
+}

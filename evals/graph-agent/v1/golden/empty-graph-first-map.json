@@ -1,0 +1,147 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-h",
+          "type": "hypothesis",
+          "title": "A guided first session reduces early churn",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 3,
+            "lineEnd": 3,
+            "quote": "Hypothesis: a guided first session reduces early churn."
+          }
+        }
+      },
+      {
+        "opId": "n2",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-e",
+          "type": "evidence",
+          "title": "Guided pilot cohort retained 62% at day 30 versus 41% control",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 4,
+            "lineEnd": 4,
+            "quote": "Evidence: the guided pilot cohort kept 62% of users at day 30, versus 41% for the control."
+          }
+        }
+      },
+      {
+        "opId": "n3",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-q",
+          "type": "question",
+          "title": "Does the guided-session effect hold for team accounts?",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 5,
+            "lineEnd": 5,
+            "quote": "Open question: does the effect hold for team accounts?"
+          }
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-e",
+          "targetId": "tmp-h",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1",
+          "n2"
+        ]
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-h",
+          "type": "hypothesis",
+          "title": "A guided first session reduces early churn",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 3,
+            "lineEnd": 3,
+            "quote": "Hypothesis: a guided first session reduces early churn."
+          }
+        }
+      },
+      {
+        "opId": "n2",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-e",
+          "type": "evidence",
+          "title": "Guided pilot cohort retained 62% at day 30 versus 41% control",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 4,
+            "lineEnd": 4,
+            "quote": "Evidence: the guided pilot cohort kept 62% of users at day 30, versus 41% for the control."
+          }
+        }
+      },
+      {
+        "opId": "n3",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-q",
+          "type": "question",
+          "title": "Does the guided-session effect hold for team accounts?",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 5,
+            "lineEnd": 5,
+            "quote": "Open question: does the effect hold for team accounts?"
+          }
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-h",
+          "targetId": "tmp-e",
+          "type": "derived_from",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1",
+          "n2"
+        ]
+      }
+    ]
+  }
+}

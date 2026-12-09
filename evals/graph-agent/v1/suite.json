@@ -1,0 +1,7 @@
+{
+  "schema": "explorer-graph-agent-suite/v1",
+  "id": "explorer-graph-agent/v1",
+  "version": 1,
+  "graderVersion": "explorer-graph-grader/1",
+  "cases": []
+}

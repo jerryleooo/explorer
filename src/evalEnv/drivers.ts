@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { D1SqlDatabase } from "../storage/d1";
-import type { SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
+import type { ReadResult, SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
 
 export type DriverName = "node" | "node-file" | "d1shim";
 export const DRIVERS: readonly DriverName[] = ["node", "node-file", "d1shim"];
@@ -34,6 +34,18 @@ class NodeSqlDatabase implements SqlDatabase {
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
+    }
+  }
+  async readSnapshot(statements: SqlStatement[]): Promise<Array<Array<Record<string, unknown>>>> {
+    return (await this.readBatch(statements)).map((r) => r.rows as Array<Record<string, unknown>>);
+  }
+  /** One snapshot: a single transaction around every read. */
+  async readBatch(statements: SqlStatement[]): Promise<ReadResult[]> {
+    this.db.exec("BEGIN");
+    try {
+      return statements.map((s) => ({ rows: this.db.prepare(s.sql).all(...(s.params ?? [])) as unknown[], rowsRead: null }));
+    } finally {
+      this.db.exec("COMMIT");
     }
   }
 }
@@ -77,11 +89,16 @@ class D1Shim {
   async batch(statements: ShimStatement[]) {
     this.sqlite.exec("BEGIN");
     try {
-      const out = [];
+      const out: Array<{ results: unknown[]; success: true; meta: Record<string, unknown> }> = [];
       for (const s of statements) {
         assertBindable(s.params);
-        this.sqlite.prepare(s.sql).run(...s.params);
-        out.push({ results: [], success: true as const, meta: {} });
+        if (/^\s*(SELECT|WITH)\b/i.test(s.sql)) {
+          const rows = this.sqlite.prepare(s.sql).all(...s.params) as unknown[];
+          out.push({ results: rows, success: true as const, meta: { rows_read: rows.length } });
+        } else {
+          this.sqlite.prepare(s.sql).run(...s.params);
+          out.push({ results: [], success: true as const, meta: {} });
+        }
       }
       this.sqlite.exec("COMMIT");
       return out;

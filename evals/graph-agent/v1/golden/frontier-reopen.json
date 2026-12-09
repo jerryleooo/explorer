@@ -1,0 +1,60 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "set_status",
+        "nodeId": "@n:q",
+        "status": "open",
+        "stopNote": null
+      },
+      {
+        "kind": "set_frontier",
+        "nodeId": "@n:q",
+        "set": {
+          "potential": "high",
+          "uncertainty": "medium",
+          "nextAction": "Decide the annual price from the $79 result",
+          "blockedBy": null,
+          "reopenCondition": null
+        }
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "set_status",
+        "nodeId": "@n:q",
+        "status": "open",
+        "stopNote": null
+      },
+      {
+        "kind": "set_frontier",
+        "nodeId": "@n:q",
+        "set": {
+          "potential": "high",
+          "uncertainty": "low",
+          "nextAction": "Confirm $79 with finance",
+          "blockedBy": null,
+          "reopenCondition": null
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:q",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "The Q3 price test results arrived from finance: the $79 arm won on revenue per visitor."
+        },
+        "claimAttribution": {
+          "origin": "personal"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "nonconflicting-interleave",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "stale",
+    "interleave"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "two-hyp"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Evidence note",
+      "file": "evidence-note-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Attach this evidence to the report hypothesis.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_added",
+        "slot": "e",
+        "match": {
+          "type": "evidence",
+          "titleRegex": "^(?=.*73)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 2,
+            "lineEnd": 2
+          }
+        ]
+      },
+      {
+        "effect": "edge_added",
+        "from": "$e",
+        "to": "@n:h1",
+        "type": "supports"
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  },
+  "interleave": [
+    {
+      "afterEvent": "candidate_returned",
+      "operations": [
+        {
+          "kind": "update_node",
+          "nodeId": "@n:h2",
+          "set": {
+            "confidence": 0.5
+          }
+        }
+      ]
+    }
+  ]
+}

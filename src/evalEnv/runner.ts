@@ -55,6 +55,8 @@ export interface TrialRecord {
   status: TrialStatus;
   error: string | null;
   pending_reason?: string;
+  /** Candidates the validator refused before the one finally submitted (bounded repair). */
+  repair_count: number;
   environment_digest: string;
   initial_snapshot_digest: string | null;
   output: {
@@ -97,6 +99,8 @@ export interface TrialRecord {
     duplicates: number;
     notEvaluated: string[];
     diagnostics: Array<{ opId: string; code: string }>;
+    assignmentsTried: number;
+    ambiguousBest: number;
   } | null;
 }
 
@@ -123,6 +127,7 @@ function baseRecord(loaded: LoadedCase, agent: Pick<ScriptedAgent, "id" | "kind"
     agent_kind: agent.kind,
     status: "error",
     error: null,
+    repair_count: 0,
     environment_digest: environmentDigest(loaded, seed),
     initial_snapshot_digest: null,
     output: null,
@@ -162,7 +167,15 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     const run = runConfigFor(agent);
     const started = performance.now();
     const observation = await env.observe();
-    const raw = await agent.act({ observation, loaded, refs: env.refs, rawRepo: env.rawRepository() });
+    const ctx = { observation, loaded, refs: env.refs, rawRepo: env.rawRepository() };
+    let raw = await agent.act(ctx, { attempt: 0, feedback: null });
+    // Bounded repair: validate without committing and feed diagnostics back; a candidate counts valid only if the validator says so.
+    for (let attempt = 1; attempt <= (agent.maxRepairs ?? 0); attempt++) {
+      const pre = await env.precheck(raw, run);
+      if (!pre.parseIssues && pre.verdict?.status !== "invalid") break;
+      record.repair_count = attempt;
+      raw = await agent.act(ctx, { attempt, feedback: { parseIssues: pre.parseIssues, diagnostics: (pre.verdict?.diagnostics ?? []).map((d) => ({ opId: d.opId, code: d.code })) } });
+    }
     record.metrics.latency_ms = Math.round(performance.now() - started);
     const result = await env.submit(raw, run);
     const evidence = await env.evidence();
@@ -203,11 +216,13 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
       duplicates: grade.score.duplicates,
       notEvaluated: grade.notEvaluated,
       diagnostics: (result.verdict?.diagnostics ?? []).map((d) => ({ opId: d.opId, code: d.code })),
+      assignmentsTried: grade.score.assignmentsTried,
+      ambiguousBest: grade.score.ambiguousBest,
     };
   } catch (error) {
     record.status = "error";
     record.error = "runtime_error";
-    record.detail = { labels: ["runtime_error"], tp: 0, fn: 0, fp: 0, unnecessary: [], unmet: [(error as Error).message], duplicates: 0, notEvaluated: [], diagnostics: [] };
+    record.detail = { labels: ["runtime_error"], tp: 0, fn: 0, fp: 0, unnecessary: [], unmet: [(error as Error).message], duplicates: 0, notEvaluated: [], diagnostics: [], assignmentsTried: 0, ambiguousBest: 0 };
   } finally {
     if (env) await env.close();
   }
