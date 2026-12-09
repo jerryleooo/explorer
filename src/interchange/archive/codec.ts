@@ -23,6 +23,8 @@ export interface ColumnSpec {
   ref?: string;
   /** True when the reference is a logical one (no SQL foreign key). */
   logical?: boolean;
+  /** The column exists only when this optional feature's migration is applied (and is declared in the manifest). */
+  feature?: ArchiveFeature;
 }
 
 export type ArchiveFeature = "core" | "conversations" | "map-placements";
@@ -37,9 +39,12 @@ export interface RecordSpec {
   sort: string[];
   /** Primary-key fields (duplicate detection). */
   key: string[];
+  /** WHERE clause (one `?` for the workspace) for tables that have no `workspace_id` of their own. */
+  scope?: string;
 }
 
 const id = (column: string, ref?: string, nullable = false, logical = false): ColumnSpec => ({ column, kind: "id", nullable, ...(ref ? { ref, ...(logical ? { logical: true } : {}) } : {}) });
+const gated = (feature: ArchiveFeature, col: ColumnSpec): ColumnSpec => ({ ...col, feature });
 const text = (column: string, nullable = false, enumValues?: readonly string[]): ColumnSpec => ({ column, kind: "text", nullable, ...(enumValues ? { enum: enumValues } : {}) });
 const int = (column: string, nullable = false): ColumnSpec => ({ column, kind: "int", nullable });
 const real = (column: string, nullable = false): ColumnSpec => ({ column, kind: "real", nullable });
@@ -98,6 +103,7 @@ export const RECORD_SPECS: RecordSpec[] = [
     columns: [
       id("id"), id("source_id", "source"), text("status"), text("domain"), text("extractor"), json("merge_candidates"), text("created_at"), text("resolved_at", true),
       int("base_revision_seq", true), int("input_base_revision_seq", true), text("input_base_kind"), int("review_base_revision_seq", true), text("input_patch_hash", true), text("input_kind"),
+      gated("conversations", id("turn_id", "turn", true, true)), gated("conversations", id("supersedes_proposal_id", "proposal", true, true)),
     ],
   },
   {
@@ -150,6 +156,40 @@ export const RECORD_SPECS: RecordSpec[] = [
     columns: [text("name"), int("revision_seq"), text("updated_at")],
   },
   {
+    record: "thread", table: "conversation_threads", path: "conversations/threads.jsonl", feature: "conversations", sort: ["id"], key: ["id"],
+    columns: [id("id"), text("title"), text("created_at"), text("updated_at")],
+  },
+  {
+    record: "turn", table: "conversation_turns", path: "conversations/turns.jsonl", feature: "conversations", sort: ["threadId", "seq"], key: ["id"],
+    columns: [
+      id("id"), id("thread_id", "thread"), int("seq"), text("client_turn_id"), text("request_hash"), text("intent"), text("mode"), text("status"), int("attempt"), json("focus"),
+      bool("include_drafts"), id("refines_proposal_id", "proposal", true), id("copied_from_turn_id", "turn", true), json("refinement_snapshot", true), int("base_revision_seq", true),
+      json("context_manifest"), json("producer"), json("error", true), text("created_at"), text("completed_at", true),
+    ],
+  },
+  {
+    record: "attempt", table: "conversation_turn_attempts", path: "conversations/attempts.jsonl", feature: "conversations", sort: ["turnId", "attempt"], key: ["turnId", "attempt"],
+    scope: "turn_id IN (SELECT id FROM conversation_turns WHERE workspace_id = ?)",
+    columns: [id("turn_id", "turn"), int("attempt"), text("started_at")],
+  },
+  {
+    record: "outcome", table: "conversation_turn_outcomes", path: "conversations/outcomes.jsonl", feature: "conversations", sort: ["turnId", "attempt"], key: ["turnId", "attempt"],
+    scope: "turn_id IN (SELECT id FROM conversation_turns WHERE workspace_id = ?)",
+    columns: [id("turn_id", "turn"), int("attempt"), text("outcome"), text("created_at")],
+  },
+  {
+    record: "message", table: "conversation_messages", path: "conversations/messages.jsonl", feature: "conversations", sort: ["turnId", "ord"], key: ["id"],
+    columns: [
+      id("id"), id("thread_id", "thread"), id("turn_id", "turn"), int("ord"), text("role"), text("kind"), id("source_id", "source", true), id("proposal_id", "proposal", true),
+      id("revision_id", "revision", true), text("body"), json("payload"), text("created_at"),
+    ],
+  },
+  {
+    record: "proposal-source", table: "proposal_sources", path: "proposals/proposal-sources.jsonl", feature: "conversations", sort: ["proposalId", "ord"], key: ["proposalId", "sourceId"],
+    scope: "proposal_id IN (SELECT id FROM proposals WHERE workspace_id = ?)",
+    columns: [id("proposal_id", "proposal"), id("source_id", "source"), int("ord")],
+  },
+  {
     record: "placement", table: "map_placements", path: "view/placements.jsonl", feature: "map-placements", sort: ["viewId", "nodeId"], key: ["viewId", "nodeId"],
     columns: [text("view_id"), id("node_id"), real("x", true), real("y", true), real("width", true), real("height", true), bool("pinned"), text("updated_at")],
   },
@@ -166,6 +206,7 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   interchange_publications: "operational log of this database",
   interchange_job_steps: "operational log of this database",
   map_layout_guards: "transient compare-and-set rows, empty outside a batch",
+  conversation_thread_locks: "transient lock; export refuses while one exists",
   workspaces: "workspace registry; its namespace is the manifest namespace, the rest is bookkeeping of this database",
 };
 
@@ -207,14 +248,22 @@ export type ArchiveRecord = Record<string, unknown>;
 
 export class CodecError extends Error {}
 
-/** SQL columns the export selects for one record type (everything but `workspace_id`, and `content` for sources). */
-export function selectColumns(spec: RecordSpec): string[] {
-  return spec.columns.map((c) => c.column);
+export type ActiveFeatures = ReadonlySet<ArchiveFeature>;
+const ALL_FEATURES: ActiveFeatures = new Set<ArchiveFeature>(["core", "conversations", "map-placements"]);
+
+/** The columns of a record type that exist for the given features (gated columns drop out without their feature). */
+export function activeColumns(spec: RecordSpec, features: ActiveFeatures = ALL_FEATURES): ColumnSpec[] {
+  return spec.columns.filter((c) => !c.feature || features.has(c.feature));
 }
 
-export function rowToRecord(spec: RecordSpec, row: Row): ArchiveRecord {
+/** SQL columns the export selects for one record type (everything but `workspace_id`, and `content` for sources). */
+export function selectColumns(spec: RecordSpec, features: ActiveFeatures = ALL_FEATURES): string[] {
+  return activeColumns(spec, features).map((c) => c.column);
+}
+
+export function rowToRecord(spec: RecordSpec, row: Row, features: ActiveFeatures = ALL_FEATURES): ArchiveRecord {
   const out: ArchiveRecord = {};
-  for (const col of spec.columns) {
+  for (const col of activeColumns(spec, features)) {
     const field = camel(col.column);
     const raw = row[col.column];
     if (raw === null || raw === undefined) {
@@ -266,9 +315,9 @@ export function rowToRecord(spec: RecordSpec, row: Row): ArchiveRecord {
 }
 
 /** The inverse of `rowToRecord`: the column values to write back (restore, round-trip tests). */
-export function recordToRow(spec: RecordSpec, record: ArchiveRecord): Row {
+export function recordToRow(spec: RecordSpec, record: ArchiveRecord, features: ActiveFeatures = ALL_FEATURES): Row {
   const out: Row = {};
-  for (const col of spec.columns) {
+  for (const col of activeColumns(spec, features)) {
     const field = camel(col.column);
     const value = record[field];
     if (value === null || value === undefined) {
@@ -322,9 +371,9 @@ function columnSchema(col: ColumnSpec): z.ZodType {
   return col.nullable ? base.nullable() : base;
 }
 
-export function recordSchemaFor(spec: RecordSpec): z.ZodType {
+export function recordSchemaFor(spec: RecordSpec, features: ActiveFeatures = ALL_FEATURES): z.ZodType {
   const shape: Record<string, z.ZodType> = {};
-  for (const col of spec.columns) {
+  for (const col of activeColumns(spec, features)) {
     const field = camel(col.column);
     if (col.kind === "json") {
       // Required, but may be null for a nullable column or for text that is not JSON (then `<field>Text` is present).

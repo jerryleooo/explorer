@@ -8,10 +8,12 @@ import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
 import { API_LIMITS } from "../src/interchange/limits";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
-import { app } from "../worker/index";
+import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { seedGraphF } from "./fixtures/graphF";
 import { buildZip } from "./fixtures/zipBuilder";
+
+const app = createApp(async (_c, next) => next());
 
 function harness() {
   const shim = new D1Shim();
@@ -143,7 +145,7 @@ describe("interchange HTTP API: workspace archive", () => {
     const check = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
     const body = (await check.json()) as any;
     expect(check.status).toBe(200);
-    expect(body).toMatchObject({ valid: true, kind: "archive-manifest", level: "structural", formatVersion: "1.0", features: ["map-placements"] });
+    expect(body).toMatchObject({ valid: true, kind: "archive-manifest", level: "structural", formatVersion: "1.0", features: ["conversations", "map-placements"] });
     expect(body.deferred).toContain("history-replay");
     expect(body.counts.nodes).toBeGreaterThan(5);
     expect(body.manifestDigest).toMatch(/^sha256:/);
@@ -197,8 +199,8 @@ describe("interchange HTTP API: workspace archive", () => {
   it("answers 409 TURN_IN_PROGRESS while a conversation turn is in flight", async () => {
     const { call, repo, shim } = harness();
     await seedGraphF(repo);
-    shim.sqlite.exec(`CREATE TABLE conversation_thread_locks (workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL)`);
-    shim.sqlite.exec(`INSERT INTO conversation_thread_locks VALUES ('default', 't')`);
+    shim.sqlite.exec(`INSERT INTO conversation_threads (id, workspace_id, title, created_at, updated_at) VALUES ('t', 'default', '', '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')`);
+    shim.sqlite.exec(`INSERT INTO conversation_thread_locks (thread_id, turn_id, attempt, acquired_at) VALUES ('t', 'u', 1, '2026-12-09T00:00:00.000Z')`);
     const res = await call("/interchange/archive?acknowledgeSensitive=1");
     expect(res.status).toBe(409);
     expect(((await res.json()) as any).code).toBe("TURN_IN_PROGRESS");

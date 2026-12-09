@@ -1,4 +1,6 @@
 import { UnprocessableError, ValidationError, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
+import type { SubmitTurnBody } from "../src/conversation/turnService";
+import { TURN_INTENTS, TURN_MODES, type TurnFocus } from "../src/conversation/types";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
 import { LAYOUT_MODES, type LayoutBatchInput, type LayoutTarget, type NodeLayoutInput, type PlacementQuery, type SpatialChange } from "../src/domain/spatial";
 import {
@@ -34,6 +36,16 @@ function oneOf<T extends string>(options: readonly T[], value: unknown, field: s
     throw new ValidationError(`${field} must be one of ${options.join(", ")}`);
   }
   return value as T;
+}
+
+function list(value: unknown, field: string): unknown[] {
+  if (!Array.isArray(value)) throw new ValidationError(`${field} must be an array`);
+  return value;
+}
+
+function bool(value: unknown, field: string): boolean {
+  if (typeof value !== "boolean") throw new ValidationError(`${field} must be a boolean`);
+  return value;
 }
 
 function str(value: unknown, field: string): string {
@@ -556,6 +568,59 @@ export function parseEditOperation(body: unknown): EditOperationInput {
   res.idempotencyKey = requiredKey(o.idempotencyKey);
   Object.assign(res, parseExpectedReviewSeq(o));
   return res;
+}
+
+const TURN_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
+
+/** `POST /api/conversation/turns` (§8). Size limits are enforced by the service so they can return per-item reasons. */
+export function parseSubmitTurn(body: unknown): SubmitTurnBody {
+  const o = object(body);
+  const clientTurnId = str(o.clientTurnId, "clientTurnId");
+  if (!TURN_ID_RE.test(clientTurnId)) throw new ValidationError("clientTurnId must be 8-128 characters of letters, digits and _ . : -");
+  const intent = oneOf(TURN_INTENTS, o.intent, "intent");
+  const mode = oneOf(TURN_MODES, o.mode, "mode");
+  const text = o.text === undefined ? undefined : str(o.text, "text");
+  const textOrigin = o.textOrigin === undefined ? undefined : oneOf(SOURCE_ORIGINS, o.textOrigin, "textOrigin");
+  const attachments = o.attachments === undefined ? undefined : list(o.attachments, "attachments").map((raw, i) => {
+    const a = object(raw);
+    return {
+      name: str(a.name, `attachments[${i}].name`),
+      content: str(a.content, `attachments[${i}].content`),
+      ...(a.origin === undefined ? {} : { origin: oneOf(SOURCE_ORIGINS, a.origin, `attachments[${i}].origin`) }),
+      ...(a.kind === undefined ? {} : { kind: oneOf(SOURCE_KINDS, a.kind, `attachments[${i}].kind`) }),
+    };
+  });
+  const unsupported = o.unsupported === undefined ? undefined : list(o.unsupported, "unsupported").map((raw, i) => {
+    const u = object(raw);
+    return { name: str(u.name, `unsupported[${i}].name`), ...(u.reason === undefined ? {} : { reason: str(u.reason, `unsupported[${i}].reason`) }) };
+  });
+  let focus: TurnFocus | undefined;
+  if (o.focus !== undefined) {
+    const f = object(o.focus);
+    focus = {
+      ...(f.nodeIds === undefined ? {} : { nodeIds: list(f.nodeIds, "focus.nodeIds").map((id, i) => str(id, `focus.nodeIds[${i}]`)) }),
+      ...(f.domain === undefined ? {} : { domain: str(f.domain, "focus.domain") }),
+    };
+  }
+  return {
+    clientTurnId,
+    intent,
+    mode,
+    ...(text === undefined ? {} : { text }),
+    ...(textOrigin === undefined ? {} : { textOrigin }),
+    ...(attachments === undefined ? {} : { attachments }),
+    ...(unsupported === undefined ? {} : { unsupported }),
+    ...(focus === undefined ? {} : { focus }),
+    ...(o.includeDrafts === undefined ? {} : { includeDrafts: bool(o.includeDrafts, "includeDrafts") }),
+    ...(o.refinesProposalId === undefined ? {} : { refinesProposalId: str(o.refinesProposalId, "refinesProposalId") }),
+    ...(o.copyFromTurnId === undefined ? {} : { copyFromTurnId: str(o.copyFromTurnId, "copyFromTurnId") }),
+  };
+}
+
+export function parseRetryTurn(body: unknown): { attempt: number } {
+  const attempt = object(body).attempt;
+  if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) throw new ValidationError("attempt must be a positive integer");
+  return { attempt };
 }
 
 function finite(value: unknown, field: string): number {

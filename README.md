@@ -61,7 +61,8 @@ worker/         Cloudflare Worker (Hono) — the only code that sees Workers/D1 
 src/domain/     types, GraphRepository port, pure graph/frontier logic
 src/import/     extraction port + contract, agentaab and structural extractors, sanitising, merge matching
 capability/     generated agentaab Single Agent definition for extract-exploration-graph
-src/storage/    SqlGraphRepository over a tiny SqlDatabase port + D1 adapter
+src/storage/    SqlGraphRepository over a tiny SqlDatabase port + D1 adapter; sqlConversationRepository for conversation turns
+src/conversation/  conversation turns (docs/spec-conversation-map-ingestion.md): admission, structural producer, normalization
 src/layout/     pure, deterministic map layout (docs/spec-natural-exploration-map.md); not wired to the canvas yet
 prototypes/     layout candidate comparison page, run by `pnpm exec playwright test`
 migrations/     plain SQLite-subset schema (D1 now, local SQLite for a future Tauri app)
@@ -74,11 +75,18 @@ Tests run the same repository against Node's built-in SQLite (`tests/nodeSqlite.
 ```bash
 pnpm install
 pnpm db:migrate:local
-pnpm dev            # http://localhost:5173
+pnpm dev            # http://localhost:5173 — runs worker/dev.ts (a fixed local identity instead of Cloudflare Access)
 pnpm test
 pnpm typecheck
-pnpm exec playwright test -c playwright.app.config.ts   # real app on a fresh local D1
+node scripts/smoke-conversation.mjs http://localhost:5173   # structural conversation smoke, against `pnpm dev`
+pnpm exec playwright test -c playwright.app.config.ts   # real app (dev entry) on a fresh local D1, incl. the conversation panel
 ```
+
+Implementation status, the migration reverse script and what is blocked: `docs/conversation-ingestion-status.md`.
+
+`pnpm dev` points the Cloudflare plugin at `wrangler.dev.jsonc` (entry `worker/dev.ts`). `wrangler deploy` and
+`pnpm build` use `wrangler.jsonc` (entry `worker/index.ts`), which **always** verifies the Cloudflare Access assertion
+and answers `503 AUTH_NOT_CONFIGURED` when it is not configured. Never deploy with `wrangler.dev.jsonc`.
 
 To enable AI extraction locally, put the agentaab runtime settings in `.dev.vars` (git-ignored):
 
@@ -99,7 +107,17 @@ wrangler secret put AGENTAAB_RUNTIME_TOKEN
 pnpm deploy
 ```
 
-There is no product auth: put the deployment behind Cloudflare Access for private dogfooding.
+The Worker verifies the `Cf-Access-Jwt-Assertion` header on every `/api/*` request and fails closed. Set these as
+Worker configuration (not in the repo):
+
+```
+ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+ACCESS_AUD=<the Access application audience tag>
+ACCESS_ALLOWED_EMAIL=<the single identity allowed to use the Worker>
+```
+
+Put the whole hostname behind a Cloudflare Access application whose policy allows only that identity, and disable
+`workers.dev` and preview URLs for the Worker (they carry no assertion and are refused with `401`).
 
 ## Not yet
 

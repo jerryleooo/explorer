@@ -61,7 +61,7 @@ describe("egf CLI", () => {
     expect(await main(["export", "archive", "--db", dbPath, "--deterministic", "-o", folder])).toBe(0);
     expect(await main(["validate", zipA])).toBe(0);
     expect(await main(["validate", folder])).toBe(0);
-    expect(readdirSync(folder).sort()).toEqual(["audit", "graph", "history", "manifest.json", "proposals", "sources", "state", "view"]);
+    expect(readdirSync(folder).sort()).toEqual(["audit", "conversations", "graph", "history", "manifest.json", "proposals", "sources", "state", "view"]);
     // Refuses to write into a directory that already has content.
     expect(await main(["export", "archive", "--db", dbPath, "-o", folder])).toBe(1);
     expect(await main(["export", "archive", "--db", dbPath])).toBe(2);

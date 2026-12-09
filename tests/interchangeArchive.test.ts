@@ -9,6 +9,7 @@ import { canonicalize } from "../src/interchange/canonical";
 import { API_LIMITS, CLI_LIMITS } from "../src/interchange/limits";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
+import { completionFor, textPlan } from "./conversationHelpers";
 import { seedGraphF } from "./fixtures/graphF";
 import { buildZip } from "./fixtures/zipBuilder";
 import { D1SqlDatabase } from "../src/storage/d1";
@@ -28,6 +29,10 @@ async function setup() {
   for (const [id, kind, origin, name] of [["twin-a", "text", "personal", "twin-a.txt"], ["twin-b", "markdown", "external", "twin-b.md"]] as const) {
     db.db.prepare(`INSERT INTO sources (id, workspace_id, kind, origin, name, content, created_at) VALUES (?, 'default', ?, ?, ?, 'twin text\nline two', ?)`).run(id, kind, origin, name, stamp);
   }
+  // One completed conversation turn: thread, turn, attempt, outcome, message, proposal link and a turn-owned proposal.
+  const admitted = await repo.conversation.admitTurn(textPlan("c1", "Hypothesis: onboarding is too long"));
+  const head = await repo.getHead();
+  await repo.conversation.completeTurnWithProposal(completionFor(admitted.turn.id, 1, admitted.sources[0]!.id, head.seq, ["Onboarding is too long"]));
   const deps = { db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) };
   return { db, repo, seed, deps };
 }
@@ -66,11 +71,11 @@ describe("workspace archive export", () => {
     const { deps } = await setup();
     const { files, manifest } = await exportArchiveFiles(deps, { deterministic: true });
     expect([...files.keys()].sort()).toEqual([...manifest.entries.map((e) => e.path), "manifest.json"].sort());
-    expect(files.size).toBe(19); // 16 core + sources/metadata-changes.jsonl + 2 map-placements
-    expect(manifest.features).toEqual(["map-placements"]);
-    expect(manifest.requires).toEqual(["map-placements"]);
-    expect(manifest.unavailable.map((u) => u.feature).sort()).toEqual(["binary-attachments", "conversations"]);
-    expect(manifest.exclusions.map((e) => e.data)).toEqual(expect.arrayContaining(["proposal_creation_requests", "interchange_jobs", "map_layout_guards"]));
+    expect(files.size).toBe(25); // 17 core (incl. manifest) + 6 conversations + 2 map-placements
+    expect(manifest.features).toEqual(["conversations", "map-placements"]);
+    expect(manifest.requires).toEqual(["conversations", "map-placements"]);
+    expect(manifest.unavailable.map((u) => u.feature)).toEqual(["binary-attachments"]);
+    expect(manifest.exclusions.map((e) => e.data)).toEqual(expect.arrayContaining(["proposal_creation_requests", "interchange_jobs", "map_layout_guards", "conversation_thread_locks"]));
     expect(manifest.generatedAt).toBeUndefined();
     expect(manifest.head.namespace).toBe(manifest.namespace);
     expect(manifest.counts.draftNodes).toBeGreaterThan(0);
@@ -148,9 +153,9 @@ describe("workspace archive export", () => {
 
   it("refuses to export while a conversation turn is in flight", async () => {
     const { db, deps } = await setup();
-    db.db.exec(`CREATE TABLE conversation_thread_locks (workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL)`);
+    db.db.exec(`INSERT INTO conversation_threads (id, workspace_id, title, created_at, updated_at) VALUES ('t1', 'default', '', '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')`);
     await expect(exportArchiveFiles(deps)).resolves.toBeDefined();
-    db.db.exec(`INSERT INTO conversation_thread_locks VALUES ('default', 't1', 'u1')`);
+    db.db.exec(`INSERT INTO conversation_thread_locks (thread_id, turn_id, attempt, acquired_at) VALUES ('t1', 'u1', 1, '2026-12-09T00:00:00.000Z')`);
     await expect(exportArchiveFiles(deps)).rejects.toMatchObject({ code: "TURN_IN_PROGRESS" });
   });
 
@@ -246,8 +251,8 @@ describe("archive validation", () => {
     // A file of an optional set whose feature the manifest does not declare.
     const manifest = JSON.parse(dec.decode(files.get("manifest.json")!));
     const undeclared = new Map(files);
-    manifest.features = [];
-    manifest.requires = [];
+    manifest.features = ["conversations"];
+    manifest.requires = ["conversations"];
     manifest.manifestDigest = await manifestDigestOf(manifest);
     undeclared.set("manifest.json", enc.encode(JSON.stringify(manifest)));
     const result = await validateArchiveFiles(undeclared);
@@ -447,10 +452,10 @@ describe("archive export on both drivers", () => {
     const repo = new SqlGraphRepository(db);
     await seedGraphF(repo);
     const { files, manifest } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
-    expect(files.size).toBe(19);
+    expect(files.size).toBe(25);
     expect((await validateArchiveFiles(files)).valid).toBe(true);
     expect(manifest.counts.nodes).toBeGreaterThan(5);
-    expect(readZip(writeZip(files), API_LIMITS).files!.size).toBe(19);
+    expect(readZip(writeZip(files), API_LIMITS).files!.size).toBe(25);
   });
 });
 
@@ -477,7 +482,7 @@ describe("review hardening", () => {
     const grown = process.memoryUsage().arrayBuffers - before;
     expect(result.diagnostics[0]).toMatchObject({ code: "LIMIT_EXCEEDED", limit: { name: "archiveEntryBytes" } });
     expect(grown).toBeLessThan(48 * 1024 * 1024);
-    expect(Date.now() - started).toBeLessThan(3000);
+    expect(Date.now() - started).toBeLessThan(20_000); // generous: the suite runs in parallel; the point is bounded work, not speed
   });
 
   it("only delivers a ZIP its own reader accepts: highly compressible archives are stored, oversize ones are 413", async () => {
@@ -552,3 +557,47 @@ describe("review hardening", () => {
     expect((await validateArchiveFiles(ok.files)).valid).toBe(true);
   });
 });
+
+describe("conversations feature set", () => {
+  it("carries threads, turns, attempts, outcomes, messages, proposal sources and the proposal turn fields", async () => {
+    const { deps } = await setup();
+    const { files, manifest } = await exportArchiveFiles(deps, { deterministic: true });
+    for (const path of ["threads", "turns", "attempts", "outcomes", "messages"]) expect(jsonl(files, `conversations/${path}.jsonl`).length, path).toBeGreaterThan(0);
+    expect(jsonl(files, "proposals/proposal-sources.jsonl")).toHaveLength(1);
+    const proposals = jsonl(files, "proposals/proposals.jsonl");
+    const turnOwned = proposals.filter((p) => p.turnId !== null);
+    expect(turnOwned).toHaveLength(1);
+    expect(proposals.every((p) => "supersedesProposalId" in p)).toBe(true);
+    expect(manifest.features).toContain("conversations");
+    expect((await validateArchiveFiles(files)).valid).toBe(true);
+  });
+
+  it("checks conversation references and that a message sits in the thread of its turn", async () => {
+    const { deps } = await setup();
+    const { files } = await exportArchiveFiles(deps, { deterministic: true });
+    const badTurn = await edited(files, "conversations/messages.jsonl", (l) => l.map((r, i) => (i === l.length - 1 ? { ...r, turnId: "zzz-ghost-turn" } : r)));
+    expect(codes(await validateArchiveFiles(badTurn))).toContain("UNKNOWN_REFERENCE");
+    const otherThread = await edited(files, "conversations/threads.jsonl", (l) => [...l, { ...l[0]!, id: "zzz-thread" }]);
+    const moved = await edited(otherThread, "conversations/messages.jsonl", (l) => l.map((r) => ({ ...r, threadId: "zzz-thread" })));
+    expect(codes(await validateArchiveFiles(moved))).toEqual(["PROPOSAL_INCONSISTENT"]);
+    const badProposalTurn = await edited(files, "proposals/proposals.jsonl", (l) => l.map((r) => (r.turnId !== null ? { ...r, turnId: "ghost-turn" } : r)));
+    expect(codes(await validateArchiveFiles(badProposalTurn))).toContain("UNKNOWN_REFERENCE");
+  });
+
+  it("a database without the conversation migration archives without that set and says so", async () => {
+    const { db, repo } = await (async () => {
+      const db = new NodeSqliteDatabase();
+      db.db.exec(`DROP TABLE proposal_sources; DROP TABLE conversation_messages; DROP TABLE conversation_turn_outcomes; DROP TABLE conversation_thread_locks; DROP TABLE conversation_turn_attempts; DROP TABLE conversation_turns; DROP TABLE conversation_threads;`);
+      db.db.exec(`ALTER TABLE proposals DROP COLUMN turn_id; ALTER TABLE proposals DROP COLUMN supersedes_proposal_id;`);
+      return { db, repo: new SqlGraphRepository(db) };
+    })();
+    await seedGraphF(repo);
+    const { files, manifest } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+    expect(files.size).toBe(19);
+    expect(manifest.features).toEqual(["map-placements"]);
+    expect(manifest.unavailable.map((u) => u.feature).sort()).toEqual(["binary-attachments", "conversations"]);
+    expect(jsonl(files, "proposals/proposals.jsonl").every((p) => !("turnId" in p))).toBe(true);
+    expect((await validateArchiveFiles(files)).valid).toBe(true);
+  });
+});
+

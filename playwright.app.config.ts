@@ -1,5 +1,7 @@
 /**
- * End-to-end checks of the real app: the built Worker on `wrangler dev` over a fresh local D1.
+ * End-to-end checks of the real app on a fresh local D1. The deployed entry (worker/index.ts) is fail-closed and always
+ * verifies Cloudflare Access, so these run the dev entry (worker/dev.ts: fixed local identity, always-failing stand-in AI)
+ * through `vite dev`.
  * Local only. Run with `pnpm exec playwright test -c playwright.app.config.ts`.
  */
 import { defineConfig } from "@playwright/test";
@@ -17,9 +19,8 @@ export default defineConfig({
   webServer: {
     command: [
       `rm -rf ${state}`,
-      "pnpm build",
-      `pnpm exec wrangler d1 migrations apply DB --local -c wrangler.jsonc --persist-to ${state}`,
-      `pnpm exec wrangler dev --local --persist-to ${state} --port ${port}`,
+      `pnpm exec wrangler d1 migrations apply DB --local -c wrangler.dev.jsonc --persist-to ${state}`,
+      `EXPLORER_PERSIST_DIR=${state} pnpm exec vite dev --port ${port} --strictPort --host localhost`,
     ].join(" && "),
     url: `http://localhost:${port}/api/capabilities`,
     reuseExistingServer: false,

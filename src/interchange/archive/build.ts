@@ -48,10 +48,11 @@ const encoder = new TextEncoder();
 function detectFeatures(tables: Set<string>): { features: Array<(typeof ARCHIVE_FEATURES)[number]>; unavailable: Array<{ feature: string; reason: string }> } {
   const features: Array<(typeof ARCHIVE_FEATURES)[number]> = [];
   const unavailable: Array<{ feature: string; reason: string }> = [{ feature: "binary-attachments", reason: "not implemented" }];
-  if (tables.has("map_placements") && tables.has("map_layout_versions")) features.push("map-placements");
-  else unavailable.push({ feature: "map-placements", reason: "the map presentation migration is not applied to this database" });
+  // Alphabetical, so the manifest does not depend on detection order.
   if (tables.has("conversation_threads")) features.push("conversations");
   else unavailable.push({ feature: "conversations", reason: "the conversation migration is not applied to this database" });
+  if (tables.has("map_placements") && tables.has("map_layout_versions")) features.push("map-placements");
+  else unavailable.push({ feature: "map-placements", reason: "the map presentation migration is not applied to this database" });
   return { features, unavailable };
 }
 
@@ -68,18 +69,19 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   const tables = new Set(tableRows.map((r) => r.name));
   const { features, unavailable } = detectFeatures(tables);
   const active = RECORD_SPECS.filter((s) => s.feature === "core" || features.includes(s.feature as (typeof ARCHIVE_FEATURES)[number]));
+  const featureSet = new Set<ArchiveFeature>(["core", ...features]);
 
   const statements: SqlStatement[] = [];
   const mark = { namespace: 0, locks: -1, first: 0 };
   statements.push({ sql: `SELECT namespace FROM workspaces WHERE workspace_id = ?`, params: [deps.workspaceId] });
   if (tables.has("conversation_thread_locks")) {
     mark.locks = statements.length;
-    statements.push({ sql: `SELECT 1 AS locked FROM conversation_thread_locks WHERE workspace_id = ? LIMIT 1`, params: [deps.workspaceId] });
+    statements.push({ sql: `SELECT 1 AS locked FROM conversation_thread_locks WHERE thread_id IN (SELECT id FROM conversation_threads WHERE workspace_id = ?) LIMIT 1`, params: [deps.workspaceId] });
   }
   mark.first = statements.length;
   for (const spec of active) {
-    const columns = [...selectColumns(spec), ...(spec.record === "source" ? ["content"] : [])];
-    statements.push({ sql: `SELECT ${columns.join(", ")} FROM ${spec.table} WHERE workspace_id = ?`, params: [deps.workspaceId] });
+    const columns = [...selectColumns(spec, featureSet), ...(spec.record === "source" ? ["content"] : [])];
+    statements.push({ sql: `SELECT ${columns.join(", ")} FROM ${spec.table} WHERE ${spec.scope ?? "workspace_id = ?"}`, params: [deps.workspaceId] });
   }
 
   let results: Array<Array<Record<string, unknown>>>;
@@ -104,7 +106,7 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
     const list: ArchiveRecord[] = [];
     for (const row of rows) {
       try {
-        const record = rowToRecord(spec, row);
+        const record = rowToRecord(spec, row, featureSet);
         if (spec.record === "source") {
           const content = row.content;
           if (typeof content !== "string") throw new Error("sources.content is not text");
@@ -178,7 +180,6 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
     exclusions: Object.entries(EXCLUDED_TABLES)
       .filter(([table]) => table !== "workspaces")
       .map(([data, reason]) => ({ data, reason }))
-      .concat(tables.has("conversation_thread_locks") ? [{ data: "conversation_thread_locks", reason: "transient lock; export refuses while one exists" }] : [])
       .sort((a, b) => (a.data < b.data ? -1 : 1)),
     unavailable,
     contentDigest: await recordContentDigest(entries),

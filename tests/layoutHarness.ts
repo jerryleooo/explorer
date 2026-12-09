@@ -4,9 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { D1SqlDatabase } from "../src/storage/d1";
 import type { SqlDatabase, SqlStatement } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
-import { app } from "../worker/index";
+import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { NodeSqliteDatabase } from "./nodeSqlite";
+
+// Auth is exercised in access.test.ts; these harnesses test the API behind it.
+const app = createApp(async (_c, next) => next());
 
 export const DRIVER_NAMES = ["NodeSqliteDatabase", "D1SqlDatabase(d1Shim)"] as const;
 export type DriverName = (typeof DRIVER_NAMES)[number];

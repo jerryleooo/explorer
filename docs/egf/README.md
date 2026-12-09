@@ -118,7 +118,7 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
 | --- | --- |
 | core (17 including the manifest) | `graph/{nodes,edges,frontiers,anchors}.jsonl`, `history/{revisions,revision-changes}.jsonl`, `proposals/{proposals,operations,review-log}.jsonl`, `sources/{sources,metadata-changes,contents}.jsonl`, `audit/{node-revisions,events,sessions}.jsonl`, `state/cursors.jsonl` |
 | `map-placements` | `view/{placements,layout-versions}.jsonl` |
-| `conversations` | reserved for #9; not on this database (listed under `unavailable`) |
+| `conversations` | `conversations/{threads,turns,attempts,outcomes,messages}.jsonl`, `proposals/proposal-sources.jsonl`, and the `turnId` / `supersedesProposalId` fields of proposals (present only with this feature). Written when the #9 tables exist; otherwise listed under `unavailable` |
 
 - Records are canonical JSON, one per line, sorted by their key, camelCase column names; `workspace_id` is implicit.
   JSON columns are parsed; when the stored text is not exactly the canonical (JCS, sorted-key) text of that value, which is

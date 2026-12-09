@@ -13,6 +13,7 @@ import {
   CONTENTS_PATH,
   MANIFEST_PATH,
   RECORD_SPECS,
+  activeColumns,
   camel,
   compareRecords,
   contentRecordSchema,
@@ -116,6 +117,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
   const manifest = parsed.data;
   const declared = new Set(manifest.features);
   const active = [...ARCHIVE_FEATURES].filter((f) => declared.has(f)) as ArchiveFeature[];
+  const featureSet = new Set<ArchiveFeature>(["core", ...active]);
 
   // ---- 2. entries: the exact allowed set
   const allowed = new Set(pathsFor(active));
@@ -166,7 +168,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
     if (!allowed.has(spec.path)) continue;
     const lines = readLines(files.get(spec.path)!, spec.path, limits, out);
     if (!lines) continue; // a limit failure ends the reading of this entry; it is reported once
-    const schema = recordSchemaFor(spec);
+    const schema = recordSchemaFor(spec, featureSet);
     const list: ArchiveRecord[] = [];
     const keys = new Set<string>();
     let previous: ArchiveRecord | null = null;
@@ -179,7 +181,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
         continue;
       }
       let consistent = true;
-      for (const col of spec.columns) {
+      for (const col of activeColumns(spec, featureSet)) {
         if (col.kind !== "json") continue;
         const field = camel(col.column);
         if (!col.nullable && record[field] === null && typeof record[`${field}Text`] !== "string") {
@@ -375,6 +377,14 @@ function checkClosure(records: Map<string, ArchiveRecord[]>, keys: Map<string, S
     if (!Array.isArray(refs)) return;
     for (const ref of refs) {
       if (typeof ref !== "string" || !sourceIds.has(ref)) out.add({ ...diag("UNKNOWN_REFERENCE", `graph/nodes.jsonl#${index + 1}/sourceRefs`, "sourceRefs names a source that is not in the archive"), entity: { type: "node", id: String(node.id) } });
+    }
+  });
+  // A message belongs to the thread of its turn (spec §6.2 step 3).
+  const turnThread = new Map((records.get("turn") ?? []).map((t) => [String(t.id), String(t.threadId)]));
+  (records.get("message") ?? []).forEach((message, index) => {
+    const thread = turnThread.get(String(message.turnId));
+    if (thread !== undefined && thread !== message.threadId) {
+      out.add({ ...diag("PROPOSAL_INCONSISTENT", `conversations/messages.jsonl#${index + 1}/threadId`, "message.threadId differs from the thread of its turn"), entity: undefined });
     }
   });
   // provenance.sourceId of current nodes and edges: what a restore will actually write (parsed value == sidecar).

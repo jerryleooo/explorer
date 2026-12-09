@@ -1,0 +1,452 @@
+import { LimitExceededError } from "../src/interchange/errors";
+import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { validateArchiveFiles } from "../src/interchange/archive/validate";
+import { encodeZip, readZip } from "../src/interchange/archive/zip";
+import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
+import { API_LIMITS } from "../src/interchange/limits";
+import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
+import { describeValidation, validateArtifact } from "../src/interchange/validate";
+import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { ConversationError } from "../src/conversation/errors";
+import { TurnService, type AiProducer } from "../src/conversation/turnService";
+import type { AccessBindings, Identity } from "./auth/access";
+import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
+import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
+import { exploreNextLayer } from "../src/import/exploreNext";
+import type { GraphExtractor } from "../src/import/extraction";
+import { HeuristicExtractor } from "../src/import/heuristicExtractor";
+import { importSource } from "../src/import/importSource";
+import { D1SqlDatabase } from "../src/storage/d1";
+import { isSchemaMigrationError } from "../src/storage/sql";
+import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
+import { accessSeam, type AccessContext } from "./access";
+import {
+  parseAcceptProposal,
+  parseExpectedReviewSeq,
+  parseAckCursor,
+  parseDecideOperations,
+  parseDiffFrom,
+  parseDiffPart,
+  parseDiffTo,
+  parseEdgeType,
+  parseEditOperation,
+  parseExplore,
+  parseFrontier,
+  parseImport,
+  parseMergeDecision,
+  parseMergeInto,
+  parseNewEdge,
+  parseNewNode,
+  parseLayoutBatch,
+  parseNodeLayout,
+  parseNodePatch,
+  parseSourcePatch,
+  parsePlacementQuery,
+  parseNonNegativeInt,
+  parsePatchProposal,
+  parseRefresh,
+  parseRetryTurn,
+  parseSubmitTurn,
+  parseTitle,
+} from "./validation";
+
+/** agentaab settings are not part of the generated Env: set with `wrangler secret put` or .dev.vars. */
+export type Bindings = Env & AccessBindings & {
+  AGENTAAB_API_URL?: string;
+  AGENTAAB_BUSINESS_SLUG?: string;
+  AGENTAAB_RUNTIME_TOKEN?: string;
+  AGENTAAB_GUEST_ID?: string;
+};
+export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase } };
+
+
+/** Reads a body with a hard byte cap, aborting as soon as it is exceeded (never buffers an oversized upload). */
+async function readCapped(request: Request, max: number): Promise<Uint8Array> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw new LimitExceededError("documentBytes", max);
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw new LimitExceededError("documentBytes", max);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>>) {
+  return {
+    valid: result.valid,
+    kind: "archive-manifest",
+    level: result.level,
+    deferred: result.deferred,
+    formatVersion: result.manifest?.formatVersion ?? null,
+    namespace: result.manifest?.namespace ?? null,
+    head: result.manifest?.head ?? null,
+    features: result.manifest?.features ?? [],
+    manifestDigest: result.manifest?.manifestDigest ?? null,
+    counts: result.counts,
+    diagnostics: result.diagnostics,
+    ...(result.truncated ? { truncated: true, total: result.total } : {}),
+  };
+}
+
+/** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer } = {}) {
+const app = new Hono<AppEnv>().basePath("/api");
+
+// Identity first: an unauthenticated request never reaches the database.
+app.use(authenticate);
+
+// The only place Workers/D1 bindings meet the domain: everything below talks to GraphRepository.
+app.use(async (c, next) => {
+  // Workspace and actor come from the access seam (#8 §13.3), never from the request body or query.
+  const access = await accessSeam.resolve(c.req.raw, c.env);
+  c.set("access", access);
+  const db = new D1SqlDatabase(c.env.DB);
+  c.set("db", db);
+  c.set("repo", new SqlGraphRepository(db, { workspaceId: access.workspaceId }));
+  c.set("namespaces", new SqlNamespaceStore(db, access.workspaceId));
+  await next();
+});
+
+app.onError((err, c) => {
+  if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
+  if (err instanceof ConversationError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, err.status);
+  if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+  if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
+  if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
+  if (err instanceof AgentaabError) return c.json({ error: err.message, code: err.code }, err.status >= 500 ? 502 : 422);
+  if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
+  if (isSchemaMigrationError(err)) {
+    console.error(err);
+    const detail = err instanceof Error ? err.message : "missing table or column";
+    return c.json(
+      {
+        error: `Database schema is out of date (${detail}). Run \`pnpm db:migrate:local\` (or \`pnpm db:migrate:remote\` for production).`,
+        code: "SCHEMA_OUT_OF_DATE",
+      },
+      500,
+    );
+  }
+  console.error(err);
+  return c.json({ error: err instanceof Error ? err.message : "internal error" }, 500);
+});
+
+function parseDiffProjection(c: { req: { query: (name: string) => string | undefined } }) {
+  const split = (raw: string | undefined) => raw?.split(",").map((part) => part.trim()).filter(Boolean);
+  const limitRaw = c.req.query("limit");
+  return {
+    domain: c.req.query("domain"),
+    kinds: split(c.req.query("kinds")),
+    entityTypes: split(c.req.query("entityTypes")),
+    limit: limitRaw === undefined ? undefined : parseNonNegativeInt(limitRaw, "limit"),
+    cursor: c.req.query("cursor"),
+  };
+}
+
+/** AI runs through the agentaab capability; without it, the no-AI structural importer is used. */
+function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined): GraphExtractor {
+  const agentaab = agentaabConfigFrom(env);
+  if (requested === "structural" || !agentaab) {
+    if (requested === "ai") throw new ValidationError("AI extraction is not configured (set AGENTAAB_BUSINESS_SLUG and AGENTAAB_RUNTIME_TOKEN)");
+    return new HeuristicExtractor();
+  }
+  return new AgentaabGraphExtractor(agentaab);
+}
+
+app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiConversation: options.ai !== undefined }));
+
+app.get("/interchange/capabilities", (c) =>
+  c.json({
+    formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch", "archive-manifest"], features: [...SUPPORTED_FEATURES] }],
+    // Archives: export and structural validation only. Restore and reviewed import are not available yet.
+    archive: { encodings: ["zip"], export: true, validation: "structural", restore: false },
+    legacy: [{ version: 1 }],
+    limits: API_LIMITS,
+  }),
+);
+
+app.get("/interchange/snapshot", async (c) => {
+  const params = parseSnapshotQuery(
+    (name) => c.req.query(name),
+    (name) => c.req.queries(name) ?? [],
+  );
+  const { snapshot, text } = await exportSnapshotText({ repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS }, params);
+  c.header("Content-Type", "application/json; charset=utf-8");
+  c.header("Content-Disposition", `attachment; filename="explorer-snapshot-r${snapshot.revision.seq}.egf.json"`);
+  return c.body(text);
+});
+
+app.get("/interchange/archive", async (c) => {
+  // A deliberate-intent guard (spec §5.3), not authentication: the file holds the full text of every source.
+  if (c.req.query("acknowledgeSensitive") !== "1") {
+    throw new ValidationError("an archive contains the full text of every source, all drafts and review history; pass acknowledgeSensitive=1 to confirm you want it");
+  }
+  const deterministic = c.req.query("deterministic");
+  if (deterministic !== undefined && deterministic !== "0" && deterministic !== "1") throw new ValidationError("deterministic must be 0 or 1");
+  const { files, manifest } = await exportArchiveFiles(
+    { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
+    { deterministic: deterministic === "1" },
+  );
+  const zip = encodeZip(files, API_LIMITS);
+  c.header("Content-Type", "application/zip");
+  c.header("Content-Disposition", `attachment; filename="explorer-archive-r${manifest.head.seq}.egf.zip"`);
+  c.header("Cache-Control", "no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  return c.body(zip as unknown as ArrayBuffer);
+});
+
+const ZIP_TYPES = new Set(["application/zip", "application/x-zip-compressed", "application/octet-stream"]);
+
+/** Dry run: validates a JSON artifact or a `.egf.zip` archive and writes nothing (spec §7.5). */
+app.post("/interchange/validate", async (c) => {
+  const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (ZIP_TYPES.has(contentType)) {
+    const bytes = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
+    const read = readZip(bytes, API_LIMITS);
+    if (!read.files) return c.json(describeArchive({ valid: false, level: "structural", deferred: [], counts: {}, diagnostics: read.diagnostics }), read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+    const result = await validateArchiveFiles(read.files, { limits: API_LIMITS });
+    return c.json(describeArchive(result), result.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+  }
+  const bytes = await readCapped(c.req.raw, API_LIMITS.documentBytes);
+  const result = await validateArtifact(bytes, { limits: API_LIMITS });
+  const body = describeValidation(result, API_LIMITS);
+  return c.json(body, result.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+});
+
+app.get("/graph", async (c) => {
+  const revParam = c.req.query("revision");
+  if (revParam !== undefined) {
+    const seq = parseNonNegativeInt(revParam, "revision");
+    return c.json(await c.var.repo.getGraphAt(seq));
+  }
+  return c.json(await c.var.repo.getGraph());
+});
+
+app.get("/revisions/head", async (c) => c.json(await c.var.repo.getHead()));
+app.get("/revisions", async (c) => {
+  const beforeSeqRaw = c.req.query("beforeSeq");
+  const limitRaw = c.req.query("limit");
+  const beforeSeq = beforeSeqRaw !== undefined ? parseNonNegativeInt(beforeSeqRaw, "beforeSeq") : undefined;
+  const limit = limitRaw !== undefined ? parseNonNegativeInt(limitRaw, "limit") : undefined;
+  return c.json(await c.var.repo.listGraphRevisions({ beforeSeq, limit }));
+});
+app.get("/revisions/at", async (c) => {
+  const time = c.req.query("time");
+  if (!time) throw new ValidationError("time is required");
+  return c.json(await c.var.repo.resolveRevisionAt(time));
+});
+app.get("/revisions/:seq", async (c) => {
+  const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
+  return c.json(await c.var.repo.getGraphRevision(seq));
+});
+
+app.get("/diff", async (c) => {
+  const fromTime = c.req.query("fromTime");
+  const toTime = c.req.query("toTime");
+  if (fromTime || toTime) {
+    if (!fromTime || !toTime) throw new ValidationError("fromTime and toTime are both required");
+    const bounds = await c.var.repo.resolveTimeRange(fromTime, toTime);
+    if (!bounds.available) return c.json(bounds);
+    const diff = await c.var.repo.diffRevisions(bounds.fromSeq ?? bounds.seq, bounds.toSeq ?? bounds.seq, parseDiffProjection(c));
+    // A later page is pinned to the first page's revisions by its cursor.
+    const pinned = { fromSeq: diff.from.seq, toSeq: diff.to.kind === "revision" ? diff.to.seq : diff.from.seq };
+    return c.json({ ...diff, ...bounds, ...pinned, empty: pinned.fromSeq === pinned.toSeq });
+  }
+  const from = parseDiffFrom(c.req.query("from"));
+  const to = parseDiffTo(c.req.query("to"));
+  return c.json(await c.var.repo.diffRevisions(from, to, parseDiffProjection(c)));
+});
+
+app.get("/comparisons/view", async (c) => {
+  const compare = c.req.query("compare");
+  if (!compare) throw new ValidationError("compare is required");
+  const layer = c.req.query("layer");
+  const part = c.req.query("part");
+  const segmentRaw = c.req.query("segment");
+  const fromRaw = c.req.query("from");
+  const toRaw = c.req.query("to");
+  return c.json(await c.var.repo.getComparisonView({
+    from: fromRaw === undefined ? undefined : parseNonNegativeInt(fromRaw, "from"),
+    to: toRaw === undefined ? undefined : parseNonNegativeInt(toRaw, "to"),
+    compare,
+    layer: layer === "accepted" || layer === "pending" || layer === "all" ? layer : undefined,
+    part: part === "original" ? "original" : undefined,
+    segment: segmentRaw === undefined ? undefined : parseNonNegativeInt(segmentRaw, "segment"),
+  }));
+});
+app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
+app.post("/cursors/last_seen/ack", async (c) => {
+  const { revisionSeq } = parseAckCursor(await c.req.json());
+  return c.json(await c.var.repo.ackCursor(revisionSeq, "last_seen"));
+});
+
+/** A replayed creation returns the stored body unchanged; only the header says it is a replay (§4.1.1). */
+function creationResponse<T extends { replayed?: boolean }>(c: Context<AppEnv>, { replayed, ...body }: T) {
+  if (replayed) c.header("Idempotency-Replayed", "true");
+  return c.json(body, 201);
+}
+
+/** Zero bytes means "no options". Anything else must be a JSON object: a garbled request must not run unconditionally. */
+async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
+  // Counted in bytes: decoding would already drop a byte order mark.
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength === 0) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new ValidationError("request body is not valid JSON");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new ValidationError("expected a JSON object");
+  return body;
+}
+
+const headerKey = (c: Context<AppEnv>) => ({ idempotencyKey: c.req.header("Idempotency-Key") || undefined });
+
+app.post("/patches", async (c) => creationResponse(c, await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json()))));
+
+app.post("/nodes", async (c) => c.json(await c.var.repo.createNode(parseNewNode(await c.req.json())), 201));
+app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.param("id"), parseNodePatch(await c.req.json()))));
+// Presentation store (#8): layout never writes graph revisions, node revisions, frontiers or cursors.
+app.get("/layout", async (c) => c.json(await c.var.repo.getPlacements(parsePlacementQuery(c.req.query()))));
+app.patch("/layout", async (c) => c.json(await c.var.repo.applyLayout(parseLayoutBatch(await c.req.json()))));
+app.patch("/nodes/:id/layout", async (c) => c.json(await c.var.repo.setNodeLayout(c.req.param("id"), parseNodeLayout(await c.req.json()))));
+app.delete("/nodes/:id", async (c) => {
+  await c.var.repo.deleteNode(c.req.param("id"));
+  return c.body(null, 204);
+});
+app.post("/nodes/:id/merge", async (c) => c.json(await c.var.repo.mergeNodes(c.req.param("id"), parseMergeInto(await c.req.json()))));
+app.post("/nodes/:id/explore", async (c) => {
+  const { useAi } = parseExplore(await optionalBody(c));
+  const agentaab = agentaabConfigFrom(c.env);
+  const extractor = useAi && agentaab ? new AgentaabGraphExtractor(agentaab) : null;
+  return creationResponse(c, await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, { ...headerKey(c), useAi }));
+});
+app.get("/nodes/:id/revisions", async (c) => c.json(await c.var.repo.listRevisions(c.req.param("id"))));
+
+app.put("/nodes/:id/frontier", async (c) => c.json(await c.var.repo.setFrontier(c.req.param("id"), parseFrontier(await c.req.json()))));
+app.delete("/nodes/:id/frontier", async (c) => c.json(await c.var.repo.clearFrontier(c.req.param("id"))));
+
+app.post("/edges", async (c) => c.json(await c.var.repo.createEdge(parseNewEdge(await c.req.json())), 201));
+app.patch("/edges/:id", async (c) => c.json(await c.var.repo.updateEdge(c.req.param("id"), parseEdgeType(await c.req.json()))));
+app.delete("/edges/:id", async (c) => {
+  await c.var.repo.deleteEdge(c.req.param("id"));
+  return c.body(null, 204);
+});
+
+app.post("/imports", async (c) => {
+  const { extractor, ...request } = parseImport(await c.req.json());
+  const submission = { ...request, ...headerKey(c), extractorChoice: extractor };
+  return creationResponse(c, await importSource(c.var.repo, extractorFor(c.env, extractor), submission));
+});
+app.get("/proposals", async (c) => c.json(await c.var.repo.listProposals()));
+app.get("/proposals/:id", async (c) => c.json(await c.var.repo.getProposal(c.req.param("id"))));
+app.get("/proposals/:id/diff", async (c) => {
+  const part = parseDiffPart(c.req.query("part"));
+  const diff = await c.var.repo.getProposalDiff(c.req.param("id"));
+  if (!diff.available || part === "all") return c.json(diff);
+  const { available, proposalId, inputBaseSeq, inputBaseKind, inputPatchHash, historyComplete } = diff;
+  const bounds = { available, proposalId, inputBaseSeq, inputBaseKind, inputPatchHash, historyComplete };
+  // `proposed` carries only immutable bounds; the other parts also say which head they were read at.
+  if (part === "proposed") return c.json({ ...bounds, proposed: diff.proposed });
+  const live = { ...bounds, reviewBaseSeq: diff.reviewBaseSeq, headSeq: diff.headSeq, resultRevisionSeqs: diff.resultRevisionSeqs };
+  return c.json({ ...live, [part]: diff[part] });
+});
+app.patch("/proposals/:id/operations/:opId", async (c) =>
+  c.json(await c.var.repo.editOperation(c.req.param("id"), c.req.param("opId"), parseEditOperation(await c.req.json()))),
+);
+app.post("/proposals/:id/decisions", async (c) =>
+  c.json(await c.var.repo.decideOperations(c.req.param("id"), parseDecideOperations(await c.req.json()))),
+);
+app.post("/proposals/:id/refresh", async (c) => {
+  const body = await optionalBody(c);
+  return c.json(await c.var.repo.refreshProposal(c.req.param("id"), parseRefresh(body, headerKey(c).idempotencyKey)));
+});
+app.post("/proposals/:id/accept", async (c) => {
+  const body = await optionalBody(c);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), parseAcceptProposal(body), options));
+});
+app.post("/proposals/:id/discard", async (c) => {
+  const body = await optionalBody(c);
+  return c.json(await c.var.repo.discardProposal(c.req.param("id"), { ...headerKey(c), ...parseExpectedReviewSeq(body) }));
+});
+app.post("/proposals/:id/merge-candidates", async (c) => {
+  const body: unknown = await c.req.json();
+  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(body);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
+});
+// ---- Conversation turns (#9 §8). A turn never writes accepted knowledge; review goes through the #6 endpoints above.
+const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: options.ai });
+
+app.get("/conversation", async (c) => {
+  const beforeSeq = c.req.query("beforeSeq");
+  const limit = c.req.query("limit");
+  return c.json(
+    await turns(c).getThread({
+      beforeSeq: beforeSeq === undefined ? undefined : parseNonNegativeInt(beforeSeq, "beforeSeq"),
+      limit: limit === undefined ? undefined : parseNonNegativeInt(limit, "limit"),
+    }),
+  );
+});
+app.post("/conversation/turns", async (c) => {
+  const { turn, replayed } = await turns(c).submit(parseSubmitTurn(await c.req.json()));
+  return replayed ? c.json({ turn, replayed: true }, 200) : c.json({ turn }, 201);
+});
+app.get("/conversation/turns", async (c) => {
+  const clientTurnId = c.req.query("clientTurnId");
+  if (!clientTurnId) throw new ValidationError("clientTurnId is required");
+  const turn = await turns(c).findTurnByClientId(clientTurnId);
+  if (!turn) throw new NotFoundError(`no turn with clientTurnId ${clientTurnId}`);
+  return c.json({ turn });
+});
+app.get("/conversation/turns/:id", async (c) => c.json({ turn: await turns(c).getTurn(c.req.param("id")) }));
+app.post("/conversation/turns/:id/retry", async (c) => {
+  const { attempt } = parseRetryTurn(await c.req.json());
+  const { turn, replayed } = await turns(c).retry(c.req.param("id"), attempt);
+  return replayed ? c.json({ turn, replayed: true }, 200) : c.json({ turn }, 201);
+});
+app.post("/conversation/turns/:id/cancel", async (c) => c.json({ turn: await turns(c).cancel(c.req.param("id")) }));
+
+app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
+app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));
+
+app.patch("/sources/:id", async (c) => c.json(await c.var.repo.updateSource(c.req.param("id"), parseSourcePatch(await c.req.json()))));
+app.get("/sources/:id/history", async (c) => c.json(await c.var.repo.listSourceHistory(c.req.param("id"))));
+
+app.get("/sessions/active", async (c) => c.json(await c.var.repo.getActiveSession()));
+app.post("/sessions", async (c) => c.json(await c.var.repo.startSession(parseTitle(await c.req.json())), 201));
+app.post("/sessions/:id/end", async (c) => c.json(await c.var.repo.endSession(c.req.param("id"))));
+
+app.get("/events", async (c) =>
+  c.json(await c.var.repo.listEvents({ entityId: c.req.query("entityId"), sessionId: c.req.query("sessionId") })),
+);
+
+app.get("/export", async (c) => {
+  const data = await c.var.repo.exportAll();
+  c.header("Content-Disposition", `attachment; filename="exploration-graph-${data.exportedAt.slice(0, 10)}.json"`);
+  return c.json(data);
+});
+
+app.notFound((c) => c.json({ error: "not found" }, 404));
+
+return app;
+}

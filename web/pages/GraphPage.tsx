@@ -9,6 +9,7 @@ import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { ImportPanel } from "../components/ImportPanel";
 import { MapSidebar } from "../components/MapSidebar";
+import { ConversationPanel, usePanelLayout } from "../conversation/ConversationPanel";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
 import { ShortcutHelp, Workspace } from "../components/Workspace";
 import { focusPath, inputPath, watchInteraction } from "../diff/arrival";
@@ -55,6 +56,7 @@ export function GraphPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [exploring, setExploring] = useState(false);
+  const panel = usePanelLayout();
 
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<NodeType>("question");
@@ -261,6 +263,11 @@ export function GraphPage() {
     );
   }
 
+  const contextCandidate = selectedNode
+    ? { key: `node:${selectedNode.id}`, label: selectedNode.title, nodeIds: [selectedNode.id], domain: selectedNode.domain || undefined }
+    : activeDomain && activeDomain !== "General"
+      ? { key: `domain:${activeDomain}`, label: activeDomain, domain: activeDomain }
+      : null;
   const exploreTargetId = selectedNode?.id ?? nodeId ?? graph.nodes.find((n) => visible.has(n.id))?.id;
   const visibleNodes = graph.nodes.filter((n) => visible.has(n.id));
   const frontierCount = visibleNodes.filter((n) => n.frontier !== null).length;
@@ -290,6 +297,8 @@ export function GraphPage() {
         onCenterNode={centerNode}
         onExploreNext={(id) => void handleExploreNext(id)}
         emptyInspector={<ShortcutHelp />}
+        conversationWidth={panel.collapsed ? 44 : panel.width}
+        conversation={<ConversationPanel layout={panel} contextCandidate={contextCandidate} />}
         leftSidebar={
           <MapSidebar
             graph={graph}
