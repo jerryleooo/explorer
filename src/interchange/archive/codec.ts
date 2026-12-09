@@ -250,7 +250,8 @@ export function rowToRecord(spec: RecordSpec, row: Row): ArchiveRecord {
           ok = false;
         }
         // The wire form is canonical JSON (keys sorted), so "same text" means the canonical text of the parsed value.
-        if (ok && canonicalize(parsed) === raw) {
+        // A JSON `null` text keeps a sidecar: on the wire a bare null means SQL NULL, so the two must stay distinguishable.
+        if (ok && parsed !== null && canonicalize(parsed) === raw) {
           out[field] = parsed;
         } else {
           // Not the text the application writes: keep it exactly, and the parsed value only when there is one.

@@ -519,4 +519,36 @@ describe("review hardening", () => {
     const result = await validateArchiveFiles(files, { limits: tiny });
     expect(result.diagnostics.find((d) => d.code === "LIMIT_EXCEEDED")).toMatchObject({ limit: { name: "jsonlLineBytes", max: 200 } });
   });
+
+  it("keeps SQL NULL and the JSON text null apart on the wire", async () => {
+    const { db, deps } = await setup();
+    // edges.metadata is NOT NULL: a JSON `null` text there must survive; causes are nullable: NULL stays NULL.
+    db.db.exec(`UPDATE edges SET metadata = 'null' WHERE rowid = (SELECT min(rowid) FROM edges)`);
+    const specEdge = RECORD_SPECS.find((s) => s.record === "edge")!;
+    const rows = await db.all<Record<string, unknown>>(`SELECT ${specEdge.columns.map((c) => c.column).join(", ")} FROM edges WHERE metadata = 'null'`);
+    expect(rows).toHaveLength(1);
+    const wire = JSON.parse(canonicalize(rowToRecord(specEdge, rows[0]!)));
+    expect(wire.metadataText).toBe("null");
+    expect(recordToRow(specEdge, wire)).toEqual(rows[0]);
+    const specChange = RECORD_SPECS.find((s) => s.record === "revision-change")!;
+    const nullable = await db.all<Record<string, unknown>>(`SELECT ${specChange.columns.map((c) => c.column).join(", ")} FROM graph_revision_changes WHERE cause IS NULL LIMIT 1`);
+    if (nullable[0]) expect(recordToRow(specChange, JSON.parse(canonicalize(rowToRecord(specChange, nullable[0]))))).toEqual(nullable[0]);
+    const text = await exportArchiveFiles(deps, { deterministic: true });
+    expect((await validateArchiveFiles(text.files)).valid).toBe(true);
+    // A required JSON column that is a bare null (no sidecar) is not restorable.
+    const bare = await edited(text.files, "graph/edges.jsonl", (l) => l.map((r, i) => (i === 0 ? { ...r, metadata: null, metadataText: undefined } : r)));
+    expect(codes(await validateArchiveFiles(bare))).toEqual(["SCHEMA_INVALID"]);
+  });
+
+  it("measures the JSONL line limit in UTF-8 bytes, at the boundary", async () => {
+    const { db, deps } = await setup();
+    // 700k CJK characters: 700k UTF-16 units but 2.1 MB on the wire (a line limit of 2 MiB).
+    const cjk = "汉".repeat(700_000);
+    db.db.prepare(`INSERT INTO sources (id, workspace_id, kind, origin, name, content, created_at) VALUES ('cjk', 'default', 'text', 'personal', 'cjk', ?, '2026-12-01T00:00:00.000Z')`).run(cjk);
+    await expect(exportArchiveFiles(deps)).rejects.toMatchObject({ code: "LIMIT_EXCEEDED", limit: "jsonlLineBytes" });
+    // Just under the limit in bytes (even though far more than a third of it in characters) is accepted.
+    db.db.prepare(`UPDATE sources SET content = ? WHERE id = 'cjk'`).run("汉".repeat(600_000));
+    const ok = await exportArchiveFiles(deps, { deterministic: true });
+    expect((await validateArchiveFiles(ok.files)).valid).toBe(true);
+  });
 });

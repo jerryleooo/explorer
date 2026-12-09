@@ -41,6 +41,7 @@ export interface ArchiveValidationResult {
 
 export const DEFERRED_CHECKS = ["history-replay", "proposal-consistency", "summaries", "historical-references"] as const;
 
+const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const MAX_DIAGNOSTICS = 1000;
 
@@ -181,6 +182,11 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
       for (const col of spec.columns) {
         if (col.kind !== "json") continue;
         const field = camel(col.column);
+        if (!col.nullable && record[field] === null && typeof record[`${field}Text`] !== "string") {
+          consistent = false;
+          out.add({ ...diag("SCHEMA_INVALID", `${spec.path}#${index + 1}/${field}`, `${field} is required and cannot be null`), ...(entityOf(spec, record) ? { entity: entityOf(spec, record) } : {}) });
+          continue;
+        }
         if (!effectiveJson(record, field).ok) {
           consistent = false;
           out.add({ ...diag("SCHEMA_INVALID", `${spec.path}#${index + 1}/${field}`, `${field} and ${field}Text describe different values`), ...(entityOf(spec, record) ? { entity: entityOf(spec, record) } : {}) });
@@ -274,7 +280,8 @@ function readLines(bytes: Uint8Array, path: string, limits: InterchangeLimits, o
   if (lines[lines.length - 1] === "") lines.pop();
   for (const [i, line] of lines.entries()) {
     if (line.length === 0) out.add(diag("SCHEMA_INVALID", `${path}#${i + 1}`, "blank line"));
-    if (line.length > limits.jsonlLineBytes) {
+    // Wire bytes, not UTF-16 units: only measure when the cheap bounds cannot decide (3 bytes per unit at most).
+    if (line.length > limits.jsonlLineBytes || (line.length * 3 > limits.jsonlLineBytes && encoder.encode(line).byteLength > limits.jsonlLineBytes)) {
       out.add(limitDiag(`${path}#${i + 1}`, `line is longer than ${limits.jsonlLineBytes}`, "jsonlLineBytes", limits.jsonlLineBytes));
       return null;
     }
