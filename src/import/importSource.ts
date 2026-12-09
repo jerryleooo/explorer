@@ -1,4 +1,4 @@
-import type { GraphRepository } from "../domain/repository";
+import type { CreationReceipt, GraphRepository } from "../domain/repository";
 import { normalizeSourceOrigin, type Proposal, type SourceKind, type SourceOrigin } from "../domain/types";
 import { sanitizeExtraction, type GraphExtractor } from "./extraction";
 import { lexicalMergeCandidates } from "./similarity";
@@ -9,12 +9,31 @@ export interface ImportRequest {
   name: string;
   content: string;
   domain?: string;
+  idempotencyKey?: string;
+  /** Extraction option as submitted; part of the request identity. */
+  extractorChoice?: "ai" | "structural";
 }
 
 export const MAX_SOURCE_CHARS = 400_000;
 
 /** Import → extract → proposed graph. Nothing touches the long-term graph until the proposal is accepted. */
-export async function importSource(repo: GraphRepository, extractor: GraphExtractor, request: ImportRequest): Promise<Proposal> {
+export async function importSource(
+  repo: GraphRepository,
+  extractor: GraphExtractor,
+  request: ImportRequest,
+): Promise<Proposal & { replayed?: boolean }> {
+  const { idempotencyKey, ...submitted } = request;
+  return repo.withCreationKey(idempotencyKey, { endpoint: "POST /api/imports", ...submitted }, (receipt) =>
+    extractAndPropose(repo, extractor, request, receipt),
+  );
+}
+
+async function extractAndPropose(
+  repo: GraphRepository,
+  extractor: GraphExtractor,
+  request: ImportRequest,
+  receipt: CreationReceipt | undefined,
+): Promise<Proposal> {
   const graph = await repo.getGraph();
   const existingIds = new Set(graph.nodes.map((n) => n.id));
   const origin = normalizeSourceOrigin(request.origin);
@@ -35,5 +54,7 @@ export async function importSource(repo: GraphRepository, extractor: GraphExtrac
     domain: request.domain?.trim() || extraction.domain,
     extraction,
     mergeCandidates: [...byKey.values()],
+    inputKind: "import",
+    receipt,
   });
 }
