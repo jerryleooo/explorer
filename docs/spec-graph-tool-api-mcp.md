@@ -24,7 +24,7 @@ The tools are exposed twice, through one implementation: a versioned REST API an
 - `main` @ `384c280`. `/api/*` has **no authentication in code**. The repository is pinned to one workspace (`"default"`). There are no users, sessions or tokens in the schema. The decided production model (#9 §13.4) is Cloudflare Access with only Jerry's identity allowed, plus Worker-side assertion checks; no Access application exists yet.
 - `GET /api/graph` returns the whole accepted graph. Existing endpoints are not suitable as agent endpoints: they are unauthenticated, unbounded and include writes.
 - #6 implementation is open (PR #14). Its `validatePatch(ops, acceptedGraph, draftNodes, draftEdges, options)` (`src/domain/patch.ts`) takes a **full** accepted graph.
-- #20's design (PR #23) defines the query service and the trusted `QueryContext` seam this design plugs into.
+- #20's design (PR #23, merged as `bce575d`, `docs/spec-graph-context-retrieval.md`) defines the query service and the trusted `QueryContext` seam this design plugs into.
 - #9's merged design consumes #21: Explorer mints a run-scoped grant for its own agentaab runs, passes it through agentaab's delegation mechanism (never the prompt), and builds the Q&A evidence set and the C5 ID scope from **#21's audit of what each tool call returned** (IDs and exact line ranges) (#9 §5.2, §6.1).
 - #16's design (PR #22) proposes a pure `validatePatchArtifact` with a diagnostic code registry and `candidateDigest` for #21 (§5.5).
 - No Cloudflare Worker or D1 database exists for Explorer, `database_id` is a placeholder, and the repository has no CI workflows.
