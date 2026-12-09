@@ -2,7 +2,7 @@
 
 - **Issue:** [jerryleooo/explorer#29](https://github.com/jerryleooo/explorer/issues/29) (body of 2026-12-08)
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) ("Graph First, Chat as Input, Diff as Feedback")
-- **Depends on (designs):** #6 [`spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (implemented, `15e073e`), #7 [`spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md), #8 [`spec-natural-exploration-map.md`](./spec-natural-exploration-map.md), #9 [`spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), #3 [`spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) / [`spec-attribution-completion.md`](./spec-attribution-completion.md), #16 (PR #22), #20 (PR #23), #21 (branch `docs/spec-graph-tool-api-mcp`), #26 (`docs/spec-graph-agent-eval-env.md`, branch `docs/spec-graph-agent-eval-env`).
+- **Depends on (designs):** #6 [`spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (implemented, `15e073e`), #7 [`spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md), #8 [`spec-natural-exploration-map.md`](./spec-natural-exploration-map.md), #9 [`spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), #3 [`spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) / [`spec-attribution-completion.md`](./spec-attribution-completion.md), #16 [`spec-open-graph-format.md`](./spec-open-graph-format.md) (merged `af837cd`), #20 [`spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged `bce575d`), #21 (PR #34, in review), #26 (`docs/spec-graph-agent-eval-env.md`, PR #36, in review).
 - **Not blocking P0 (per issue):** #15, #17, #18, P1 embeddings.
 - **Status:** Design Review (Stage 1), draft 1.
 
@@ -17,10 +17,10 @@ Explorer's proposition is a **living, user-owned knowledge map**: it keeps how r
 
 Whether any of this blocks first launch is **not decided here** (being asked of Jerry separately).
 
-### 1.1 Current state (checked 2026-12-09 against `main` @ `fdc3555`)
+### 1.1 Current state (checked 2026-12-09 against `main` @ `bce575d`)
 
 - Import of pasted/dropped notes and AI conversations into a draft proposal, review, accept, frontier home, focused graph, perspective filter, export JSON (`README.md`).
-- #6 revisions/diffs/last-seen cursor are in code; #7 review UI is a draft PR (#19); #8 layout engine slice 8A merged (PR #30); #3 S1+S2 merged (PR #31); #9, #16, #20, #21 are designs.
+- #6 revisions/diffs/last-seen cursor are in code; #7 review UI is a draft PR (#19); #8 layout engine slice 8A merged (PR #30); #3 S1+S2 merged (PR #31); #9, #16 and #20 are merged designs without implementation; #21 and #26 are designs in review (PRs #34, #36).
 - Single workspace per database; no authentication in code yet (Access middleware specified in #9 §13.4).
 - No empty-state onboarding, no demo dataset, no product usage measurement, no license file, no self-host doc.
 
