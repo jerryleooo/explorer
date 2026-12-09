@@ -1,3 +1,5 @@
+import { assembleInputComparison, assembleRevisionComparison, parseCompare } from "../domain/comparisonView";
+import type { CompareSpec, ComparisonQuery, ComparisonView } from "../domain/comparisonView";
 import { snapshotHistory, type DiffProjection, type SnapshotHistory, type TimeResolution } from "../domain/canonicalDiff";
 import {
   composeCommitted,
@@ -14,7 +16,6 @@ import {
   reconstructAnchorsFromChanges,
   reconstructGraphFromChanges,
 } from "../domain/diff";
-import { positionNear } from "../domain/graph";
 import {
   applyPatch,
   checkSelectionDependencies,
@@ -87,6 +88,41 @@ import { sanitizeClaimAttribution } from "../import/extraction";
 import { extractionToPatch, hashSourceContent } from "../import/extractionToPatch";
 import { sameClaim } from "../conversation/equivalence";
 import { LOCK_TIMEOUT_MARGIN_MS, PRODUCER_TIMEOUT_MS } from "../conversation/types";
+import {
+  HYBRID_MAP,
+  KNOWN_VIEWS,
+  normalizeSpatial,
+  planNodeLayout,
+  spatialOf,
+  type SpatialChange,
+  staleLayout,
+  type LayoutBatchInput,
+  type LayoutBatchResult,
+  type NodeLayoutInput,
+  type NodeLayoutResult,
+  type PlacementPage,
+  type PlacementQuery,
+  type SpatialState,
+} from "../domain/spatial";
+import {
+  bumpVersion,
+  decodeToken,
+  encodeToken,
+  ensurePlacementRows,
+  envelopeGuards,
+  insertPlacement,
+  isLayoutGuardError,
+  nodeGuard,
+  normalizedFromRow,
+  releaseGuard,
+  stampGuard,
+  stampMatches,
+  targetGuards,
+  writeEnvelopes,
+  writeNodeSpatial,
+  writeTargets,
+  type LayoutStamp,
+} from "./mapPlacements";
 import type { SqlDatabase, SqlStatement, SqlValue } from "./sql";
 import { SqlConversationRepository } from "./sqlConversationRepository";
 import {
@@ -199,7 +235,6 @@ export interface ProposalDraft {
   mergeCandidates: MergeCandidate[];
   producingClaimOrigin?: NewPatchProposal["producingClaimOrigin"];
   producingSpeaker?: string | null;
-  nearNodeId?: string;
   receipt?: CreationReceipt;
   receiptBody?: (result: PatchProposalResult) => unknown;
   /** Set for a conversation turn (#9): it owns the proposal, covers several source occurrences and may refine a draft. */
@@ -224,7 +259,7 @@ type OriginalPayload = Record<string, unknown> & DraftContent & { dependsOn: str
 type LayoutField = "x" | "y" | "pinned";
 const LAYOUT_FIELDS: readonly LayoutField[] = ["x", "y", "pinned"];
 const LIVE_LAYOUT: Record<LayoutField, string> = { x: "n.x", y: "n.y", pinned: "json(CASE n.pinned WHEN 1 THEN 'true' ELSE 'false' END)" };
-const NODE_PATCH_COLUMNS: ReadonlyArray<[keyof NodePatch, string]> = [
+const NODE_PATCH_COLUMNS: ReadonlyArray<[Exclude<keyof NodePatch, LayoutField>, string]> = [
   ["type", "type"],
   ["title", "title"],
   ["body", "body"],
@@ -233,9 +268,6 @@ const NODE_PATCH_COLUMNS: ReadonlyArray<[keyof NodePatch, string]> = [
   ["confidence", "confidence"],
   ["domain", "domain"],
   ["sourceRefs", "source_refs"],
-  ["x", "x"],
-  ["y", "y"],
-  ["pinned", "pinned"],
 ];
 
 export class SqlGraphRepository implements GraphRepository {
@@ -246,6 +278,7 @@ export class SqlGraphRepository implements GraphRepository {
   private readonly lockTimeoutMs: number;
   private revisionSchemaCache: boolean | null = null;
   private conversationPort: SqlConversationRepository | null = null;
+  private layoutSchemaCache: boolean | null = null;
 
   constructor(
     private readonly db: SqlDatabase,
@@ -309,6 +342,21 @@ export class SqlGraphRepository implements GraphRepository {
     );
     this.revisionSchemaCache = row !== null;
     return this.revisionSchemaCache;
+  }
+
+  /** False on a database that has not applied the map presentation migration yet; its writes then skip the mirror. */
+  private async hasLayoutSchema(): Promise<boolean> {
+    if (this.layoutSchemaCache !== null) return this.layoutSchemaCache;
+    const row = await this.db.first<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'map_placements'`);
+    this.layoutSchemaCache = row !== null;
+    return this.layoutSchemaCache;
+  }
+
+  /** Spatial writes have no safe fallback without the tables: refuse before anything is written. */
+  private async requireLayoutSchema(): Promise<void> {
+    if (!(await this.hasLayoutSchema())) {
+      throw new Error("no such table: map_placements (apply migration 0005_map_presentation.sql before writing layout)");
+    }
   }
 
   /**
@@ -494,6 +542,7 @@ export class SqlGraphRepository implements GraphRepository {
     const title = input.title.trim();
     if (!title) throw new ValidationError("title is required");
 
+    await this.hasLayoutSchema();
     return this.withManualRetry(async () => {
       const pinned = await this.pinHead();
       const parent = input.parent ? await this.requireNode(input.parent.nodeId) : null;
@@ -503,17 +552,9 @@ export class SqlGraphRepository implements GraphRepository {
 
       const ts = this.timestamp();
       const session = await this.getActiveSession();
-      let x = input.x ?? null;
-      let y = input.y ?? null;
-      if (x == null && y == null && parent && parent.x != null && parent.y != null) {
-        const siblings = await this.db.all<{ x: number | null; y: number | null }>(
-          `SELECT x, y FROM nodes WHERE workspace_id = ? AND (proposal_id IS NULL OR proposal_id = ?)`,
-          [this.ws, proposalId ?? ""],
-        );
-        const placed = positionNear({ x: parent.x, y: parent.y }, siblings);
-        x = placed.x;
-        y = placed.y;
-      }
+      // A new node is unplaced unless the caller gives an explicit canvas position; the map settles it (#8 §4.2).
+      const spatial = this.creationSpatial(input.x, input.y, input.pinned);
+      const { x, y } = spatial;
       const node: ExplorationNode = {
         id: this.newId(),
         proposalId,
@@ -530,7 +571,7 @@ export class SqlGraphRepository implements GraphRepository {
           : { origin: "personal", speaker: null, evidence: null },
         x,
         y,
-        pinned: input.pinned ?? false,
+        pinned: spatial.pinned,
         createdAt: ts,
         updatedAt: ts,
         frontier: null,
@@ -613,28 +654,49 @@ export class SqlGraphRepository implements GraphRepository {
     if (patch.confidence != null && (patch.confidence < 0 || patch.confidence > 1)) {
       throw new ValidationError("confidence must be between 0 and 1");
     }
+    // Spatial fields take the same guards as the dedicated layout route (§8.1); they never write a knowledge revision.
+    const { x, y, pinned: pin, ...knowledgePatch } = patch;
+    const change = this.legacySpatialChange(x, y, pin);
+    if (change) await this.requireLayoutSchema();
+    // A purely spatial request is not a knowledge commit, so it must not even create the #6 baseline.
+    const spatialOnly = change !== null && Object.values(knowledgePatch).every((v) => v === undefined);
 
     return this.withManualRetry(async () => {
-      const pinned = await this.pinHead();
+      const pinned = spatialOnly ? null : await this.pinHead();
       const before = await this.requireNode(id);
       const ts = this.timestamp();
-      const after: ExplorationNode = { ...before, ...patch, title: patch.title?.trim() ?? before.title, updatedAt: ts };
+      const after: ExplorationNode = { ...before, ...knowledgePatch, title: knowledgePatch.title?.trim() ?? before.title, updatedAt: ts };
       const textChanged = after.title !== before.title || after.body !== before.body;
       if (textChanged && before.authorship === "ai") after.authorship = "mixed";
       if (after.frontier) after.frontier = { ...after.frontier, lastExploredAt: ts };
 
       const knowledgeChanged = !nodeKnowledgeEqual(before, after);
+      // The server-read state is the legacy caller's compare-and-swap expectation.
+      const current = spatialOf(before);
+      const nextSpatial = change ? planNodeLayout(current, change, current) : null;
+      if (change && !knowledgeChanged) {
+        if (nextSpatial) await this.commitNodeLayout(id, current, nextSpatial, ts);
+        return this.requireNode(id);
+      }
+      if (nextSpatial) Object.assign(after, nextSpatial);
+      const moved = nextSpatial ? LAYOUT_FIELDS.filter((key) => nextSpatial[key] !== current[key]) : [];
+
       const useRevisions = before.proposalId === null && knowledgeChanged && (await this.hasRevisionSchema());
       const head = useRevisions ? pinned : null;
       const revId = useRevisions ? this.newId() : null;
       const session = await this.getActiveSession();
 
       const statements: SqlStatement[] = [];
-      let change: GraphRevisionChange | null = null;
+      let revisionChange: GraphRevisionChange | null = null;
+      const batchId = this.newId();
+      const layoutOn = nextSpatial !== null;
+      if (nextSpatial && layoutOn) {
+        statements.push(...ensurePlacementRows(this.ws, [id], ts), nodeGuard(this.ws, batchId, id, current));
+      }
 
       if (useRevisions && head && revId) {
         const nextSeq = head.seq + 1;
-        change = {
+        revisionChange = {
           id: this.newId(),
           revisionId: revId,
           revisionSeq: nextSeq,
@@ -651,22 +713,23 @@ export class SqlGraphRepository implements GraphRepository {
           to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
           label: `Rev ${nextSeq}`,
           stateAtFrom: { nodes: [before], edges: [] },
-          changes: [change],
+          changes: [revisionChange],
         }).summary;
         statements.push(this.insertGraphRevisionStmt({ id: revId, head, kind: "manual", session, summary, ts }));
       }
 
-      // Only the requested columns: layout writes skip the head CAS, so rewriting a whole pre-read row would undo
-      // whatever landed in between. Knowledge columns are written only under that CAS.
-      const written = NODE_PATCH_COLUMNS.filter(([key]) => patch[key] !== undefined && (knowledgeChanged || (LAYOUT_FIELDS as readonly string[]).includes(key)));
+      // Knowledge columns only, and only under the head CAS: layout writes skip it, so rewriting a whole pre-read row
+      // would undo whatever landed in between. Coordinates and pins are written by the layout statements instead.
+      const written = NODE_PATCH_COLUMNS.filter(([key]) => knowledgePatch[key] !== undefined && knowledgeChanged);
       const assignments: Array<[string, SqlValue]> = written.map(([key, column]) => [
         column,
-        key === "sourceRefs" ? JSON.stringify(after.sourceRefs) : key === "pinned" ? (after.pinned ? 1 : 0) : (after[key] as SqlValue),
+        key === "sourceRefs" ? JSON.stringify(after.sourceRefs) : (after[key] as SqlValue),
       ]);
       if (after.authorship !== before.authorship) assignments.push(["authorship", after.authorship]);
       assignments.push(["updated_at", ts]);
-      // Ahead of the update, so the change row reads the layout as it stands inside this batch.
-      if (change) statements.push(this.insertRevisionChangeStmt(change, LAYOUT_FIELDS.filter((key) => patch[key] !== undefined)));
+      // Ahead of the updates, so the change row reads the layout as it stands inside this batch.
+      if (revisionChange) statements.push(this.insertRevisionChangeStmt(revisionChange, moved));
+      if (nextSpatial) statements.push(...writeNodeSpatial(this.ws, id, nextSpatial, ts));
       statements.push(
         {
           sql: `UPDATE nodes SET ${assignments.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND workspace_id = ?`,
@@ -680,15 +743,58 @@ export class SqlGraphRepository implements GraphRepository {
         statements.push(this.revision(after, "human", { generationType: "human" }, session, previous, ts));
       }
       if (knowledgeChanged) statements.push(...(await this.draftEditStmts(before.proposalId, ts)));
+      if (nextSpatial && layoutOn) statements.push(releaseGuard(batchId));
 
       try {
         await this.db.batch(statements);
       } catch (err) {
+        if (isLayoutGuardError(err)) throw await this.staleNode(id);
         if ((useRevisions || before.proposalId) && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
         throw err;
       }
       return this.requireNode(id);
     });
+  }
+
+  /** The spatial part of a legacy node patch: both coordinates or neither, never null. */
+  private legacySpatialChange(x: number | null | undefined, y: number | null | undefined, pinned: boolean | undefined): SpatialChange | null {
+    if (x === undefined && y === undefined && pinned === undefined) return null;
+    if ((x === undefined) !== (y === undefined)) throw new ValidationError("x and y must be provided together");
+    if (x !== undefined && (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y))) {
+      throw new ValidationError("x and y must be finite numbers");
+    }
+    return { ...(x !== undefined ? { x, y: y as number } : {}), ...(pinned !== undefined ? { pinned } : {}) };
+  }
+
+  /** The conflict for a node whose layout moved or whose row went away between read and commit. */
+  private async staleNode(id: string): Promise<ConflictError> {
+    const row = await this.db.first<{ x: number | null; y: number | null; pinned: number }>(
+      `SELECT x, y, pinned FROM nodes WHERE workspace_id = ? AND id = ?`,
+      [this.ws, id],
+    );
+    return staleLayout(row ? normalizeSpatial({ x: row.x, y: row.y, pinned: row.pinned === 1 }) : null);
+  }
+
+  /** One guarded spatial write for a single node: placement row, `nodes` mirror and layout version in one batch. */
+  private async commitNodeLayout(id: string, expect: SpatialState, next: SpatialState, ts: string): Promise<number> {
+    const batchId = this.newId();
+    try {
+      await this.db.batch([
+        ...ensurePlacementRows(this.ws, [id], ts),
+        nodeGuard(this.ws, batchId, id, expect),
+        ...writeNodeSpatial(this.ws, id, next, ts),
+        releaseGuard(batchId),
+      ]);
+    } catch (err) {
+      if (isLayoutGuardError(err)) throw await this.staleNode(id);
+      throw err;
+    }
+    return this.layoutVersion();
+  }
+
+  private async layoutVersion(): Promise<number> {
+    const row = await this.db.first<{ version: number }>(`SELECT version FROM map_layout_versions WHERE workspace_id = ? AND view_id = ?`, [this.ws, HYBRID_MAP]);
+    return row?.version ?? 0;
   }
 
   async deleteNode(id: string): Promise<void> {
@@ -1502,7 +1608,6 @@ export class SqlGraphRepository implements GraphRepository {
       inputKind: input.inputKind ?? (input.attachTo ? "explore_next" : "import"),
       operations: adapted.operations,
       mergeCandidates: adapted.mergeCandidates,
-      nearNodeId: input.attachTo?.nodeId,
       receipt: input.receipt,
       receiptBody: (result) => result.proposal,
     });
@@ -1511,6 +1616,7 @@ export class SqlGraphRepository implements GraphRepository {
 
   /** Pre-0004 fallback used only when a legacy 0001–0003 DB has not been migrated to 0004 yet. */
   private async createProposalLegacy(input: NewProposal): Promise<Proposal> {
+    await this.hasLayoutSchema();
     const { extraction } = input;
     const ts = this.timestamp();
     const session = await this.getActiveSession();
@@ -1674,6 +1780,7 @@ export class SqlGraphRepository implements GraphRepository {
    * proposal and the turn can never be half written.
    */
   async prepareProposal(draft: ProposalDraft): Promise<PreparedProposal> {
+    await this.hasLayoutSchema();
     const { head, graph: acceptedGraph, ts, source, domain, extractor } = draft;
     const sourceId = source.id;
     const turn = draft.turn;
@@ -1685,9 +1792,6 @@ export class SqlGraphRepository implements GraphRepository {
     const proposalId = draft.proposalId ?? this.newId();
     const retainedNodes = new Set(turn?.supersedes?.retainedNodeIds ?? []);
     const retainedEdges = new Set(turn?.supersedes?.retainedEdgeIds ?? []);
-
-    const near = draft.nearNodeId ? (acceptedNodes.get(draft.nearNodeId) ?? null) : null;
-    const occupied = acceptedGraph.nodes.map((n) => ({ x: n.x, y: n.y }));
 
     const draftNodes = new Map<string, ExplorationNode>();
     const draftEdges = new Map<string, ExplorationEdge>();
@@ -1726,13 +1830,8 @@ export class SqlGraphRepository implements GraphRepository {
           const nodeSourceId = spec.sourceId ?? sourceId;
           const generationType = spec.generationType ?? "import";
           const authorship = authorshipOf(generationType);
-          let x = spec.x ?? null;
-          let y = spec.y ?? null;
-          if (x == null && y == null && near && near.x != null && near.y != null) {
-            const placed = positionNear({ x: near.x, y: near.y }, occupied);
-            ({ x, y } = placed);
-            occupied.push(placed);
-          }
+          // Drafts stay unplaced unless the patch gives both coordinates; the map settles them (#8 §4.2).
+          const { x, y } = normalizeSpatial({ x: spec.x ?? null, y: spec.y ?? null, pinned: false });
           draftNodes.set(nodeId, {
             id: nodeId,
             proposalId,
@@ -2185,8 +2284,8 @@ export class SqlGraphRepository implements GraphRepository {
     return { graph, ...drafts, anchors, changes, validSourceIds: new Set(sources.map((s) => s.id)) };
   }
 
-  /** What the input proposed: only the replayed input base and the immutable original payloads (I10). */
-  private async buildProposedDiff(proposal: Proposal): Promise<GraphDiff> {
+  /** Replays only the immutable original payloads on the recorded input base (I10), never draft rows. */
+  private async projectOriginal(proposal: Proposal) {
     const inputBase = proposal.inputBaseRevisionSeq ?? proposal.baseRevisionSeq ?? 0;
     const [baseRev, base, rows] = await Promise.all([
       this.requireGraphRevision(inputBase),
@@ -2223,6 +2322,12 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => `proposed-${proposal.id}-${n++}`,
       anchors: base.anchors,
     });
+    return { inputBase, baseRev, base, applied };
+  }
+
+  /** What the input proposed. */
+  private async buildProposedDiff(proposal: Proposal): Promise<GraphDiff> {
+    const { inputBase, baseRev, base, applied } = await this.projectOriginal(proposal);
     const proposed = computeGraphDiff({
       from: toRevisionRef(baseRev),
       to: { kind: "draft", proposalId: proposal.id, baseSeq: inputBase, headSeq: inputBase, part: "proposed", reviewLogSeq: 0 },
@@ -3566,6 +3671,97 @@ export class SqlGraphRepository implements GraphRepository {
     };
   }
 
+  async getComparisonView(query: ComparisonQuery): Promise<ComparisonView | { available: false; reason: string }> {
+    const spec = parseCompare(query.compare);
+    // Assemble at one read point: if the head or the review log moves underneath us, start over.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const point = await this.readPoint(spec);
+      const view = await this.assembleComparison(spec, query);
+      if ((await this.readPoint(spec)) === point) return view;
+    }
+    throw new ConflictError("the graph kept changing while the comparison was read; retry", "HEAD_MOVED");
+  }
+
+  private async readPoint(spec: CompareSpec): Promise<string> {
+    const head = await this.ensureBaseline();
+    if (spec.kind !== "input") return `${head.seq}`;
+    const row = await this.db.first<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), -1) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
+      [spec.proposalId],
+    );
+    const ops = await this.db.all<{ status: string; payload: string }>(
+      `SELECT status, payload FROM proposal_operations WHERE workspace_id = ? AND proposal_id = ? ORDER BY ord`,
+      [this.ws, spec.proposalId],
+    );
+    return `${head.seq}:${row?.seq ?? -1}:${ops.map((op) => `${op.status}${op.payload}`).join("|")}`;
+  }
+
+  private async assembleComparison(spec: CompareSpec, query: ComparisonQuery): Promise<ComparisonView | { available: false; reason: string }> {
+    const head = await this.ensureBaseline();
+    if (spec.kind === "input") {
+      const diff = await this.getProposalDiff(spec.proposalId);
+      if (!diff.available) return diff;
+      const seqs = new Set<number>([diff.inputBaseSeq, diff.headSeq, ...diff.resultRevisionSeqs]);
+      if (query.segment !== undefined && diff.resultRevisionSeqs.includes(query.segment)) seqs.add(query.segment - 1);
+      const graphs = new Map<number, Graph>();
+      for (const seq of seqs) graphs.set(seq, await this.getGraphAt(seq));
+      const proposal = await this.requireProposal(spec.proposalId);
+      const [{ draftNodes, draftEdges }, { operations }] = await Promise.all([
+        this.loadDraftMaps(spec.proposalId),
+        this.ensureProposalOperations(proposal),
+      ]);
+      // Exactly the operations #6 previews: pending and not blocked.
+      const blocked = new Set((diff.pending?.blocked ?? []).map((item) => item.opId));
+      const effective = operations.filter((op) => op.status === "pending" && !blocked.has(op.id));
+      const pendingAfter = applyPatch(graphs.get(diff.headSeq)!, effective, draftNodes, draftEdges, {
+        ts: proposal.createdAt,
+        revisionId: `preview:${spec.proposalId}`,
+        revisionSeq: diff.headSeq + 1,
+        newId: () => this.newId(),
+      }).nextGraph;
+      const originalAfter = query.part === "original" ? (await this.projectOriginal(proposal)).applied.nextGraph : undefined;
+      const view = assembleInputComparison({
+        diff,
+        graphs,
+        pendingAfter,
+        originalAfter,
+        layer: query.layer,
+        part: query.part,
+        segment: query.segment,
+      });
+      return { ...view, inputReview: { seq: await this.lastReviewSeq(spec.proposalId), proposal: await this.getProposal(spec.proposalId) } };
+    }
+    const fromSeq = spec.kind === "revisions" ? spec.from : (query.from ?? (await this.getCursor("last_seen")).revisionSeq);
+    const toSeq = spec.kind === "revisions" ? spec.to : (query.to ?? head.seq);
+    // diffRevisions validates the bounds, so it has to run before the snapshots are read.
+    const first = await this.diffRevisions(fromSeq, toSeq, { limit: 1000 });
+    const entries = [...first.entries];
+    for (let cursor = first.page.nextCursor; cursor; ) {
+      const page = await this.diffRevisions(fromSeq, toSeq, { limit: 1000, cursor });
+      entries.push(...page.entries);
+      cursor = page.page.nextCursor;
+    }
+    const [before, after] = await Promise.all([this.getGraphAt(fromSeq), this.getGraphAt(toSeq)]);
+    const label =
+      spec.kind === "revisions"
+        ? first.label
+        : first.historyComplete
+          ? `Since last seen (rev ${fromSeq} → ${toSeq})`
+          : `Since last seen (rev ${fromSeq} → ${toSeq}) · earlier history is not reconstructable`;
+    return assembleRevisionComparison({
+      kind: spec.kind === "last_seen" ? "since-last-seen" : "revisions",
+      fromSeq,
+      toSeq,
+      before,
+      after,
+      entries,
+      totalSummary: first.totalSummary,
+      historyComplete: first.historyComplete,
+      label,
+      headSeq: head.seq,
+    });
+  }
+
   async getCursor(name = "last_seen"): Promise<CursorStatus> {
     const head = await this.ensureBaseline();
     const row = await this.db.first<GraphCursorRow>(
@@ -3604,6 +3800,171 @@ export class SqlGraphRepository implements GraphRepository {
       throw new UnprocessableError(`cannot move cursor ${name} backwards from ${stored.revisionSeq} to ${revisionSeq}`, "CURSOR_BACKWARD");
     }
     return stored;
+  }
+
+  // ==================== Map presentation store (#8) ====================
+
+  private requireView(viewId: string): void {
+    if (!KNOWN_VIEWS.includes(viewId)) throw new ValidationError(`viewId must be one of ${KNOWN_VIEWS.join(", ")}`);
+  }
+
+  /** The versions a snapshot token is bound to, read in one statement. A missing preview proposal is not found. */
+  private async readStamp(proposalId: string | null): Promise<LayoutStamp> {
+    const row = await this.db.first<{ version: number | null; head: number | null; review: number | null; status: string | null }>(
+      `SELECT (SELECT version FROM map_layout_versions WHERE workspace_id = ? AND view_id = ?) AS version,
+              (SELECT MAX(seq) FROM graph_revisions WHERE workspace_id = ?) AS head,
+              (SELECT MAX(seq) FROM proposal_review_log WHERE proposal_id = ?) AS review,
+              (SELECT status FROM proposals WHERE workspace_id = ? AND id = ?) AS status`,
+      [this.ws, HYBRID_MAP, this.ws, proposalId, this.ws, proposalId],
+    );
+    if (proposalId !== null) {
+      if (row?.status == null) throw new NotFoundError(`proposal ${proposalId} not found`);
+      if (row.status !== "open") throw staleLayout(null, { reason: "proposal is no longer open" });
+    }
+    return { version: row?.version ?? 0, headSeq: row?.head ?? 0, proposalId, reviewSeq: proposalId === null ? 0 : (row?.review ?? 0) };
+  }
+
+  async getPlacements(query: PlacementQuery): Promise<PlacementPage> {
+    this.requireView(query.viewId);
+    await this.requireLayoutSchema();
+    const proposalId = query.proposalId ?? null;
+    const limit = Math.min(Math.max(Math.trunc(query.limit ?? 200), 1), 500);
+    let stamp: LayoutStamp;
+    let after = "";
+    if (query.cursor) {
+      const cursor = decodeCursor(query.cursor);
+      const token = cursor && decodeToken(cursor.token);
+      if (!cursor || !token) throw new ValidationError("cursor is not valid");
+      if (token.workspaceId !== this.ws || token.viewId !== query.viewId || token.stamp.proposalId !== proposalId) {
+        throw new UnprocessableError("cursor belongs to a different snapshot", "SNAPSHOT_MISMATCH");
+      }
+      stamp = token.stamp;
+      after = cursor.after;
+      if (!stampMatches(stamp, await this.readStamp(proposalId))) throw staleLayout(null, { reason: "snapshot changed" });
+    } else {
+      stamp = await this.readStamp(proposalId);
+    }
+
+    // Draft rows of other proposals are not part of this map; an unauthorized preview is simply not found above.
+    const rows = await this.db.all<NodeRow>(
+      `${NODE_SELECT} WHERE n.workspace_id = ? AND n.id > ? AND (n.proposal_id IS NULL OR n.proposal_id = ?) ORDER BY n.id LIMIT ?`,
+      [this.ws, after, proposalId, limit + 1],
+    );
+    const pageRows = rows.slice(0, limit);
+    const last = pageRows[pageRows.length - 1];
+    // Only the placements of this page's cards: retained rows of removed nodes must not widen the read.
+    const placements: Array<{ node_id: string; x: number | null; y: number | null; width: number | null; height: number | null; pinned: number }> = [];
+    for (const chunk of chunkArray(pageRows.map((r) => r.id))) {
+      placements.push(
+        ...(await this.db.all<(typeof placements)[number]>(
+          `SELECT node_id, x, y, width, height, pinned FROM map_placements
+           WHERE workspace_id = ? AND view_id = ? AND node_id IN (${chunk.map(() => "?").join(", ")})`,
+          [this.ws, query.viewId, ...chunk],
+        )),
+      );
+    }
+    const byId = new Map(placements.map((p) => [p.node_id, p]));
+    // A version that moved while the page was read means the page may mix two states.
+    if (!stampMatches(stamp, await this.readStamp(proposalId))) throw staleLayout(null, { reason: "snapshot changed" });
+
+    const items = pageRows.map((row) => {
+      const node = toNode(row);
+      const placement = byId.get(node.id);
+      const spatial = placement ? normalizedFromRow(placement) : spatialOf(node);
+      return { id: node.id, ...spatial, width: placement?.width ?? null, height: placement?.height ?? null, node };
+    });
+    const token = encodeToken(this.ws, query.viewId, stamp);
+    return {
+      viewId: query.viewId,
+      snapshotToken: token,
+      layoutVersion: stamp.version,
+      headSeq: stamp.headSeq,
+      items,
+      nextCursor: rows.length > limit && last ? encodeCursor(token, last.id) : null,
+    };
+  }
+
+  async applyLayout(input: LayoutBatchInput): Promise<LayoutBatchResult> {
+    this.requireView(input.viewId);
+    await this.requireLayoutSchema();
+    const token = decodeToken(input.snapshotToken);
+    if (!token) throw new ValidationError("snapshotToken is not valid");
+    if (token.workspaceId !== this.ws || token.viewId !== input.viewId) {
+      throw new UnprocessableError("snapshot belongs to a different workspace or view", "SNAPSHOT_MISMATCH");
+    }
+    const ids = [...input.targets.map((t) => t.id), ...input.envelopes.map((e) => e.id)];
+    if (new Set(ids).size !== ids.length) throw new ValidationError("a node can appear once per layout request");
+    await this.requireKnownNodes(ids);
+
+    const ts = this.timestamp();
+    const batchId = this.newId();
+    const { stamp } = token;
+    const statements: SqlStatement[] = [
+      ...ensurePlacementRows(this.ws, ids, ts),
+      stampGuard(this.ws, batchId, stamp),
+      ...targetGuards(this.ws, batchId, input.targets, input.mode, stamp.proposalId),
+      ...envelopeGuards(this.ws, batchId, input.envelopes, input.targets.length + 1, stamp.proposalId),
+      ...writeTargets(this.ws, input.targets, ts),
+      ...writeEnvelopes(this.ws, input.envelopes, ts, stamp.proposalId),
+      bumpVersion(this.ws),
+      releaseGuard(batchId),
+    ];
+    try {
+      await this.db.batch(statements);
+    } catch (err) {
+      if (isLayoutGuardError(err)) throw await this.staleBatch(input, stamp);
+      throw err;
+    }
+    return { updatedIds: input.targets.map((t) => t.id), layoutVersion: stamp.version + 1 };
+  }
+
+  /** Every ID must be a node of this workspace or a retained placement of one; a foreign ID is not found. */
+  private async requireKnownNodes(ids: readonly string[]): Promise<void> {
+    for (const chunk of chunkArray([...ids], 40)) {
+      const known = await this.db.all<{ id: string }>(
+        `SELECT id FROM nodes WHERE workspace_id = ? AND id IN (${chunk.map(() => "?").join(", ")})
+         UNION SELECT node_id FROM map_placements WHERE workspace_id = ? AND node_id IN (${chunk.map(() => "?").join(", ")})`,
+        [this.ws, ...chunk, this.ws, ...chunk],
+      );
+      const found = new Set(known.map((k) => k.id));
+      const missing = chunk.find((id) => !found.has(id));
+      if (missing !== undefined) throw new NotFoundError(`node ${missing} not found`);
+    }
+  }
+
+  /** The 409 for a rolled-back batch: the current version and what each target looks like now. */
+  private async staleBatch(input: LayoutBatchInput, stamp: LayoutStamp): Promise<ConflictError> {
+    const current = await this.readStamp(stamp.proposalId).catch(() => null);
+    const conflicts: Array<{ id: string; current: SpatialState | null }> = [];
+    for (const chunk of chunkArray(input.targets.map((t) => t.id))) {
+      const rows = await this.db.all<{ id: string; x: number | null; y: number | null; pinned: number }>(
+        `SELECT id, x, y, pinned FROM nodes WHERE workspace_id = ? AND id IN (${chunk.map(() => "?").join(", ")})`,
+        [this.ws, ...chunk],
+      );
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of chunk) {
+        const row = byId.get(id);
+        const target = input.targets.find((t) => t.id === id)!;
+        const state = row ? normalizeSpatial({ x: row.x, y: row.y, pinned: row.pinned === 1 }) : null;
+        if (!state || state.pinned || state.x !== target.expectX || state.y !== target.expectY) conflicts.push({ id, current: state });
+      }
+    }
+    return staleLayout(null, { layoutVersion: current?.version ?? null, headSeq: current?.headSeq ?? null, conflicts });
+  }
+
+  async setNodeLayout(id: string, input: NodeLayoutInput): Promise<NodeLayoutResult> {
+    await this.requireLayoutSchema();
+    const node = await this.getNode(id);
+    if (!node) {
+      // A node that was removed after the caller saw it is a stale write; one this workspace never had is not found.
+      const retained = await this.db.first<{ node_id: string }>(`SELECT node_id FROM map_placements WHERE workspace_id = ? AND view_id = ? AND node_id = ?`, [this.ws, HYBRID_MAP, id]);
+      if (retained) throw staleLayout(null);
+      throw new NotFoundError(`node ${id} not found`);
+    }
+    const current = spatialOf(node);
+    const next = planNodeLayout(current, input.change, input.expect);
+    if (next) await this.commitNodeLayout(id, current, next, this.timestamp());
+    return { node: (await this.getNode(id)) ?? node, layoutVersion: await this.layoutVersion() };
   }
 
   async getSource(id: string): Promise<Source> {
@@ -3731,7 +4092,7 @@ export class SqlGraphRepository implements GraphRepository {
     };
   }
 
-  /** Conversation rows, or empty lists on a database that has not applied 0005. */
+  /** Conversation rows, or empty lists on a database that has not applied 0006. */
   private async exportConversation(): Promise<Pick<GraphExport, "conversationThreads" | "conversationTurns" | "conversationMessages" | "proposalSources">> {
     const present = await this.db.first<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversation_turns'`);
     if (!present) return { conversationThreads: [], conversationTurns: [], conversationMessages: [], proposalSources: [] };
@@ -3769,6 +4130,13 @@ export class SqlGraphRepository implements GraphRepository {
       approvedByHuman: approved,
       approvedAt: approved ? ts : null,
     };
+  }
+
+  /** Both coordinates or neither; a pin needs a position. */
+  private creationSpatial(x: number | null | undefined, y: number | null | undefined, pinned: boolean | undefined): SpatialState {
+    if ((x == null) !== (y == null)) throw new ValidationError("x and y must be provided together");
+    if (pinned && x == null) throw new UnprocessableError("a node without a position cannot be pinned", "CANNOT_PIN_UNPOSITIONED");
+    return { x: x ?? null, y: y ?? null, pinned: pinned === true };
   }
 
   private async requireNode(id: string): Promise<ExplorationNode> {
@@ -4009,6 +4377,7 @@ export class SqlGraphRepository implements GraphRepository {
           ts,
         ],
       },
+      ...(this.layoutSchemaCache === false ? [] : insertPlacement(this.ws, node.id, normalizeSpatial(node), ts)),
       this.revision(node, actor, node.provenance, session, previousRevisionId, ts),
       this.event(session, actor, "created", "node", node.id, null, node, ts, revisionId),
     ];
@@ -4264,4 +4633,18 @@ function parseInstant(value: string, name: string): string {
   const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(value) ? Date.parse(value) : Number.NaN;
   if (Number.isNaN(ms)) throw new UnprocessableError(`${name} must be an ISO-8601 instant with a time zone`, "INVALID_TIME");
   return new Date(ms).toISOString();
+}
+
+function encodeCursor(token: string, after: string): string {
+  return btoa(JSON.stringify({ token, after })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeCursor(cursor: string): { token: string; after: string } | null {
+  try {
+    const padded = cursor.replace(/-/g, "+").replace(/_/g, "/");
+    const body = JSON.parse(atob(padded + "=".repeat((4 - (padded.length % 4)) % 4))) as { token?: unknown; after?: unknown };
+    return typeof body.token === "string" && typeof body.after === "string" ? { token: body.token, after: body.after } : null;
+  } catch {
+    return null;
+  }
 }

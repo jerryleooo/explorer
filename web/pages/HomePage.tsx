@@ -5,6 +5,8 @@ import { frontiersOf, groupByDomain, sortFrontiers, type FrontierNode, type Fron
 import { NODE_TYPES, type NodeType } from "../../src/domain/types";
 import { api } from "../api";
 import { ImportPanel } from "../components/ImportPanel";
+import { ArrivalBanner } from "../diff/ArrivalBanner";
+import { WhatsChangedCard } from "../diff/WhatsChanged";
 import { LEVEL_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, relativeTime } from "../labels";
 import { useStore } from "../store";
 
@@ -34,6 +36,7 @@ export function HomePage() {
 
   return (
     <main className="page home">
+      <ArrivalBanner />
       <ImportPanel domains={domains} />
 
       {proposals.length > 0 && (
@@ -53,6 +56,8 @@ export function HomePage() {
           </ul>
         </section>
       )}
+
+      <WhatsChangedCard />
 
       {hero ? (
         <section>

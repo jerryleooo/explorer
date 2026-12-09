@@ -6,17 +6,33 @@ import type {
   FrontierInput,
   Graph,
   GraphEvent,
+  GraphRevision,
   NewEdge,
   NewNode,
   NodePatch,
   NodeRevision,
+  PatchOperation,
   Proposal,
+  ProposalDiff,
   ProposalView,
   Source,
   SourceKind,
   SourceOrigin,
 } from "../src/domain/types";
 import type { ConversationThreadView, ConversationTurn } from "../src/conversation/types";
+import type { ComparisonView } from "../src/domain/comparisonView";
+import type {
+  CursorStatus,
+  DecideOperationsInput,
+  DecideOperationsResult,
+  EditOperationInput,
+  RefreshProposalResult,
+} from "../src/domain/repository";
+
+/** The review version the reader was looking at; the server refuses the write if it has moved. */
+export interface ReviewPrecondition {
+  expectedReviewSeq: number;
+}
 
 export interface SubmitTurnRequest {
   clientTurnId: string;
@@ -32,33 +48,43 @@ export interface SubmitTurnRequest {
   copyFromTurnId?: string;
 }
 
+/** Keeps the #6 error code and details (dependency lists, conflicts) for the review UI. */
 export class ApiError extends Error {
   constructor(
     message: string,
+    readonly status: number,
     readonly code?: string,
-    readonly status?: number,
-    readonly details?: Record<string, unknown>,
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: body === undefined ? extraHeaders : { "content-type": "application/json", ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
     const payload = (await res.json().catch(() => null)) as ({ error?: string; code?: string } & Record<string, unknown>) | null;
-    const { error: _error, code: _code, ...details } = payload ?? {};
-    throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, payload?.code, res.status, details);
+    throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, res.status, payload?.code, payload ?? {});
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
+  comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
+  proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
+  decide: (id: string, input: DecideOperationsInput & ReviewPrecondition) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
+  editOperation: (id: string, opId: string, input: EditOperationInput & Partial<ReviewPrecondition>) =>
+    request<PatchOperation>("PATCH", `/proposals/${id}/operations/${encodeURIComponent(opId)}`, input),
+  lastSeen: () => request<CursorStatus>("GET", "/cursors/last_seen"),
+  ackLastSeen: (revisionSeq: number) => request<CursorStatus>("POST", "/cursors/last_seen/ack", { revisionSeq }),
+  head: () => request<{ seq: number }>("GET", "/revisions/head"),
+  graphRevisions: (beforeSeq?: number) =>
+    request<GraphRevision[]>("GET", `/revisions?limit=50${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
   deleteNode: (id: string) => request<void>("DELETE", `/nodes/${id}`),
@@ -77,16 +103,23 @@ export const api = {
   submitTurn: (body: SubmitTurnRequest) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", "/conversation/turns", body),
   retryTurn: (id: string, attempt: number) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", `/conversation/turns/${id}/retry`, { attempt }),
   cancelTurn: (id: string) => request<{ turn: ConversationTurn }>("POST", `/conversation/turns/${id}/cancel`),
-  importSource: (input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" }) =>
-    request<Proposal>("POST", "/imports", input),
+  importSource: (
+    input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" },
+    idempotencyKey?: string,
+  ) => request<Proposal>("POST", "/imports", input, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
   proposals: () => request<Proposal[]>("GET", "/proposals"),
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),
   acceptProposal: (id: string, nodeIds?: string[]) =>
     request<Proposal>("POST", `/proposals/${id}/accept`, nodeIds ? { nodeIds } : undefined),
-  refreshProposal: (id: string) => request<unknown>("POST", `/proposals/${id}/refresh`, { idempotencyKey: crypto.randomUUID() }),
-  discardProposal: (id: string) => request<Proposal>("POST", `/proposals/${id}/discard`),
-  resolveMerge: (id: string, proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep") =>
-    request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, { proposedNodeId, existingNodeId, decision }),
+  refreshProposal: (id: string, input: ReviewPrecondition & { idempotencyKey: string }) =>
+    request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`, input),
+  discardProposal: (id: string, input: ReviewPrecondition, idempotencyKey: string) =>
+    request<Proposal>("POST", `/proposals/${id}/discard`, input, { "Idempotency-Key": idempotencyKey }),
+  resolveMerge: (
+    id: string,
+    input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep" },
+    idempotencyKey: string,
+  ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, { "Idempotency-Key": idempotencyKey }),
   sources: () => request<Source[]>("GET", "/sources"),
   source: (id: string) => request<Source>("GET", `/sources/${id}`),
   activeSession: () => request<ExplorationSession | null>("GET", "/sessions/active"),

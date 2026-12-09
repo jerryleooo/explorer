@@ -13,8 +13,9 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type Viewport,
 } from "@xyflow/react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { ExplorationEdge, ExplorationNode, Graph, NodeType } from "../../src/domain/types";
 import { EDGE_TYPE_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, authorshipMark } from "../labels";
 
@@ -30,6 +31,34 @@ interface CardData extends Record<string, unknown> {
   /** Long-term nodes shown inside a proposal for context. */
   existing: boolean;
   onToggleBranch?: (id: string) => void;
+  diff?: NodeDecoration;
+}
+
+/** How a node reads inside a comparison. Words and glyphs carry the meaning; colour only reinforces it. */
+export interface NodeDecoration {
+  /** e.g. "+ Added", "Δ Draft", "− Removed"; empty for unchanged context. */
+  badge: string;
+  /** Space-separated state classes: added, changed, removed, merged, frontier, draft, ghost, unchanged. */
+  tone: string;
+  /** Extra frontier or source words shown beside the badge. */
+  extra?: string[];
+  alsoChanged?: number[];
+  /** Hidden changes beneath a collapsed branch, e.g. "+3 · Δ1 · −1". */
+  aggregate?: string;
+  /** Connections elided by the Changes Only lens. */
+  elided?: number;
+  readOnly: boolean;
+}
+
+export interface EdgeDecoration {
+  badge: string;
+  tone: string;
+}
+
+export interface CameraHandle {
+  getViewport(): Viewport;
+  setViewport(viewport: Viewport, duration: number): void;
+  size(): { width: number; height: number };
 }
 
 const NODE_WIDTH = 240;
@@ -60,7 +89,7 @@ function layout(nodes: ExplorationNode[], edges: ExplorationEdge[]): Map<string,
 }
 
 function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
-  const { node, isFocus, hiddenBelow, collapsed, draft, existing, onToggleBranch } = data;
+  const { node, isFocus, hiddenBelow, collapsed, draft, existing, onToggleBranch, diff } = data;
   // Semantic zoom: far out, only the title remains, larger.
   const compact = useFlowStore((s) => s.transform[2] < 0.55);
   const mark = authorshipMark(node.authorship);
@@ -71,10 +100,19 @@ function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
   if (node.frontier) classes.push("frontier");
   if (node.pinned) classes.push("pinned");
   if (compact) classes.push("compact");
+  if (diff) classes.push(...diff.tone.split(" ").map((tone) => `diff-${tone}`));
+  const description = diff ? [node.title, diff.badge || "Unchanged", ...(diff.extra ?? []), diff.aggregate ? `hidden below: ${diff.aggregate}` : ""].filter(Boolean).join(", ") : undefined;
 
   return (
-    <div className={classes.join(" ")}>
-      <Handle type="target" position={Position.Left} />
+    <div className={classes.join(" ")} aria-label={description} role={diff ? "group" : undefined}>
+      <Handle type="target" position={Position.Left} isConnectable={!diff?.readOnly} />
+      {diff && (diff.badge || diff.extra?.length) ? (
+        <div className="diff-badges">
+          {diff.badge && <span className="diff-badge">{diff.badge}</span>}
+          {diff.extra?.map((word) => <span key={word} className="diff-badge extra">{word}</span>)}
+        </div>
+      ) : null}
+      {diff?.alsoChanged?.length ? <span className="diff-also">↻ rev {diff.alsoChanged.join(", ")}</span> : null}
       {!compact && (
         <div className="card-meta">
           <span className="type-dot" />
@@ -98,9 +136,11 @@ function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
           title={collapsed ? "Expand branch" : "Show hidden nodes"}
         >
           +{hiddenBelow} {hiddenBelow === 1 ? "node" : "nodes"}
+          {diff?.aggregate && <span className="branch-changes"> · {diff.aggregate}</span>}
         </button>
       )}
-      <Handle type="source" position={Position.Right} />
+      {diff?.elided ? <span className="diff-elided">⋯ {diff.elided} hidden {diff.elided === 1 ? "link" : "links"}</span> : null}
+      <Handle type="source" position={Position.Right} isConnectable={!diff?.readOnly} />
     </div>
   );
 }
@@ -110,6 +150,8 @@ const nodeTypes = { card: NodeCard };
 export interface GraphCanvasProps {
   graph: Graph;
   visible?: ReadonlySet<string>;
+  /** Nodes to compute positions over, when some are hidden by a view filter that must not move the others. */
+  laidOut?: ReadonlySet<string>;
   hiddenBelow?: ReadonlyMap<string, number>;
   collapsed?: ReadonlySet<string>;
   focusId?: string;
@@ -120,45 +162,91 @@ export interface GraphCanvasProps {
   onConnect: (sourceId: string, targetId: string) => void;
   onNodeMove?: (nodeId: string, x: number, y: number) => void;
   onToggleBranch?: (nodeId: string) => void;
+  /** Placement decided outside the canvas (comparisons), so filtering never moves a node. */
+  positions?: ReadonlyMap<string, { x: number; y: number }>;
+  decorations?: { nodes: ReadonlyMap<string, NodeDecoration>; edges: ReadonlyMap<string, EdgeDecoration> };
+  /** Restore this camera instead of fitting; `autoFit: false` leaves the camera to the owner. */
+  initialViewport?: Viewport;
+  autoFit?: boolean;
+  camera?: MutableRefObject<CameraHandle | null>;
+  onReady?: () => void;
+  onCameraChange?: (viewport: Viewport, byUser: boolean) => void;
+  children?: ReactNode;
 }
 
 export function GraphCanvas(props: GraphCanvasProps) {
-  const { graph, visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
-  const { setCenter, getNode } = useReactFlow();
+  const { graph, visible, laidOut = visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
+  const { positions: providedPositions, decorations, initialViewport, autoFit = true, camera, onReady, onCameraChange } = props;
+  const { setCenter, getNode, getViewport, setViewport } = useReactFlow();
+  const width = useFlowStore((s) => s.width);
+  const height = useFlowStore((s) => s.height);
+
+  useEffect(() => {
+    if (!camera) return;
+    camera.current = {
+      getViewport,
+      setViewport: (viewport, duration) => void setViewport(viewport, { duration }),
+      size: () => ({ width, height }),
+    };
+    return () => {
+      camera.current = null;
+    };
+  }, [camera, getViewport, setViewport, width, height]);
+
+  const measured = width > 0 && height > 0;
+  useEffect(() => {
+    if (measured) onReady?.();
+    // Once per mounted canvas.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measured]);
   const shownNodes = useMemo(() => graph.nodes.filter((n) => !visible || visible.has(n.id)), [graph.nodes, visible]);
   const shownIds = useMemo(() => new Set(shownNodes.map((n) => n.id)), [shownNodes]);
   const shownEdges = useMemo(
     () => graph.edges.filter((e) => shownIds.has(e.sourceId) && shownIds.has(e.targetId)),
     [graph.edges, shownIds],
   );
-  const positions = useMemo(() => layout(shownNodes, shownEdges), [shownNodes, shownEdges]);
+  const layoutNodes = useMemo(() => graph.nodes.filter((n) => !laidOut || laidOut.has(n.id)), [graph.nodes, laidOut]);
+  const positions = useMemo(() => {
+    if (providedPositions) return new Map<string, { x: number; y: number }>();
+    const ids = new Set(layoutNodes.map((n) => n.id));
+    return layout(layoutNodes, graph.edges.filter((e) => ids.has(e.sourceId) && ids.has(e.targetId)));
+  }, [providedPositions, layoutNodes, graph.edges]);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<CardData>>([]);
+  // Where each laid-out node sits, including ones a view filter currently hides.
+  const cachedPositions = useRef(new Map<string, { x: number; y: number }>());
 
   useEffect(() => {
     setNodes((previous) => {
-      // Precedence: persisted coordinates > previously dragged in session > dagre fallback.
-      const prior = new Map(previous.map((n) => [n.id, n.position]));
+      const prior = new Map(cachedPositions.current);
+      for (const n of previous) prior.set(n.id, n.position);
+      cachedPositions.current = new Map(layoutNodes.flatMap((node) => {
+        const position = prior.get(node.id) ?? positions.get(node.id);
+        return position ? [[node.id, position]] : [];
+      }));
+      const existingContext = !decorations && graph.nodes.some((n) => n.proposalId);
       return shownNodes.map((node) => ({
         id: node.id,
         type: "card",
-        draggable: !node.pinned,
+        draggable: !node.pinned && !decorations?.nodes.get(node.id)?.readOnly,
         position:
-          node.x != null && node.y != null
+          providedPositions?.get(node.id) ??
+          (node.x != null && node.y != null
             ? { x: node.x, y: node.y }
-            : (prior.get(node.id) ?? positions.get(node.id)!),
+            : (cachedPositions.current.get(node.id) ?? { x: 0, y: 0 })),
         selected: selection?.kind === "node" && selection.id === node.id,
         data: {
           node,
           isFocus: node.id === focusId,
           hiddenBelow: hiddenBelow?.get(node.id) ?? 0,
           collapsed: collapsed?.has(node.id) ?? false,
-          draft: node.proposalId !== null,
-          existing: Boolean(graph.nodes.some((n) => n.proposalId) && node.proposalId === null),
+          draft: !decorations && node.proposalId !== null,
+          existing: existingContext && node.proposalId === null,
           onToggleBranch,
+          diff: decorations?.nodes.get(node.id),
         },
       }));
     });
-  }, [shownNodes, positions, selection, focusId, hiddenBelow, collapsed, graph.nodes, onToggleBranch, setNodes]);
+  }, [shownNodes, layoutNodes, positions, providedPositions, decorations, selection, focusId, hiddenBelow, collapsed, graph.nodes, onToggleBranch, setNodes]);
 
   useEffect(() => {
     if (!centerTarget) return;
@@ -171,17 +259,21 @@ export function GraphCanvas(props: GraphCanvasProps) {
     () =>
       shownEdges.map((e) => {
         const mark = authorshipMark(e.authorship);
+        const diff = decorations?.edges.get(e.id);
+        const relation = `${EDGE_TYPE_LABEL[e.type]}${mark ? ` ${mark}` : ""}`;
+        const tones = diff ? ` ${diff.tone.split(" ").map((tone) => `diff-edge-${tone}`).join(" ")}` : "";
         return {
           id: e.id,
           source: e.sourceId,
           target: e.targetId,
-          label: `${EDGE_TYPE_LABEL[e.type]}${mark ? ` ${mark}` : ""}`,
-          className: `edge-${e.type}${e.proposalId ? " edge-draft" : ""}`,
+          label: diff?.badge ? `${diff.badge} · ${relation}` : relation,
+          ariaLabel: diff ? `Relation ${relation}, ${diff.badge || "unchanged"}` : undefined,
+          className: `edge-${e.type}${e.proposalId && !decorations ? " edge-draft" : ""}${tones}`,
           selected: selection?.kind === "edge" && selection.id === e.id,
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
         };
       }),
-    [shownEdges, selection],
+    [shownEdges, selection, decorations],
   );
 
   return (
@@ -204,15 +296,22 @@ export function GraphCanvas(props: GraphCanvasProps) {
       onEdgeClick={(_, e) => onSelect({ kind: "edge", id: e.id })}
       onPaneClick={() => onSelect(null)}
       onConnect={(c) => c.source && c.target && onConnect(c.source, c.target)}
-      fitView
+      fitView={autoFit && !initialViewport}
       fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
+      defaultViewport={initialViewport}
+      onMoveEnd={(event, viewport) => onCameraChange?.(viewport, event !== null)}
       minZoom={0.15}
       deleteKeyCode={null}
       colorMode="system"
       proOptions={{ hideAttribution: true }}
     >
       <Background gap={24} size={1} />
-      <Controls showInteractive={false} />
+      <Controls
+        showInteractive={false}
+        onZoomIn={() => onCameraChange?.(getViewport(), true)}
+        onZoomOut={() => onCameraChange?.(getViewport(), true)}
+        onFitView={() => onCameraChange?.(getViewport(), true)}
+      />
       <MiniMap
         pannable
         zoomable
@@ -224,6 +323,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
         }}
         maskColor="var(--minimap-mask, rgba(0, 0, 0, 0.08))"
       />
+      {props.children}
     </ReactFlow>
   );
 }

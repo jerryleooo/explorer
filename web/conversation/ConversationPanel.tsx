@@ -172,7 +172,7 @@ export function ConversationPanel({
       sendStructural: (turn) =>
         void submit({ clientTurnId: crypto.randomUUID(), intent: "organize", mode: "structural", copyFromTurnId: turn.id }, null),
       discard: (turn) => {
-        if (turn.proposal) void withBusy(() => api.discardProposal(turn.proposal!.id));
+        if (turn.proposal) void withBusy(() => api.discardProposal(turn.proposal!.id, { expectedReviewSeq: turn.proposal!.reviewSeq }, crypto.randomUUID()));
       },
       refine: (turn) => {
         if (!turn.proposal) return;
@@ -311,7 +311,7 @@ export function ConversationPanel({
                   >
                     {t.refine}
                   </button>
-                  <button className="btn ghost small" disabled={busyTurn} onClick={() => void withBusy(() => api.discardProposal(d.proposalId))}>
+                  <button className="btn ghost small" disabled={busyTurn} onClick={() => void withBusy(() => api.discardProposal(d.proposalId, { expectedReviewSeq: d.reviewSeq }, crypto.randomUUID()))}>
                     {t.discard}
                   </button>
                 </div>

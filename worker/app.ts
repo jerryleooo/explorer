@@ -11,6 +11,7 @@ import { importSource } from "../src/import/importSource";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
+import { accessSeam, type AccessContext } from "./access";
 import {
   parseAcceptProposal,
   parseExpectedReviewSeq,
@@ -28,7 +29,10 @@ import {
   parseMergeInto,
   parseNewEdge,
   parseNewNode,
+  parseLayoutBatch,
+  parseNodeLayout,
   parseNodePatch,
+  parsePlacementQuery,
   parseNonNegativeInt,
   parsePatchProposal,
   parseRefresh,
@@ -44,7 +48,7 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_RUNTIME_TOKEN?: string;
   AGENTAAB_GUEST_ID?: string;
 };
-export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity } };
+export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext } };
 
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
@@ -57,7 +61,10 @@ app.use(authenticate);
 
 // The only place Workers/D1 bindings meet the domain: everything below talks to GraphRepository.
 app.use(async (c, next) => {
-  c.set("repo", new SqlGraphRepository(new D1SqlDatabase(c.env.DB)));
+  // Workspace and actor come from the access seam (#8 §13.3), never from the request body or query.
+  const access = await accessSeam.resolve(c.req.raw, c.env);
+  c.set("access", access);
+  c.set("repo", new SqlGraphRepository(new D1SqlDatabase(c.env.DB), { workspaceId: access.workspaceId }));
   await next();
 });
 
@@ -151,6 +158,23 @@ app.get("/diff", async (c) => {
   return c.json(await c.var.repo.diffRevisions(from, to, parseDiffProjection(c)));
 });
 
+app.get("/comparisons/view", async (c) => {
+  const compare = c.req.query("compare");
+  if (!compare) throw new ValidationError("compare is required");
+  const layer = c.req.query("layer");
+  const part = c.req.query("part");
+  const segmentRaw = c.req.query("segment");
+  const fromRaw = c.req.query("from");
+  const toRaw = c.req.query("to");
+  return c.json(await c.var.repo.getComparisonView({
+    from: fromRaw === undefined ? undefined : parseNonNegativeInt(fromRaw, "from"),
+    to: toRaw === undefined ? undefined : parseNonNegativeInt(toRaw, "to"),
+    compare,
+    layer: layer === "accepted" || layer === "pending" || layer === "all" ? layer : undefined,
+    part: part === "original" ? "original" : undefined,
+    segment: segmentRaw === undefined ? undefined : parseNonNegativeInt(segmentRaw, "segment"),
+  }));
+});
 app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
 app.post("/cursors/last_seen/ack", async (c) => {
   const { revisionSeq } = parseAckCursor(await c.req.json());
@@ -184,6 +208,10 @@ app.post("/patches", async (c) => creationResponse(c, await c.var.repo.createPat
 
 app.post("/nodes", async (c) => c.json(await c.var.repo.createNode(parseNewNode(await c.req.json())), 201));
 app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.param("id"), parseNodePatch(await c.req.json()))));
+// Presentation store (#8): layout never writes graph revisions, node revisions, frontiers or cursors.
+app.get("/layout", async (c) => c.json(await c.var.repo.getPlacements(parsePlacementQuery(c.req.query()))));
+app.patch("/layout", async (c) => c.json(await c.var.repo.applyLayout(parseLayoutBatch(await c.req.json()))));
+app.patch("/nodes/:id/layout", async (c) => c.json(await c.var.repo.setNodeLayout(c.req.param("id"), parseNodeLayout(await c.req.json()))));
 app.delete("/nodes/:id", async (c) => {
   await c.var.repo.deleteNode(c.req.param("id"));
   return c.body(null, 204);

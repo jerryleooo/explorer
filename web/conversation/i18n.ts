@@ -36,8 +36,8 @@ export function langForText(text: string, ui: Lang): Lang {
 
 const EN = {
   panelTitle: "Conversation",
-  collapse: "Collapse conversation",
-  expand: "Open conversation",
+  collapse: "Hide conversation",
+  expand: "Show conversation",
   yourInput: "Your input",
   assistant: "Assistant · not in your map",
   committed: "Committed to your map",

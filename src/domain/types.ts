@@ -707,7 +707,7 @@ export interface GraphExport extends Graph {
   proposalReviewLog: ReviewLogEntry[];
   sourceAnchors: NodeSourceAnchor[];
   cursors: GraphCursor[];
-  /** Conversation rows (#9). Empty on a database that has not applied 0005. */
+  /** Conversation rows (#9). Empty on a database that has not applied 0006. */
   conversationThreads: ConversationThreadRecord[];
   conversationTurns: ConversationTurnRecord[];
   conversationMessages: ConversationMessageRecord[];

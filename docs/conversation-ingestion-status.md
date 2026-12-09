@@ -7,7 +7,7 @@ blocked, and how to verify it. It is not a design document.
 
 | Slice | State | Notes |
 | --- | --- | --- |
-| 1 — migration `0005_conversation_ingestion.sql`, repository, `completeTurnWithProposal` | done | number is provisional; take the next free number at merge |
+| 1 — migration `0006_conversation_ingestion.sql`, repository, `completeTurnWithProposal` | done | number is provisional; take the next free number at merge |
 | 2 — turn service, `/api/conversation/*`, structural producer, fail-closed Access entry | done | AI producers are only a port (`AiProducer`); tests use fakes |
 | 3a — composer, thread, draft tray | done | structural import; Ask is disabled |
 | 3b — canvas encodings, in-place review bar, proposal→Diff entry | **blocked** | needs #7 canvas encodings, a review bar wired to #6 decisions, and the proposal→Diff entry on `main` (#19 alone is not enough) |
@@ -32,7 +32,7 @@ DROP TABLE conversation_turn_attempts;
 DROP INDEX idx_turns_thread;
 DROP TABLE conversation_turns;
 DROP TABLE conversation_threads;
-DELETE FROM d1_migrations WHERE name = '0005_conversation_ingestion.sql';
+DELETE FROM d1_migrations WHERE name = '0006_conversation_ingestion.sql';
 ```
 
 ## How to verify locally

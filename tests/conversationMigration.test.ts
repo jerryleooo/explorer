@@ -17,11 +17,11 @@ const dir = join(import.meta.dirname, "..", "migrations");
 const apply = (db: DatabaseSync, file: string) => db.exec(readFileSync(join(dir, file), "utf8"));
 const columns = (db: DatabaseSync, table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
 
-describe.each(DRIVERS)("[%s] migration 0004 seeded -> 0005 conversation ingestion", (_name, wrap) => {
+describe.each(DRIVERS)("[%s] migration 0005 seeded -> 0006 conversation ingestion", (_name, wrap) => {
   it("is additive: existing rows and #6 reads are unchanged, new tables and columns exist, and a turn works on the migrated database", async () => {
     const raw = new DatabaseSync(":memory:");
     raw.exec("PRAGMA foreign_keys = ON");
-    for (const f of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql"]) apply(raw, f);
+    for (const f of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql", "0005_map_presentation.sql"]) apply(raw, f);
     raw.exec(`
       INSERT INTO sources (id, workspace_id, kind, origin, name, content, created_at) VALUES ('s1', 'default', 'markdown', 'personal', 'notes.md', 'Q: Is it cached?', '2026-11-01T00:00:00.000Z');
       INSERT INTO proposals (id, workspace_id, source_id, status, domain, extractor, merge_candidates, created_at, resolved_at)
@@ -34,7 +34,7 @@ describe.each(DRIVERS)("[%s] migration 0004 seeded -> 0005 conversation ingestio
       proposals: raw.prepare("SELECT id, source_id, status, domain FROM proposals").all(),
       sources: raw.prepare("SELECT * FROM sources").all(),
     };
-    apply(raw, "0005_conversation_ingestion.sql");
+    apply(raw, "0006_conversation_ingestion.sql");
 
     expect(raw.prepare("SELECT * FROM nodes ORDER BY id").all()).toEqual(before.nodes);
     expect(raw.prepare("SELECT id, source_id, status, domain FROM proposals").all()).toEqual(before.proposals);
@@ -63,10 +63,10 @@ describe.each(DRIVERS)("[%s] migration 0004 seeded -> 0005 conversation ingestio
     expect(exported.nodes.map((n) => n.id)).toContain("n1");
   });
 
-  it("a database that never applied 0005 still exports (empty conversation sections)", async () => {
+  it("a database that never applied 0006 still exports (empty conversation sections)", async () => {
     const raw = new DatabaseSync(":memory:");
     raw.exec("PRAGMA foreign_keys = ON");
-    for (const f of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql"]) apply(raw, f);
+    for (const f of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql", "0005_map_presentation.sql"]) apply(raw, f);
     const dump = await new SqlGraphRepository(wrap(raw)).exportAll();
     expect(dump.conversationThreads).toEqual([]);
     expect(dump.proposalSources).toEqual([]);

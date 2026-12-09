@@ -7,9 +7,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "e2e": "playwright test",
-    "e2e:conversation": "playwright test -c playwright.conversation.config.ts",
+    "e2e:app": "playwright test -c playwright.app.config.ts",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "cf-typegen": "wrangler types",
@@ -26,6 +26,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@cloudflare/vite-plugin": "^1.66.0",
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.6",

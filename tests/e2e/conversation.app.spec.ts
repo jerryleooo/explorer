@@ -1,15 +1,17 @@
 /**
  * Browser E2E for the conversation panel (#9 slice 3a): composer, thread, tray, retention and reload, against
- * `vite dev` on a fresh local D1 (see scripts/e2e-server.mjs). Review decisions go through the #6 API; in-place review
+ * `vite dev` on a fresh local D1 (playwright.app.config.ts). Review decisions go through the #6 API; in-place review
  * on the canvas is slice 3b and is not claimed here. ARTIFACTS_DIR=<dir> saves the screenshots (S1, S5, S11, S12, S13).
  */
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
-const BASE = "http://localhost:5201";
 const out = process.env.ARTIFACTS_DIR ?? "test-results/conversation";
 
-test.use({ viewport: { width: 1440, height: 900 }, colorScheme: "light", baseURL: BASE });
+test.use({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 test.describe.configure({ mode: "serial" });
+
+/** The app specs share one database, so counts are relative to what was there before the first write. */
+const base = { nodes: 0, head: 0, cursor: 0 };
 
 const A = "Question: Why does retention drop after day 7?\nHypothesis: Onboarding is too long";
 const A_ZH = "问题：为什么第 7 天之后留存会下降？\n假设：新手引导太长了";
@@ -27,13 +29,13 @@ const send = (page: Page) => page.getByTestId("send");
 const cards = (page: Page) => page.getByTestId("turn-card");
 
 async function get<T = any>(request: APIRequestContext, path: string): Promise<T> {
-  const res = await request.get(`${BASE}/api${path}`);
+  const res = await request.get(`/api${path}`);
   expect(res.ok(), `${path} -> ${res.status()}`).toBeTruthy();
   return res.json();
 }
 
 async function post<T = any>(request: APIRequestContext, path: string, data: unknown): Promise<T> {
-  const res = await request.post(`${BASE}/api${path}`, { data });
+  const res = await request.post(`/api${path}`, { data });
   expect(res.ok(), `${path} -> ${res.status()} ${await res.text()}`).toBeTruthy();
   return res.json();
 }
@@ -56,6 +58,9 @@ test("S1: empty map with the conversation panel open and the composer in Add to 
 });
 
 test("send A: a draft card, a tray entry, the accepted map and revision count untouched; Enter during IME composition does not submit", async ({ page, request }) => {
+  base.nodes = (await get(request, "/graph")).nodes.length;
+  base.head = (await get(request, "/revisions/head")).seq;
+  base.cursor = (await get(request, "/cursors/last_seen")).revisionSeq;
   await openMap(page);
   await textbox(page).fill(A);
   await page.getByTestId("text-origin").selectOption("personal");
@@ -75,8 +80,8 @@ test("send A: a draft card, a tray entry, the accepted map and revision count un
   await expect(textbox(page)).toHaveValue("");
   expect(new URL(page.url()).pathname).toBe("/map");
 
-  expect((await get(request, "/graph")).nodes).toHaveLength(0);
-  expect((await get(request, "/revisions/head")).seq).toBe(0);
+  expect((await get(request, "/graph")).nodes).toHaveLength(base.nodes);
+  expect((await get(request, "/revisions/head")).seq).toBe(base.head);
   const thread = await get(request, "/conversation");
   expect(thread.pendingDrafts).toHaveLength(1);
   expect(thread.turns[0].messages.find((m: any) => m.kind === "text").source.origin).toBe("personal");
@@ -88,16 +93,16 @@ test("decide through the #6 API, reload: statuses, commit marker and messages ar
   await post(request, `/proposals/${proposalId}/decisions`, { accept: "all", idempotencyKey: "e2e-accept-a" });
   await openMap(page);
   const card = cards(page).first();
-  await expect(card.getByTestId("turn-state")).toContainText("Accepted rev 1");
-  await expect(card.getByTestId("commit-marker")).toContainText("Committed rev 1 · 3 of 3 changes");
+  await expect(card.getByTestId("turn-state")).toContainText(`Accepted rev ${base.head + 1}`);
+  await expect(card.getByTestId("commit-marker")).toContainText(`Committed rev ${base.head + 1} · 3 of 3 changes`);
   await expect(page.getByTestId("tray-count")).toHaveText("0");
   const before = await card.innerText();
   await page.reload();
   await page.getByTestId("conversation-panel").waitFor();
   await expect(cards(page).first()).toHaveAttribute("data-status", "completed");
   expect(await cards(page).first().innerText()).toBe(before);
-  expect((await get(request, "/graph")).nodes).toHaveLength(2);
-  expect((await get(request, "/cursors/last_seen")).revisionSeq).toBe(0);
+  expect((await get(request, "/graph")).nodes).toHaveLength(base.nodes + 2);
+  expect((await get(request, "/cursors/last_seen")).revisionSeq).toBe(base.cursor);
 });
 
 test("S5: transcript + two attachments with per-source origin chips; both proposals are listed", async ({ page, request }) => {

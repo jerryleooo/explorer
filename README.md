@@ -9,6 +9,9 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
   *Proposed Graph* (questions, hypotheses, evidence, experiments, findings, opportunities, typed edges, frontiers).
 - **AI proposes, humans decide.** Proposals are drafts (dashed) until you review them: retype, edit, delete, reconnect
   (drag between nodes), add branches, merge duplicates, then **Accept graph**. Nothing touches the long-term graph before that.
+- **Whose perspective.** Each source has an origin, set per file when you import several at once. The map sidebar can
+  filter to *My thinking*, *External perspectives*, *AI suggestions* or *Mixed / unknown*; search follows the filter,
+  which lives in the URL (`?perspective=external,ai`) and only changes what you see.
 - **Source anchors.** Every extracted node cites line ranges; anchors are rebuilt from the real source text, so they can't
   point at text that isn't there. "Open source" jumps to the highlighted lines.
 - **Authorship ≠ approval ≠ provenance.** Nodes, edges and frontiers store `authorship` (human / ai / mixed),
@@ -23,6 +26,10 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
   "+N nodes" summaries, breadcrumbs, semantic zoom (zoomed out shows titles only), keyboard shortcuts
   (`N` add branch, `F` frontier, `↵` focus, `⌫` delete, `[`/`]` depth, `/` search).
 - **Sessions & history.** Optional exploration sessions; every mutation goes to an append-only event log.
+- **Map layout store.** Positions, pins and card envelopes live in `map_placements` (migration `0005`), separate from
+  knowledge: `GET /api/layout` (paged obstacle snapshot + token), `PATCH /api/layout` (guarded incremental / Tidy batch),
+  `PATCH /api/nodes/:id/layout` (drag, pin, unpin). Layout writes never create a graph revision. After running an older
+  build against a migrated database, run `scripts/reconcile-map-placements.sql` before writing layout again.
 - **Export.** `GET /api/export` returns the whole graph with sources, revisions, sessions and events as JSON.
 
 ## Extractors
@@ -68,7 +75,7 @@ pnpm dev            # http://localhost:5173 — runs worker/dev.ts (a fixed loca
 pnpm test
 pnpm typecheck
 node scripts/smoke-conversation.mjs http://localhost:5173   # structural conversation smoke, against `pnpm dev`
-pnpm e2e:conversation   # browser E2E for the conversation panel, on a throw-away local D1
+pnpm exec playwright test -c playwright.app.config.ts   # real app (dev entry) on a fresh local D1, incl. the conversation panel
 ```
 
 Implementation status, the migration reverse script and what is blocked: `docs/conversation-ingestion-status.md`.
