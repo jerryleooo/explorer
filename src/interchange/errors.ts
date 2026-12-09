@@ -4,6 +4,7 @@ export class LimitExceededError extends Error {
     readonly limit: string,
     readonly max: number,
     message = `${limit} exceeds the limit of ${max}`,
+    readonly code: string = "LIMIT_EXCEEDED",
   ) {
     super(message);
   }

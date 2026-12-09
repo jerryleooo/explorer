@@ -17,6 +17,16 @@ export interface InterchangeLimits {
   extensionsBytes: number;
   /** Diagnostics returned per response. */
   diagnostics: number;
+  /** Archive limits (spec §9.1). */
+  revisions: number;
+  revisionChanges: number;
+  archiveCompressedBytes: number;
+  archiveUncompressedBytes: number;
+  archiveEntryBytes: number;
+  /** Maximum uncompressed:compressed ratio, per entry and in total. */
+  compressionRatio: number;
+  /** One JSONL line, bytes. */
+  jsonlLineBytes: number;
 }
 
 const MiB = 1024 * 1024;
@@ -37,6 +47,13 @@ export const API_LIMITS: InterchangeLimits = {
   evidenceChars: 240,
   extensionsBytes: 64 * 1024,
   diagnostics: 200,
+  revisions: 100_000,
+  revisionChanges: 1_000_000,
+  archiveCompressedBytes: 25 * MiB,
+  archiveUncompressedBytes: 100 * MiB,
+  archiveEntryBytes: 25 * MiB,
+  compressionRatio: 50,
+  jsonlLineBytes: 2 * MiB,
 };
 
 export const CLI_LIMITS: InterchangeLimits = {
@@ -46,4 +63,11 @@ export const CLI_LIMITS: InterchangeLimits = {
   edges: 2_000_000,
   anchors: 2_000_000,
   operations: 50_000,
+  revisions: 1_000_000,
+  revisionChanges: 10_000_000,
+  archiveCompressedBytes: 1024 * MiB,
+  archiveUncompressedBytes: 4096 * MiB,
+  archiveEntryBytes: 1024 * MiB,
+  compressionRatio: 200,
+  jsonlLineBytes: 64 * MiB,
 };

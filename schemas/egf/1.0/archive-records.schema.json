@@ -1,0 +1,1359 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "node": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "proposalId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "question",
+            "hypothesis",
+            "evidence",
+            "experiment",
+            "finding",
+            "opportunity"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "validated",
+            "rejected",
+            "blocked",
+            "parked",
+            "low_roi",
+            "needs_more_evidence"
+          ]
+        },
+        "stopNote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "domain": {
+          "type": "string"
+        },
+        "sourceRefs": {},
+        "sourceRefsText": {
+          "type": "string"
+        },
+        "authorship": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai",
+            "mixed"
+          ]
+        },
+        "generationType": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai_extracted",
+            "ai_generated",
+            "ai_transformed",
+            "import",
+            "external_source"
+          ]
+        },
+        "provenance": {},
+        "provenanceText": {
+          "type": "string"
+        },
+        "approvedByHuman": {
+          "type": "boolean"
+        },
+        "approvedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "claimOrigin": {
+          "type": "string",
+          "enum": [
+            "personal",
+            "external",
+            "ai",
+            "mixed",
+            "unknown"
+          ]
+        },
+        "claimSpeaker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claimEvidence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claimBasis": {
+          "type": "string",
+          "enum": [
+            "source",
+            "content",
+            "model",
+            "generated",
+            "human",
+            "merge",
+            "legacy"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "proposalId",
+        "type",
+        "title",
+        "body",
+        "status",
+        "stopNote",
+        "confidence",
+        "domain",
+        "sourceRefs",
+        "authorship",
+        "generationType",
+        "provenance",
+        "approvedByHuman",
+        "approvedAt",
+        "createdAt",
+        "updatedAt",
+        "x",
+        "y",
+        "pinned",
+        "claimOrigin",
+        "claimSpeaker",
+        "claimEvidence",
+        "claimBasis"
+      ],
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "proposalId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceNodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "targetNodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "led_to",
+            "supports",
+            "contradicts",
+            "derived_from",
+            "requires",
+            "blocked_by",
+            "similar_to"
+          ]
+        },
+        "metadata": {},
+        "metadataText": {
+          "type": "string"
+        },
+        "authorship": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai",
+            "mixed"
+          ]
+        },
+        "generationType": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai_extracted",
+            "ai_generated",
+            "ai_transformed",
+            "import",
+            "external_source"
+          ]
+        },
+        "provenance": {},
+        "provenanceText": {
+          "type": "string"
+        },
+        "approvedByHuman": {
+          "type": "boolean"
+        },
+        "approvedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "proposalId",
+        "sourceNodeId",
+        "targetNodeId",
+        "type",
+        "metadata",
+        "authorship",
+        "generationType",
+        "provenance",
+        "approvedByHuman",
+        "approvedAt",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "frontier": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "potential": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncertainty": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextAction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blockedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reopenCondition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authorship": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai",
+            "mixed"
+          ]
+        },
+        "generationType": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai_extracted",
+            "ai_generated",
+            "ai_transformed",
+            "import",
+            "external_source"
+          ]
+        },
+        "approvedByHuman": {
+          "type": "boolean"
+        },
+        "lastExploredAt": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "nodeId",
+        "potential",
+        "uncertainty",
+        "nextAction",
+        "blockedBy",
+        "reopenCondition",
+        "authorship",
+        "generationType",
+        "approvedByHuman",
+        "lastExploredAt",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "anchor": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "proposalId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "sourceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "lineStart": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lineEnd": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claimOrigin": {
+          "type": "string",
+          "enum": [
+            "personal",
+            "external",
+            "ai",
+            "mixed",
+            "unknown"
+          ]
+        },
+        "claimSpeaker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claimEvidence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "proposalId",
+        "nodeId",
+        "sourceId",
+        "lineStart",
+        "lineEnd",
+        "quote",
+        "claimOrigin",
+        "claimSpeaker",
+        "claimEvidence",
+        "revisionId",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "revision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "parentSeq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewBaseSeq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewLogId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "actorType": {
+          "type": "string"
+        },
+        "proposalId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "historyComplete": {
+          "type": "boolean"
+        },
+        "summary": {},
+        "summaryText": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "parentSeq",
+        "reviewBaseSeq",
+        "reviewLogId",
+        "kind",
+        "actorType",
+        "proposalId",
+        "sessionId",
+        "historyComplete",
+        "summary",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "revision-change": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "ord": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "opId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entityType": {
+          "type": "string"
+        },
+        "entityId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "changeKind": {
+          "type": "string"
+        },
+        "cause": {},
+        "causeText": {
+          "type": "string"
+        },
+        "before": {},
+        "beforeText": {
+          "type": "string"
+        },
+        "after": {},
+        "afterText": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "revisionId",
+        "seq",
+        "ord",
+        "opId",
+        "entityType",
+        "entityId",
+        "changeKind",
+        "cause",
+        "before",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "proposal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "sourceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "status": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "extractor": {
+          "type": "string"
+        },
+        "mergeCandidates": {},
+        "mergeCandidatesText": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "resolvedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseRevisionSeq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputBaseRevisionSeq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputBaseKind": {
+          "type": "string"
+        },
+        "reviewBaseRevisionSeq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputPatchHash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sourceId",
+        "status",
+        "domain",
+        "extractor",
+        "mergeCandidates",
+        "createdAt",
+        "resolvedAt",
+        "baseRevisionSeq",
+        "inputBaseRevisionSeq",
+        "inputBaseKind",
+        "reviewBaseRevisionSeq",
+        "inputPatchHash",
+        "inputKind"
+      ],
+      "additionalProperties": false
+    },
+    "operation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "proposalId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "ord": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string"
+        },
+        "payload": {},
+        "payloadText": {
+          "type": "string"
+        },
+        "originalKind": {
+          "type": "string"
+        },
+        "originalPayload": {},
+        "originalPayloadText": {
+          "type": "string"
+        },
+        "expect": {},
+        "expectText": {
+          "type": "string"
+        },
+        "conflict": {},
+        "conflictText": {
+          "type": "string"
+        },
+        "dependsOn": {},
+        "dependsOnText": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "decision": {},
+        "decisionText": {
+          "type": "string"
+        },
+        "committedRevisionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "proposalId",
+        "ord",
+        "kind",
+        "payload",
+        "originalKind",
+        "originalPayload",
+        "expect",
+        "conflict",
+        "dependsOn",
+        "status",
+        "decision",
+        "committedRevisionId",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "review-log": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "proposalId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "type": "string"
+        },
+        "idempotencyKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestHash": {
+          "type": "string"
+        },
+        "result": {},
+        "resultText": {
+          "type": "string"
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "proposalId",
+        "seq",
+        "action",
+        "idempotencyKey",
+        "requestHash",
+        "result",
+        "revisionId",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "markdown",
+            "text",
+            "conversation"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "personal",
+            "external",
+            "mixed",
+            "unknown"
+          ]
+        },
+        "contentHash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "originalUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publishedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadataSeq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "contentDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "createdAt",
+        "origin",
+        "contentHash",
+        "author",
+        "publisher",
+        "originalUrl",
+        "publishedAt",
+        "metadataSeq",
+        "contentDigest"
+      ],
+      "additionalProperties": false
+    },
+    "source-metadata-change": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "before": {},
+        "beforeText": {
+          "type": "string"
+        },
+        "after": {},
+        "afterText": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graphRevisionSeq": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headAtWrite": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "headAsserted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceId",
+        "seq",
+        "before",
+        "after",
+        "reason",
+        "graphRevisionSeq",
+        "headAtWrite",
+        "headAsserted",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "node-revision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "previousRevisionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content": {},
+        "contentText": {
+          "type": "string"
+        },
+        "actorType": {
+          "type": "string"
+        },
+        "generationType": {
+          "type": "string",
+          "enum": [
+            "human",
+            "ai_extracted",
+            "ai_generated",
+            "ai_transformed",
+            "import",
+            "external_source"
+          ]
+        },
+        "provenance": {},
+        "provenanceText": {
+          "type": "string"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "nodeId",
+        "previousRevisionId",
+        "content",
+        "actorType",
+        "generationType",
+        "provenance",
+        "sessionId",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actorType": {
+          "type": "string"
+        },
+        "eventType": {
+          "type": "string"
+        },
+        "entityType": {
+          "type": "string"
+        },
+        "entityId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "before": {},
+        "beforeText": {
+          "type": "string"
+        },
+        "after": {},
+        "afterText": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "actorType",
+        "eventType",
+        "entityType",
+        "entityId",
+        "before",
+        "after",
+        "timestamp",
+        "revisionId"
+      ],
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "startedAt",
+        "endedAt",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "cursor": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "revisionSeq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "revisionSeq",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "placement": {
+      "type": "object",
+      "properties": {
+        "viewId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "viewId",
+        "nodeId",
+        "x",
+        "y",
+        "width",
+        "height",
+        "pinned",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "layout-version": {
+      "type": "object",
+      "properties": {
+        "viewId": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "viewId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "contentDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "contentDigest",
+        "content"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "node",
+    "edge",
+    "frontier",
+    "anchor",
+    "revision",
+    "revision-change",
+    "proposal",
+    "operation",
+    "review-log",
+    "source",
+    "source-metadata-change",
+    "node-revision",
+    "event",
+    "session",
+    "cursor",
+    "placement",
+    "layout-version",
+    "content"
+  ],
+  "additionalProperties": false
+}

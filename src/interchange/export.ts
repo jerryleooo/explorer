@@ -186,7 +186,12 @@ export async function exportSnapshotText(deps: SnapshotExportDeps, params: Snaps
   const check = await validateArtifact(text, { limits });
   const errors = check.diagnostics.filter((d) => d.severity === "error");
   if (errors.length > 0 && errors.every((d) => d.code === "LIMIT_EXCEEDED")) {
-    throw new LimitExceededError("snapshot", limits.documentBytes, `${errors[0]!.message}; use the CLI for larger exports`);
+    // The diagnostic path names the dimension ("/nodes", "/edges", "" for bytes/depth); report that dimension's own bound.
+    const first = errors[0]!;
+    const dimension = first.path.replace(/^\//, "").split("/")[0] ?? "";
+    const counted = (["nodes", "edges", "anchors", "sources", "operations"] as const).find((name) => name === dimension);
+    if (counted) throw new LimitExceededError(counted, limits[counted], `${first.message}; use the CLI for larger exports`);
+    throw new LimitExceededError("documentBytes", limits.documentBytes, `${first.message}; use the CLI for larger exports`);
   }
   if (!check.valid) {
     const bounded = boundDiagnostics(check.diagnostics, limits.diagnostics);

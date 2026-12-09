@@ -6,6 +6,9 @@ import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
 import { importSource } from "../src/import/importSource";
 import { LimitExceededError } from "../src/interchange/errors";
+import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { validateArchiveFiles } from "../src/interchange/archive/validate";
+import { readZip, writeZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
@@ -50,7 +53,7 @@ type Bindings = Env & {
   AGENTAAB_RUNTIME_TOKEN?: string;
   AGENTAAB_GUEST_ID?: string;
 };
-type AppEnv = { Bindings: Bindings; Variables: { repo: GraphRepository; access: AccessContext; namespaces: SqlNamespaceStore } };
+type AppEnv = { Bindings: Bindings; Variables: { repo: GraphRepository; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase } };
 
 /** Reads a body with a hard byte cap, aborting as soon as it is exceeded (never buffers an oversized upload). */
 async function readCapped(request: Request, max: number): Promise<Uint8Array> {
@@ -79,6 +82,23 @@ async function readCapped(request: Request, max: number): Promise<Uint8Array> {
   return out;
 }
 
+function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>>) {
+  return {
+    valid: result.valid,
+    kind: "archive-manifest",
+    level: result.level,
+    deferred: result.deferred,
+    formatVersion: result.manifest?.formatVersion ?? null,
+    namespace: result.manifest?.namespace ?? null,
+    head: result.manifest?.head ?? null,
+    features: result.manifest?.features ?? [],
+    manifestDigest: result.manifest?.manifestDigest ?? null,
+    counts: result.counts,
+    diagnostics: result.diagnostics,
+    ...(result.truncated ? { truncated: true, total: result.total } : {}),
+  };
+}
+
 const app = new Hono<AppEnv>().basePath("/api");
 
 // The only place Workers/D1 bindings meet the domain: everything below talks to GraphRepository.
@@ -86,13 +106,14 @@ app.use(async (c, next) => {
   const access = await accessSeam.resolve(c.req.raw, c.env);
   c.set("access", access);
   const db = new D1SqlDatabase(c.env.DB);
+  c.set("db", db);
   c.set("repo", new SqlGraphRepository(db, { workspaceId: access.workspaceId }));
   c.set("namespaces", new SqlNamespaceStore(db, access.workspaceId));
   await next();
 });
 
 app.onError((err, c) => {
-  if (err instanceof LimitExceededError) return c.json({ error: err.message, code: "LIMIT_EXCEEDED", limit: err.limit, max: err.max }, 413);
+  if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
   if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
@@ -139,7 +160,9 @@ app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env)
 
 app.get("/interchange/capabilities", (c) =>
   c.json({
-    formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch"], features: [...SUPPORTED_FEATURES] }],
+    formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch", "archive-manifest"], features: [...SUPPORTED_FEATURES] }],
+    // Archives: export and structural validation only. Restore and reviewed import are not available yet.
+    archive: { encodings: ["zip"], export: true, validation: "structural", restore: false },
     legacy: [{ version: 1 }],
     limits: API_LIMITS,
   }),
@@ -156,8 +179,40 @@ app.get("/interchange/snapshot", async (c) => {
   return c.body(text);
 });
 
-/** Dry run: validates any JSON artifact and writes nothing (spec §7.5). */
+app.get("/interchange/archive", async (c) => {
+  // A deliberate-intent guard (spec §5.3), not authentication: the file holds the full text of every source.
+  if (c.req.query("acknowledgeSensitive") !== "1") {
+    throw new ValidationError("an archive contains the full text of every source, all drafts and review history; pass acknowledgeSensitive=1 to confirm you want it");
+  }
+  const deterministic = c.req.query("deterministic");
+  if (deterministic !== undefined && deterministic !== "0" && deterministic !== "1") throw new ValidationError("deterministic must be 0 or 1");
+  const { files, manifest } = await exportArchiveFiles(
+    { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
+    { deterministic: deterministic === "1" },
+  );
+  const zip = writeZip(files);
+  if (zip.byteLength > API_LIMITS.archiveCompressedBytes) {
+    throw new LimitExceededError("archiveCompressedBytes", API_LIMITS.archiveCompressedBytes, `the archive is ${zip.byteLength} bytes; use the CLI for larger workspaces`, "ARCHIVE_TOO_LARGE_FOR_API");
+  }
+  c.header("Content-Type", "application/zip");
+  c.header("Content-Disposition", `attachment; filename="explorer-archive-r${manifest.head.seq}.egf.zip"`);
+  c.header("Cache-Control", "no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  return c.body(zip as unknown as ArrayBuffer);
+});
+
+const ZIP_TYPES = new Set(["application/zip", "application/x-zip-compressed", "application/octet-stream"]);
+
+/** Dry run: validates a JSON artifact or a `.egf.zip` archive and writes nothing (spec §7.5). */
 app.post("/interchange/validate", async (c) => {
+  const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (ZIP_TYPES.has(contentType)) {
+    const bytes = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
+    const read = readZip(bytes, API_LIMITS);
+    if (!read.files) return c.json(describeArchive({ valid: false, level: "structural", deferred: [], counts: {}, diagnostics: read.diagnostics }), read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+    const result = await validateArchiveFiles(read.files, { limits: API_LIMITS });
+    return c.json(describeArchive(result));
+  }
   const bytes = await readCapped(c.req.raw, API_LIMITS.documentBytes);
   const result = await validateArtifact(bytes, { limits: API_LIMITS });
   const body = describeValidation(result, API_LIMITS);

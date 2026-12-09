@@ -339,7 +339,7 @@ export class ConflictError extends Error {
     message: string,
     readonly code:
       | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
-      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION",
+      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

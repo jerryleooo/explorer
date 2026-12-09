@@ -1,13 +1,14 @@
-# Explorer Graph Format (EGF) 1.0 — Snapshot & Patch
+# Explorer Graph Format (EGF) 1.0 — Snapshot, Patch & Workspace Archive
 
 Design: [`docs/spec-open-graph-format.md`](../spec-open-graph-format.md) (#16). This document describes what is
 **implemented**; the JSON Schemas under [`schemas/egf/1.0/`](../../schemas/egf/1.0) are the machine contract and are
 generated from `src/interchange/schema.ts` (`pnpm schemas:generate`; a test fails if they drift). Names and file
 extensions are provisional.
 
-Implemented in this slice (Phase A1): the envelope, the **Snapshot** and **Patch** kinds, canonical serialization and
-digests, validation, the legacy `GraphExport v1` reader, snapshot export (API + CLI) and the lineage namespace.
-Not yet implemented (later slices): the Workspace Archive (`archive-manifest`), restore, reviewed import, UI.
+Implemented so far: the envelope, the **Snapshot** and **Patch** kinds, canonical serialization and digests,
+validation, the legacy `GraphExport v1` reader, snapshot export (API + CLI) and the lineage namespace (Phase A1), and
+the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2).
+Not yet implemented (later slices): restore, reviewed import, UI.
 
 ## Envelope
 
@@ -51,13 +52,14 @@ Records are sorted by ID so equal content gives equal bytes. Drafts and proposal
 
 **Source details** follow #3 §7: naming `revision=r` is **fixed** (baseline plus corrections committed with or before `r`, so it
 never drifts, even when `r` is head); `revision=head` (or no `revision`) is **live** (current values) and records the
-`cutoff` per source. Passing `revision=r` together with `sourceMetadataCutoff={…}` replays a live export byte for byte;
-a cutoff that does not exist or postdates `r` is a `400`. A snapshot carries no correction history, and `history: "from-baseline"` says
+`cutoff` per source. Passing `revision=r` together with `sourceMetadataCutoff={…}` replays a live export; the replay is
+byte for byte only when **all** of these hold: the original export has `sourceMetadata.replayable = true`, both exports
+are `deterministic=1`, and scope, filters and layout options are the same. A live layout export (`revision=head` with
+`layout=1`) has `replayable = false` (below). A cutoff that does not exist or postdates `r` is a `400`. A snapshot carries no correction history, and `history: "from-baseline"` says
 so explicitly: a source's details before its first recorded correction are its baseline values, not a recorded history.
 **Replay boundary:** `replayable` is `false` when the export carries `layout:live`, because placements are mutable view
 state that is not versioned; replaying such an export with its `cutoff` reproduces the knowledge and source details,
-and `layout=1` on the replay yields the recorded hints (`layout:historical-hint`) instead of the live positions. An
-export without live layout replays byte for byte.
+and `layout=1` on the replay yields only the recorded hints (`layout:historical-hint`), never the live positions.
 
 **Layout** (`layout=1`) is view state, never knowledge. `revision=head` carries the live Hybrid Map placement of #8
 (`features: ["layout:live"]`, read under the placement snapshot token); an explicit revision carries the position hint recorded in that revision's change
@@ -93,6 +95,61 @@ the artifact. It writes nothing. Diagnostics carry a stable `code`, a JSON Point
   invalid; over-size exports are `413 LIMIT_EXCEEDED` on the API (use the CLI, whose limits are higher).
 - `GET /api/interchange/capabilities` lists versions, kinds, features, the legacy reader and the limits.
 
+## Workspace Archive
+
+A lossless, restorable copy of one workspace: **every** persisted row (accepted and draft), the #6 history, proposals
+and review log, sources with their full text, the audit tables and the map presentation state. Two equivalent
+encodings with the same relative paths: a ZIP (`.egf.zip`, manifest first) and a plain directory (`egf export archive -o <dir>`).
+
+```
+GET  /api/interchange/archive?acknowledgeSensitive=1[&deterministic=1]     → application/zip
+POST /api/interchange/validate   (Content-Type: application/zip)           → structural validation, writes nothing
+pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <file.egf.zip | new dir>
+pnpm egf validate <file.egf.zip | archive directory>
+```
+
+The archive contains the full text of every imported source, all drafts and the review history, and no passwords or
+API keys. `acknowledgeSensitive=1` is a deliberate-intent guard, not authentication.
+
+**Entries** (exact allowed set; `manifest.features` lists the optional sets present, and a set's files without its
+feature, or any other file, are `UNEXPECTED_ENTRY`):
+
+| Set | Paths |
+| --- | --- |
+| core (17 including the manifest) | `graph/{nodes,edges,frontiers,anchors}.jsonl`, `history/{revisions,revision-changes}.jsonl`, `proposals/{proposals,operations,review-log}.jsonl`, `sources/{sources,metadata-changes,contents}.jsonl`, `audit/{node-revisions,events,sessions}.jsonl`, `state/cursors.jsonl` |
+| `map-placements` | `view/{placements,layout-versions}.jsonl` |
+| `conversations` | reserved for #9; not on this database (listed under `unavailable`) |
+
+- Records are canonical JSON, one per line, sorted by their key, camelCase column names; `workspace_id` is implicit.
+  JSON columns are parsed; when the stored text is not exactly what `JSON.stringify` of that value produces, the record
+  also carries `<field>Text` so a restore can write the identical text back.
+- `sources/sources.jsonl` has one record per source row (identity is never merged); `sources/contents.jsonl` holds each
+  distinct exact text once, keyed by `contentDigest` (`sha256:` of the UTF-8 bytes). A source's stored `contentHash`
+  (the normalized-text hash of the importer, possibly null on legacy rows) is carried unchanged beside it.
+- `manifest.json` adds `head`, `baseline`, `entries` (path, record type, count, bytes, sha256), `counts`, `exclusions`,
+  `unavailable`, `contentDigest` (the record files only) and `manifestDigest` (everything a restore depends on,
+  without `generatedAt`). `deterministic=1` omits `generatedAt` and the ZIP uses fixed timestamps, so equal data gives
+  equal bytes.
+- **One read transaction.** All tables are read with one `SqlDatabase.readSnapshot` call (D1: a single `batch` of
+  SELECTs; local SQLite: BEGIN … COMMIT), never several reads stitched together. Too large for that read →
+  `413 ARCHIVE_TOO_LARGE_FOR_API` (use the CLI). While a conversation turn is processing the export is
+  `409 TURN_IN_PROGRESS`. The first export of a workspace may write the #6 baseline revision and the lineage namespace;
+  after that exporting changes nothing.
+- **Held to its own validation.** The export validates the files it built; a stored value the format cannot express is
+  `422 ARCHIVE_NOT_REPRESENTABLE` with diagnostics, never a file Explorer would reject.
+- **Excluded**: `proposal_creation_requests` (idempotency cache), `interchange_*` (operational log),
+  `map_layout_guards` (transient), the workspace registry. Browser-only view state and binary attachments are
+  `unavailable`. `tests/interchangeArchive.test.ts` reads `PRAGMA table_info` after all migrations and fails if a column
+  is neither mapped nor excluded, or a foreign key has no declared reference, so a new migration cannot silently make
+  archives lossy.
+
+**Validation level: `structural`.** It checks the ZIP (path safety, entry set, compression/size limits enforced while
+inflating, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry sha256/bytes/count,
+the record schemas, canonical form and sort order, duplicate keys, source text coverage, every declared reference
+(real foreign keys and logical ones) resolving inside the archive, and the dense revision chain with its head. It does
+**not** yet replay history, check proposal consistency, summaries or historical references (listed in `deferred` in
+every result), so a `valid: true` result is not a claim that the archive is restorable. Restore is not implemented.
+
 ## Legacy `GraphExport v1`
 
 Detected by `version: 1` without `format`. Accepted rows become a revision-less snapshot view (`namespace: null`);
@@ -111,5 +168,6 @@ stubs; and a patch.
   nodes simply carry no `layout`.
 - `FrontierRecord` has no `createdAt`: the domain model does not carry it, so it cannot be exported faithfully. The
   Workspace Archive will carry the raw row.
+- The archive is built in memory (the API limits keep it within a Worker); the manifest, not a stream, is written last.
 - A Patch can only declare `origin`/`speaker`/`evidence`; `basis` is writer-assigned and rejected as an unknown field.
 - The #6 request parser is hand-written (not zod); `PATCH_OP_KINDS` and a parity test keep both in step.

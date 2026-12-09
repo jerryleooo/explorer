@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readZip } from "../src/interchange/archive/zip";
 import { API_LIMITS } from "../src/interchange/limits";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { app } from "../worker/index";
 import { D1Shim } from "./d1Shim";
 import { seedGraphF } from "./fixtures/graphF";
+import { buildZip } from "./fixtures/zipBuilder";
 
 function harness() {
   const shim = new D1Shim();
@@ -26,7 +28,8 @@ describe("interchange HTTP API", () => {
     const { call } = harness();
     const body = (await (await call("/interchange/capabilities")).json()) as any;
     expect(body.formats[0]).toMatchObject({ format: "explorer-graph", versions: ["1.0"] });
-    expect(body.formats[0].kinds).toEqual(["snapshot", "patch"]);
+    expect(body.formats[0].kinds).toEqual(["snapshot", "patch", "archive-manifest"]);
+    expect(body.archive).toEqual({ encodings: ["zip"], export: true, validation: "structural", restore: false });
     expect(body.legacy).toEqual([{ version: 1 }]);
     expect(body.limits.documentBytes).toBe(API_LIMITS.documentBytes);
   });
@@ -105,5 +108,77 @@ describe("interchange HTTP API", () => {
     await call("/interchange/validate", { method: "POST", body: "{}" });
     expect(await read()).toBe(before);
     expect(shim.sqlite.prepare("SELECT COUNT(*) AS n FROM workspaces").get()).toEqual({ n: 1 });
+  });
+});
+
+describe("interchange HTTP API: workspace archive", () => {
+  it("requires an explicit acknowledgement of the sensitive content", async () => {
+    const { call, repo } = harness();
+    await seedGraphF(repo);
+    const res = await call("/interchange/archive");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toMatch(/acknowledgeSensitive=1/);
+    expect((await call("/interchange/archive?acknowledgeSensitive=true")).status).toBe(400);
+    expect((await call("/interchange/archive?acknowledgeSensitive=1&deterministic=maybe")).status).toBe(400);
+  });
+
+  it("downloads a deterministic ZIP that validates structurally and is not cacheable", async () => {
+    const { call, repo, shim } = harness();
+    await seedGraphF(repo);
+    const first = await call("/interchange/archive?acknowledgeSensitive=1&deterministic=1");
+    expect(first.status).toBe(200);
+    expect(first.headers.get("content-type")).toBe("application/zip");
+    expect(first.headers.get("content-disposition")).toMatch(/explorer-archive-r\d+\.egf\.zip/);
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    const bytes = new Uint8Array(await first.arrayBuffer());
+    expect(String.fromCharCode(...bytes.subarray(0, 2))).toBe("PK");
+    const before = dump(shim);
+    const second = new Uint8Array(await (await call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
+    expect(Buffer.from(second).equals(Buffer.from(bytes))).toBe(true);
+    expect(dump(shim)).toBe(before); // after the first export, exporting changes nothing
+
+    const check = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
+    const body = (await check.json()) as any;
+    expect(check.status).toBe(200);
+    expect(body).toMatchObject({ valid: true, kind: "archive-manifest", level: "structural", formatVersion: "1.0", features: ["map-placements"] });
+    expect(body.deferred).toContain("history-replay");
+    expect(body.counts.nodes).toBeGreaterThan(5);
+    expect(body.manifestDigest).toMatch(/^sha256:/);
+    expect(dump(shim)).toBe(before); // validation is a dry run
+  });
+
+  it("scopes the archive to the workspace of the request", async () => {
+    const { call, repo, shim } = harness();
+    await seedGraphF(repo);
+    const other = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()), { workspaceId: "other" });
+    await other.createNode({ type: "question", title: "belongs to another workspace", domain: "x" });
+    const zip = new Uint8Array(await (await call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
+    const read = readZip(zip, API_LIMITS);
+    const text = new TextDecoder().decode(read.files!.get("graph/nodes.jsonl")!);
+    expect(text).not.toContain("belongs to another workspace");
+    expect(text).toContain("Power constrains data centers");
+  });
+
+  it("reports hostile uploads as data, and oversized ones as 413", async () => {
+    const { call } = harness();
+    const bad = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: buildZip([{ name: "../evil", data: new TextEncoder().encode("x") }]) });
+    expect(bad.status).toBe(200);
+    expect(((await bad.json()) as any)).toMatchObject({ valid: false, diagnostics: [{ code: "UNSAFE_PATH" }] });
+    const notZip = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: "plain text, not a zip" });
+    expect(((await notZip.json()) as any).valid).toBe(false);
+    const big = new Uint8Array(API_LIMITS.archiveCompressedBytes + 1);
+    const res = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: big });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as any).code).toBe("LIMIT_EXCEEDED");
+  });
+
+  it("answers 409 TURN_IN_PROGRESS while a conversation turn is in flight", async () => {
+    const { call, repo, shim } = harness();
+    await seedGraphF(repo);
+    shim.sqlite.exec(`CREATE TABLE conversation_thread_locks (workspace_id TEXT NOT NULL, thread_id TEXT NOT NULL)`);
+    shim.sqlite.exec(`INSERT INTO conversation_thread_locks VALUES ('default', 't')`);
+    const res = await call("/interchange/archive?acknowledgeSensitive=1");
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).code).toBe("TURN_IN_PROGRESS");
   });
 });

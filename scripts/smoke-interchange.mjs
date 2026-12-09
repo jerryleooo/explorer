@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local API smoke test for the open graph format (#16, Phase A1: Snapshot export and validation).
+ * Local API smoke test for the open graph format (#16, Phases A1-A2: Snapshot and Workspace Archive export, validation).
  * Runs over HTTP against a running local dev server (Miniflare / local D1); no remote calls.
  * Usage: node scripts/smoke-interchange.mjs http://localhost:5173
  */
@@ -76,6 +76,26 @@ const old = await req("GET", `/interchange/snapshot?revision=1&deterministic=1`,
 check("a historical revision exports", old.status === 200 && JSON.parse(old.text).revision.seq === 1);
 check("an unknown revision is 422", (await req("GET", "/interchange/snapshot?revision=999999")).status === 422);
 check("an oversized body is 413", (await req("POST", "/interchange/validate", "x".repeat(caps.body.limits.documentBytes + 1))).status === 413);
+
+// ---- Workspace Archive (A2)
+async function archive(query) {
+  const res = await fetch(`${api}/interchange/archive${query}`);
+  return { status: res.status, type: res.headers.get("content-type"), bytes: new Uint8Array(await res.arrayBuffer()), json: res.headers.get("content-type")?.includes("json") };
+}
+const noAck = await archive("");
+check("archive export needs the sensitive-content acknowledgement (400)", noAck.status === 400);
+const z1 = await archive("?acknowledgeSensitive=1&deterministic=1");
+const z2 = await archive("?acknowledgeSensitive=1&deterministic=1");
+check("archive export returns a ZIP", z1.status === 200 && z1.type === "application/zip" && z1.bytes[0] === 0x50 && z1.bytes[1] === 0x4b, String(z1.status));
+check("deterministic archives are byte-identical", z1.bytes.length === z2.bytes.length && z1.bytes.every((b, i) => b === z2.bytes[i]));
+const zv = await fetch(`${api}/interchange/validate`, { method: "POST", headers: { "content-type": "application/zip" }, body: z1.bytes });
+const zbody = await zv.json();
+check("validate accepts the exported archive (structural)", zv.status === 200 && zbody.valid === true && zbody.kind === "archive-manifest" && zbody.level === "structural", JSON.stringify(zbody.diagnostics));
+check("archive counts include the hand-made nodes", zbody.counts?.nodes >= 2);
+const damaged = z1.bytes.slice();
+damaged[Math.floor(damaged.length / 2)] ^= 0xff;
+const dv = await fetch(`${api}/interchange/validate`, { method: "POST", headers: { "content-type": "application/zip" }, body: damaged });
+check("a damaged archive is reported invalid, not accepted", (await dv.json()).valid === false);
 
 const after = {
   graph: JSON.stringify((await req("GET", "/graph")).body),
