@@ -84,6 +84,7 @@ describe.each(DRIVERS)("[%s] expectedReviewSeq", (_name, makeDb) => {
       },
       first: (sql, params) => run.db.first(sql, params),
       batch: (statements) => run.db.batch(statements),
+      readBatch: (statements) => run.db.readBatch(statements),
     };
     const diff = await new SqlGraphRepository(interrupted).getProposalDiff(run.id);
 

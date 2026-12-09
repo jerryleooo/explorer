@@ -1,0 +1,2522 @@
+{
+  "scenario": "S2",
+  "driver": "d1shim",
+  "authMode": "pre-middleware",
+  "exchanges": [
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "renamed-probe",
+          "limit": 5,
+          "revision": 55
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "probe-01",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-02",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-03",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-04",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-05",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [
+            {
+              "kind": "limit",
+              "shown": 5,
+              "hasMore": true
+            }
+          ],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "probe",
+              "renamed"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InByb2JlLTA1In19"
+          },
+          "trace": {
+            "queryId": "a280e744-52fb-4941-8665-6065e195994b",
+            "rounds": 2,
+            "statements": 13,
+            "rowsScanned": 48,
+            "rowsReturned": 41,
+            "sourceBytesRead": 0,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/search (barrier)",
+        "barrier": "between-rounds",
+        "body": {
+          "query": "renamed-probe",
+          "limit": 5
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "probe-01",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-02",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-03",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-04",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-05",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [
+            {
+              "kind": "limit",
+              "shown": 5,
+              "hasMore": true
+            }
+          ],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "probe",
+              "renamed"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InByb2JlLTA1In19"
+          },
+          "trace": {
+            "queryId": "c3c2eabe-6e65-4b66-b6a4-81a82399ba49",
+            "rounds": 2,
+            "statements": 10,
+            "rowsScanned": 46,
+            "rowsReturned": 40,
+            "sourceBytesRead": 0,
+            "elapsedMs": 5,
+            "indexLagSeqs": 0,
+            "deltaRows": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "renamed-probe",
+          "limit": 20,
+          "revision": 55
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "probe-01",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-02",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-03",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-04",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-05",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-06",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "s2-page2-node",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-a",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-b",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-c",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-～",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-😀",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "exact-bytes-node",
+                "type": "evidence",
+                "title": "exact bytes probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "external",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe"
+                    ]
+                  }
+                ],
+                "score": 80
+              },
+              {
+                "id": "large-source-node",
+                "type": "evidence",
+                "title": "large source probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "external",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe"
+                    ]
+                  }
+                ],
+                "score": 80
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "probe",
+              "renamed"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": null
+          },
+          "trace": {
+            "queryId": "df17df6d-c11e-4441-acd1-2c5ce891a6b9",
+            "rounds": 2,
+            "statements": 13,
+            "rowsScanned": 48,
+            "rowsReturned": 41,
+            "sourceBytesRead": 0,
+            "elapsedMs": 1,
+            "indexLagSeqs": 0,
+            "deltaRows": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "renamed-probe",
+          "limit": 5,
+          "cursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InByb2JlLTA1In19"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "probe-06",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "s2-page2-node",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-a",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-b",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-c",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [
+            {
+              "kind": "limit",
+              "shown": 5,
+              "hasMore": true
+            }
+          ],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "probe",
+              "renamed"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiMTJkMTg2ZjY4M2RlODBlMDk2YjIwZDc2YmRmNWFhOGZjNWI5ZTFlMWE2YmQ3NDJhZmZiMjc0NGJlMDUxMmQzNiIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InRwcm9iZS1jIn19"
+          },
+          "trace": {
+            "queryId": "2bd7d9e6-88fa-4513-86e3-4891dad650a9",
+            "rounds": 2,
+            "statements": 14,
+            "rowsScanned": 44,
+            "rowsReturned": 36,
+            "sourceBytesRead": 0,
+            "elapsedMs": 1,
+            "indexLagSeqs": 0,
+            "deltaRows": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "renamed-probe",
+          "limit": 10,
+          "revision": 55
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "probe-01",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-02",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-03",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-04",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-05",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-06",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "s2-page2-node",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-a",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-b",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-c",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [
+            {
+              "kind": "limit",
+              "shown": 10,
+              "hasMore": true
+            }
+          ],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "probe",
+              "renamed"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": "eyJ2IjoyLCJzZXEiOjU1LCJyZXZpc2lvbklkIjoiZzAwMDMxNzYzIiwicXVlcnlIYXNoIjoiM2M1NDQ4ZjNiNjE4ZjYxODE4Yjk2NzUyMGRmMWJiYzg0YjE5ZDBiNmFjYTk1YjQyMjJjMDIwODlhMDYzYmI2ZSIsImFmdGVyIjp7InNjb3JlIjoxNjAsIm5vZGVJZCI6InRwcm9iZS1jIn19"
+          },
+          "trace": {
+            "queryId": "56799808-8757-4fda-a504-7850fffb9ade",
+            "rounds": 2,
+            "statements": 14,
+            "rowsScanned": 49,
+            "rowsReturned": 41,
+            "sourceBytesRead": 0,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "renamed-probe",
+          "limit": 20
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 57,
+            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
+            "createdAt": "2026-12-09T15:21:26.151Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "probe-01",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-02",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-03",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-04",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-05",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "probe-06",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "s2-page2-node",
+                "type": "question",
+                "title": "renamed-probe v2",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-a",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-b",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-c",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-～",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "tprobe-😀",
+                "type": "question",
+                "title": "renamed-probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe",
+                      "renamed"
+                    ]
+                  }
+                ],
+                "score": 160
+              },
+              {
+                "id": "exact-bytes-node",
+                "type": "evidence",
+                "title": "exact bytes probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "external",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe"
+                    ]
+                  }
+                ],
+                "score": 80
+              },
+              {
+                "id": "large-source-node",
+                "type": "evidence",
+                "title": "large source probe",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "external",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "probe"
+                    ]
+                  }
+                ],
+                "score": 80
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "probe",
+              "renamed"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": null
+          },
+          "trace": {
+            "queryId": "fd1fc69b-1a79-4025-b57b-9b9d7059e021",
+            "rounds": 2,
+            "statements": 10,
+            "rowsScanned": 45,
+            "rowsReturned": 40,
+            "sourceBytesRead": 0,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 0
+          }
+        }
+      }
+    }
+  ],
+  "pass": true,
+  "barrier": "between-rounds",
+  "seq1": 55,
+  "seqFresh": 57,
+  "s2Rank": 7
+}

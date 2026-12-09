@@ -16,7 +16,9 @@
     "deploy": "npm run build && wrangler deploy",
     "schemas:generate": "node scripts/run-ts.mjs scripts/generate-egf-schemas.ts",
     "egf": "node scripts/run-ts.mjs scripts/egf.ts",
-    "examples:generate": "node scripts/run-ts.mjs scripts/generate-egf-examples.ts"
+    "examples:generate": "node scripts/run-ts.mjs scripts/generate-egf-examples.ts",
+    "gen:expectations": "vitest run --config vitest.tools.config.ts tests/tools/genExpectations.tool.ts",
+    "accept:retrieval": "node scripts/run-tool.mjs accept"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.3",

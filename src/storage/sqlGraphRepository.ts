@@ -134,6 +134,12 @@ import {
   writeTargets,
   type LayoutStamp,
 } from "./mapPlacements";
+import { withIndexMaintenance } from "../retrieval/maintenance";
+import type { RetrievalPort } from "../retrieval/port";
+import { GraphQueryService, type ContextQuery, type NeighborhoodQuery, type SearchQuery } from "../retrieval/service";
+import type { QueryContext } from "../retrieval/types";
+import { ensureRetrievalReady, type EnsureOptions, type EnsureResult } from "../retrieval/searchIndex";
+import { indexSourceLines } from "../retrieval/sourceLines";
 import type { SqlDatabase, SqlStatement, SqlValue } from "./sql";
 import { SqlConversationRepository } from "./sqlConversationRepository";
 import {
@@ -200,6 +206,11 @@ export interface RepositoryOptions {
   beforeDecisionCommit?: () => Promise<void>;
   /** Test hook between planning a source update and its batch. */
   beforeSourceCommit?: () => Promise<void>;
+  /**
+   * Keeps the retrieval search index (#20) current: after every committed graph revision a bounded
+   * `ensureRetrievalReady` runs as a separate step. Default on; `false` leaves maintenance to explicit callers.
+   */
+  maintainSearchIndex?: boolean | EnsureOptions;
 }
 
 type ReviewAction = "decide" | "edit" | "refresh";
@@ -236,6 +247,8 @@ export interface ProposalSource {
   name: string;
   origin: Source["origin"];
   insert: SqlStatement | null;
+  /** Line-offset rows of a newly inserted source (§7.1), written in the same batch. */
+  lineStmts?: SqlStatement[];
 }
 
 /** Everything `prepareProposal` needs; the head and graph are the ones the proposal is based on (§4.1 step 2). */
@@ -289,8 +302,10 @@ const NODE_PATCH_COLUMNS: ReadonlyArray<[Exclude<keyof NodeFieldsPatch, LayoutFi
   ["sourceRefs", "source_refs"],
 ];
 
-export class SqlGraphRepository implements GraphRepository {
+export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   private readonly ws: string;
+  private readonly rawDb: SqlDatabase;
+  private readonly db: SqlDatabase;
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly beforeDecisionCommit?: () => Promise<void>;
@@ -301,10 +316,12 @@ export class SqlGraphRepository implements GraphRepository {
   private layoutSchemaCache: boolean | null = null;
 
   constructor(
-    private readonly db: SqlDatabase,
+    db: SqlDatabase,
     options: RepositoryOptions = {},
   ) {
     this.ws = options.workspaceId ?? "default";
+    this.rawDb = db;
+    this.db = options.maintainSearchIndex === false ? db : withIndexMaintenance(db, this.ws, typeof options.maintainSearchIndex === "object" ? options.maintainSearchIndex : {});
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => crypto.randomUUID());
     this.beforeDecisionCommit = options.beforeDecisionCommit;
@@ -343,6 +360,44 @@ export class SqlGraphRepository implements GraphRepository {
     for (const row of rows) sourceHashes.set(row.id, row.content_hash ?? (await hashSourceContent(row.content)));
     const live = await this.db.all<{ id: string }>(`SELECT id FROM nodes WHERE workspace_id = ?`, [this.ws]);
     return { head, graph: state.graph, anchors: state.anchors, sourceHashes, liveNodeIds: new Set(live.map((n) => n.id)) };
+  }
+
+  /** Write-path helper (§5.6): initializes history if needed, then advances the search index by at most `maxSteps`. */
+  async ensureRetrievalReady(opts?: EnsureOptions): Promise<EnsureResult> {
+    if (!(await this.hasRevisionSchema()) || !(await this.hasSearchIndexSchema())) return { status: "unsupported", steps: 0, indexedThroughSeq: null };
+    await this.ensureBaseline();
+    return ensureRetrievalReady(this.rawDb, this.ws, opts);
+  }
+
+  private searchIndexSchemaCache: boolean | null = null;
+
+  private async hasSearchIndexSchema(): Promise<boolean> {
+    if (this.searchIndexSchemaCache === true) return true;
+    const row = await this.rawDb.first<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'graph_source_lines'`);
+    this.searchIndexSchemaCache = row !== null;
+    return this.searchIndexSchemaCache;
+  }
+
+  private retrieval(): { svc: GraphQueryService; ctx: QueryContext } {
+    return {
+      svc: new GraphQueryService(this.rawDb),
+      ctx: { workspaceId: this.ws, principal: { kind: "user", id: "repository" } },
+    };
+  }
+
+  retrieveContext(query: ContextQuery) {
+    const { svc, ctx } = this.retrieval();
+    return svc.retrieveContext(ctx, query);
+  }
+
+  searchNodes(query: SearchQuery) {
+    const { svc, ctx } = this.retrieval();
+    return svc.search(ctx, query);
+  }
+
+  getNeighborhood(query: NeighborhoodQuery) {
+    const { svc, ctx } = this.retrieval();
+    return svc.getNeighborhood(ctx, query);
   }
 
   private async reviewConflict(proposalId: string, reviewSeq: number): Promise<never> {
@@ -1567,7 +1622,7 @@ export class SqlGraphRepository implements GraphRepository {
   private async resolveOrReuseSource(
     sourceInput: { kind: Source["kind"]; origin?: Source["origin"]; name: string; content: string },
     ts: string,
-  ): Promise<{ sourceId: string; contentHash: string; insertStmt: SqlStatement | null; sourceHashesById: Map<string, string> }> {
+  ): Promise<{ sourceId: string; contentHash: string; insertStmt: SqlStatement | null; lineStmts: SqlStatement[]; sourceHashesById: Map<string, string> }> {
     const contentHash = await hashSourceContent(sourceInput.content);
     const allSources = await this.db.all<SourceRow>(`SELECT * FROM sources WHERE workspace_id = ?`, [this.ws]);
     const sourceHashesById = new Map<string, string>();
@@ -1591,7 +1646,7 @@ export class SqlGraphRepository implements GraphRepository {
     }
 
     if (matchedId) {
-      return { sourceId: matchedId, contentHash, insertStmt: null, sourceHashesById };
+      return { sourceId: matchedId, contentHash, insertStmt: null, lineStmts: [], sourceHashesById };
     }
 
     const sourceId = this.newId();
@@ -1601,6 +1656,8 @@ export class SqlGraphRepository implements GraphRepository {
       sourceId,
       contentHash,
       sourceHashesById,
+      // A database that has not run migration 0005 yet still accepts imports; the index build backfills these rows.
+      lineStmts: (await this.hasSearchIndexSchema()) ? indexSourceLines(this.ws, sourceId, sourceInput.content) : [],
       insertStmt: {
         sql: `INSERT INTO sources (id, workspace_id, kind, origin, name, content, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         params: [sourceId, this.ws, sourceInput.kind, sourceOrigin, sourceInput.name, sourceInput.content, contentHash, ts],
@@ -1675,7 +1732,7 @@ export class SqlGraphRepository implements GraphRepository {
       head,
       graph,
       ts,
-      source: { id: resolved.sourceId, name: input.source.name, origin: normalizeSourceOrigin(input.source.origin), insert: resolved.insertStmt },
+      source: { id: resolved.sourceId, name: input.source.name, origin: normalizeSourceOrigin(input.source.origin), insert: resolved.insertStmt, lineStmts: resolved.lineStmts },
       domain: input.domain,
       extractor: extraction.extractor,
       inputKind: input.inputKind ?? (input.attachTo ? "explore_next" : "import"),
@@ -1812,7 +1869,7 @@ export class SqlGraphRepository implements GraphRepository {
           content: JSON.stringify(input.operations),
         };
         const resolved = await this.resolveOrReuseSource(submitted, ts);
-        source = { id: resolved.sourceId, name: submitted.name, origin: normalizeSourceOrigin(submitted.origin), insert: resolved.insertStmt };
+        source = { id: resolved.sourceId, name: submitted.name, origin: normalizeSourceOrigin(submitted.origin), insert: resolved.insertStmt, lineStmts: resolved.lineStmts };
       }
 
       return this.persistProposal({
@@ -1837,7 +1894,7 @@ export class SqlGraphRepository implements GraphRepository {
   private async persistProposal(draft: ProposalDraft): Promise<PatchProposalResult> {
     const { header, rows, ...created } = await this.prepareProposal(draft);
     const statements: SqlStatement[] = [];
-    if (draft.source.insert) statements.push(draft.source.insert);
+    if (draft.source.insert) statements.push(draft.source.insert, ...(draft.source.lineStmts ?? []));
     statements.push(header, ...rows);
     if (draft.receipt) {
       statements.push(this.creationReceipt(draft.receipt, created.proposal.id, draft.receiptBody?.(created) ?? created));

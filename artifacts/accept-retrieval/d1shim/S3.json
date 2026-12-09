@@ -1,0 +1,851 @@
+{
+  "scenario": "S3",
+  "driver": "d1shim",
+  "authMode": "pre-middleware",
+  "exchanges": [
+    {
+      "request": {
+        "op": "POST /api/graph/nodes",
+        "body": {
+          "ids": [
+            "merge-from",
+            "merge-into"
+          ],
+          "revision": 53,
+          "evidencePerNode": 10
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 53,
+            "revisionId": "g00031743",
+            "createdAt": "2026-12-01T00:02:40.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "nodes": [
+              {
+                "id": "merge-from",
+                "type": "finding",
+                "title": "merge source claim about stablecoin settlement",
+                "body": "from",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [
+                  {
+                    "ref": {
+                      "nodeId": "merge-from",
+                      "anchorId": "g00031732",
+                      "sourceId": "g00000002"
+                    },
+                    "lineStart": 2,
+                    "lineEnd": 2,
+                    "quote": "Analyst note 0: withdrawal delay arbitrage spread dominates the outcome and was measured twice.",
+                    "quoteVerified": true,
+                    "extractedClaim": {
+                      "origin": "external",
+                      "speaker": "Desk",
+                      "evidence": null
+                    },
+                    "nodeClaim": {
+                      "origin": "external",
+                      "speaker": "Desk",
+                      "evidence": null
+                    },
+                    "documentOrigin": "external",
+                    "source": {
+                      "id": "g00000002",
+                      "name": "ext.md",
+                      "kind": "markdown",
+                      "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                    },
+                    "trust": {
+                      "untrusted": true,
+                      "reasons": [
+                        "external_claim",
+                        "external_document"
+                      ]
+                    }
+                  }
+                ],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [],
+                "score": 0
+              },
+              {
+                "id": "merge-into",
+                "type": "finding",
+                "title": "merge target claim about stablecoin settlement",
+                "body": "into",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "personal",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [
+                  {
+                    "ref": {
+                      "nodeId": "merge-into",
+                      "anchorId": "g00031733",
+                      "sourceId": "g00000002"
+                    },
+                    "lineStart": 8,
+                    "lineEnd": 8,
+                    "quote": "Analyst note 2: marlin ledger dominates the outcome and was measured twice.",
+                    "quoteVerified": true,
+                    "extractedClaim": {
+                      "origin": "external",
+                      "speaker": "Desk",
+                      "evidence": null
+                    },
+                    "nodeClaim": {
+                      "origin": "personal",
+                      "speaker": null,
+                      "evidence": null
+                    },
+                    "documentOrigin": "external",
+                    "source": {
+                      "id": "g00000002",
+                      "name": "ext.md",
+                      "kind": "markdown",
+                      "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                    },
+                    "trust": {
+                      "untrusted": true,
+                      "reasons": [
+                        "external_claim",
+                        "external_document"
+                      ]
+                    }
+                  }
+                ],
+                "trust": {
+                  "untrusted": false,
+                  "reasons": []
+                },
+                "reasons": [],
+                "score": 0
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "trace": {
+            "queryId": "9806edab-4419-4928-9817-3b1a0c0fbfe2",
+            "rounds": 4,
+            "statements": 20,
+            "rowsScanned": 25,
+            "rowsReturned": 10,
+            "sourceBytesRead": 4900,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 7
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/evidence",
+        "body": {
+          "refs": [
+            {
+              "nodeId": "merge-from",
+              "anchorId": "g00031732",
+              "sourceId": "g00000002"
+            },
+            {
+              "nodeId": "merge-into",
+              "anchorId": "g00031733",
+              "sourceId": "g00000002"
+            }
+          ],
+          "revision": 53
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 53,
+            "revisionId": "g00031743",
+            "createdAt": "2026-12-01T00:02:40.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "items": [
+              {
+                "ref": {
+                  "nodeId": "merge-from",
+                  "anchorId": "g00031732",
+                  "sourceId": "g00000002"
+                },
+                "lineStart": 2,
+                "lineEnd": 2,
+                "quote": "Analyst note 0: withdrawal delay arbitrage spread dominates the outcome and was measured twice.",
+                "quoteVerified": true,
+                "extractedClaim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "nodeClaim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "documentOrigin": "external",
+                "source": {
+                  "id": "g00000002",
+                  "name": "ext.md",
+                  "kind": "markdown",
+                  "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                },
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim",
+                    "external_document"
+                  ]
+                }
+              },
+              {
+                "ref": {
+                  "nodeId": "merge-into",
+                  "anchorId": "g00031733",
+                  "sourceId": "g00000002"
+                },
+                "lineStart": 8,
+                "lineEnd": 8,
+                "quote": "Analyst note 2: marlin ledger dominates the outcome and was measured twice.",
+                "quoteVerified": true,
+                "extractedClaim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "nodeClaim": {
+                  "origin": "personal",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "documentOrigin": "external",
+                "source": {
+                  "id": "g00000002",
+                  "name": "ext.md",
+                  "kind": "markdown",
+                  "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                },
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim",
+                    "external_document"
+                  ]
+                }
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "trace": {
+            "queryId": "beb62ab7-275f-48d4-aca2-33c943876af4",
+            "rounds": 3,
+            "statements": 16,
+            "rowsScanned": 23,
+            "rowsReturned": 10,
+            "sourceBytesRead": 4900,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 7
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/nodes",
+        "body": {
+          "ids": [
+            "merge-from",
+            "merge-into"
+          ],
+          "evidencePerNode": 10
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 57,
+            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
+            "createdAt": "2026-12-09T15:21:26.151Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "nodes": [
+              {
+                "id": "merge-into",
+                "type": "finding",
+                "title": "merge target claim about stablecoin settlement",
+                "body": "into",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "mixed",
+                  "speaker": "Desk",
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [
+                  {
+                    "ref": {
+                      "nodeId": "merge-into",
+                      "anchorId": "g00031732",
+                      "sourceId": "g00000002"
+                    },
+                    "lineStart": 2,
+                    "lineEnd": 2,
+                    "quote": "Analyst note 0: withdrawal delay arbitrage spread dominates the outcome and was measured twice.",
+                    "quoteVerified": true,
+                    "extractedClaim": {
+                      "origin": "external",
+                      "speaker": "Desk",
+                      "evidence": null
+                    },
+                    "nodeClaim": {
+                      "origin": "mixed",
+                      "speaker": "Desk",
+                      "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                    },
+                    "documentOrigin": "external",
+                    "source": {
+                      "id": "g00000002",
+                      "name": "ext.md",
+                      "kind": "markdown",
+                      "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                    },
+                    "trust": {
+                      "untrusted": true,
+                      "reasons": [
+                        "external_claim",
+                        "external_document"
+                      ]
+                    }
+                  },
+                  {
+                    "ref": {
+                      "nodeId": "merge-into",
+                      "anchorId": "g00031733",
+                      "sourceId": "g00000002"
+                    },
+                    "lineStart": 8,
+                    "lineEnd": 8,
+                    "quote": "Analyst note 2: marlin ledger dominates the outcome and was measured twice.",
+                    "quoteVerified": true,
+                    "extractedClaim": {
+                      "origin": "external",
+                      "speaker": "Desk",
+                      "evidence": null
+                    },
+                    "nodeClaim": {
+                      "origin": "mixed",
+                      "speaker": "Desk",
+                      "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                    },
+                    "documentOrigin": "external",
+                    "source": {
+                      "id": "g00000002",
+                      "name": "ext.md",
+                      "kind": "markdown",
+                      "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                    },
+                    "trust": {
+                      "untrusted": true,
+                      "reasons": [
+                        "external_claim",
+                        "external_document"
+                      ]
+                    }
+                  }
+                ],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [],
+                "score": 0
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [
+            {
+              "type": "node",
+              "id": "merge-from"
+            }
+          ],
+          "trace": {
+            "queryId": "df2558ff-4ab8-4dd4-a0c4-74da288934ab",
+            "rounds": 4,
+            "statements": 18,
+            "rowsScanned": 17,
+            "rowsReturned": 10,
+            "sourceBytesRead": 4900,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/evidence",
+        "body": {
+          "refs": [
+            {
+              "nodeId": "merge-into",
+              "anchorId": "g00031732",
+              "sourceId": "g00000002"
+            },
+            {
+              "nodeId": "merge-into",
+              "anchorId": "g00031733",
+              "sourceId": "g00000002"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 57,
+            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
+            "createdAt": "2026-12-09T15:21:26.151Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "items": [
+              {
+                "ref": {
+                  "nodeId": "merge-into",
+                  "anchorId": "g00031732",
+                  "sourceId": "g00000002"
+                },
+                "lineStart": 2,
+                "lineEnd": 2,
+                "quote": "Analyst note 0: withdrawal delay arbitrage spread dominates the outcome and was measured twice.",
+                "quoteVerified": true,
+                "extractedClaim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "nodeClaim": {
+                  "origin": "mixed",
+                  "speaker": "Desk",
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                },
+                "documentOrigin": "external",
+                "source": {
+                  "id": "g00000002",
+                  "name": "ext.md",
+                  "kind": "markdown",
+                  "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                },
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim",
+                    "external_document"
+                  ]
+                }
+              },
+              {
+                "ref": {
+                  "nodeId": "merge-into",
+                  "anchorId": "g00031733",
+                  "sourceId": "g00000002"
+                },
+                "lineStart": 8,
+                "lineEnd": 8,
+                "quote": "Analyst note 2: marlin ledger dominates the outcome and was measured twice.",
+                "quoteVerified": true,
+                "extractedClaim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "nodeClaim": {
+                  "origin": "mixed",
+                  "speaker": "Desk",
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                },
+                "documentOrigin": "external",
+                "source": {
+                  "id": "g00000002",
+                  "name": "ext.md",
+                  "kind": "markdown",
+                  "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                },
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim",
+                    "external_document"
+                  ]
+                }
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "trace": {
+            "queryId": "2f16e8c5-baaf-4748-a2ec-a3a686642f43",
+            "rounds": 3,
+            "statements": 15,
+            "rowsScanned": 15,
+            "rowsReturned": 10,
+            "sourceBytesRead": 4900,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/nodes",
+        "body": {
+          "ids": [
+            "deleted-solo"
+          ],
+          "revision": 54,
+          "evidencePerNode": 10
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 54,
+            "revisionId": "g00031757",
+            "createdAt": "2026-12-01T00:02:41.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "nodes": [
+              {
+                "id": "deleted-solo",
+                "type": "finding",
+                "title": "deleted solo claim about validator rewards",
+                "body": "solo",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [
+                  {
+                    "ref": {
+                      "nodeId": "deleted-solo",
+                      "anchorId": "g00031734",
+                      "sourceId": "g00000002"
+                    },
+                    "lineStart": 14,
+                    "lineEnd": 14,
+                    "quote": "Analyst note 4: obsidian fjord dominates the outcome and was measured twice.",
+                    "quoteVerified": true,
+                    "extractedClaim": {
+                      "origin": "external",
+                      "speaker": "Desk",
+                      "evidence": null
+                    },
+                    "nodeClaim": {
+                      "origin": "unknown",
+                      "speaker": null,
+                      "evidence": null
+                    },
+                    "documentOrigin": "external",
+                    "source": {
+                      "id": "g00000002",
+                      "name": "ext.md",
+                      "kind": "markdown",
+                      "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                    },
+                    "trust": {
+                      "untrusted": true,
+                      "reasons": [
+                        "external_claim",
+                        "external_document"
+                      ]
+                    }
+                  }
+                ],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [],
+                "score": 0
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "trace": {
+            "queryId": "e1e53965-166a-4a17-991a-61bf289dac4f",
+            "rounds": 4,
+            "statements": 17,
+            "rowsScanned": 16,
+            "rowsReturned": 4,
+            "sourceBytesRead": 2450,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 4
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/evidence",
+        "body": {
+          "refs": [
+            {
+              "nodeId": "deleted-solo",
+              "anchorId": "g00031734",
+              "sourceId": "g00000002"
+            }
+          ],
+          "revision": 54
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 54,
+            "revisionId": "g00031757",
+            "createdAt": "2026-12-01T00:02:41.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "explicit"
+          },
+          "data": {
+            "items": [
+              {
+                "ref": {
+                  "nodeId": "deleted-solo",
+                  "anchorId": "g00031734",
+                  "sourceId": "g00000002"
+                },
+                "lineStart": 14,
+                "lineEnd": 14,
+                "quote": "Analyst note 4: obsidian fjord dominates the outcome and was measured twice.",
+                "quoteVerified": true,
+                "extractedClaim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "nodeClaim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "documentOrigin": "external",
+                "source": {
+                  "id": "g00000002",
+                  "name": "ext.md",
+                  "kind": "markdown",
+                  "contentHash": "57fff9020fb62f2e57ef83d3c7043e852c51af9883f81d48c6ffb48134585e8e"
+                },
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim",
+                    "external_document"
+                  ]
+                }
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "trace": {
+            "queryId": "e963a387-2cbd-4346-9139-532614161efa",
+            "rounds": 3,
+            "statements": 14,
+            "rowsScanned": 14,
+            "rowsReturned": 4,
+            "sourceBytesRead": 2450,
+            "elapsedMs": 0,
+            "indexLagSeqs": 0,
+            "deltaRows": 4
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/nodes",
+        "body": {
+          "ids": [
+            "deleted-solo"
+          ],
+          "evidencePerNode": 10
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 57,
+            "revisionId": "cae89ec8-0331-4c8a-9e01-51c92397e408",
+            "createdAt": "2026-12-09T15:21:26.151Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "nodes": []
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [
+            {
+              "type": "node",
+              "id": "deleted-solo"
+            }
+          ],
+          "trace": {
+            "queryId": "a64b33c2-f1ff-4a76-8992-7bf20f2202aa",
+            "rounds": 3,
+            "statements": 9,
+            "rowsScanned": 5,
+            "rowsReturned": 0,
+            "sourceBytesRead": 0,
+            "elapsedMs": 1,
+            "indexLagSeqs": 0,
+            "deltaRows": 0
+          }
+        }
+      }
+    }
+  ],
+  "pass": true,
+  "mergeBefore": {
+    "present": [
+      "merge-from",
+      "merge-into"
+    ],
+    "missing": [],
+    "hashes": [
+      "baa443cdbd93c68acdf120bde6354546e7c225cbbb6ed9ae56db5d86aa79a3b6",
+      "c78830c9b63dc6f7fca52b8c77a32cc8d71a2a0d253a562fa54638ffde0d0897"
+    ],
+    "revision": 53
+  },
+  "mergeHead": {
+    "present": [
+      "merge-into"
+    ],
+    "missing": [
+      "merge-from"
+    ],
+    "hashes": [
+      "baa443cdbd93c68acdf120bde6354546e7c225cbbb6ed9ae56db5d86aa79a3b6",
+      "c78830c9b63dc6f7fca52b8c77a32cc8d71a2a0d253a562fa54638ffde0d0897"
+    ],
+    "revision": 57
+  },
+  "delBefore": {
+    "present": [
+      "deleted-solo"
+    ],
+    "missing": [],
+    "hashes": [
+      "5a83cfc0dbe8da9fe7c8d3554c12dda0a6820704c35ff99584894bbdbc65dc1a"
+    ],
+    "revision": 54
+  },
+  "delHead": {
+    "present": [],
+    "missing": [
+      "deleted-solo"
+    ],
+    "hashes": [],
+    "revision": 57
+  }
+}

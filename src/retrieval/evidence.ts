@@ -1,0 +1,253 @@
+import type { ClaimAttribution, SourceOrigin } from "../domain/types";
+import { MAX_QUOTE, quoteOfLines } from "../import/extraction";
+import { AnchorWindows, NodeStates, Round } from "./reader";
+import type { Session } from "./session";
+import { anchorFromRow, anchorsByIds, sourceLineBlocks, sourceMeta, sourceMetaFromRow, sourceSpan, type AnchorState, type NodeState, type SourceMeta } from "./statements";
+import { LINES_PER_BLOCK, splitLines } from "./sourceLines";
+import { evidenceTrust } from "./trust";
+import type { EntityRef, EvidenceItem, EvidenceRef } from "./types";
+
+export interface EvidenceOptions {
+  /** Evidence items per node in `retrieveContext`. */
+  perNode: number;
+  maxLines: number;
+  maxChars: number;
+}
+export const DEFAULT_EVIDENCE: EvidenceOptions = { perNode: 3, maxLines: 80, maxChars: 8_000 };
+
+/** An association at r: which excerpt of which source a node (or one of its anchors) cites. */
+export interface Association {
+  ref: EvidenceRef;
+  lineStart: number;
+  lineEnd: number;
+  storedQuote: string;
+  extractedClaim: ClaimAttribution | null;
+  nodeClaim: ClaimAttribution;
+}
+
+interface Excerpt {
+  text: string;
+  truncated: boolean;
+  verified: boolean;
+}
+
+const decoder = () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function toBytes(value: unknown): Uint8Array | null {
+  if (value == null) return null;
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (Array.isArray(value)) return Uint8Array.from(value as number[]);
+  if (typeof value === "string") return new TextEncoder().encode(value);
+  return null;
+}
+
+/**
+ * Two rounds, independent of source size (§7.1): (A) source metadata and the byte span of the cited lines from the
+ * line-offset index, (B) the span itself, sliced as BLOB so offsets are bytes. Bytes are reserved before reading.
+ */
+export async function readExcerpts(
+  session: Session,
+  assocs: Association[],
+  opts: EvidenceOptions,
+): Promise<{ excerpts: Map<Association, Excerpt | null>; sources: Map<string, SourceMeta | null> }> {
+  const sources = new Map<string, SourceMeta | null>();
+  const excerpts = new Map<Association, Excerpt | null>();
+  const spans = new Map<Association, { from: number; to: number; b0: number; first: number; lines: number } | null>();
+  const roundA = new Round();
+  for (const id of new Set(assocs.map((a) => a.ref.sourceId))) {
+    roundA.add(sourceMeta(session.ws, id), (rows) => sources.set(id, rows && rows[0] ? sourceMetaFromRow(rows[0]) : null));
+  }
+  for (const a of assocs) {
+    const first = Math.max(1, a.lineStart);
+    const last = Math.max(first, Math.min(a.lineEnd, first + opts.maxLines - 1));
+    const b0 = Math.floor((first - 1) / LINES_PER_BLOCK);
+    const b1 = Math.floor((last - 1) / LINES_PER_BLOCK);
+    roundA.add(sourceLineBlocks(session.ws, a.ref.sourceId, b0, b1 + 1), (rows) => {
+      const offsets = new Map((rows ?? []).map((r) => [(r as { block: number }).block, (r as { byte_offset: number }).byte_offset]));
+      const from = offsets.get(b0);
+      const topBlock = Math.max(...offsets.keys(), -1);
+      const to = offsets.get(b1 + 1) ?? (topBlock >= b0 ? offsets.get(topBlock) : undefined);
+      spans.set(a, from === undefined || to === undefined || !rows ? null : { from, to, b0, first, lines: last - first + 1 });
+    });
+  }
+  await roundA.run(session);
+
+  const roundB = new Round();
+  for (const a of assocs) {
+    const sp = spans.get(a);
+    if (!sp || sp.to <= sp.from) {
+      excerpts.set(a, null);
+      continue;
+    }
+    roundB.add(sourceSpan(session.ws, a.ref.sourceId, sp.from, sp.to - sp.from), (rows) => {
+      const bytes = rows && rows[0] ? toBytes((rows[0] as { chunk: unknown }).chunk) : null;
+      if (!bytes) return void excerpts.set(a, null);
+      let text: string;
+      try {
+        text = decoder().decode(bytes);
+      } catch {
+        return void excerpts.set(a, { text: "", truncated: false, verified: false });
+      }
+      const all = splitLines(text);
+      const skip = sp.first - (sp.b0 * LINES_PER_BLOCK + 1);
+      const lines = all.slice(skip, skip + sp.lines);
+      const clamped = a.lineEnd - sp.first + 1 > opts.maxLines;
+      let out = lines.join("\n");
+      let truncated = clamped;
+      if (out.length > opts.maxChars) {
+        out = out.slice(0, opts.maxChars);
+        truncated = true;
+      }
+      const rebuilt = quoteOfLines(lines);
+      const verified = lines.length > 0 && rebuilt === a.storedQuote && (!clamped || rebuilt.length >= MAX_QUOTE);
+      excerpts.set(a, { text: out, truncated, verified });
+    });
+  }
+  if (roundB.size) await roundB.run(session);
+  for (const a of assocs) if (!excerpts.has(a)) excerpts.set(a, null);
+  return { excerpts, sources };
+}
+
+export function toItems(
+  assocs: Association[],
+  excerpts: Map<Association, Excerpt | null>,
+  sources: Map<string, SourceMeta | null>,
+): EvidenceItem[] {
+  const out: EvidenceItem[] = [];
+  for (const a of assocs) {
+    const src = sources.get(a.ref.sourceId);
+    if (!src) continue;
+    const ex = excerpts.get(a);
+    const origin: SourceOrigin = src.origin;
+    out.push({
+      ref: a.ref,
+      lineStart: a.lineStart,
+      lineEnd: a.lineEnd,
+      quote: ex?.text ?? a.storedQuote,
+      ...(ex?.truncated ? { quoteTruncated: true } : {}),
+      quoteVerified: ex?.verified ?? false,
+      extractedClaim: a.extractedClaim,
+      nodeClaim: a.nodeClaim,
+      documentOrigin: origin,
+      source: { id: src.id, name: src.name, kind: src.kind, contentHash: src.contentHash },
+      trust: evidenceTrust(a.extractedClaim, a.nodeClaim, origin),
+    });
+  }
+  return out;
+}
+
+export function primaryAssociation(node: NodeState): Association | null {
+  const { sourceId, anchor } = node.provenance;
+  if (!sourceId || !anchor) return null;
+  return {
+    ref: { nodeId: node.id, anchorId: null, sourceId },
+    lineStart: anchor.lineStart,
+    lineEnd: anchor.lineEnd,
+    storedQuote: anchor.quote,
+    extractedClaim: null,
+    nodeClaim: node.claimAttribution,
+  };
+}
+
+export function anchorAssociation(node: NodeState, anchor: AnchorState): Association | null {
+  if (!anchor.anchor) return null;
+  return {
+    ref: { nodeId: node.id, anchorId: anchor.id, sourceId: anchor.sourceId },
+    lineStart: anchor.anchor.lineStart,
+    lineEnd: anchor.anchor.lineEnd,
+    storedQuote: anchor.anchor.quote,
+    extractedClaim: anchor.claimAttribution,
+    nodeClaim: node.claimAttribution,
+  };
+}
+
+/** Plans the anchor windows of `nodeIds` into `round`; the first `k` associations per node are evidence. */
+export class EvidenceDiscovery {
+  readonly anchors: AnchorWindows;
+
+  constructor(
+    private readonly session: Session,
+    private readonly states: NodeStates,
+    private readonly nodeIds: string[],
+    private readonly k: number,
+  ) {
+    this.anchors = new AnchorWindows(session);
+  }
+
+  plan(round: Round): void {
+    for (const id of this.nodeIds) this.anchors.want(round, id, this.k + 1);
+  }
+
+  /** Widens inexact windows in further rounds while the caps allow, else marks `scan_window`. */
+  async settle(): Promise<void> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const bad = this.anchors.inexact();
+      if (!bad.length || this.session.exhausted()) break;
+      const round = new Round();
+      for (const b of bad) this.anchors.want(round, b.nodeId, this.k + 1, b.window);
+      await round.run(this.session);
+    }
+    if (this.anchors.inexact().length) this.session.markPartial("scan_window");
+    for (const id of this.nodeIds) if (!this.anchors.result.has(id)) this.session.markPartial("work_cap");
+  }
+
+  associations(nodeId: string): Association[] {
+    const node = this.states.get(nodeId);
+    if (!node) return [];
+    const list: Association[] = [];
+    const primary = primaryAssociation(node);
+    if (primary) list.push(primary);
+    for (const a of this.anchors.result.get(nodeId)?.items ?? []) {
+      const assoc = anchorAssociation(node, a);
+      if (assoc) list.push(assoc);
+    }
+    if (list.length > this.k) this.session.truncation.push({ kind: "evidence", entityRef: { type: "node", id: nodeId }, shown: this.k, hasMore: true });
+    return list.slice(0, this.k);
+  }
+}
+
+/** `getEvidence`: every ref is resolved against the accepted association at r (§7.1); any failure is `missing`. */
+export async function resolveEvidenceRefs(
+  session: Session,
+  states: NodeStates,
+  refs: EvidenceRef[],
+  opts: EvidenceOptions,
+): Promise<EvidenceItem[]> {
+  const anchorStates = new Map<string, AnchorState | null>();
+  const round = new Round();
+  states.want(round, refs.map((r) => r.nodeId));
+  const anchorIds = [...new Set(refs.flatMap((r) => (r.anchorId ? [r.anchorId] : [])))];
+  for (const stmt of anchorsByIds(session.ws, anchorIds)) {
+    const ids = stmt.params.slice(1) as string[];
+    round.add(stmt, (rows) => {
+      if (!rows) return;
+      const live = new Map((rows as unknown[]).map((r) => anchorFromRow(r)).map((a) => [a.id, a] as const));
+      for (const id of ids) anchorStates.set(id, session.stateOf<AnchorState>("anchor", id, live.get(id) ?? null));
+    });
+  }
+  await round.run(session);
+
+  const assocs: Array<{ ref: EvidenceRef; assoc: Association | null }> = refs.map((ref) => {
+    const node = states.get(ref.nodeId);
+    const miss = () => ({ ref, assoc: null });
+    if (!node) return miss();
+    if (ref.anchorId) {
+      const anchor = anchorStates.get(ref.anchorId);
+      if (!anchor || anchor.nodeId !== ref.nodeId || anchor.sourceId !== ref.sourceId) return miss();
+      const a = anchorAssociation(node, anchor);
+      return a ? { ref, assoc: a } : miss();
+    }
+    const p = primaryAssociation(node);
+    return p && p.ref.sourceId === ref.sourceId ? { ref, assoc: p } : miss();
+  });
+  for (const { ref, assoc } of assocs) {
+    if (!assoc) {
+      const e: EntityRef = ref.anchorId ? { type: "anchor", id: ref.anchorId } : { type: "node", id: ref.nodeId };
+      session.missing.push(e);
+    }
+  }
+  const valid = assocs.flatMap((x) => (x.assoc ? [x.assoc] : []));
+  const { excerpts, sources } = await readExcerpts(session, valid, opts);
+  return toItems(valid, excerpts, sources);
+}

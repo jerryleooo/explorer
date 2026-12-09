@@ -1,0 +1,18 @@
+{
+  "driver": "node",
+  "authMode": "pre-middleware",
+  "results": {
+    "S1": {
+      "pass": true
+    },
+    "S2": {
+      "pass": true
+    },
+    "S3": {
+      "pass": true
+    },
+    "S4": {
+      "pass": true
+    }
+  }
+}

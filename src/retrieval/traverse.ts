@@ -1,0 +1,252 @@
+import { EDGE_TYPES, type EdgeType } from "../domain/types";
+import { EDGE_PRIORITY, compareEdgeOrder, neighbourContribution, OPEN_FRONTIER_BONUS } from "./rank";
+import { NodeStates, Round, resolveWindow, type WindowResult } from "./reader";
+import type { Session } from "./session";
+import { edgeFromRow, inducedEdges, idChunk, ACCEPTED_EDGE, type EdgeState, type NodeState } from "./statements";
+import { passesFilters } from "./search";
+import { compareBytes } from "./tokenize";
+import type { Planned } from "./session";
+import type { Filters, RetrievalPurpose, RetrievalReason } from "./types";
+
+export interface Selected {
+  node: NodeState;
+  score: number;
+  hop: number;
+  reasons: RetrievalReason[];
+}
+
+export interface TraverseParams {
+  direction: "out" | "in" | "both";
+  edgeTypes?: EdgeType[];
+  depth: number;
+  fanout: number;
+  maxNodes: number;
+  filters?: Filters;
+  purpose: RetrievalPurpose;
+}
+
+type Dir = "out" | "in";
+
+/** One statement per (node, direction): a UNION ALL of per-type index range reads, each `LIMIT W` (§6.2). */
+function incidentEdges(ws: string, nodeId: string, dir: Dir, types: EdgeType[], window: number): Planned {
+  const col = dir === "out" ? "source_node_id" : "target_node_id";
+  const part = `SELECT * FROM (SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND ${col} = ? AND type = ? ORDER BY id LIMIT ?)`;
+  return {
+    label: `incident_edges_${dir}`,
+    sql: types.map(() => part).join(" UNION ALL "),
+    params: types.flatMap((t) => [ws, nodeId, t, window]),
+    reserve: types.length * window,
+  };
+}
+
+interface Expansion {
+  nodeId: string;
+  dir: Dir;
+  window: number;
+  /** Per type, the exact first `fanout + 1` edges at r, or flagged inexact. */
+  byType: Map<EdgeType, WindowResult<EdgeState>>;
+  fullTypes: Set<EdgeType>;
+}
+
+function deltaEdgesOf(session: Session, nodeId: string, dir: Dir, type: EdgeType): EdgeState[] {
+  const out: EdgeState[] = [];
+  for (const c of session.deltaOf("edge")) {
+    const b = c.before as EdgeState | null;
+    if (b && b.type === type && (dir === "out" ? b.sourceId : b.targetId) === nodeId) out.push(b);
+  }
+  return out;
+}
+
+function deltaCountTouching(session: Session, nodeId: string): number {
+  let n = 0;
+  for (const c of session.deltaOf("edge")) {
+    for (const side of [c.before, c.after] as Array<EdgeState | null>) {
+      if (side && (side.sourceId === nodeId || side.targetId === nodeId)) {
+        n++;
+        break;
+      }
+    }
+  }
+  return n;
+}
+
+/**
+ * Breadth-first expansion with bounded scans (§6.2, §6.3, §6.4). `states` holds `state_r` of every node touched.
+ * Returns the selected nodes (seeds first, in selection order).
+ */
+export async function traverse(
+  session: Session,
+  states: NodeStates,
+  seeds: Selected[],
+  p: TraverseParams,
+): Promise<Map<string, Selected>> {
+  const selected = new Map<string, Selected>();
+  for (const s of seeds.slice(0, p.maxNodes)) selected.set(s.node.id, s);
+  if (seeds.length > p.maxNodes) session.truncation.push({ kind: "max_nodes", shown: p.maxNodes, hasMore: true });
+  const types = (p.edgeTypes?.length ? p.edgeTypes : [...EDGE_TYPES]).filter((t, i, a) => a.indexOf(t) === i);
+  const dirs: Dir[] = p.direction === "both" ? ["out", "in"] : [p.direction];
+  let frontier = [...selected.keys()];
+
+  for (let hop = 1; hop <= p.depth && frontier.length > 0; hop++) {
+    if (selected.size >= p.maxNodes) {
+      session.truncation.push({ kind: "max_nodes", shown: selected.size, hasMore: true });
+      break;
+    }
+    const candidates = new Map<string, { contributions: Array<{ parent: string; edge: EdgeState; dir: Dir; value: number }> }>();
+    const perRound = Math.max(1, Math.floor((session.limits.roundStatements - 6) / dirs.length));
+    for (let i = 0; i < frontier.length; i += perRound) {
+      if (i > 0 && session.exhausted()) {
+        session.markPartial("work_cap");
+        break;
+      }
+      await expandBatch(session, states, frontier.slice(i, i + perRound), dirs, types, p, (parentId, dir, edge, neighbourId) => {
+        const parent = selected.get(parentId)!;
+        const c = candidates.get(neighbourId) ?? { contributions: [] };
+        c.contributions.push({ parent: parentId, edge, dir, value: neighbourContribution(parent.score, edge.type, hop) });
+        candidates.set(neighbourId, c);
+      });
+    }
+
+    const next: Array<Selected & { priority: number }> = [];
+    for (const [id, c] of candidates) {
+      if (selected.has(id)) continue;
+      const node = states.get(id);
+      if (!node) continue;
+      c.contributions.sort((a, b) => b.value - a.value || compareBytes(a.edge.id, b.edge.id));
+      const best = c.contributions[0]!;
+      const counterpartEdge = c.contributions.find((x) => x.edge.type === "contradicts" || x.edge.type === "supports");
+      const reason: RetrievalReason = counterpartEdge
+        ? { kind: "counterpart", fromId: counterpartEdge.parent, viaEdgeId: counterpartEdge.edge.id, edgeType: counterpartEdge.edge.type as "contradicts" | "supports" }
+        : { kind: "neighbor", fromId: best.parent, viaEdgeId: best.edge.id, edgeType: best.edge.type, direction: best.dir, hop };
+      const bonus = p.purpose === "focus" && node.frontier ? OPEN_FRONTIER_BONUS : 0;
+      next.push({ node, score: c.contributions.reduce((n, x) => n + x.value, 0) + bonus, hop, reasons: [reason], priority: counterpartEdge ? 0 : 1 });
+    }
+    next.sort((a, b) => a.priority - b.priority || b.score - a.score || compareBytes(a.node.id, b.node.id));
+    const room = p.maxNodes - selected.size;
+    if (next.length > room) session.truncation.push({ kind: "max_nodes", shown: selected.size + room, hasMore: true });
+    frontier = [];
+    for (const n of next.slice(0, room)) {
+      selected.set(n.node.id, { node: n.node, score: n.score, hop: n.hop, reasons: n.reasons });
+      frontier.push(n.node.id);
+    }
+  }
+  return selected;
+}
+
+/** Reads and resolves the incident edges of `nodeIds`, then the endpoint nodes, and reports surviving edges. */
+async function expandBatch(
+  session: Session,
+  states: NodeStates,
+  nodeIds: string[],
+  dirs: Dir[],
+  types: EdgeType[],
+  p: TraverseParams,
+  emit: (parent: string, dir: Dir, edge: EdgeState, neighbour: string) => void,
+): Promise<void> {
+  const need = p.fanout + 1;
+  const pending: Array<{ nodeId: string; dir: Dir; window: number }> = [];
+  for (const nodeId of nodeIds) for (const dir of dirs) pending.push({ nodeId, dir, window: need + deltaCountTouching(session, nodeId) });
+  const done = new Map<string, Expansion>();
+  const deltaIds = () => new Set(session.deltaOf("edge").map((c) => c.entityId));
+  const surviving = (x: Expansion) => {
+    const out: EdgeState[] = [];
+    for (const [, w] of x.byType) {
+      for (const e of w.items) {
+        const other = x.dir === "out" ? e.targetId : e.sourceId;
+        if (other === x.nodeId) continue;
+        const n = states.get(other);
+        if (n && passesFilters(n, p.filters)) out.push(e);
+      }
+    }
+    return out.sort(compareEdgeOrder);
+  };
+
+  let work = pending;
+  for (let attempt = 0; attempt < 3 && work.length > 0; attempt++) {
+    const round = new Round();
+    for (const w of work) {
+      round.add(incidentEdges(session.ws, w.nodeId, w.dir, types, w.window), (rows) => {
+        if (!rows) return;
+        const ids = deltaIds();
+        const byType = new Map<EdgeType, WindowResult<EdgeState>>();
+        const fullTypes = new Set<EdgeType>();
+        const live = (rows as unknown[]).map(edgeFromRow);
+        for (const t of types) {
+          const own = live.filter((e) => e.type === t);
+          if (own.length >= w.window) fullTypes.add(t);
+          byType.set(t, resolveWindow({ live: own, window: w.window, deltaIds: ids, deltaItems: deltaEdgesOf(session, w.nodeId, w.dir, t), n: need }));
+        }
+        done.set(`${w.nodeId}|${w.dir}`, { nodeId: w.nodeId, dir: w.dir, window: w.window, byType, fullTypes });
+      });
+    }
+    await round.run(session);
+    const ex = work.map((w) => done.get(`${w.nodeId}|${w.dir}`)).filter((x): x is Expansion => !!x);
+    if (ex.length < work.length) session.markPartial("work_cap");
+
+    const endpoints = new Round();
+    states.want(endpoints, ex.flatMap((x) => [...x.byType.values()].flatMap((w) => w.items.map((e) => (x.dir === "out" ? e.targetId : e.sourceId)))));
+    if (endpoints.size) await endpoints.run(session);
+
+    // A window that is inexact, or full and filtered below `fanout + 1` survivors, may hide edges: widen once per attempt.
+    const next: typeof work = [];
+    for (const x of ex) {
+      const inexact = [...x.byType.values()].some((w) => !w.exact);
+      const starved = x.fullTypes.size > 0 && surviving(x).length < need;
+      if ((inexact || starved) && attempt < 2 && !session.exhausted()) next.push({ nodeId: x.nodeId, dir: x.dir, window: 2 * x.window + deltaCountTouching(session, x.nodeId) });
+      else if (inexact || starved) session.markPartial("scan_window");
+    }
+    work = next;
+  }
+
+  for (const x of done.values()) {
+    const list = surviving(x);
+    if (list.length > p.fanout) session.truncation.push({ kind: "fanout", entityRef: { type: "node", id: x.nodeId }, shown: p.fanout, hasMore: true });
+    for (const e of list.slice(0, p.fanout)) emit(x.nodeId, x.dir, e, x.dir === "out" ? e.targetId : e.sourceId);
+  }
+}
+
+/** Edges among selected nodes by exact endpoint seeks (§6.2), plus delta edges, overlaid to state_r. */
+export async function inducedAmong(session: Session, selectedIds: string[], prelude?: Round): Promise<EdgeState[]> {
+  const ids = [...selectedIds].sort(compareBytes);
+  const idSet = new Set(ids);
+  const found = new Map<string, EdgeState>();
+  const deltaEdges = session.deltaOf("edge");
+  const deltaIds = new Set(deltaEdges.map((c) => c.entityId));
+  for (const c of deltaEdges) {
+    const b = c.before as EdgeState | null;
+    if (b && idSet.has(b.sourceId) && idSet.has(b.targetId)) found.set(b.id, b);
+  }
+  const chunkSize = idChunk(4) - 0;
+  const work: Array<{ stmt: Planned; u: string }> = [];
+  for (const u of ids) {
+    const others = ids.filter((x) => x !== u);
+    const d = deltaEdges.filter((c) => (c.before as EdgeState | null)?.sourceId === u || (c.after as EdgeState | null)?.sourceId === u).length;
+    for (const stmt of inducedEdges(session.ws, u, others, 2 * Math.min(chunkSize, others.length) + d)) work.push({ stmt, u });
+  }
+  const perRound = Math.max(1, session.limits.roundStatements - 6 - (prelude?.size ?? 0));
+  let first = true;
+  for (let i = 0; i < work.length || first; i += perRound) {
+    if (!first && session.exhausted()) {
+      session.markPartial("work_cap");
+      break;
+    }
+    const round = first && prelude ? prelude : new Round();
+    first = false;
+    for (const { stmt } of work.slice(i, i + perRound)) {
+      const limit = stmt.params[stmt.params.length - 1] as number;
+      round.add(stmt, (rows) => {
+        if (!rows) return;
+        if (rows.length >= limit) session.markPartial("scan_window");
+        for (const r of rows) {
+          const e = edgeFromRow(r);
+          if (!deltaIds.has(e.id)) found.set(e.id, e);
+        }
+      });
+    }
+    await round.run(session);
+    if (i + perRound >= work.length) break;
+  }
+  return [...found.values()].sort((a, b) => compareBytes(a.id, b.id));
+}
+
+export { EDGE_PRIORITY };

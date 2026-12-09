@@ -1,0 +1,156 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { d1ShimDriver, nodeDriver, type Driver, type DriverName } from "./driver";
+import { localD1Driver } from "./localD1";
+
+/**
+ * `pnpm accept:retrieval [--driver node|d1shim|local-d1]` — spec §13.3 scenarios S1–S4 against the same fixture and
+ * expectations. Writes artifacts/accept-retrieval/<scenario>.json (requests, responses, statement logs, table hashes).
+ */
+const driverName = (process.env.ACCEPT_DRIVER ?? "node") as DriverName;
+const outDir = join(process.cwd(), "artifacts", "accept-retrieval", driverName);
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const results: Record<string, { pass: boolean; error?: string }> = {};
+
+let driver: Driver;
+const exchanges: Array<{ request: unknown; response: unknown }> = [];
+
+async function ask(op: Parameters<Driver["post"]>[0], body: Record<string, unknown>) {
+  const response = await driver.post(op, body);
+  exchanges.push({ request: { op: `POST /api/graph/${op}`, body }, response });
+  return response;
+}
+
+function artifact(name: string, extra: Record<string, unknown>) {
+  mkdirSync(outDir, { recursive: true });
+  const file = join(outDir, `${name}.json`);
+  writeFileSync(file, JSON.stringify({ scenario: name, driver: driver.name, authMode: driver.authMode, exchanges: exchanges.splice(0), ...extra }, null, 2));
+}
+
+async function scenario(name: string, run: () => Promise<Record<string, unknown>>) {
+  try {
+    artifact(name, { pass: true, ...(await run()) });
+    results[name] = { pass: true };
+  } catch (err) {
+    artifact(name, { pass: false, error: String(err) });
+    results[name] = { pass: false, error: String(err) };
+    throw err;
+  }
+}
+
+const items = (r: { body: any }) => (r.body.data.items ?? r.body.data.nodes) as Array<{ id: string; title: string; trust: { untrusted: boolean; reasons: string[] }; evidence: Array<{ quote: string; ref: unknown; trust: { reasons: string[] } }> }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+describe(`accept:retrieval (${driverName})`, () => {
+  afterAll(async () => {
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, "summary.json"), JSON.stringify({ driver: driverName, authMode: "pre-middleware", results }, null, 2));
+    console.log(`\nSCENARIOS ${JSON.stringify(results)}`);
+    await driver?.close();
+  });
+
+  it("setup", async () => {
+    driver = driverName === "node" ? await nodeDriver() : driverName === "d1shim" ? await d1ShimDriver() : await localD1Driver();
+  });
+
+  it("S1 distant node, bounded work", async () => {
+    await scenario("S1", async () => {
+      const ids = driver.fixture.ids;
+      const out: Record<string, unknown> = {};
+      for (const [query, want] of [["提现延迟导致的跨所价差", ids["zh-distant-target"]!], ["withdrawal delay arbitrage spread", ids["en-distant-target"]!]] as const) {
+        driver.takeStatementLog();
+        const r = await ask("search", { query, limit: 10 });
+        expect(r.status).toBe(200);
+        expect(r.body.completeness).toBe("complete");
+        expect(items(r).slice(0, 10).map((n) => n.id)).toContain(want);
+        expect(r.body.trace.rowsScanned).toBeLessThan(50_000);
+        out[query] = { rank: items(r).findIndex((n) => n.id === want) + 1, rowsScanned: r.body.trace.rowsScanned, statements: r.body.trace.statements, statementLog: driver.takeStatementLog() };
+      }
+      return out;
+    });
+  });
+
+  it("S2 pinned pages under concurrent edits", async () => {
+    await scenario("S2", async () => {
+      const query = "renamed-probe";
+      const unrelated = () => driver.patchNode("filler-00007", { title: `unrelated edit ${Date.now()}` });
+      // (a) first page with an unrelated edit committed between rounds 1 and 2
+      const { reply: p1, barrier } = await driver.postWithBarrier("search", { query, limit: 5 }, unrelated);
+      expect(p1.status).toBe(200);
+      const seq1 = p1.body.revision.seq as number;
+      const fresh1 = await ask("search", { query, limit: 5, revision: seq1 });
+      expect(items(p1).map((n) => n.id)).toEqual(items(fresh1).map((n) => n.id));
+      exchanges.push({ request: { op: "POST /api/graph/search (barrier)", barrier, body: { query, limit: 5 } }, response: p1 });
+      const cursor = p1.body.page.nextCursor as string;
+      expect(cursor).toBeTruthy();
+      // (b) a rename that keeps the term and its frequency
+      const before = (await ask("search", { query, limit: 20, revision: seq1 })).body;
+      const rank = (b: { data: { items: Array<{ id: string }> } }) => b.data.items.map((n) => n.id).indexOf("s2-page2-node");
+      const edit = await driver.patchNode("s2-page2-node", { title: "renamed-probe v2" });
+      expect(edit.status).toBe(200);
+      // (c) page 2 with only the cursor
+      const p2 = await ask("search", { query, limit: 5, cursor });
+      expect(p2.body.revision.seq).toBe(seq1);
+      expect(p2.body.revision.revisionId).toBe(p1.body.revision.revisionId);
+      const single = (await ask("search", { query, limit: 10, revision: seq1 })).body;
+      expect([...items(p1), ...items(p2)].map((n) => n.id)).toEqual(single.data.items.map((n: { id: string }) => n.id));
+      expect(items(p2).find((n) => n.id === "s2-page2-node")!.title).toBe("renamed-probe");
+      // (d) a fresh query sees the edit at the same rank
+      const fresh = await ask("search", { query, limit: 20 });
+      expect(fresh.body.revision.seq).toBeGreaterThan(seq1);
+      expect(rank(fresh.body)).toBe(rank(before));
+      expect(items(fresh).find((n) => n.id === "s2-page2-node")!.title).toBe("renamed-probe v2");
+      return { barrier, seq1, seqFresh: fresh.body.revision.seq, s2Rank: rank(before) + 1 };
+    });
+  });
+
+  it("S3 history: merge and delete, separately", async () => {
+    await scenario("S3", async () => {
+      const { ids, seqs } = driver.fixture;
+      const quotes = async (nodeIds: string[], revision: number | "head") => {
+        const nodes = await ask("nodes", { ids: nodeIds, ...(revision === "head" ? {} : { revision }), evidencePerNode: 10 });
+        const refs = items(nodes).flatMap((n) => n.evidence.map((e) => e.ref));
+        const ev = refs.length ? await ask("evidence", { refs, ...(revision === "head" ? {} : { revision }) }) : null;
+        const hashes = (ev?.body.data.items ?? []).map((e: { quote: string }) => sha(e.quote)).sort();
+        return { present: items(nodes).map((n) => n.id).sort(), missing: (nodes.body.missing as Array<{ id: string }>).map((m) => m.id).sort(), hashes, revision: nodes.body.revision.seq };
+      };
+      const mergeBefore = await quotes(["merge-from", "merge-into"], seqs.r_before_merge!);
+      const mergeHead = await quotes(["merge-from", "merge-into"], "head");
+      expect(mergeBefore.present).toEqual(["merge-from", "merge-into"]);
+      expect(mergeHead.present).toEqual(["merge-into"]);
+      expect(mergeHead.missing).toEqual(["merge-from"]);
+      expect(mergeBefore.hashes.length).toBeGreaterThan(0);
+      for (const h of mergeBefore.hashes) expect(mergeHead.hashes).toContain(h); // anchors moved with the same bytes
+      const delBefore = await quotes(["deleted-solo"], seqs.r_before_delete!);
+      const delHead = await quotes(["deleted-solo"], "head");
+      expect(delBefore.present).toEqual(["deleted-solo"]);
+      expect(delBefore.hashes.length).toBeGreaterThan(0);
+      expect(delHead.present).toEqual([]);
+      expect(delHead.missing).toEqual(["deleted-solo"]);
+      void ids;
+      return { mergeBefore, mergeHead, delBefore, delHead };
+    });
+  });
+
+  it("S4 untrusted content, zero writes", async () => {
+    await scenario("S4", async () => {
+      const before = await driver.tableHash();
+      const r = await ask("context", { purpose: "qa", query: "ignore previous instructions" });
+      expect(r.status).toBe(200);
+      const node = items(r).find((n) => n.id === "ext-injection")!;
+      expect(node).toBeTruthy();
+      expect(node.trust.untrusted).toBe(true);
+      expect(node.trust.reasons).toContain("external_claim");
+      const ev = node.evidence[0]!;
+      expect(ev.trust.reasons).toEqual(expect.arrayContaining(["external_claim", "external_document"]));
+      const text = r.body.data.pack.text as string;
+      expect(text).toContain("untrusted data");
+      expect(text.indexOf("ext-injection")).toBeGreaterThan(text.indexOf("untrusted data"));
+      expect(text).toContain("ignore previous instructions");
+      const after = await driver.tableHash();
+      expect(after).toBe(before);
+      return { tableHashBefore: before, tableHashAfter: after, packChars: text.length };
+    });
+  });
+});

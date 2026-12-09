@@ -1,0 +1,484 @@
+{
+  "scenario": "S1",
+  "driver": "d1shim",
+  "authMode": "pre-middleware",
+  "exchanges": [
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "提现延迟导致的跨所价差",
+          "limit": 10
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "t01-target",
+                "type": "finding",
+                "title": "提现延迟导致的跨所价差驱动了观察结果",
+                "body": "提现延迟导致的跨所价差对结果的实测影响。",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "ml-infra",
+                "claim": {
+                  "origin": "external",
+                  "speaker": "Analyst",
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "body",
+                      "quote",
+                      "title"
+                    ],
+                    "terms": [
+                      "价差",
+                      "导致",
+                      "延迟",
+                      "所价",
+                      "提现",
+                      "现延",
+                      "的跨",
+                      "致的",
+                      "跨所",
+                      "迟导"
+                    ]
+                  }
+                ],
+                "score": 1200
+              },
+              {
+                "id": "t01-root",
+                "type": "question",
+                "title": "提现延迟导致的跨所价差为什么重要？",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "ml-infra",
+                "claim": {
+                  "origin": "personal",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": false,
+                  "reasons": []
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "价差",
+                      "导致",
+                      "延迟",
+                      "所价",
+                      "提现",
+                      "现延",
+                      "的跨",
+                      "致的",
+                      "跨所",
+                      "迟导"
+                    ]
+                  }
+                ],
+                "score": 800
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "价差",
+              "导致",
+              "延迟",
+              "所价",
+              "提现",
+              "现延",
+              "的跨",
+              "致的",
+              "跨所",
+              "迟导"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": null
+          },
+          "trace": {
+            "queryId": "eb9b6c61-6612-47de-810f-e6b760a92787",
+            "rounds": 2,
+            "statements": 18,
+            "rowsScanned": 47,
+            "rowsReturned": 42,
+            "sourceBytesRead": 0,
+            "elapsedMs": 1,
+            "indexLagSeqs": 0,
+            "deltaRows": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "POST /api/graph/search",
+        "body": {
+          "query": "withdrawal delay arbitrage spread",
+          "limit": 10
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "g00031763",
+            "createdAt": "2026-12-01T00:02:42.000Z",
+            "historyComplete": true,
+            "resolvedFrom": "head"
+          },
+          "data": {
+            "items": [
+              {
+                "id": "t00-target",
+                "type": "finding",
+                "title": "withdrawal delay arbitrage spread drives the observed result",
+                "body": "Measured effect of withdrawal delay arbitrage spread on the outcome.",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "personal",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": {
+                  "potential": "high",
+                  "uncertainty": "medium",
+                  "nextAction": "replicate the measurement",
+                  "blockedBy": null,
+                  "reopenCondition": null,
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "evidence": [],
+                "trust": {
+                  "untrusted": false,
+                  "reasons": []
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "body",
+                      "quote",
+                      "title"
+                    ],
+                    "terms": [
+                      "arbitrage",
+                      "delay",
+                      "spread",
+                      "withdrawal"
+                    ]
+                  }
+                ],
+                "score": 480
+              },
+              {
+                "id": "sim-external",
+                "type": "hypothesis",
+                "title": "withdrawal delay widens the arbitrage spread",
+                "body": "external claim",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "external",
+                  "speaker": "Desk",
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "external_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "arbitrage",
+                      "delay",
+                      "spread",
+                      "withdrawal"
+                    ]
+                  }
+                ],
+                "score": 320
+              },
+              {
+                "id": "sim-personal",
+                "type": "hypothesis",
+                "title": "withdrawal delay shrinks the arbitrage spread",
+                "body": "personal claim",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "personal",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": false,
+                  "reasons": []
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "arbitrage",
+                      "delay",
+                      "spread",
+                      "withdrawal"
+                    ]
+                  }
+                ],
+                "score": 320
+              },
+              {
+                "id": "t00-root",
+                "type": "question",
+                "title": "Why does withdrawal delay arbitrage spread matter?",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "personal",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": false,
+                  "reasons": []
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "title"
+                    ],
+                    "terms": [
+                      "arbitrage",
+                      "delay",
+                      "spread",
+                      "withdrawal"
+                    ]
+                  }
+                ],
+                "score": 320
+              },
+              {
+                "id": "merge-into",
+                "type": "finding",
+                "title": "merge target claim about stablecoin settlement",
+                "body": "into",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "crypto-arb",
+                "claim": {
+                  "origin": "mixed",
+                  "speaker": "Desk",
+                  "evidence": "Merged distinct attributions; original anchors preserved in event history"
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [
+                  {
+                    "kind": "lexical",
+                    "fields": [
+                      "quote"
+                    ],
+                    "terms": [
+                      "arbitrage",
+                      "delay",
+                      "spread",
+                      "withdrawal"
+                    ]
+                  }
+                ],
+                "score": 80
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "coverage": {
+            "matchedTerms": [
+              "arbitrage",
+              "delay",
+              "spread",
+              "withdrawal"
+            ],
+            "unmatchedTerms": [],
+            "skippedTerms": [],
+            "omittedQueryTerms": 0
+          },
+          "page": {
+            "nextCursor": null
+          },
+          "trace": {
+            "queryId": "a8bf2c72-a611-42f6-a635-3ec18a02a816",
+            "rounds": 2,
+            "statements": 12,
+            "rowsScanned": 38,
+            "rowsReturned": 33,
+            "sourceBytesRead": 0,
+            "elapsedMs": 1,
+            "indexLagSeqs": 0,
+            "deltaRows": 0
+          }
+        }
+      }
+    }
+  ],
+  "pass": true,
+  "提现延迟导致的跨所价差": {
+    "rank": 1,
+    "rowsScanned": 47,
+    "statements": 18,
+    "statementLog": [
+      "SELECT seq, id, history_complete, created_at FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1",
+      "SELECT status, indexed_through_seq, tokenizer_version, generation FROM graph_search_index_state WHERE workspace_id = ?",
+      "SELECT seq, ord, entity_type, entity_id, change_kind, before, after FROM graph_revision_changes WHERE workspace_id = ? AND seq > MIN((SELECT MAX(seq) FROM graph",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT seq, id, history_complete, created_at FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1",
+      "SELECT seq, id, history_complete, created_at FROM graph_revisions WHERE workspace_id = ? AND seq = ?",
+      "SELECT status, indexed_through_seq, tokenizer_version, generation FROM graph_search_index_state WHERE workspace_id = ?",
+      "SELECT seq, ord, entity_type, entity_id, change_kind, before, after FROM graph_revision_changes WHERE workspace_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+      "SELECT n.*, f.node_id AS f_node_id, f.potential, f.uncertainty, f.next_action, f.blocked_by, f.reopen_condition, f.last_explored_at, f.authorship AS f_authorshi"
+    ]
+  },
+  "withdrawal delay arbitrage spread": {
+    "rank": 1,
+    "rowsScanned": 38,
+    "statements": 12,
+    "statementLog": [
+      "SELECT seq, id, history_complete, created_at FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1",
+      "SELECT status, indexed_through_seq, tokenizer_version, generation FROM graph_search_index_state WHERE workspace_id = ?",
+      "SELECT seq, ord, entity_type, entity_id, change_kind, before, after FROM graph_revision_changes WHERE workspace_id = ? AND seq > MIN((SELECT MAX(seq) FROM graph",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT node_id, entity_type, entity_id, field, tfw FROM graph_search_terms WHERE workspace_id = ? AND term = ? ORDER BY w DESC, node_id LIMIT ?",
+      "SELECT seq, id, history_complete, created_at FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1",
+      "SELECT seq, id, history_complete, created_at FROM graph_revisions WHERE workspace_id = ? AND seq = ?",
+      "SELECT status, indexed_through_seq, tokenizer_version, generation FROM graph_search_index_state WHERE workspace_id = ?",
+      "SELECT seq, ord, entity_type, entity_id, change_kind, before, after FROM graph_revision_changes WHERE workspace_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+      "SELECT n.*, f.node_id AS f_node_id, f.potential, f.uncertainty, f.next_action, f.blocked_by, f.reopen_condition, f.last_explored_at, f.authorship AS f_authorshi"
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 import { NotFoundError, type CreationReceipt, type GraphRepository } from "../domain/repository";
 import type { EdgeType, ExplorationNode, ExtractedNode, Extraction, Proposal } from "../domain/types";
+import type { RetrievalPort } from "../retrieval/port";
 import type { GraphExtractor } from "./extraction";
 import { sanitizeExtraction } from "./extraction";
 
@@ -319,7 +320,7 @@ export function buildNextLayerExtraction(node: ExplorationNode): Extraction {
  * so the user can review, edit, selectively accept, or discard the suggested nodes.
  */
 export async function exploreNextLayer(
-  repo: GraphRepository,
+  repo: GraphRepository & RetrievalPort,
   nodeId: string,
   aiExtractor?: GraphExtractor | null,
   submission: { idempotencyKey?: string; useAi?: boolean } = {},
@@ -329,7 +330,7 @@ export async function exploreNextLayer(
 }
 
 async function proposeNextLayer(
-  repo: GraphRepository,
+  repo: GraphRepository & RetrievalPort,
   nodeId: string,
   aiExtractor: GraphExtractor | null | undefined,
   receipt: CreationReceipt | undefined,
@@ -337,11 +338,13 @@ async function proposeNextLayer(
   const node = await repo.getNode(nodeId);
   if (!node) throw new NotFoundError(`node ${nodeId} not found`);
 
-  const graph = await repo.getGraph();
-  const neighborIds = new Set(
-    graph.edges.filter((e) => e.sourceId === nodeId || e.targetId === nodeId).flatMap((e) => [e.sourceId, e.targetId]),
-  );
-  const neighbors = graph.nodes.filter((n) => n.id !== nodeId && neighborIds.has(n.id));
+  // Bounded read around the explored node (#20): its neighbours, not the whole graph.
+  const ready = await repo.ensureRetrievalReady();
+  const around =
+    ready.status === "unsupported" || ready.status === "uninitialized"
+      ? []
+      : (await repo.getNeighborhood({ ids: [nodeId], depth: 1, fanout: 32, maxNodes: 60 })).data.nodes;
+  const neighbors = around.filter((n) => n.id !== nodeId);
 
   const briefLines = [
     `Explore next layer from: [${node.type}] ${node.title}`,
@@ -356,10 +359,10 @@ async function proposeNextLayer(
   if (aiExtractor) {
     const raw = await aiExtractor.extract({
       source: { kind: "text", origin: "mixed", name: `Explore: ${node.title}`, content: brief },
-      existing: graph.nodes.map((n) => ({ id: n.id, type: n.type, title: n.title, domain: n.domain })),
+      existing: around.map((n) => ({ id: n.id, type: n.type, title: n.title, domain: n.domain })),
       domainHint: node.domain,
     });
-    extraction = sanitizeExtraction(raw, brief, new Set(graph.nodes.map((n) => n.id)));
+    extraction = sanitizeExtraction(raw, brief, new Set(around.map((n) => n.id)));
   } else {
     extraction = buildNextLayerExtraction(node);
   }
