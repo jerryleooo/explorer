@@ -10,7 +10,8 @@ export default defineConfig({
   reporter: [["list"]],
   projects: [
     { name: "workspace", testDir: "e2e", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, headless: true } },
-    { name: "layout", testDir: "tests/e2e", use: { viewport: { width: 1600, height: 1000 } } },
+    // App specs need the real Worker; see playwright.app.config.ts.
+    { name: "layout", testDir: "tests/e2e", testIgnore: "**/*.app.spec.ts", use: { viewport: { width: 1600, height: 1000 } } },
   ],
   // Only the layout project uses this server; it serves the layout prototypes.
   webServer: {

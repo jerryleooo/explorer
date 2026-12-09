@@ -45,10 +45,10 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
-    headers: { ...(body === undefined ? undefined : { "content-type": "application/json" }), ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
+    headers: body === undefined ? extraHeaders : { "content-type": "application/json", ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
@@ -82,8 +82,10 @@ export const api = {
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
   capabilities: () => request<{ aiExtraction: boolean }>("GET", "/capabilities"),
-  importSource: (input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" }) =>
-    request<Proposal>("POST", "/imports", input),
+  importSource: (
+    input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" },
+    idempotencyKey?: string,
+  ) => request<Proposal>("POST", "/imports", input, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
   proposals: () => request<Proposal[]>("GET", "/proposals"),
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),
   acceptProposal: (id: string, nodeIds?: string[]) =>
@@ -91,12 +93,12 @@ export const api = {
   refreshProposal: (id: string, input: ReviewPrecondition & { idempotencyKey: string }) =>
     request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`, input),
   discardProposal: (id: string, input: ReviewPrecondition, idempotencyKey: string) =>
-    request<Proposal>("POST", `/proposals/${id}/discard`, input, idempotencyKey),
+    request<Proposal>("POST", `/proposals/${id}/discard`, input, { "Idempotency-Key": idempotencyKey }),
   resolveMerge: (
     id: string,
     input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep" },
     idempotencyKey: string,
-  ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, idempotencyKey),
+  ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, { "Idempotency-Key": idempotencyKey }),
   sources: () => request<Source[]>("GET", "/sources"),
   source: (id: string) => request<Source>("GET", `/sources/${id}`),
   activeSession: () => request<ExplorationSession | null>("GET", "/sessions/active"),

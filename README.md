@@ -9,6 +9,9 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
   *Proposed Graph* (questions, hypotheses, evidence, experiments, findings, opportunities, typed edges, frontiers).
 - **AI proposes, humans decide.** Proposals are drafts (dashed) until you review them: retype, edit, delete, reconnect
   (drag between nodes), add branches, merge duplicates, then **Accept graph**. Nothing touches the long-term graph before that.
+- **Whose perspective.** Each source has an origin, set per file when you import several at once. The map sidebar can
+  filter to *My thinking*, *External perspectives*, *AI suggestions* or *Mixed / unknown*; search follows the filter,
+  which lives in the URL (`?perspective=external,ai`) and only changes what you see.
 - **Source anchors.** Every extracted node cites line ranges; anchors are rebuilt from the real source text, so they can't
   point at text that isn't there. "Open source" jumps to the highlighted lines.
 - **Authorship ≠ approval ≠ provenance.** Nodes, edges and frontiers store `authorship` (human / ai / mixed),
@@ -66,6 +69,7 @@ pnpm db:migrate:local
 pnpm dev            # http://localhost:5173
 pnpm test
 pnpm typecheck
+pnpm exec playwright test -c playwright.app.config.ts   # real app on a fresh local D1
 ```
 
 To enable AI extraction locally, put the agentaab runtime settings in `.dev.vars` (git-ignored):

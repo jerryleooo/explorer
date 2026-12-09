@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { PERSPECTIVE_BUCKETS, PERSPECTIVE_SHORT_LABEL, matchesPerspective } from "../../src/domain/attribution";
 import { ancestorPath, focusView } from "../../src/domain/graph";
 import type { CameraContext } from "../../src/domain/mapCamera";
 import { NODE_TYPES, type NodeType } from "../../src/domain/types";
+import { filterView } from "../../src/domain/viewFilter";
 import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { ImportPanel } from "../components/ImportPanel";
@@ -17,6 +19,7 @@ import { readCamera, useRuns, writeCamera, type RunSources } from "../diff/useRu
 import { parseSelection, useViewState } from "../diff/useViewState";
 import { WhatsChangedChip } from "../diff/WhatsChanged";
 import { NODE_TYPE_LABEL } from "../labels";
+import { usePerspective } from "../perspective";
 import { useStore } from "../store";
 
 export function GraphPage() {
@@ -31,6 +34,7 @@ export function GraphPage() {
   const isDiff = viewState.view === "diff";
   // While a comparison is in the URL, the selection lives there too, so both views share it.
   const urlSelection = isDiff || Boolean(viewState.compare);
+  const { filter: perspective, setFilter: setPerspective, withPerspective } = usePerspective();
 
   const [depth, setDepth] = useState(2);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -85,7 +89,8 @@ export function GraphPage() {
       setRevealed(new Set());
     } else if (graph) {
       const scoped = mapDomain ? graph.nodes.filter((n) => (n.domain || "General") === mapDomain) : graph.nodes;
-      const preferred = scoped.find((n) => n.frontier) ?? scoped[0];
+      const matching = scoped.filter((n) => matchesPerspective(n.claimAttribution, perspective));
+      const preferred = matching.find((n) => n.frontier) ?? matching[0];
       setLocalSelection(preferred ? { kind: "node", id: preferred.id } : null);
     }
   }, [nodeId, mapDomain]);
@@ -99,26 +104,18 @@ export function GraphPage() {
     [graph, nodeId, depth, expanded, collapsed],
   );
 
-  const visible = useMemo(() => {
-    if (!graph) return new Set<string>();
-    let base: Set<string>;
+  const { visible, laidOut } = useMemo(() => {
+    if (!graph) return { visible: new Set<string>(), laidOut: new Set<string>() };
+    let scope: ReadonlySet<string>;
     if (isFocusMode && focusResult) {
-      base = new Set(focusResult.visible);
+      scope = focusResult.visible;
     } else if (mapDomain) {
-      base = new Set(graph.nodes.filter((n) => (n.domain || "General") === mapDomain).map((n) => n.id));
+      scope = new Set(graph.nodes.filter((n) => (n.domain || "General") === mapDomain).map((n) => n.id));
     } else {
-      base = new Set(graph.nodes.map((n) => n.id));
+      scope = new Set(graph.nodes.map((n) => n.id));
     }
-    if (onlyFrontiers) {
-      const selectedId = selection?.kind === "node" ? selection.id : null;
-      return new Set(
-        graph.nodes
-          .filter((n) => base.has(n.id) && (n.frontier !== null || n.id === selectedId))
-          .map((n) => n.id),
-      );
-    }
-    return base;
-  }, [graph, isFocusMode, focusResult, mapDomain, onlyFrontiers, selection]);
+    return filterView(graph.nodes, scope, { onlyFrontiers, perspective, selectedId: selection?.kind === "node" ? selection.id : null });
+  }, [graph, isFocusMode, focusResult, mapDomain, onlyFrontiers, perspective, selection]);
 
   const path = useMemo(() => (graph && nodeId ? ancestorPath(graph, nodeId) : []), [graph, nodeId]);
   const titleOf = (id: string) => graph?.nodes.find((n) => n.id === id)?.title ?? "";
@@ -135,9 +132,10 @@ export function GraphPage() {
   const openWithRun = useCallback(
     (target: string) => {
       const ctx = runs.start();
-      navigate(ctx ? `${target}${target.includes("?") ? "&" : "?"}ctx=${ctx}` : target);
+      const path = withPerspective(target);
+      navigate(ctx ? `${path}${path.includes("?") ? "&" : "?"}ctx=${ctx}` : path);
     },
-    [runs, navigate],
+    [runs, navigate, withPerspective],
   );
 
   // In Diff, the workspace below overwrites the selection details from the comparison.
@@ -181,7 +179,7 @@ export function GraphPage() {
         const proposal = await api.exploreNext(targetId, aiExtraction);
         await refresh();
         if (interrupted()) setArrival(proposal);
-        else navigate(inputPath(proposal.id));
+        else navigate(withPerspective(inputPath(proposal.id)));
       } catch (e) {
         setNotice(`Explore next failed: ${(e as Error).message}`);
       } finally {
@@ -189,7 +187,7 @@ export function GraphPage() {
         setExploring(false);
       }
     },
-    [aiExtraction, navigate, refresh, setNotice, setArrival],
+    [aiExtraction, navigate, refresh, setNotice, setArrival, withPerspective],
   );
 
   const handleCreateNode = async (e: FormEvent) => {
@@ -216,7 +214,7 @@ export function GraphPage() {
           if (selection?.kind === "edge") void mutate(() => api.deleteEdge(selection.id)).then(() => setSelection(null));
           else if (selectedNode && confirm(`Delete "${selectedNode.title}"?`)) {
             void mutate(() => api.deleteNode(selectedNode.id)).then(() => {
-              if (nodeId && selectedNode.id === nodeId) navigate("/map");
+              if (nodeId && selectedNode.id === nodeId) navigate(withPerspective("/map"));
               else setSelection(null);
             });
           }
@@ -229,7 +227,7 @@ export function GraphPage() {
         deeper: () => isFocusMode && setDepth((d) => Math.min(d + 1, 8)),
         shallower: () => isFocusMode && setDepth((d) => Math.max(d - 1, 1)),
       }),
-      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, showAddModal, showImportModal],
+      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, showAddModal, showImportModal, withPerspective],
     ),
   );
 
@@ -274,6 +272,13 @@ export function GraphPage() {
     );
     if (result?.notice) setNotice(result.notice);
   };
+  const perspectiveStatus = perspective && (
+    <span className="muted small" role="status">
+      Showing {visibleNodes.length} of {laidOut.size} nodes · Perspective:{" "}
+      {PERSPECTIVE_BUCKETS.filter((b) => perspective.has(b)).map((b) => PERSPECTIVE_SHORT_LABEL[b]).join(", ")} ·{" "}
+      <button className="link" onClick={() => setPerspective(null)}>Show all</button>
+    </span>
+  );
 
   return (
     <>
@@ -293,13 +298,15 @@ export function GraphPage() {
             onlyFrontiers={onlyFrontiers}
             onSelectDomain={(domain) => {
               setOnlyFrontiers(false);
-              navigate(domain ? `/map/${encodeURIComponent(domain)}` : "/map");
+              navigate(withPerspective(domain ? `/map/${encodeURIComponent(domain)}` : "/map"));
             }}
             onSelectFrontier={(id) => {
               if (visible.has(id)) centerNode(id);
               else openNode(id);
             }}
             onToggleOnlyFrontiers={() => setOnlyFrontiers((v) => !v)}
+            perspective={perspective}
+            onPerspectiveChange={setPerspective}
             onOpenImport={() => setShowImportModal(true)}
           />
         }
@@ -318,11 +325,14 @@ export function GraphPage() {
               ) : (
                 <div className="row">
                   <strong>{mapDomain ?? "All maps"}</strong>
-                  <span className="muted small">
-                    {visibleNodes.length} nodes · {frontierCount} frontiers
-                  </span>
+                  {perspectiveStatus || (
+                    <span className="muted small">
+                      {visibleNodes.length} nodes · {frontierCount} frontiers
+                    </span>
+                  )}
                 </div>
               )}
+              {isFocusMode && perspectiveStatus}
               {proposals.length > 0 && (
                 <button type="button" onClick={() => openWithRun(inputPath(proposals[0]!.id))} className="pending-pill">
                   ✦ {proposals.length} pending review →
@@ -383,6 +393,7 @@ export function GraphPage() {
             }}
             graph={graph}
             visible={visible}
+            laidOut={laidOut}
             hiddenBelow={focusResult?.hiddenBelow}
             collapsed={isFocusMode ? collapsed : undefined}
             focusId={nodeId}

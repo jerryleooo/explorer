@@ -5,7 +5,7 @@ export const inputPath = (proposalId: string) => `/map?view=diff&compare=input:$
 /** Focus a node while keeping the comparison, layer, mode and lens in the URL. */
 export function focusPath(nodeId: string, search: string): string {
   const state = parseViewState(search);
-  if (!state.compare) return `/graph/${nodeId}`;
+  if (!state.compare) return `/graph/${nodeId}${serializeViewState({ view: "map", perspective: state.perspective })}`;
   return `/graph/${nodeId}${serializeViewState({ ...state, sel: `node:${nodeId}`, change: undefined, op: undefined })}`;
 }
 

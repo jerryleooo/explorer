@@ -15,7 +15,7 @@ import {
   type NodeProps,
   type Viewport,
 } from "@xyflow/react";
-import { useEffect, useMemo, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { ExplorationEdge, ExplorationNode, Graph, NodeType } from "../../src/domain/types";
 import { EDGE_TYPE_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, authorshipMark } from "../labels";
 
@@ -150,6 +150,8 @@ const nodeTypes = { card: NodeCard };
 export interface GraphCanvasProps {
   graph: Graph;
   visible?: ReadonlySet<string>;
+  /** Nodes to compute positions over, when some are hidden by a view filter that must not move the others. */
+  laidOut?: ReadonlySet<string>;
   hiddenBelow?: ReadonlyMap<string, number>;
   collapsed?: ReadonlySet<string>;
   focusId?: string;
@@ -173,8 +175,8 @@ export interface GraphCanvasProps {
 }
 
 export function GraphCanvas(props: GraphCanvasProps) {
-  const { graph, visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
-  const { positions: placed, decorations, initialViewport, autoFit = true, camera, onReady, onCameraChange } = props;
+  const { graph, visible, laidOut = visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
+  const { positions: providedPositions, decorations, initialViewport, autoFit = true, camera, onReady, onCameraChange } = props;
   const { setCenter, getNode, getViewport, setViewport } = useReactFlow();
   const width = useFlowStore((s) => s.width);
   const height = useFlowStore((s) => s.height);
@@ -203,26 +205,34 @@ export function GraphCanvas(props: GraphCanvasProps) {
     () => graph.edges.filter((e) => shownIds.has(e.sourceId) && shownIds.has(e.targetId)),
     [graph.edges, shownIds],
   );
-  const positions = useMemo(
-    () => (placed ? new Map<string, { x: number; y: number }>() : layout(shownNodes, shownEdges)),
-    [placed, shownNodes, shownEdges],
-  );
+  const layoutNodes = useMemo(() => graph.nodes.filter((n) => !laidOut || laidOut.has(n.id)), [graph.nodes, laidOut]);
+  const positions = useMemo(() => {
+    if (providedPositions) return new Map<string, { x: number; y: number }>();
+    const ids = new Set(layoutNodes.map((n) => n.id));
+    return layout(layoutNodes, graph.edges.filter((e) => ids.has(e.sourceId) && ids.has(e.targetId)));
+  }, [providedPositions, layoutNodes, graph.edges]);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<CardData>>([]);
+  // Where each laid-out node sits, including ones a view filter currently hides.
+  const cachedPositions = useRef(new Map<string, { x: number; y: number }>());
 
   useEffect(() => {
     setNodes((previous) => {
-      // Precedence: persisted coordinates > previously dragged in session > dagre fallback.
-      const prior = new Map(previous.map((n) => [n.id, n.position]));
+      const prior = new Map(cachedPositions.current);
+      for (const n of previous) prior.set(n.id, n.position);
+      cachedPositions.current = new Map(layoutNodes.flatMap((node) => {
+        const position = prior.get(node.id) ?? positions.get(node.id);
+        return position ? [[node.id, position]] : [];
+      }));
       const existingContext = !decorations && graph.nodes.some((n) => n.proposalId);
       return shownNodes.map((node) => ({
         id: node.id,
         type: "card",
         draggable: !node.pinned && !decorations?.nodes.get(node.id)?.readOnly,
         position:
-          placed?.get(node.id) ??
+          providedPositions?.get(node.id) ??
           (node.x != null && node.y != null
             ? { x: node.x, y: node.y }
-            : (prior.get(node.id) ?? positions.get(node.id) ?? { x: 0, y: 0 })),
+            : (cachedPositions.current.get(node.id) ?? { x: 0, y: 0 })),
         selected: selection?.kind === "node" && selection.id === node.id,
         data: {
           node,
@@ -236,7 +246,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
         },
       }));
     });
-  }, [shownNodes, positions, placed, decorations, selection, focusId, hiddenBelow, collapsed, graph.nodes, onToggleBranch, setNodes]);
+  }, [shownNodes, layoutNodes, positions, providedPositions, decorations, selection, focusId, hiddenBelow, collapsed, graph.nodes, onToggleBranch, setNodes]);
 
   useEffect(() => {
     if (!centerTarget) return;

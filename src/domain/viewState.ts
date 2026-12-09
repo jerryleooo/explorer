@@ -13,6 +13,7 @@ export interface DiffViewState {
   segment?: string;
   ctx?: string;
   domain?: string;
+  perspective?: string;
 }
 
 const PUSH_KEYS = new Set(["view", "compare", "part", "segment"]);
@@ -38,6 +39,7 @@ export function parseViewState(search: string): DiffViewState {
     segment: params.get("segment") ?? undefined,
     ctx: params.get("ctx") ?? undefined,
     domain: params.get("domain") ?? undefined,
+    perspective: params.get("perspective") ?? undefined,
   };
 }
 
