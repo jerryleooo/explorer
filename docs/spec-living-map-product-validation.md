@@ -2,7 +2,7 @@
 
 - **Issue:** [jerryleooo/explorer#29](https://github.com/jerryleooo/explorer/issues/29) (body of 2026-12-08)
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) ("Graph First, Chat as Input, Diff as Feedback")
-- **Depends on (designs):** #6 [`spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (implemented, `15e073e`), #7 [`spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md), #8 [`spec-natural-exploration-map.md`](./spec-natural-exploration-map.md), #9 [`spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), #3 [`spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) / [`spec-attribution-completion.md`](./spec-attribution-completion.md), #16 [`spec-open-graph-format.md`](./spec-open-graph-format.md) (merged `af837cd`), #20 [`spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged `bce575d`), #21 (PR #34, in review), #26 (`docs/spec-graph-agent-eval-env.md`, PR #36, in review).
+- **Depends on (designs):** #6 [`spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (implemented, `15e073e`), #7 [`spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md), #8 [`spec-natural-exploration-map.md`](./spec-natural-exploration-map.md), #9 [`spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), #3 [`spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) / [`spec-attribution-completion.md`](./spec-attribution-completion.md), #16 [`spec-open-graph-format.md`](./spec-open-graph-format.md) (merged `af837cd`), #20 [`spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged `bce575d`), #21 [`spec-graph-tool-api-mcp.md`](./spec-graph-tool-api-mcp.md) (merged `9597023`), #26 [`spec-graph-agent-eval-env.md`](./spec-graph-agent-eval-env.md) (merged `7c21dc8`).
 - **Not blocking P0 (per issue):** #15, #17, #18, P1 embeddings.
 - **Status:** Design Review (Stage 1), draft 1.
 
@@ -17,10 +17,11 @@ Explorer's proposition is a **living, user-owned knowledge map**: it keeps how r
 
 Whether any of this blocks first launch is **not decided here** (being asked of Jerry separately).
 
-### 1.1 Current state (checked 2026-12-09 against `main` @ `bce575d`)
+### 1.1 Current state (checked 2026-12-09 against `main` @ `7c21dc8`)
 
 - Import of pasted/dropped notes and AI conversations into a draft proposal, review, accept, frontier home, focused graph, perspective filter, export JSON (`README.md`).
-- #6 revisions/diffs/last-seen cursor are in code; #7 review UI is a draft PR (#19); #8 layout engine slice 8A merged (PR #30); #3 S1+S2 merged (PR #31); #9, #16 and #20 are merged designs without implementation; #21 and #26 are designs in review (PRs #34, #36).
+- In code on `main`: #6 revisions/diffs/last-seen cursor; #7 Graph Diff workspace on the map (PR #19, `1cba103`); #8 layout engine 8A (PR #30) and map presentation store 8B (PR #38, migration `0005_map_presentation.sql`); #3 S1+S2 (PR #31).
+- Merged designs without implementation: #9, #16, #20, #21, #26.
 - Single workspace per database; no authentication in code yet (Access middleware specified in #9 §13.4).
 - No empty-state onboarding, no demo dataset, no product usage measurement, no license file, no self-host doc.
 
@@ -75,7 +76,7 @@ A reproducible, synthetic-plus-public-links research trail on **"Agent Harness d
 
 ### 3.3 Demo workspace (visibly distinct)
 
-- `pnpm demo` starts the app against a **separate local database** (its own `.wrangler` state directory under the scratch path, or `node:sqlite` file), seeded from input-1 already accepted *by a scripted demo reviewer whose revisions are labelled `demo`*, with inputs 2–3 left for the user to import and review.
+- `pnpm demo` starts the app against a **separate local database** (its own `.wrangler` state directory under the scratch path, or `node:sqlite` file), seeded with a **hand-authored** starting map for input-1, written as fixture data and committed as ordinary manual revisions labelled `demo-seed` (no AI proposal is accepted on anyone's behalf), with inputs 2–3 left for the user to import and review.
 - The UI shows a persistent **"Sample workspace — not your data"** banner, driven by a `DEMO_MODE` env flag of the dev/demo entry only. The demo database is never the user's database; there is no "merge demo into real graph" action.
 - No AI is required for the demo: inputs can be imported with the `structural-import` extractor; with agentaab configured, the same inputs go through the real capability (provider-backed smoke, §3.5).
 
@@ -221,7 +222,7 @@ Production remains as decided: new `explorer` Worker + D1 behind Cloudflare Acce
 | Order | Item | Relation to #29 |
 | --- | --- | --- |
 | 0 | #6 (merged), #3 (merged slices) | Foundation |
-| 1 | #7 review UI (PR #19), #8 map, #9 conversation input/Q&A | Required for A1–A6 as designed; A1/A2 can use today's import path until #9 lands |
+| 1 | #7 Diff Workspace (on `main`), #8 map (8A/8B on `main`, later slices pending), #9 conversation input/Q&A (design only) | Required for A1–A6 as designed; A1/A2 can use today's import path until #9 lands |
 | 2 | #20 retrieval | Required for contextual A2 (no first-400 limit) and for R2 search without AI |
 | 3 | #16 export/restore | Required for A7, R3 |
 | 4 | #21 tools | Only for the agent "standard" profile in the provider smoke; not needed for the deterministic flow |
