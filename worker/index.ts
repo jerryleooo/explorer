@@ -10,6 +10,7 @@ import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import {
   parseAcceptProposal,
+  parseExpectedReviewSeq,
   parseAckCursor,
   parseDecideOperations,
   parseDiffFrom,
@@ -207,13 +208,19 @@ app.post("/proposals/:id/refresh", async (c) => {
   return c.json(await c.var.repo.refreshProposal(c.req.param("id"), parseRefresh(body, headerKey(c).idempotencyKey)));
 });
 app.post("/proposals/:id/accept", async (c) => {
-  const nodeIds = parseAcceptProposal(await c.req.json().catch(() => undefined));
-  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), nodeIds, headerKey(c)));
+  const body: unknown = await c.req.json().catch(() => undefined);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), parseAcceptProposal(body), options));
 });
-app.post("/proposals/:id/discard", async (c) => c.json(await c.var.repo.discardProposal(c.req.param("id"), headerKey(c))));
+app.post("/proposals/:id/discard", async (c) => {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  return c.json(await c.var.repo.discardProposal(c.req.param("id"), { ...headerKey(c), ...parseExpectedReviewSeq(body) }));
+});
 app.post("/proposals/:id/merge-candidates", async (c) => {
-  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(await c.req.json());
-  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, headerKey(c)));
+  const body: unknown = await c.req.json();
+  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(body);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));

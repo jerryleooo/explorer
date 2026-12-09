@@ -2218,7 +2218,7 @@ export class SqlGraphRepository implements GraphRepository {
    * A failure at any point first checks whether the same key already committed.
    */
   private async reviewMutation<T>(
-    mutation: { proposalId: string; action: ReviewAction; key?: string; request: unknown },
+    mutation: { proposalId: string; action: ReviewAction; key?: string; expectedReviewSeq?: number; request: unknown },
     plan: (state: ReviewState) => Promise<ReviewPlan<T>>,
   ): Promise<{ result: T; replayed: boolean }> {
     const { proposalId, action, key } = mutation;
@@ -2241,6 +2241,10 @@ export class SqlGraphRepository implements GraphRepository {
     try {
       await this.ensureProposalOperations(await this.requireProposal(proposalId));
       slot = (await this.lastReviewSeq(proposalId)) + 1;
+      // A precondition, not part of the request: a stored result is replayed above whatever has happened since.
+      if (mutation.expectedReviewSeq !== undefined && mutation.expectedReviewSeq !== slot - 1) {
+        throw new ConflictError("the review changed since it was loaded", "REVIEW_CHANGED", { reviewSeq: slot - 1 });
+      }
       const head = await this.ensureBaseline();
       const state: ReviewState = {
         head,
@@ -2272,6 +2276,7 @@ export class SqlGraphRepository implements GraphRepository {
     } catch (err) {
       const winner = await replay();
       if (winner) return winner;
+      if (err instanceof ConflictError && err.code === "REVIEW_CHANGED") throw err;
       if (slot !== null && (await this.lastReviewSeq(proposalId)) >= slot) await this.reviewConflict(proposalId, slot);
       if (committingSeq !== null && isUniqueConstraintError(err) && (await this.ensureBaseline()).seq >= committingSeq) {
         throw new ConflictError("graph head moved concurrently; refresh and re-review", "HEAD_MOVED", { expectedHead: committingSeq - 1 });
@@ -2321,7 +2326,7 @@ export class SqlGraphRepository implements GraphRepository {
       reason: input.reason ?? null,
     };
     const { result, replayed } = await this.reviewMutation(
-      { proposalId, action: "decide", key: input.idempotencyKey, request },
+      { proposalId, action: "decide", key: input.idempotencyKey, expectedReviewSeq: input.expectedReviewSeq, request },
       (state) => this.planDecision(state, input),
     );
     return replayed ? { ...result, replayed: true } : result;
@@ -2589,8 +2594,9 @@ export class SqlGraphRepository implements GraphRepository {
 
   async editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation> {
     const request = { opId, node: input.node ?? null, edge: input.edge ?? null, op: input.op ?? null };
-    const { result } = await this.reviewMutation({ proposalId, action: "edit", key: input.idempotencyKey, request }, (state) =>
-      this.planEdit(state, opId, input),
+    const { result } = await this.reviewMutation(
+      { proposalId, action: "edit", key: input.idempotencyKey, expectedReviewSeq: input.expectedReviewSeq, request },
+      (state) => this.planEdit(state, opId, input),
     );
     return result;
   }
@@ -2747,7 +2753,7 @@ export class SqlGraphRepository implements GraphRepository {
 
   async refreshProposal(proposalId: string, options: ReviewOptions = {}): Promise<RefreshProposalResult & { replayed?: boolean }> {
     const { result, replayed } = await this.reviewMutation(
-      { proposalId, action: "refresh", key: options.idempotencyKey, request: {} },
+      { proposalId, action: "refresh", key: options.idempotencyKey, expectedReviewSeq: options.expectedReviewSeq, request: {} },
       (state) => this.planRefresh(state),
     );
     return replayed ? { ...result, replayed: true } : result;
@@ -2799,10 +2805,12 @@ export class SqlGraphRepository implements GraphRepository {
     }
     const requested = nodeIds === undefined ? "*" : [...new Set(nodeIds)].sort();
     if (requested.length === 0) throw new ValidationError("select at least one node to accept");
-    // Derived from the request alone, so a retry after a lost response finds the stored result (§4.4).
-    const key = options.idempotencyKey ?? `legacy-accept:${id}:${await sha256Hex(canonicalJson(requested))}`;
+    // Derived from the request alone, so a retry after a lost response finds the stored result (§4.4). Accepting
+    // again after seeing a newer review is a new request.
+    const seen = options.expectedReviewSeq === undefined ? "" : `@${options.expectedReviewSeq}`;
+    const key = options.idempotencyKey ?? `legacy-accept:${id}:${await sha256Hex(canonicalJson(requested))}${seen}`;
     const { result, replayed } = await this.reviewMutation(
-      { proposalId: id, action: "decide", key, request: { legacy: "accept", nodeIds: requested } },
+      { proposalId: id, action: "decide", key, expectedReviewSeq: options.expectedReviewSeq, request: { legacy: "accept", nodeIds: requested } },
       async (state) => this.planDecision(state, await this.legacyAcceptSelection(state, requested)),
     );
     return { ...result.proposal, replayed };
@@ -2909,7 +2917,7 @@ export class SqlGraphRepository implements GraphRepository {
     }
     const key = options.idempotencyKey ?? `legacy-discard:${id}`;
     const { result, replayed } = await this.reviewMutation<Proposal>(
-      { proposalId: id, action: "decide", key, request: { legacy: "discard" } },
+      { proposalId: id, action: "decide", key, expectedReviewSeq: options.expectedReviewSeq, request: { legacy: "discard" } },
       async ({ proposal, operations, reviewLogId, session, ts }) => {
         if (proposal.status === "discarded") return { result: proposal, statements: [] };
         this.assertOpen(proposal);
@@ -2956,7 +2964,13 @@ export class SqlGraphRepository implements GraphRepository {
     options: ReviewOptions = {},
   ): Promise<ProposalView> {
     await this.reviewMutation(
-      { proposalId, action: "edit", key: options.idempotencyKey, request: { mergeCandidate: { proposedNodeId, existingNodeId, decision } } },
+      {
+        proposalId,
+        action: "edit",
+        key: options.idempotencyKey,
+        expectedReviewSeq: options.expectedReviewSeq,
+        request: { mergeCandidate: { proposedNodeId, existingNodeId, decision } },
+      },
       (state) => this.planMergeCandidate(state, proposedNodeId, existingNodeId, decision),
     );
     return this.getProposal(proposalId);
@@ -3249,6 +3263,8 @@ export class SqlGraphRepository implements GraphRepository {
   }
 
   async getProposalDiff(id: string): Promise<ProposalDiff> {
+    // Read before any content: a review landing meanwhile then fails `expectedReviewSeq` instead of passing it.
+    const reviewLogSeq = (await this.hasRevisionSchema()) ? await this.lastReviewSeq(id) : 0;
     const rawProposal = await this.requireProposal(id);
     if ((rawProposal.inputBaseRevisionSeq ?? rawProposal.baseRevisionSeq) === null && rawProposal.status !== "open") {
       return { available: false, proposalId: id, reason: "pre_revision_input" };
@@ -3257,13 +3273,12 @@ export class SqlGraphRepository implements GraphRepository {
     const head = await this.ensureBaseline();
     const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
     const baseSeq = proposal.inputBaseRevisionSeq ?? proposal.baseRevisionSeq ?? 0;
-    const [baseRev, propRevRows, reviewLogSeq] = await Promise.all([
+    const [baseRev, propRevRows] = await Promise.all([
       this.requireGraphRevision(baseSeq),
       this.db.all<GraphRevisionRow>(
         `SELECT * FROM graph_revisions WHERE workspace_id = ? AND proposal_id = ? ORDER BY seq ASC`,
         [this.ws, id],
       ),
-      this.lastReviewSeq(id),
     ]);
 
     const preview = this.buildDraftPreview({
