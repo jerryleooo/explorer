@@ -1,3 +1,4 @@
+import { attributionViolation } from "./attribution";
 import { coalesceChanges, contributingOpIds, deepEqual, edgeKnowledgeEqual, nodeKnowledgeEqual, frontierKnowledge, nodeKnowledge } from "./diff";
 import {
   CLAIM_ORIGINS,
@@ -71,7 +72,23 @@ function combineSpeakers(a: string | null, b: string | null): string | null {
   return unique.length > 0 ? unique.join("; ") : null;
 }
 
+/** A merged node's perspective is derived from its parts, so it is never re-derived from a source later. */
+/**
+ * An attribution set through a reviewed patch. A basis inside the patch is never trusted, and a changed perspective
+ * is no longer something an importer derived, so it becomes `legacy` and a source reclassification leaves it alone.
+ */
+function patchedAttribution(before: ClaimAttribution, set: ClaimAttribution): ClaimAttribution {
+  const { basis: _ignored, ...rest } = set;
+  const same = rest.origin === before.origin && (rest.speaker ?? null) === before.speaker;
+  return same && before.basis ? { ...rest, basis: before.basis } : rest;
+}
+
 export function mergeClaimAttribution(into: ExplorationNode, from: ExplorationNode): ClaimAttribution {
+  const { basis: _basis, ...merged } = mergeAttributionValue(into, from);
+  return { ...merged, basis: "merge" };
+}
+
+function mergeAttributionValue(into: ExplorationNode, from: ExplorationNode): ClaimAttribution {
   const intoAttr = into.claimAttribution;
   const fromAttr = from.claimAttribution;
 
@@ -244,6 +261,8 @@ export function validatePatch(
         if (draft.confidence != null && (draft.confidence < 0 || draft.confidence > 1 || !Number.isFinite(draft.confidence))) {
           errors.push({ opId: item.id, code: "INVALID_FIELD", field: "confidence", message: "confidence must be between 0 and 1" });
         }
+        const draftViolation = attributionViolation(draft.provenance.generationType, draft.claimAttribution);
+        if (draftViolation) errors.push({ opId: item.id, code: "ATTRIBUTION_NOT_ALLOWED", field: "claimAttribution", message: draftViolation });
         break;
       }
 
@@ -291,6 +310,8 @@ export function validatePatch(
         }
         const invalid = invalidNodeFields(op.set as Record<string, unknown>);
         for (const [field, message] of invalid) errors.push({ opId: item.id, code: "INVALID_FIELD", field, message });
+        const setViolation = attributionViolation(target.provenance.generationType, op.set.claimAttribution);
+        if (setViolation) errors.push({ opId: item.id, code: "ATTRIBUTION_NOT_ALLOWED", field: "claimAttribution", message: setViolation });
         // §4.3 Conflicting claims guard
         if (overwritesOtherClaim(target)) {
           const mutatesProtected =
@@ -415,6 +436,9 @@ export function validatePatch(
             });
           }
         }
+        const attachTarget = acceptedNodes.get(op.nodeId) ?? draftNodes.get(op.nodeId);
+        const attachViolation = attributionViolation(attachTarget?.provenance.generationType, op.claimAttribution);
+        if (attachViolation) errors.push({ opId: item.id, code: "ATTRIBUTION_NOT_ALLOWED", field: "claimAttribution", message: attachViolation });
         if (!op.sourceId || (options.validSourceIds && !options.validSourceIds.has(op.sourceId))) {
           errors.push({ opId: item.id, code: "DANGLING_REFERENCE", message: `source ${op.sourceId} not found` });
         }
@@ -876,7 +900,7 @@ export function applyPatch(
           ...(op.set.stopNote !== undefined ? { stopNote: op.set.stopNote } : {}),
           ...(op.set.confidence !== undefined ? { confidence: op.set.confidence } : {}),
           ...(op.set.domain !== undefined ? { domain: op.set.domain.trim() } : {}),
-          ...(op.set.claimAttribution !== undefined ? { claimAttribution: op.set.claimAttribution } : {}),
+          ...(op.set.claimAttribution !== undefined ? { claimAttribution: patchedAttribution(before.claimAttribution, op.set.claimAttribution) } : {}),
           ...(op.set.sourceRefs !== undefined ? { sourceRefs: [...new Set(op.set.sourceRefs)] } : {}),
           updatedAt: ctx.ts,
         };

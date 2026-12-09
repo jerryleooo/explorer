@@ -26,6 +26,7 @@ import {
   parseNewEdge,
   parseNewNode,
   parseNodePatch,
+  parseSourcePatch,
   parseNonNegativeInt,
   parsePatchProposal,
   parseRefresh,
@@ -239,6 +240,8 @@ app.post("/proposals/:id/merge-candidates", async (c) => {
 });
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));
+app.patch("/sources/:id", async (c) => c.json(await c.var.repo.updateSource(c.req.param("id"), parseSourcePatch(await c.req.json()))));
+app.get("/sources/:id/history", async (c) => c.json(await c.var.repo.listSourceHistory(c.req.param("id"))));
 
 app.get("/sessions/active", async (c) => c.json(await c.var.repo.getActiveSession()));
 app.post("/sessions", async (c) => c.json(await c.var.repo.startSession(parseTitle(await c.req.json())), 201));
