@@ -68,7 +68,7 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
           settle({ dependencies: { ...asked, missing: [...new Set(missing.map((m) => m.opId))] } });
         } else if (e instanceof ApiError && e.status === 409) {
           // The graph or the review moved: reload and let the reviewer look again.
-          const changed = e.code === "REVIEW_CHANGED" || e.code === "ALREADY_DECIDED";
+          const changed = e.code === "REVIEW_CHANGED" || e.code === "REVIEW_CONFLICT" || e.code === "ALREADY_DECIDED";
           await reload("");
           settle({ conflict: { changed, message: e.message, items: (e.details.conflicts as ReviewConflict["items"] | undefined) ?? [] } });
         } else if (e instanceof ApiError) {
