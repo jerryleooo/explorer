@@ -346,5 +346,5 @@ Done when, on a local dev server: edit a node in the UI (manual revision) → op
 
 ## 12. Deployment Prerequisites & Authorization Limits
 
-- Same production target and gates as #16 §13: new `explorer` Worker + D1 behind Cloudflare Access (only Jerry), deployed only after all issues pass acceptance; nothing is created now. CLI use is local; remote CLI access, if ever used, follows #16 §13.1 (Jerry's own Access identity, single HTTPS origin). No new credential or open surface; no item for Jerry's decision beyond #16 §13.2.
+- Same production target and gates as #16 §13: new `explorer` Worker + D1 behind Cloudflare Access (only Jerry), deployed only after all issues pass acceptance; nothing is created now. CLI use is local; remote CLI access, if ever used, follows #16 §13.1 (Jerry's own Access identity, single HTTPS origin). No new credential or open surface. Per Jerry's decisions on #16 §13.2: no Access service token for production (tokens only for tool paths in an isolated test environment), so remote CLI use is only Jerry's interactive `cloudflared access login`; no access beyond Jerry. The remaining §13.2 item (direct `wrangler` D1 backup) does not affect the DSL.
 - No production deployment, no remote migration, no Cloudflare resources, no `.github/workflows` changes, no paid/live LLM calls, no #18/#21 implementation.
