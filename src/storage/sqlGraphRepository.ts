@@ -105,6 +105,7 @@ import {
   decodeToken,
   encodeToken,
   ensurePlacementRows,
+  envelopeGuards,
   insertPlacement,
   isLayoutGuardError,
   nodeGuard,
@@ -273,6 +274,13 @@ export class SqlGraphRepository implements GraphRepository {
     const row = await this.db.first<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'map_placements'`);
     this.layoutSchemaCache = row !== null;
     return this.layoutSchemaCache;
+  }
+
+  /** Spatial writes have no safe fallback without the tables: refuse before anything is written. */
+  private async requireLayoutSchema(): Promise<void> {
+    if (!(await this.hasLayoutSchema())) {
+      throw new Error("no such table: map_placements (apply migration 0005_map_presentation.sql before writing layout)");
+    }
   }
 
   /**
@@ -573,9 +581,12 @@ export class SqlGraphRepository implements GraphRepository {
     // Spatial fields take the same guards as the dedicated layout route (§8.1); they never write a knowledge revision.
     const { x, y, pinned: pin, ...knowledgePatch } = patch;
     const change = this.legacySpatialChange(x, y, pin);
+    if (change) await this.requireLayoutSchema();
+    // A purely spatial request is not a knowledge commit, so it must not even create the #6 baseline.
+    const spatialOnly = change !== null && Object.values(knowledgePatch).every((v) => v === undefined);
 
     return this.withManualRetry(async () => {
-      const pinned = await this.pinHead();
+      const pinned = spatialOnly ? null : await this.pinHead();
       const before = await this.requireNode(id);
       const ts = this.timestamp();
       const after: ExplorationNode = { ...before, ...knowledgePatch, title: knowledgePatch.title?.trim() ?? before.title, updatedAt: ts };
@@ -602,7 +613,7 @@ export class SqlGraphRepository implements GraphRepository {
       const statements: SqlStatement[] = [];
       let revisionChange: GraphRevisionChange | null = null;
       const batchId = this.newId();
-      const layoutOn = nextSpatial !== null && (await this.hasLayoutSchema());
+      const layoutOn = nextSpatial !== null;
       if (nextSpatial && layoutOn) {
         statements.push(...ensurePlacementRows(this.ws, [id], ts), nodeGuard(this.ws, batchId, id, current));
       }
@@ -642,7 +653,7 @@ export class SqlGraphRepository implements GraphRepository {
       assignments.push(["updated_at", ts]);
       // Ahead of the updates, so the change row reads the layout as it stands inside this batch.
       if (revisionChange) statements.push(this.insertRevisionChangeStmt(revisionChange, moved));
-      if (nextSpatial) statements.push(...(layoutOn ? writeNodeSpatial(this.ws, id, nextSpatial, ts) : [this.legacyNodeSpatialStmt(id, nextSpatial)]));
+      if (nextSpatial) statements.push(...writeNodeSpatial(this.ws, id, nextSpatial, ts));
       statements.push(
         {
           sql: `UPDATE nodes SET ${assignments.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND workspace_id = ?`,
@@ -679,10 +690,6 @@ export class SqlGraphRepository implements GraphRepository {
     return { ...(x !== undefined ? { x, y: y as number } : {}), ...(pinned !== undefined ? { pinned } : {}) };
   }
 
-  private legacyNodeSpatialStmt(id: string, next: SpatialState): SqlStatement {
-    return { sql: `UPDATE nodes SET x = ?, y = ?, pinned = ? WHERE workspace_id = ? AND id = ?`, params: [next.x, next.y, next.pinned ? 1 : 0, this.ws, id] };
-  }
-
   /** The conflict for a node whose layout moved or whose row went away between read and commit. */
   private async staleNode(id: string): Promise<ConflictError> {
     const row = await this.db.first<{ x: number | null; y: number | null; pinned: number }>(
@@ -694,10 +701,6 @@ export class SqlGraphRepository implements GraphRepository {
 
   /** One guarded spatial write for a single node: placement row, `nodes` mirror and layout version in one batch. */
   private async commitNodeLayout(id: string, expect: SpatialState, next: SpatialState, ts: string): Promise<number> {
-    if (!(await this.hasLayoutSchema())) {
-      await this.db.batch([this.legacyNodeSpatialStmt(id, next)]);
-      return 0;
-    }
     const batchId = this.newId();
     try {
       await this.db.batch([
@@ -3525,6 +3528,7 @@ export class SqlGraphRepository implements GraphRepository {
 
   async getPlacements(query: PlacementQuery): Promise<PlacementPage> {
     this.requireView(query.viewId);
+    await this.requireLayoutSchema();
     const proposalId = query.proposalId ?? null;
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 200), 1), 500);
     let stamp: LayoutStamp;
@@ -3550,13 +3554,17 @@ export class SqlGraphRepository implements GraphRepository {
     );
     const pageRows = rows.slice(0, limit);
     const last = pageRows[pageRows.length - 1];
-    const placements = last
-      ? await this.db.all<{ node_id: string; x: number | null; y: number | null; width: number | null; height: number | null; pinned: number }>(
+    // Only the placements of this page's cards: retained rows of removed nodes must not widen the read.
+    const placements: Array<{ node_id: string; x: number | null; y: number | null; width: number | null; height: number | null; pinned: number }> = [];
+    for (const chunk of chunkArray(pageRows.map((r) => r.id))) {
+      placements.push(
+        ...(await this.db.all<(typeof placements)[number]>(
           `SELECT node_id, x, y, width, height, pinned FROM map_placements
-           WHERE workspace_id = ? AND view_id = ? AND node_id > ? AND node_id <= ?`,
-          [this.ws, query.viewId, after, last.id],
-        )
-      : [];
+           WHERE workspace_id = ? AND view_id = ? AND node_id IN (${chunk.map(() => "?").join(", ")})`,
+          [this.ws, query.viewId, ...chunk],
+        )),
+      );
+    }
     const byId = new Map(placements.map((p) => [p.node_id, p]));
     // A version that moved while the page was read means the page may mix two states.
     if (!stampMatches(stamp, await this.readStamp(proposalId))) throw staleLayout(null, { reason: "snapshot changed" });
@@ -3580,6 +3588,7 @@ export class SqlGraphRepository implements GraphRepository {
 
   async applyLayout(input: LayoutBatchInput): Promise<LayoutBatchResult> {
     this.requireView(input.viewId);
+    await this.requireLayoutSchema();
     const token = decodeToken(input.snapshotToken);
     if (!token) throw new ValidationError("snapshotToken is not valid");
     if (token.workspaceId !== this.ws || token.viewId !== input.viewId) {
@@ -3596,8 +3605,9 @@ export class SqlGraphRepository implements GraphRepository {
       ...ensurePlacementRows(this.ws, ids, ts),
       stampGuard(this.ws, batchId, stamp),
       ...targetGuards(this.ws, batchId, input.targets, input.mode, stamp.proposalId),
+      ...envelopeGuards(this.ws, batchId, input.envelopes, input.targets.length + 1, stamp.proposalId),
       ...writeTargets(this.ws, input.targets, ts),
-      ...writeEnvelopes(this.ws, input.envelopes, ts),
+      ...writeEnvelopes(this.ws, input.envelopes, ts, stamp.proposalId),
       bumpVersion(this.ws),
       releaseGuard(batchId),
     ];
@@ -3645,6 +3655,7 @@ export class SqlGraphRepository implements GraphRepository {
   }
 
   async setNodeLayout(id: string, input: NodeLayoutInput): Promise<NodeLayoutResult> {
+    await this.requireLayoutSchema();
     const node = await this.getNode(id);
     if (!node) {
       // A node that was removed after the caller saw it is a stale write; one this workspace never had is not found.

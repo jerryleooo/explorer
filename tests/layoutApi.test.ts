@@ -544,6 +544,75 @@ describe.each(DRIVER_NAMES)("[%s] map layout API", (driver: DriverName) => {
     });
   });
 
+  describe("AC3: review follow-ups", () => {
+    it("AC3 without migration 0005 every layout write refuses before writing, and knowledge edits still work", async () => {
+      const legacy = legacyDb(driver);
+      const repo = legacy.repoFor("default");
+      const a = (await repo.createNode({ type: "question", title: "A", x: 10, y: 20 })).node.id;
+      const rows = () => JSON.stringify(legacy.sqlite.prepare(`SELECT id, x, y, pinned, updated_at FROM nodes ORDER BY id`).all());
+      const before = rows();
+      await expect(repo.setNodeLayout(a, { change: { x: 30, y: 40 }, expect: { x: 10, y: 20, pinned: false } })).rejects.toThrow(/map_placements/);
+      await expect(repo.updateNode(a, { x: 30, y: 40 })).rejects.toThrow(/map_placements/);
+      await expect(repo.updateNode(a, { title: "A2", pinned: true })).rejects.toThrow(/map_placements/);
+      await expect(repo.getPlacements({ viewId: VIEW })).rejects.toThrow(/map_placements/);
+      expect(rows()).toBe(before);
+      await expect(repo.updateNode(a, { title: "A2" })).resolves.toMatchObject({ title: "A2", x: 10, y: 20 });
+    });
+
+    it("AC3 a first purely spatial legacy write does not create the #6 baseline", async () => {
+      const legacy = legacyDb(driver);
+      insertNode(legacy.sqlite, "old", "default", 1, 2, 0);
+      legacy.migrate();
+      const repo = legacy.repoFor("default");
+      await repo.updateNode("old", { x: 5, y: 6 });
+      await repo.updateNode("old", { pinned: true });
+      expect(legacy.sqlite.prepare(`SELECT COUNT(*) AS n FROM graph_revisions`).get()).toEqual({ n: 0 });
+      expect(placementRows(legacy.sqlite).get("old")).toMatchObject({ x: 5, y: 6, pinned: true });
+    });
+
+    it("AC2 an envelope fill must name a card of this snapshot: another proposal's draft rolls back the whole batch", async () => {
+      const h = makeHarness(driver);
+      const [u] = await seed(h, [{ title: "U" }]);
+      const one = await h.repo.createPatchProposal({ operations: [{ kind: "add_node", node: { id: "d1", type: "question", title: "D1", x: 50, y: 50 } }] });
+      await h.repo.createPatchProposal({ operations: [{ kind: "add_node", node: { id: "d2", type: "question", title: "D2", x: 60, y: 60 } }] });
+      const preview = await snapshot(h, `&proposalId=${one.proposal.id}`);
+      const accepted = await snapshot(h);
+      const before = { placements: placementRows(h.sqlite), version: layoutVersion(h.sqlite) };
+
+      const foreignDraft = await h.req("PATCH", "/layout", {
+        viewId: VIEW, snapshotToken: preview.token, mode: "incremental", targets: [target(u!, 400, 0)], envelopes: [{ id: "d2", width: 200, height: 80 }],
+      });
+      expect(foreignDraft.status).toBe(409);
+      const outsideSnapshot = await h.req("PATCH", "/layout", {
+        viewId: VIEW, snapshotToken: accepted.token, mode: "incremental", targets: [target(u!, 400, 0)], envelopes: [{ id: "d1", width: 200, height: 80 }],
+      });
+      expect(outsideSnapshot.status).toBe(409);
+      const unplaced = await h.req("PATCH", "/layout", {
+        viewId: VIEW, snapshotToken: accepted.token, mode: "tidy_full", targets: [], envelopes: [],
+      });
+      expect(unplaced.status).toBe(400);
+      expect({ placements: placementRows(h.sqlite), version: layoutVersion(h.sqlite) }).toEqual(before);
+
+      const own = await h.req("PATCH", "/layout", {
+        viewId: VIEW, snapshotToken: preview.token, mode: "incremental", targets: [target(u!, 400, 0)], envelopes: [{ id: "d1", width: 200, height: 80 }],
+      });
+      expect(own.status).toBe(200);
+      expect(placementRows(h.sqlite).get("d1")).toMatchObject({ width: 200, height: 80 });
+      expect(placementRows(h.sqlite).get("d2")).toMatchObject({ width: null });
+      expect(m1Violations(h.sqlite)).toEqual([]);
+    });
+
+    it("AC2 retained placements of removed cards do not appear in or disturb the paged read", async () => {
+      const h = makeHarness(driver);
+      const ids = await seed(h, Array.from({ length: 12 }, (_, i) => ({ title: `N${i}`, x: i * 10, y: 0 })));
+      for (const id of ids.slice(2, 8)) await h.repo.deleteNode(id);
+      const first = await h.repo.getPlacements({ viewId: VIEW, limit: 3 });
+      const rest = await h.repo.getPlacements({ viewId: VIEW, limit: 3, cursor: first.nextCursor! });
+      expect([...first.items, ...rest.items].map((i) => i.id).sort()).toEqual([...ids.slice(0, 2), ...ids.slice(8)].sort());
+      expect(rest.nextCursor).toBeNull();
+    });
+  });
+
   describe("access seam", () => {
     it("every layout endpoint is scoped to the workspace the seam resolves and refuses foreign targets", async () => {
       const h = makeHarness(driver);

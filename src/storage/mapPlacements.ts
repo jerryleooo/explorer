@@ -181,6 +181,23 @@ export function targetGuards(ws: string, batchId: string, targets: readonly Layo
   }));
 }
 
+/**
+ * One guard row per envelope fill: the node is part of this snapshot (accepted, or a draft of the previewed proposal),
+ * is placed and still has no envelope. A pinned legacy obstacle qualifies; a draft of another proposal does not.
+ */
+export function envelopeGuards(ws: string, batchId: string, envelopes: readonly LayoutEnvelope[], firstSeq: number, proposalId: string | null): SqlStatement[] {
+  return chunkArray(envelopes.map((e, i) => ({ e, seq: firstSeq + i })), ENVELOPE_CHUNK).map((chunk) => ({
+    sql: `INSERT INTO map_layout_guards (batch_id, seq, ok)
+          WITH t(seq, id) AS (VALUES ${chunk.map(() => "(?, ?)").join(", ")})
+          SELECT ?, t.seq, CASE WHEN (
+            SELECT COUNT(*) FROM map_placements p JOIN nodes n ON n.workspace_id = p.workspace_id AND n.id = p.node_id
+            WHERE p.workspace_id = ? AND p.view_id = ? AND p.node_id = t.id AND p.x IS NOT NULL AND p.width IS NULL
+              AND (n.proposal_id IS NULL OR n.proposal_id = ?)
+          ) = 1 THEN 1 ELSE 0 END FROM t`,
+    params: [...chunk.flatMap(({ e, seq }) => [seq, e.id]), batchId, ws, VIEW, proposalId],
+  }));
+}
+
 /** Coordinate and envelope writes with the guard's predicates repeated, mirrored into `nodes`. */
 export function writeTargets(ws: string, targets: readonly LayoutTarget[], ts: string): SqlStatement[] {
   const statements: SqlStatement[] = [];
@@ -203,14 +220,15 @@ export function writeTargets(ws: string, targets: readonly LayoutTarget[], ts: s
 }
 
 /** Fills a missing envelope on a settled obstacle without moving or unpinning it. */
-export function writeEnvelopes(ws: string, envelopes: readonly LayoutEnvelope[], ts: string): SqlStatement[] {
+export function writeEnvelopes(ws: string, envelopes: readonly LayoutEnvelope[], ts: string, proposalId: string | null): SqlStatement[] {
   return chunkArray([...envelopes], ENVELOPE_CHUNK).map((chunk) => ({
     sql: `WITH t(id, w, h) AS (VALUES ${chunk.map(() => "(?, ?, ?)").join(", ")})
           UPDATE map_placements SET width = t.w, height = t.h, updated_at = ?
           FROM t WHERE map_placements.workspace_id = ? AND map_placements.view_id = ? AND map_placements.node_id = t.id
             AND map_placements.width IS NULL AND map_placements.x IS NOT NULL
-            AND EXISTS (SELECT 1 FROM nodes n WHERE n.workspace_id = map_placements.workspace_id AND n.id = t.id)`,
-    params: [...chunk.flatMap((e) => [e.id, e.width, e.height]), ts, ws, VIEW],
+            AND EXISTS (SELECT 1 FROM nodes n WHERE n.workspace_id = map_placements.workspace_id AND n.id = t.id
+                        AND (n.proposal_id IS NULL OR n.proposal_id = ?))`,
+    params: [...chunk.flatMap((e) => [e.id, e.width, e.height]), ts, ws, VIEW, proposalId],
   }));
 }
 
