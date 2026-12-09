@@ -2,8 +2,8 @@
 
 - **Issue:** [jerryleooo/explorer#26](https://github.com/jerryleooo/explorer/issues/26) (body of 2026-12-08)
 - **Foundation (merged):** [#6](https://github.com/jerryleooo/explorer/issues/6) — [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md), implemented on `main` (PR #14, `15e073e`): revisions, change rows, typed patch, `validatePatch`, `computeGraphDiff`, review/commit.
-- **Builds on (design in review, referenced as current drafts):** [#20](https://github.com/jerryleooo/explorer/issues/20) Graph-aware Context Retrieval (PR #23, `docs/spec-graph-context-retrieval.md` @ `498bef9`); [#21](https://github.com/jerryleooo/explorer/issues/21) Graph Tool API & MCP (branch `docs/spec-graph-tool-api-mcp` @ `cf2425a`, PR not yet open). Section references `#20 §x` / `#21 §x` point at those revisions and are re-checked before this PR is opened for review.
-- **Coordinates with:** #3 attribution ([`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md), [`docs/spec-attribution-completion.md`](./spec-attribution-completion.md)), #7 review UI, #9 conversation ingestion and Q&A ([`docs/spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md)), #16 open graph format (PR #22).
+- **Builds on:** [#20](https://github.com/jerryleooo/explorer/issues/20) Graph-aware Context Retrieval — [`docs/spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged, PR #23, `bce575d`); [#21](https://github.com/jerryleooo/explorer/issues/21) Graph Tool API & MCP — `docs/spec-graph-tool-api-mcp.md` in PR #34 (@ `c10cdc5`, in review). Section references `#20 §x` / `#21 §x` point at those revisions; #21 references are re-checked if PR #34 changes before merge.
+- **Coordinates with:** #3 attribution ([`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md), [`docs/spec-attribution-completion.md`](./spec-attribution-completion.md)), #7 review UI, #9 conversation ingestion and Q&A ([`docs/spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md)), #16 open graph format ([`docs/spec-open-graph-format.md`](./spec-open-graph-format.md), merged `af837cd`).
 - **Platform counterparts (reference only, scope unchanged):** agentaab [#1475](https://github.com/jerryleooo/agentaab/issues/1475) and [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood; **one shared suite** with this issue), [#1431](https://github.com/jerryleooo/agentaab/issues/1431) (Eval Suite / golden-dataset foundation), [#1455](https://github.com/jerryleooo/agentaab/issues/1455) (harness maturity, environment eval). This design does not change any approved agentaab benchmark scope (#1431 / #1458).
 - **Built on by:** #27 longitudinal benchmark, #28 review feedback loop, #29 product validation.
 - **Status:** Design Review (Stage 1), draft 1.
@@ -428,8 +428,8 @@ No open surface beyond "Jerry only" and no new credential is introduced by the d
 | Order | Item | State | Relation to #26 |
 | --- | --- | --- | --- |
 | 0 | #6 | Implemented on `main` | Hard prerequisite (repository, validator, diff) — satisfied |
-| 1 | #20 implementation | Design PR #23 in review | Hard prerequisite for `fast_pack`, retrieval metrics and large-graph cases; its persisted fixture is the large-graph seed |
-| 2 | #21 implementation, slices 1–2 | Design on branch, PR pending | Hard prerequisite for `tools` mode, grant-based dispatch and `graph_validate_patch`-based submit |
+| 1 | #20 implementation | Design merged (`bce575d`); implementation not started | Hard prerequisite for `fast_pack`, retrieval metrics and large-graph cases; its persisted fixture is the large-graph seed |
+| 2 | #21 implementation, slices 1–2 | Design PR #34 in review | Hard prerequisite for `tools` mode, grant-based dispatch and `graph_validate_patch`-based submit |
 | 3 | **#26 slice 1** | — | Can start after #6 only: env adapter on `node`/`d1shim`, reset/digests/isolation, test apply, graders C1–C8, slot mapping, scripted agents, patch cases not needing retrieval (`none` mode, oracle submits directly) |
 | 4 | **#26 slice 2** | — | After #20: `fast_pack`, retrieval metrics, large-graph and Q&A cases (C9 uses `getEvidence`) |
 | 5 | **#26 slice 3** | — | After #21 slices 1–2: `tools` mode, outage injection, validator via `graph_validate_patch`, `local-d1` driver, legacy baseline replay, report + Eval Suite v1 export, regression gate test |
@@ -451,6 +451,6 @@ None for production: #26 adds no route, binding or table to the deployed Worker.
 | Grader rewards a wrong-but-matching patch (over-permissive `NodeMatch`) | Fault agents per gate; `oracle-alt`; case review; replay of real outputs; matchers are phrase lists/bounded regex, not similarity |
 | Grader punishes a correct alternative | Effects-based grading (§5.2), `alternatives`, `permitted`; failures triaged into case version bumps, not silent edits |
 | Held-out leakage to the optimizer | Not committed; digest-only manifest; runner refusal; separate process (§3.5) |
-| #20/#21 contracts change during review | Slices 2–3 wait for merged designs; case schema refers to tools by #21 canonical names only |
+| #21 contract changes during review (PR #34) | Slice 3 waits for the merged #21 design; case schema refers to tools by #21 canonical names only |
 | Large-graph cases slow in CI | `node` driver in-memory; large-graph seed built once per run and cloned via SQLite backup per trial |
 | Live results confused with deterministic | `agent_kind` on every record; separate report sections; no live claims without run IDs |
