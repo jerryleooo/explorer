@@ -4,7 +4,7 @@
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) (proposed diffs, timeline, portable SQLite/D1)
 - **Attribution principles:** [jerryleooo/explorer#3](https://github.com/jerryleooo/explorer/issues/3), [`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md)
 - **Built on by:** #7 (Graph Diff workspace UI), #8 (natural exploration map / layout), #9 (conversation-driven ingestion)
-- **Status:** Design Review (Stage 1, review round 3)
+- **Status:** Implemented in [PR #14](https://github.com/jerryleooo/explorer/pull/14) (`main` @ `15e073e`). This document is synced to that code: §4.4.1 review precondition, §4.5 blocked operations, §3.1 `cause` and DDL, §6 API and errors.
 
 ## 1. Product Boundary & Goal
 
@@ -133,7 +133,8 @@ CREATE TABLE graph_revision_changes (
   entity_type TEXT NOT NULL,          -- node | edge | frontier | anchor
   entity_id TEXT NOT NULL,
   change_kind TEXT NOT NULL,          -- baseline | created | updated | deleted | merged
-  cause TEXT,                         -- JSON, e.g. {"mergedInto":"n2"} on edges re-pointed or anchors moved by a merge
+  cause TEXT,                         -- JSON, e.g. {"mergedInto":"n2"} on edges re-pointed or anchors moved by a merge;
+                                      -- a net row combining several ops adds {"opIds":[…]} and, for nodes, {"statusOpIds":[…]} (§3.2)
   before TEXT,
   after TEXT,
   UNIQUE (revision_id, ord),
@@ -204,6 +205,7 @@ CREATE TABLE node_source_anchors (
   claim_origin TEXT NOT NULL DEFAULT 'unknown',
   claim_speaker TEXT,
   claim_evidence TEXT,
+  revision_id TEXT REFERENCES graph_revisions (id),   -- commit that accepted the anchor; NULL while draft or legacy
   created_at TEXT NOT NULL
 );
 CREATE INDEX idx_anchors_node ON node_source_anchors (workspace_id, node_id);
@@ -217,6 +219,7 @@ CREATE TABLE graph_cursors (
   PRIMARY KEY (workspace_id, name)
 );
 
+ALTER TABLE proposals ADD COLUMN base_revision_seq INTEGER;         -- compatibility alias: set with the review base at creation and refresh; drives `stale`
 ALTER TABLE proposals ADD COLUMN input_base_revision_seq INTEGER;   -- immutable; NULL = legacy (pre-0004) proposal
 ALTER TABLE proposals ADD COLUMN input_base_kind TEXT NOT NULL DEFAULT 'recorded';  -- recorded | migrated_baseline
 ALTER TABLE proposals ADD COLUMN review_base_revision_seq INTEGER;  -- mutable; moved only by refresh
@@ -247,6 +250,8 @@ Anchor lifecycle rules (no orphan anchors, no lost attribution):
 - **Merge.** All of `from`'s anchor rows are re-pointed to `into`; each gets an `anchor/updated` row with `cause.mergedInto`. If `from` has a primary `provenance.anchor`, it is materialized as a new anchor row on `into` (`anchor/created` with `cause.mergedInto`). After a merge, every quote, line range and attribution from both sides can be read from the anchors of `into`. The existing dual-side merge events from #3 are kept.
 - **Node delete.** All anchor rows of the node are deleted, each with an `anchor/deleted` change row that keeps the full `before`. No anchor row may reference a missing node; tests check this with SQL.
 - **Historical read.** The anchors of node *N* at revision *r* are the anchor rows reconstructed by replay (§3.3) whose `node_id = N` at *r*, plus the node snapshot's primary anchor. Export includes the anchor rows and the anchor change rows.
+
+**Net rows and contributing operations.** A revision stores one net row per entity (`UNIQUE (revision_id, entity_type, entity_id)`). When several operations of one commit touch the same entity, the rows are coalesced (`coalesceChanges` in `src/domain/diff.ts`). The first `before` and last `after` are kept, and `op_id` holds the last contributing op. When more than one op contributed, `cause.opIds` lists **all** of them in order, merged into any existing cause such as `mergedInto`. For node rows, `cause.statusOpIds` lists the ops that changed `status` or `stopNote`. A frontier entry reports those ops together with its own. Readers use `contributingOpIds(row)`, which is `cause.opIds` when present and otherwise `[op_id]`, never `op_id` alone. `DiffEntry.opIds` is the union over the entry's rows.
 
 ### 3.3 Baseline Revision & Replay
 
@@ -414,7 +419,7 @@ D1 has no interactive transactions, but `db.batch()` is atomic: any failing stat
   - `legacy-accept:<proposalId>:<sha256(canonical sorted unique nodeIds, or "*" when nodeIds is omitted)>`;
   - `legacy-discard:<proposalId>`.
 
-  The key never includes `reviewSeq`, head or any other state that a successful first attempt changes. A retry with an unchanged body therefore always hits the stored row.
+  The key never includes the current review sequence, head or any other state that a successful first attempt changes. A retry with an unchanged body therefore always hits the stored row. The only addition is a client-sent `expectedReviewSeq`, which is part of the body: the accept key then ends in `@<expectedReviewSeq>` (§4.4.1).
 - **Only successful mutations are stored.** Errors (`409`, `422`) write no review-log row. A retry after an error is a fresh attempt, not a replay.
 - **Why replay is not ambiguous for legacy calls.** Legacy proposals never gain ops after creation. Once a legacy accept succeeds, every op it named is terminal, so sending the same body again cannot mean a new action. The only correct response is the original result. A **different** body naming an already-accepted node still gets `409 ALREADY_DECIDED`.
 
@@ -454,6 +459,19 @@ In addition, op updates are written as `UPDATE … WHERE id = ? AND status IN ('
 - `updateNode` with only `x`/`y`/`pinned` writes no revision. A mixed patch commits only the knowledge part and persists layout in the same batch.
 - `touchFrontier`'s `lastExploredAt` bump never creates a revision on its own.
 
+#### 4.4.1 Review precondition `expectedReviewSeq`
+
+The review CAS protects against two writers racing inside one batch window. It does not tell a reviewer that the proposal changed **after they loaded it**, for example when another tab edited an op. Every review mutation therefore accepts an optional precondition:
+
+- **Field.** `expectedReviewSeq`: a non-negative safe integer in the JSON body of `decisions`, op `PATCH`, `refresh`, legacy `accept`, legacy `discard` and `merge-candidates`. Any other value returns `400`. When it is omitted, behaviour is unchanged and unconditional.
+- **Where the client gets it.** It is the `reviewLogSeq` of the pending preview the reviewer is looking at (`GET /api/proposals/:id/diff`, `pending.to.reviewLogSeq`, also encoded in `toRef = d<proposalId>.<reviewLogSeq>`). The preview reads the review sequence **before** any content, so a review that lands during the read yields an older sequence, which then fails the precondition. It never yields a newer sequence than the content shown.
+- **Check order** (`reviewMutation`):
+  1. Idempotent replay first. A stored result for the same key and request hash is returned even if the review has moved on since. The precondition is not part of the request hash.
+  2. Read the last review seq. If `expectedReviewSeq` is present and differs, return **`409 REVIEW_CHANGED { reviewSeq }`** with the current sequence. Nothing is written.
+  3. Plan and batch as in §4.4. If another review takes the slot after step 2, the unique slot still aborts the batch and the caller gets `409 REVIEW_CONFLICT` as before.
+- **Legacy accept key.** When the server derives the legacy accept key (no `Idempotency-Key` header), it appends `@<expectedReviewSeq>` if a precondition was sent: `legacy-accept:<proposalId>:<hash>@<seq>`. Accepting again after seeing a newer review is therefore a new request, while a retry of the same request still replays. The derived discard key does not include it.
+- **Client handling.** On `REVIEW_CHANGED`, reload the preview and ask for an explicit re-review. Never retry automatically with the new sequence.
+
 **D1 limits.** Statements stay under D1's bound-parameter limit (100 per statement) by chunking `IN (...)` lists into several statements **inside the same batch**. Very large patches (the ≥1,000-node test) are chunked the same way, and the batch stays atomic.
 
 ### 4.5 Refresh, Stale Preview & Re-review
@@ -475,6 +493,27 @@ Conflict ops can only be committed after an explicit edit or an explicit re-sele
 | `conflicted` | overlap exists | non-conflicting ops applied on head; conflicting ops listed in `blocked[]` with conflict info, **excluded from entries and summary** | only non-conflicting ops; `approvable: false` for blocked ops until refresh/edit |
 
 A conflicted op is never shown as an approvable change.
+
+**Blocked operations (`blocked[]`).** Each entry is a `BlockedOp`:
+
+```ts
+interface BlockedOp {
+  opId: string;
+  reason: string;                     // human-readable
+  entityType?: string; entityId?: string; changedInSeq?: number | null; before?: unknown; after?: unknown; // stale conflicts
+  code?: "rejected_dependency" | "blocked_dependency";  // set only when blocked solely by dependencies
+  dependencyOpIds?: string[];         // the direct dependencies that cause the block
+}
+```
+
+The preview builds the list in this order, keeping the first entry per op:
+
+1. **`rejected_dependency`.** Pending ops that depend, directly or transitively, on a rejected op. Refresh cannot repair these. The reviewer must reject them or edit the dependency.
+2. Ops in `conflict` status, with their stored conflict info and no `code`.
+3. Fresh stale conflicts against head (`STALE_CONFLICT` shape) and validation failures (`reason` only), with no `code`.
+4. **`blocked_dependency`.** Pending ops that depend on any op blocked by steps 1–3. They become approvable once that op is repaired.
+
+`dependencyOpIds` lists the op's own `dependsOn` entries that are blocked or rejected. The preview state is `conflicted` when steps 2–3 found anything. Blocked ops are excluded from `entries` and summaries in every case.
 
 ## 5. Semantic Diff
 
@@ -609,14 +648,14 @@ interface FrontierLocator { nodeId: string; frontier: FrontierKnowledge | null; 
 ```ts
 interface GraphDiff {
   from: RevisionRef;                      // { seq, createdAt, kind, historyComplete }
-  to: RevisionRef | DraftRef;             // DraftRef = { kind: "draft", proposalId, reviewBaseSeq, headSeq, state }
+  to: RevisionRef | DraftRef;             // DraftRef = { kind: "draft", proposalId, baseSeq, headSeq, reviewLogSeq?, part?, state? }
   historyComplete: boolean;               // false if `from` is a migrated baseline
   label: string;                          // "Since last seen (rev 4 → 9)", "Input notes.md: proposed vs rev 4"
   totalSummary: DiffSummary; filteredSummary?: DiffSummary;
   entries: DiffEntry[];                   // { changeId, entityKey, entityType, entityId, kind, facets, fields: [{field, before, after}],
                                           //   before: Locator|null, after: Locator|null, revisionChangeIds, transitions, opIds, attribution,
                                           //   mergeChain?, mergedInto?, mergeTerminal?, repointedEdgeChangeIds?, movedAnchorChangeIds? }
-  blocked?: BlockedOp[];                  // draft previews only
+  blocked?: BlockedOp[];                  // draft previews only; shape and order in §4.5
   page: { limit: number; nextCursor: string | null; total: number };
 }
 ```
@@ -632,16 +671,16 @@ interface GraphDiff {
 | `GET /api/graph?revision=:seq` | Accepted graph at a revision | replay (§3.3). Omitting `revision` keeps today's behaviour |
 | `GET /api/diff?from=&to=` | Diff between **any** two accepted revisions | `from`/`to`: `<seq>` \| `baseline` \| `last_seen` \| `head`, or `fromTime`/`toTime` (§5.6). Plus `domain`, `kinds`, `entityTypes`, `limit`, `cursor`. `422` if `from > to` or a seq is unknown |
 | `GET /api/cursors/last_seen` | Persisted last-seen cursor | `{ revisionSeq, updatedAt, head }`. **No read, filter, page or diff call advances it** |
-| `POST /api/cursors/last_seen/ack` | Explicit acknowledgement | body `{ revisionSeq }`. Must be ≤ head and ≥ the current value (forward-only), else `422` |
+| `POST /api/cursors/last_seen/ack` | Explicit acknowledgement | body `{ revisionSeq }`. Must be ≤ head and ≥ the current value (forward-only), else `422 INVALID_CURSOR` (outside `0..head`) or `422 CURSOR_BACKWARD` |
 | `POST /api/patches` | Create a draft proposal from a typed patch | `201 { proposal, preview }`. Requires body `idempotencyKey`; matches replay the original `201`, mismatches return `422 IDEMPOTENCY_KEY_REUSED` (§4.1.1). Zero effective ops → `no_change`. Never commits |
-| `GET /api/proposals/:id` | Existing view, extended | `+ operations, inputBaseRevisionSeq, inputBaseKind, reviewBaseRevisionSeq, resultRevisionSeqs, head, stale` |
+| `GET /api/proposals/:id` | Existing view, extended | `+ operations, head, stale, conflictCount`; `proposal` gains `baseRevisionSeq` (= review base, drives `stale`), `inputBaseRevisionSeq, inputBaseKind, reviewBaseRevisionSeq, inputPatchHash, resultRevisionSeqs, inputKind, operationCount`. The review sequence is read from the pending diff (§4.4.1) |
 | `GET /api/proposals/:id/diff?part=` | Per-input comparison; `part` = `proposed` \| `pending` \| `committed` \| `all` (default) | See below |
-| `PATCH /api/proposals/:id/operations/:opId` | Edit a pending/conflict op | review CAS + `idempotencyKey`. Re-validated. Updates `payload` and its draft rows in one batch, and records `editedFrom`. `original_payload` / `input_patch_hash` are never written (I10) |
-| `POST /api/proposals/:id/decisions` | Accept/reject a selection or all | body `{ accept: opId[] \| "all", reject?: opId[], includeDependencies?, idempotencyKey }` → `200 { proposal, revision \| null, rebased, replayed }`. Errors: `409 STALE_CONFLICT` / `HEAD_MOVED` / `REVIEW_CONFLICT` / `ALREADY_DECIDED`, `422 DEPENDENCY_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` |
-| `POST /api/proposals/:id/refresh` | Explicit re-validation against head | §4.5. Moves the review base only |
+| `PATCH /api/proposals/:id/operations/:opId` | Edit a pending/conflict op | review CAS + `idempotencyKey`, optional `expectedReviewSeq` (§4.4.1). Re-validated. Updates `payload` and its draft rows in one batch, and records `editedFrom`. `original_payload` / `input_patch_hash` are never written (I10) |
+| `POST /api/proposals/:id/decisions` | Accept/reject a selection or all | body `{ accept: opId[] \| "all", reject?: opId[], includeDependencies?, idempotencyKey, expectedReviewSeq?, reason? }` → `200 { proposal, revision \| null, rebased, replayed, includedDependencies?, rejectedDependents? }`. Errors: `409 STALE_CONFLICT` / `HEAD_MOVED` / `REVIEW_CONFLICT` / `REVIEW_CHANGED` / `ALREADY_DECIDED`, `422 DEPENDENCY_REQUIRED { missing }` / `IDEMPOTENCY_KEY_REUSED` |
+| `POST /api/proposals/:id/refresh` | Explicit re-validation against head | §4.5. Moves the review base only. Key from body `idempotencyKey` or the `Idempotency-Key` header (required); optional `expectedReviewSeq`. → `200 { proposal, operations, head, previousReviewBaseSeq, conflicts, replayed? }` |
 | `POST /api/proposals/:id/accept` *(legacy)* | Maps to `decisions` | `nodeIds` → their `add_node` ops plus `add_edge` ops whose endpoints are then accepted (today's behaviour). Request identity is stable across retries (§4.4): `Idempotency-Key` header, else `legacy-accept:<proposalId>:<hash(sorted nodeIds \| "*")>`. A retry with the unchanged body after a lost success response returns `200` with the stored proposal view (`replayed: true`, additive) |
-| `POST /api/proposals/:id/discard` *(legacy)* | Rejects all pending ops | review CAS, no revision. Key `legacy-discard:<proposalId>` unless a header is sent; a retry is replayed |
-| `POST /api/proposals/:id/merge-candidates` | Merge decision | now **rewrites the op** (`add_node` → pending `merge_nodes`/`attach_source`) instead of mutating accepted rows (I2) |
+| `POST /api/proposals/:id/discard` *(legacy)* | Rejects all pending ops | review CAS, no revision. Key `legacy-discard:<proposalId>` unless a header is sent; a retry is replayed. Optional body `expectedReviewSeq` |
+| `POST /api/proposals/:id/merge-candidates` | Merge decision | now **rewrites the op** (`add_node` → pending `merge_nodes`/`attach_source`) instead of mutating accepted rows (I2). Review CAS (`action = edit`); key only from the `Idempotency-Key` header; optional body `expectedReviewSeq` |
 
 ### 6.1 Per-input diff parts
 
@@ -683,7 +722,18 @@ The `all` envelope includes `{ inputBaseSeq, resultRevisionSeqs, reviewBaseSeq, 
 
 ### 6.2 Errors & Repository Port
 
-A new `ConflictError` (with a `code`) in `src/domain/repository.ts` maps to `409` in `app.onError`. The `GraphRepository` port gains:
+A new `ConflictError` (with a `code`) in `src/domain/repository.ts` maps to `409` in `app.onError`. `UnprocessableError` maps to `422`. Both bodies are flat: `{ error, code, ...details }`, for example `{ error, code: "REVIEW_CHANGED", reviewSeq }`.
+
+| Code | Status | Details | Meaning |
+| --- | --- | --- | --- |
+| `REVIEW_CHANGED` | 409 | `reviewSeq` (current) | `expectedReviewSeq` differs from the current review sequence; nothing written (§4.4.1) |
+| `REVIEW_CONFLICT` | 409 | `reviewSeq`, `operations: [{ opId, status }]` | Another review took the slot during this batch |
+| `HEAD_MOVED` | 409 | `expectedHead` | Another commit took the revision slot |
+| `STALE_CONFLICT` | 409 | `head, reviewBase, conflicts` | Selected op conflicts with changes since the review base |
+| `ALREADY_DECIDED` | 409 | `opId, status, reviewLogId` | Named op is terminal |
+| `DEPENDENCY_REQUIRED` | 422 | `missing` | Selection lacks dependencies and `includeDependencies` is false |
+| `IDEMPOTENCY_KEY_REUSED` / `IDEMPOTENCY_KEY_REQUIRED` | 422 | — | Key reused with a different request / required key missing |
+| `INVALID_CURSOR` / `CURSOR_BACKWARD` | 422 | — | Cursor ack outside `0..head` / below the stored value | The `GraphRepository` port gains:
 
 - `getHead`, `listGraphRevisions`, `getGraphRevision`, `resolveRevisionAt`;
 - `getGraphAt`, `diffRevisions`, `getProposalDiff`;
