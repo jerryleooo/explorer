@@ -1,0 +1,494 @@
+{
+  "anchors": [
+    {
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "unknown",
+        "speaker": null
+      },
+      "createdAt": "2026-01-01T00:00:19.000Z",
+      "id": "id-00065",
+      "lineEnd": 2,
+      "lineStart": 2,
+      "nodeId": "f-evidence-1",
+      "quote": "because of 台积电 expansion",
+      "sourceId": "id-00063"
+    }
+  ],
+  "boundary": [],
+  "contentDigest": "sha256:4aa4b822c92cfda162863b6e34ca6e1931e9cceac5681fb754941b1394a6000d",
+  "edges": [
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:16.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "import",
+        "provenance": {
+          "capabilityId": "typed-patch",
+          "capabilityVersion": "1",
+          "generationType": "import",
+          "sessionId": "id-00001",
+          "sourceId": "id-00052"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:14.000Z",
+      "id": "f-edge-1",
+      "metadata": {},
+      "sourceId": "f-evidence-1",
+      "targetId": "id-00008",
+      "type": "supports"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:19.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "import",
+        "provenance": {
+          "capabilityId": "typed-patch",
+          "capabilityVersion": "1",
+          "generationType": "import",
+          "sessionId": "id-00001",
+          "sourceId": "id-00063"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:17.000Z",
+      "id": "f-edge-2",
+      "metadata": {},
+      "sourceId": "f-claim-2",
+      "targetId": "id-00008",
+      "type": "contradicts"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:08.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:08.000Z",
+      "id": "id-00029",
+      "metadata": {},
+      "sourceId": "id-00008",
+      "targetId": "id-00013",
+      "type": "led_to"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:09.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:09.000Z",
+      "id": "id-00033",
+      "metadata": {},
+      "sourceId": "id-00008",
+      "targetId": "id-00013",
+      "type": "supports"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:10.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:10.000Z",
+      "id": "id-00037",
+      "metadata": {},
+      "sourceId": "id-00013",
+      "targetId": "id-00018",
+      "type": "led_to"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:11.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:11.000Z",
+      "id": "id-00041",
+      "metadata": {},
+      "sourceId": "id-00018",
+      "targetId": "id-00008",
+      "type": "requires"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:12.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:12.000Z",
+      "id": "id-00045",
+      "metadata": {},
+      "sourceId": "id-00003",
+      "targetId": "id-00018",
+      "type": "led_to"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:13.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:13.000Z",
+      "id": "id-00049",
+      "metadata": {},
+      "sourceId": "id-00003",
+      "targetId": "id-00023",
+      "type": "similar_to"
+    }
+  ],
+  "features": [
+    "layout:live"
+  ],
+  "format": "explorer-graph",
+  "formatVersion": "1.0",
+  "frontiers": [
+    {
+      "approvedByHuman": true,
+      "authorship": "human",
+      "blockedBy": null,
+      "generationType": "human",
+      "lastExploredAt": "2026-01-01T00:00:20.000Z",
+      "nextAction": "Compare yields",
+      "nodeId": "id-00008",
+      "potential": "high",
+      "reopenCondition": null,
+      "uncertainty": "medium"
+    },
+    {
+      "approvedByHuman": true,
+      "authorship": "human",
+      "blockedBy": null,
+      "generationType": "human",
+      "lastExploredAt": "2026-01-01T00:00:23.000Z",
+      "nextAction": "Reopened: review transcript",
+      "nodeId": "id-00013",
+      "potential": "low",
+      "reopenCondition": "Q2 published",
+      "uncertainty": "high"
+    }
+  ],
+  "generator": {
+    "name": "explorer",
+    "schemaLevel": "0005",
+    "version": "0.1.0"
+  },
+  "kind": "snapshot",
+  "namespace": "00000000-0000-4000-8000-00000000e9f1",
+  "nodes": [
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:19.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "anchor": {
+            "lineEnd": 2,
+            "lineStart": 1,
+            "quote": "I think packaging is NOT the limit"
+          },
+          "capabilityId": "typed-patch",
+          "capabilityVersion": "1",
+          "generationType": "human",
+          "sessionId": "id-00001",
+          "sourceId": "id-00063"
+        }
+      },
+      "body": "",
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:17.000Z",
+      "domain": "chips",
+      "id": "f-claim-2",
+      "layout": {
+        "pinned": false,
+        "x": null,
+        "y": null
+      },
+      "sourceRefs": [
+        "id-00063"
+      ],
+      "status": "open",
+      "stopNote": null,
+      "title": "Packaging is not the limit",
+      "type": "hypothesis",
+      "updatedAt": "2026-01-01T00:00:17.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:16.000Z",
+        "approvedByHuman": true,
+        "authorship": "ai",
+        "generationType": "ai_extracted",
+        "provenance": {
+          "anchor": {
+            "lineEnd": 1,
+            "lineStart": 1,
+            "quote": "> Analyst: CoWoS is fully booked"
+          },
+          "capabilityId": "typed-patch",
+          "capabilityVersion": "1",
+          "generationType": "ai_extracted",
+          "sessionId": "id-00001",
+          "sourceId": "id-00052"
+        }
+      },
+      "body": "Channel check",
+      "claimAttribution": {
+        "evidence": "channel check",
+        "origin": "external",
+        "speaker": "Analyst"
+      },
+      "confidence": 0.8,
+      "createdAt": "2026-01-01T00:00:14.000Z",
+      "domain": "chips",
+      "id": "f-evidence-1",
+      "layout": {
+        "pinned": false,
+        "x": null,
+        "y": null
+      },
+      "sourceRefs": [
+        "id-00052",
+        "id-00063"
+      ],
+      "status": "open",
+      "stopNote": null,
+      "title": "CoWoS fully booked",
+      "type": "evidence",
+      "updatedAt": "2026-01-01T00:00:19.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:03.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "第一行\n第二行 with \"quotes\" and emoji 🧠\n  indented",
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:03.000Z",
+      "domain": "chips",
+      "id": "id-00003",
+      "layout": {
+        "pinned": true,
+        "x": 100,
+        "y": 100
+      },
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "HBM 供应会紧张到 2027 吗? (edited)",
+      "type": "question",
+      "updatedAt": "2026-01-01T00:00:26.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:04.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "mergedCount": 1,
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "Edited body 𝒳",
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": 0.6,
+      "createdAt": "2026-01-01T00:00:04.000Z",
+      "domain": "chips",
+      "id": "id-00008",
+      "layout": {
+        "pinned": false,
+        "x": 300,
+        "y": 100
+      },
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "Packaging limits ramp",
+      "type": "hypothesis",
+      "updatedAt": "2026-01-01T00:00:28.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:05.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "",
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:05.000Z",
+      "domain": "chips",
+      "id": "id-00013",
+      "layout": {
+        "pinned": false,
+        "x": 500,
+        "y": 100
+      },
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "先进封装是瓶颈",
+      "type": "hypothesis",
+      "updatedAt": "2026-01-01T00:00:23.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:06.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "",
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:06.000Z",
+      "domain": "chips",
+      "id": "id-00018",
+      "layout": {
+        "pinned": false,
+        "x": null,
+        "y": null
+      },
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "Cycle closer",
+      "type": "evidence",
+      "updatedAt": "2026-01-01T00:00:06.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:07.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "",
+      "claimAttribution": {
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:07.000Z",
+      "domain": "power",
+      "id": "id-00023",
+      "layout": {
+        "pinned": false,
+        "x": null,
+        "y": null
+      },
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "Power constrains data centers",
+      "type": "finding",
+      "updatedAt": "2026-01-01T00:00:07.000Z"
+    }
+  ],
+  "profile": "knowledge",
+  "requires": [],
+  "revision": {
+    "historyComplete": true,
+    "namespace": "00000000-0000-4000-8000-00000000e9f1",
+    "revisionId": "id-00122",
+    "seq": 24
+  },
+  "scope": null,
+  "sources": [
+    {
+      "content": "> Analyst: CoWoS is fully booked\nsecond line",
+      "contentHash": "sha256:2103e9fc69f384f8375c85650a40874cef7df654fb4ab975360b8069dddeb15f",
+      "createdAt": "2026-01-01T00:00:14.000Z",
+      "id": "id-00052",
+      "kind": "markdown",
+      "name": "semi-note.md",
+      "origin": "external"
+    },
+    {
+      "content": "I think packaging is NOT the limit\nbecause of 台积电 expansion",
+      "contentHash": "sha256:7fef075f31488dcf34a4019ece6e0d60aabe4a688958569aa1f96399dc0e9ffc",
+      "createdAt": "2026-01-01T00:00:17.000Z",
+      "id": "id-00063",
+      "kind": "text",
+      "name": "my-notes.txt",
+      "origin": "personal"
+    }
+  ]
+}

@@ -5,7 +5,13 @@ import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
 import { importSource } from "../src/import/importSource";
+import { exportSnapshot, parseSnapshotQuery } from "../src/interchange/export";
+import { prettyCanonical } from "../src/interchange/canonical";
+import { API_LIMITS } from "../src/interchange/limits";
+import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
+import { describeValidation, validateArtifact } from "../src/interchange/validate";
 import { D1SqlDatabase } from "../src/storage/d1";
+import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
 import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { accessSeam, type AccessContext } from "./access";
@@ -43,7 +49,44 @@ type Bindings = Env & {
   AGENTAAB_RUNTIME_TOKEN?: string;
   AGENTAAB_GUEST_ID?: string;
 };
-type AppEnv = { Bindings: Bindings; Variables: { repo: GraphRepository; access: AccessContext } };
+type AppEnv = { Bindings: Bindings; Variables: { repo: GraphRepository; access: AccessContext; namespaces: SqlNamespaceStore } };
+
+/** A request body larger than its cap (spec §9.1). */
+class PayloadTooLargeError extends Error {
+  constructor(
+    readonly limit: string,
+    readonly max: number,
+  ) {
+    super(`request body exceeds ${max} bytes`);
+  }
+}
+
+/** Reads a body with a hard byte cap, aborting as soon as it is exceeded (never buffers an oversized upload). */
+async function readCapped(request: Request, max: number): Promise<Uint8Array> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw new PayloadTooLargeError("documentBytes", max);
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw new PayloadTooLargeError("documentBytes", max);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -51,11 +94,14 @@ const app = new Hono<AppEnv>().basePath("/api");
 app.use(async (c, next) => {
   const access = await accessSeam.resolve(c.req.raw, c.env);
   c.set("access", access);
-  c.set("repo", new SqlGraphRepository(new D1SqlDatabase(c.env.DB), { workspaceId: access.workspaceId }));
+  const db = new D1SqlDatabase(c.env.DB);
+  c.set("repo", new SqlGraphRepository(db, { workspaceId: access.workspaceId }));
+  c.set("namespaces", new SqlNamespaceStore(db, access.workspaceId));
   await next();
 });
 
 app.onError((err, c) => {
+  if (err instanceof PayloadTooLargeError) return c.json({ error: err.message, code: "LIMIT_EXCEEDED", limit: err.limit, max: err.max }, 413);
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
   if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
@@ -99,6 +145,33 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 }
 
 app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null }));
+
+app.get("/interchange/capabilities", (c) =>
+  c.json({
+    formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch"], features: [...SUPPORTED_FEATURES] }],
+    legacy: [{ version: 1 }],
+    limits: API_LIMITS,
+  }),
+);
+
+app.get("/interchange/snapshot", async (c) => {
+  const params = parseSnapshotQuery(
+    (name) => c.req.query(name),
+    (name) => c.req.queries(name) ?? [],
+  );
+  const snapshot = await exportSnapshot({ repo: c.var.repo, namespaces: c.var.namespaces }, params);
+  c.header("Content-Type", "application/json; charset=utf-8");
+  c.header("Content-Disposition", `attachment; filename="explorer-snapshot-r${snapshot.revision.seq}.egf.json"`);
+  return c.body(prettyCanonical(snapshot));
+});
+
+/** Dry run: validates any JSON artifact and writes nothing (spec §7.5). */
+app.post("/interchange/validate", async (c) => {
+  const bytes = await readCapped(c.req.raw, API_LIMITS.documentBytes);
+  const result = await validateArtifact(bytes, { limits: API_LIMITS });
+  const body = describeValidation(result, API_LIMITS);
+  return c.json(body, result.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+});
 
 app.get("/graph", async (c) => {
   const revParam = c.req.query("revision");
