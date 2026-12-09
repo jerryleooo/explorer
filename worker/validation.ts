@@ -19,6 +19,7 @@ import {
   type NodePatch,
   type PatchOp,
   type SourceAnchor,
+  type SourcePatch,
 } from "../src/domain/types";
 
 type Json = Record<string, unknown>;
@@ -125,6 +126,92 @@ export function parseNodePatch(body: unknown): NodePatch {
     if (typeof o.pinned !== "boolean") throw new ValidationError("pinned must be a boolean");
     patch.pinned = o.pinned;
   }
+  if (o.claimAttribution !== undefined) {
+    const ca = parseClaimAttribution(o.claimAttribution);
+    if (ca.origin === undefined) throw new ValidationError("claimAttribution.origin is required");
+    patch.claimAttribution = ca;
+  }
+  if (o.attributionReason !== undefined) patch.attributionReason = boundedText(o.attributionReason, "attributionReason", MAX_REASON);
+  if (o.expectedAttribution !== undefined) {
+    const expected = object(o.expectedAttribution);
+    patch.expectedAttribution = {
+      origin: oneOf(CLAIM_ORIGINS, expected.origin, "expectedAttribution.origin"),
+      speaker: expected.speaker === undefined ? null : nullableStr(expected.speaker, "expectedAttribution.speaker"),
+    };
+  }
+  return patch;
+}
+
+const MAX_REASON = 280;
+
+function boundedText(value: unknown, field: string, max: number): string {
+  const text = str(value, field).trim();
+  if (text.length > max) throw new ValidationError(`${field} must be at most ${max} characters`);
+  return text;
+}
+
+function boundedNullable(value: unknown, field: string, max: number): string | null {
+  if (value === null) return null;
+  return boundedText(value, field, max) || null;
+}
+
+/** `YYYY`, `YYYY-MM` or `YYYY-MM-DD` and a real calendar date. */
+function publishedAt(value: unknown): string | null {
+  if (value === null) return null;
+  const text = str(value, "publishedAt").trim();
+  if (!text) return null;
+  const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text);
+  if (!match) throw new ValidationError("publishedAt must be YYYY, YYYY-MM or YYYY-MM-DD");
+  const [year, month, day] = [Number(match[1]), match[2] ? Number(match[2]) : 1, match[3] ? Number(match[3]) : 1];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || month < 1 || month > 12) {
+    throw new ValidationError("publishedAt is not a valid calendar date");
+  }
+  return text;
+}
+
+/** Stored only and never fetched; only web URLs are accepted so it can be rendered as a link safely. */
+function originalUrl(value: unknown): string | null {
+  if (value === null) return null;
+  const text = boundedText(value, "originalUrl", 2048);
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ValidationError("originalUrl must be an absolute http or https URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ValidationError("originalUrl must be an http or https URL");
+  return text;
+}
+
+export function parseSourcePatch(body: unknown): SourcePatch {
+  const o = object(body);
+  const patch: SourcePatch = {};
+  if (o.origin !== undefined) patch.origin = oneOf(SOURCE_ORIGINS, o.origin, "origin");
+  if (o.author !== undefined) patch.author = boundedNullable(o.author, "author", 200);
+  if (o.publisher !== undefined) patch.publisher = boundedNullable(o.publisher, "publisher", 200);
+  if (o.originalUrl !== undefined) patch.originalUrl = originalUrl(o.originalUrl);
+  if (o.publishedAt !== undefined) patch.publishedAt = publishedAt(o.publishedAt);
+  if (o.reapplyToNodes !== undefined) {
+    if (typeof o.reapplyToNodes !== "boolean") throw new ValidationError("reapplyToNodes must be a boolean");
+    patch.reapplyToNodes = o.reapplyToNodes;
+  }
+  if (o.dryRun !== undefined) {
+    if (typeof o.dryRun !== "boolean") throw new ValidationError("dryRun must be a boolean");
+    patch.dryRun = o.dryRun;
+  }
+  if (o.reason !== undefined) patch.reason = boundedText(o.reason, "reason", MAX_REASON);
+  if (o.expected !== undefined) {
+    const e = object(o.expected);
+    const seq = (value: unknown, field: string) => {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new ValidationError(`${field} must be a non-negative integer`);
+      return value;
+    };
+    patch.expected = { metadataSeq: seq(e.metadataSeq, "expected.metadataSeq"), ...(e.headSeq === undefined ? {} : { headSeq: seq(e.headSeq, "expected.headSeq") }) };
+  }
+  const fields = ["origin", "author", "publisher", "originalUrl", "publishedAt"] as const;
+  if (!fields.some((f) => patch[f] !== undefined)) throw new ValidationError("provide at least one of origin, author, publisher, originalUrl or publishedAt");
   return patch;
 }
 

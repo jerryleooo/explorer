@@ -1,6 +1,7 @@
 import {
   normalizeSourceOrigin,
   type ClaimAttribution,
+  type ClaimBasis,
   type EdgeType,
   type ExtractedEdge,
   type ExtractedNode,
@@ -66,10 +67,10 @@ export class HeuristicExtractor implements GraphExtractor {
       } else {
         const indent = raw.match(/^\s*/)![0].replace(/\t/g, "  ").length;
         depth = headingDepth * 10 + 1 + Math.floor(indent / 2);
-        let stripped = raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
-        if (/^>\s*/.test(stripped)) {
+        let stripped = raw.trim().replace(LIST_MARKER, "");
+        if (isQuotedLine(raw)) {
           quoted = true;
-          stripped = stripped.replace(/^>\s*/, "").replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+          stripped = stripped.replace(/^>\s*/, "").replace(LIST_MARKER, "");
         }
         text = stripped;
       }
@@ -81,6 +82,8 @@ export class HeuristicExtractor implements GraphExtractor {
 
       const lineNo = index + 1;
       const claimAttribution = resolveLineAttribution(sourceOrigin, quoted, speaker);
+      // A speaker cue is content-derived; otherwise the line only inherited the source's classification.
+      const claimBasis: ClaimBasis = speaker ? "content" : "source";
       const node: ExtractedNode = {
         key: `n${nodes.length + 1}`,
         type: classified.type === "frontier" ? "question" : classified.type,
@@ -90,6 +93,7 @@ export class HeuristicExtractor implements GraphExtractor {
         confidence: null,
         anchor: { lineStart: lineNo, lineEnd: lineNo, quote: raw.trim() },
         claimAttribution,
+        claimBasis,
         // The labelled line is itself the next step, so it becomes the title rather than a duplicated nextAction.
         frontier: classified.type === "frontier" ? { nextAction: null, potential: null, uncertainty: null } : null,
       };
@@ -188,6 +192,21 @@ function resolveLineAttribution(sourceOrigin: SourceOrigin, quoted: boolean, spe
     };
   }
 
+  return deriveFromSourceOrigin(sourceOrigin, quoted);
+}
+
+const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
+
+/** Whether a source line is a Markdown blockquote, optionally behind one list marker (`- > text`). */
+export function isQuotedLine(raw: string): boolean {
+  return /^>\s*/.test(raw.trim().replace(LIST_MARKER, ""));
+}
+
+/**
+ * What a line with no speaker cue means given only its source's classification. Shared by the importer and by the
+ * source-reclassification reapply so both interpret quoting identically.
+ */
+export function deriveFromSourceOrigin(sourceOrigin: SourceOrigin, quoted: boolean): ClaimAttribution {
   if (quoted) {
     if (sourceOrigin === "external") {
       return { origin: "external", speaker: null, evidence: "Quoted line in external source" };
