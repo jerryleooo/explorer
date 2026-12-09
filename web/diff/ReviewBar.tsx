@@ -28,7 +28,15 @@ export function ReviewBar(props: {
           <button type="button" className="btn small ghost" onClick={review.dismiss}>Cancel</button>
         </div>
       )}
-      {conflict && (
+      {conflict?.changed && (
+        <div className="review-alert conflict" role="alert">
+          <span>
+            <strong>! This input changed since you opened it.</strong> Nothing was applied. Check the current version, then decide again.
+          </span>
+          <button type="button" className="btn small" onClick={review.dismiss}>Dismiss</button>
+        </div>
+      )}
+      {conflict && !conflict.changed && (
         <div className="review-alert conflict" role="alert">
           <span>
             <strong>! Conflict.</strong>{" "}

@@ -29,6 +29,11 @@ import type {
 } from "../src/domain/repository";
 
 /** Keeps the #6 error code and details (dependency lists, conflicts) for the review UI. */
+/** The review version the reader was looking at; the server refuses the write if it has moved. */
+export interface ReviewPrecondition {
+  expectedReviewSeq: number;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -57,8 +62,8 @@ export const api = {
   graph: () => request<Graph>("GET", "/graph"),
   comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
   proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
-  decide: (id: string, input: DecideOperationsInput) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
-  editOperation: (id: string, opId: string, input: EditOperationInput) =>
+  decide: (id: string, input: DecideOperationsInput & ReviewPrecondition) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
+  editOperation: (id: string, opId: string, input: EditOperationInput & Partial<ReviewPrecondition>) =>
     request<PatchOperation>("PATCH", `/proposals/${id}/operations/${encodeURIComponent(opId)}`, input),
   lastSeen: () => request<CursorStatus>("GET", "/cursors/last_seen"),
   ackLastSeen: (revisionSeq: number) => request<CursorStatus>("POST", "/cursors/last_seen/ack", { revisionSeq }),
@@ -83,10 +88,15 @@ export const api = {
   proposal: (id: string) => request<ProposalView>("GET", `/proposals/${id}`),
   acceptProposal: (id: string, nodeIds?: string[]) =>
     request<Proposal>("POST", `/proposals/${id}/accept`, nodeIds ? { nodeIds } : undefined),
-  refreshProposal: (id: string, idempotencyKey: string) => request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`, { idempotencyKey }),
-  discardProposal: (id: string, idempotencyKey: string) => request<Proposal>("POST", `/proposals/${id}/discard`, undefined, idempotencyKey),
-  resolveMerge: (id: string, proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep") =>
-    request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, { proposedNodeId, existingNodeId, decision }),
+  refreshProposal: (id: string, input: ReviewPrecondition & { idempotencyKey: string }) =>
+    request<RefreshProposalResult>("POST", `/proposals/${id}/refresh`, input),
+  discardProposal: (id: string, input: ReviewPrecondition, idempotencyKey: string) =>
+    request<Proposal>("POST", `/proposals/${id}/discard`, input, idempotencyKey),
+  resolveMerge: (
+    id: string,
+    input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep" },
+    idempotencyKey: string,
+  ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, idempotencyKey),
   sources: () => request<Source[]>("GET", "/sources"),
   source: (id: string) => request<Source>("GET", `/sources/${id}`),
   activeSession: () => request<ExplorationSession | null>("GET", "/sessions/active"),

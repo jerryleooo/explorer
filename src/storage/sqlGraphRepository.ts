@@ -3369,7 +3369,7 @@ export class SqlGraphRepository implements GraphRepository {
         newId: () => this.newId(),
       }).nextGraph;
       const originalAfter = query.part === "original" ? (await this.projectOriginal(proposal)).applied.nextGraph : undefined;
-      return assembleInputComparison({
+      const view = assembleInputComparison({
         diff,
         graphs,
         pendingAfter,
@@ -3378,6 +3378,7 @@ export class SqlGraphRepository implements GraphRepository {
         part: query.part,
         segment: query.segment,
       });
+      return { ...view, inputReview: { seq: await this.lastReviewSeq(spec.proposalId), proposal: await this.getProposal(spec.proposalId) } };
     }
     const fromSeq = spec.kind === "revisions" ? spec.from : (query.from ?? (await this.getCursor("last_seen")).revisionSeq);
     const toSeq = spec.kind === "revisions" ? spec.to : (query.to ?? head.seq);

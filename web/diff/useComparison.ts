@@ -18,6 +18,8 @@ interface Loaded {
   /** For inputs, the all-layers view: the shared placement basis and both layer totals. */
   basis: ComparisonView;
   proposal: ProposalView | null;
+  /** Review version everything here was read at; null outside inputs. */
+  reviewSeq: number | null;
   /** The all-layers view of an input, even while looking at its original proposal or one commit. */
   review: ComparisonView;
   /** Titles from the immutable original proposal, so rejected drafts keep their names. */
@@ -29,6 +31,8 @@ export interface Comparison {
   error: string | null;
   unavailable: string | null;
   loading: boolean;
+  /** False while what is displayed is older than what was asked for. */
+  ready: boolean;
   reload: () => void;
 }
 
@@ -56,6 +60,7 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
   useEffect(() => {
     if (!key || !state.compare) return;
     if (loadedKey.current === key) return;
+    loadedKey.current = null;
     let cancelled = false;
     const compare = state.compare;
     const query = (withLayer: string | null) => {
@@ -73,14 +78,26 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
     setLoading(true);
     setError(null);
     const layered = proposalId && !subView && layer !== "all";
-    Promise.all([
-      api.comparisonView(query(null)),
-      layered ? api.comparisonView(query(layer)) : Promise.resolve(null),
-      proposalId ? api.proposal(proposalId) : Promise.resolve(null),
-      proposalId ? api.proposalDiff(proposalId) : Promise.resolve(null),
-      proposalId && subView ? api.comparisonView(new URLSearchParams({ compare }).toString()) : Promise.resolve(null),
-    ]).then(
-      ([basis, selected, proposal, diff, whole]) => {
+    const read = () =>
+      Promise.all([
+        api.comparisonView(query(null)),
+        layered ? api.comparisonView(query(layer)) : Promise.resolve(null),
+        proposalId ? api.proposalDiff(proposalId) : Promise.resolve(null),
+        proposalId && subView ? api.comparisonView(new URLSearchParams({ compare }).toString()) : Promise.resolve(null),
+      ]);
+    // Several requests make up one screen, so they must agree on the head and review version.
+    const readTogether = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const result = await read();
+        const versions = new Set(
+          [result[0], result[1], result[3]].flatMap((v) => (v && !("available" in v) && v.inputReview ? [`${v.comparison.headSeq}:${v.inputReview.seq}`] : [])),
+        );
+        if (versions.size <= 1) return result;
+      }
+      throw new Error("This input kept changing while it was read. Retry.");
+    };
+    readTogether().then(
+      ([basis, selected, diff, whole]) => {
         if (cancelled) return;
         setLoading(false);
         const view = selected ?? basis;
@@ -102,17 +119,18 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
         }
         const identity = comparisonIdentity(compare, state, basis);
         const review = whole && !("available" in whole) ? whole : basis;
+        const loaded = { identity, view, basis, review, originalNames, proposal: basis.inputReview?.proposal ?? null, reviewSeq: basis.inputReview?.seq ?? null };
         // Pin a freshly resolved "since last seen" range so reload and links keep it.
         if (compare === "last_seen" && !(state.from && state.to)) {
           const from = String(basis.comparison.beforeSeq);
           const to = String(basis.comparison.contextSeq);
           loadedKey.current = [compare, subView ? "" : layer, state.part, state.segment, from, to, tick].join("|");
-          setData({ key: loadedKey.current, identity, view, basis, proposal, review, originalNames });
+          setData({ ...loaded, key: loadedKey.current });
           update({ from, to }, { push: false });
           return;
         }
         loadedKey.current = key;
-        setData({ key, identity, view, basis, proposal, review, originalNames });
+        setData({ ...loaded, key });
       },
       (err: unknown) => {
         if (cancelled) return;
@@ -130,7 +148,8 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
   const reload = useCallback(() => setTick((t) => t + 1), []);
   const wanted = state.compare === "last_seen" ? "last_seen:" : state.compare;
   const current = active && data && wanted && data.identity.startsWith(wanted) ? data : null;
-  return { data: current, error: active ? error : null, unavailable: active ? unavailable : null, loading, reload };
+  const ready = Boolean(current && current.key === key);
+  return { data: current, error: active ? error : null, unavailable: active ? unavailable : null, loading, ready, reload };
 }
 
 const positionKey = (identity: string) => `explorer.pos.${identity}`;

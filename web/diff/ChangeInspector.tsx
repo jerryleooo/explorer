@@ -99,9 +99,10 @@ function Fields({ change }: { change: DiffEntry }) {
   );
 }
 
-function EditOperationForm({ op, proposal, onSubmit, onCancel }: {
+function EditOperationForm({ op, proposal, disabled, onSubmit, onCancel }: {
   op: PatchOperation;
   proposal: ProposalView;
+  disabled: boolean;
   onSubmit: (input: EditOperationInput) => void;
   onCancel: () => void;
 }) {
@@ -158,7 +159,7 @@ function EditOperationForm({ op, proposal, onSubmit, onCancel }: {
         </label>
       ))}
       <div className="row">
-        <button type="submit" className="btn small primary">Save edit</button>
+        <button type="submit" className="btn small primary" disabled={disabled}>Save edit</button>
         <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
       </div>
     </form>
@@ -200,6 +201,7 @@ function OperationActions({ opIds, context }: { opIds: string[]; context: Review
           key={editing}
           op={open.find((o) => o.op.id === editing)!.op}
           proposal={context.proposal}
+          disabled={review.busy}
           onCancel={() => setEditing(null)}
           onSubmit={(input) => {
             setEditing(null);
@@ -353,7 +355,7 @@ export function OperationInspector({ reviewOp, context }: { reviewOp: ReviewOp; 
         <button type="button" className="btn small" disabled={context.review.busy} onClick={() => context.review.reject([op.id])}>Reject</button>
         <button type="button" className="btn small ghost" disabled={context.review.busy} onClick={context.review.refreshReview}>Refresh & re-review</button>
       </div>
-      {EDITABLE.has(body.kind) && <EditOperationForm op={op} proposal={context.proposal} onCancel={() => undefined} onSubmit={(input) => context.review.edit(op.id, input)} />}
+      {EDITABLE.has(body.kind) && <EditOperationForm op={op} proposal={context.proposal} disabled={context.review.busy} onCancel={() => undefined} onSubmit={(input) => context.review.edit(op.id, input)} />}
     </div>
   );
 }
@@ -362,6 +364,7 @@ export function MergeCandidates(props: {
   candidates: MergeCandidate[];
   nameOf: (id: string) => string;
   onSelect: (id: string) => void;
+  disabled: boolean;
   onResolve: (candidate: MergeCandidate, decision: "merge" | "keep") => void;
 }) {
   if (props.candidates.length === 0) return null;
@@ -376,8 +379,8 @@ export function MergeCandidates(props: {
           <div>{props.nameOf(c.existingNodeId)}</div>
           {c.reason && <div className="small muted">{c.reason}</div>}
           <div className="row">
-            <button type="button" className="btn small" onClick={() => props.onResolve(c, "merge")}>Merge</button>
-            <button type="button" className="btn ghost small" onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
+            <button type="button" className="btn small" disabled={props.disabled} onClick={() => props.onResolve(c, "merge")}>Merge</button>
+            <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
           </div>
         </div>
       ))}

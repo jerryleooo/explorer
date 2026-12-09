@@ -1,6 +1,6 @@
 import { summarizeEntries } from "./canonicalDiff";
 import { ValidationError } from "./repository";
-import type { BlockedOp, DiffEntry, DiffSummary, Graph, ProposalDiff, ProposalStatus } from "./types";
+import type { BlockedOp, DiffEntry, DiffSummary, Graph, ProposalDiff, ProposalStatus, ProposalView } from "./types";
 
 export interface ChangeSet {
   entries: DiffEntry[];
@@ -35,6 +35,8 @@ export interface ComparisonView {
   };
   blockedReviewOps: BlockedOp[];
   coordinateTime: "live" | { seq: number };
+  /** Inputs only: the operations to decide on, read at the same point as everything above. */
+  inputReview?: { seq: number; proposal: ProposalView };
 }
 
 export interface ComparisonQuery {

@@ -122,7 +122,8 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   const [selectedOps, setSelectedOps] = useState<Set<string>>(new Set());
   const [liveHead, setLiveHead] = useState(0);
 
-  useEffect(() => setSelectedOps(new Set()), [proposalId]);
+  // A selection is a judgement about one version; a new one starts unselected.
+  useEffect(() => setSelectedOps(new Set()), [proposalId, data?.reviewSeq]);
   useEffect(() => setHint(null), [data?.identity, mode]);
   useEffect(() => {
     api.head().then((head) => setLiveHead(head.seq), () => undefined);
@@ -199,7 +200,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     },
     [refresh, reload, setNotice],
   );
-  const review = useReview(proposalId, ops, onDecided);
+  const review = useReview({ proposalId, version: comparison.ready ? (data?.reviewSeq ?? null) : null }, ops, onDecided);
 
   const nameOf = useCallback(
     (id: string) => model?.union.nodes.find((n) => n.id === id)?.title ?? live.get(id)?.title ?? data?.originalNames.get(id) ?? id,
@@ -437,7 +438,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   const annotated = Boolean(entity && (entity.changes.length || entity.ghost || entity.historicalOnly));
 
   const inspector = blockedOp && reviewContext ? (
-    <OperationInspector key={blockedOp.op.id} reviewOp={blockedOp} context={reviewContext} />
+    <OperationInspector key={`${blockedOp.op.id}|${data.reviewSeq}`} reviewOp={blockedOp} context={reviewContext} />
   ) : selection && entity ? (
     <>
       {(annotated || (!selectedLive && !selectedEdge)) && (
@@ -502,11 +503,8 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               candidates={data.proposal.proposal.mergeCandidates}
               nameOf={(id) => data.proposal?.mergeTargets.find((n) => n.id === id)?.title ?? data.proposal?.graph.nodes.find((n) => n.id === id)?.title ?? nameOf(id)}
               onSelect={(id) => select({ kind: "node", id })}
-              onResolve={(candidate, decision) =>
-                void api
-                  .resolveMerge(proposalId!, candidate.proposedNodeId, candidate.existingNodeId, decision)
-                  .then(() => onDecided(""), (e: Error) => setNotice(e.message))
-              }
+              disabled={review.busy}
+              onResolve={(candidate, decision) => review.resolveMerge(candidate.proposedNodeId, candidate.existingNodeId, decision)}
             />
           )}
           </>
@@ -534,7 +532,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                   : null
               }
             />
-            {ops.length > 0 && (
+            {(ops.length > 0 || review.conflict || review.error) && (
               <ReviewBar
                 review={review}
                 ops={ops}
@@ -554,6 +552,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
             currentOp={state.op}
             visited={visited}
             ops={ops}
+            showsPending={state.layer !== "accepted" && !state.part && !state.segment}
             selectedOps={selectedOps}
             onToggleOps={(ids) =>
               setSelectedOps((current) => {

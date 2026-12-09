@@ -19,6 +19,8 @@ export function DiffNavigator(props: {
   currentOp: string | undefined;
   visited: Set<string>;
   ops: ReviewOp[];
+  /** Whether the displayed view includes the input's pending changes. */
+  showsPending: boolean;
   selectedOps: Set<string>;
   onToggleOps: (opIds: string[]) => void;
   onSelectChange: (changeId: string) => void;
@@ -39,7 +41,7 @@ export function DiffNavigator(props: {
   const blocked = ops.filter((o) => o.blocked);
   // An operation the preview folds into another change (or leaves without one) must still be selectable.
   const listed = new Set(model.changes.filter((c) => c.layer === "pending").flatMap((c) => c.change.opIds));
-  const unlisted = model.changes.some((c) => c.layer === "pending") ? ops.filter((o) => !o.blocked && !listed.has(o.op.id)) : [];
+  const unlisted = props.showsPending ? ops.filter((o) => !o.blocked && !listed.has(o.op.id)) : [];
   const list = useRef<HTMLDivElement>(null);
   const order = regions.flatMap((r) => r.changeIds);
   const tabbable = currentChange && order.includes(currentChange) ? currentChange : order[0];
