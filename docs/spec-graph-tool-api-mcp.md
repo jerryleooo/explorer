@@ -2,10 +2,10 @@
 
 - **Issue:** [jerryleooo/explorer#21](https://github.com/jerryleooo/explorer/issues/21) (body confirmed 2026-12-08)
 - **Builds on:** [#20](https://github.com/jerryleooo/explorer/issues/20) — [`docs/spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (Graph Query Service, bounds, trust labels, `RevisionRef`); [#6](https://github.com/jerryleooo/explorer/issues/6) — [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (patch contract, validator, revisions); [#7](https://github.com/jerryleooo/explorer/issues/7) (human review)
-- **Coordinates with:** agentaab [#1473](https://github.com/jerryleooo/agentaab/issues/1473) (run-scoped read-only tools and delegation; contract in agentaab PR [#1477](https://github.com/jerryleooo/agentaab/pull/1477) @ `1a5cc1a7`, `docs/plans/2026-12-08-run-scoped-app-context-tools-1473-{spec,tech-design}.md`), [#1472](https://github.com/jerryleooo/agentaab/issues/1472) (structured results and validator repair loop), [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood, integration acceptance); Explorer #9 (product integration), #16/#17 (interchange)
+- **Coordinates with:** agentaab [#1473](https://github.com/jerryleooo/agentaab/issues/1473) (run-scoped read-only tools and delegation; contract in agentaab PR [#1477](https://github.com/jerryleooo/agentaab/pull/1477) @ `de71944e`, `docs/plans/2026-12-08-run-scoped-app-context-tools-1473-{spec,tech-design}.md`), [#1472](https://github.com/jerryleooo/agentaab/issues/1472) (structured results and validator repair loop), [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood, integration acceptance); Explorer #9 (product integration), #16/#17 (interchange)
 - **Authentication baseline:** #9's merged design §13.4 — Cloudflare Access ("Jerry only") in front of the Worker, Worker-side `Cf-Access-Jwt-Assertion` verification, separate `worker/dev.ts` dev entry. Its pending decision 1 ("inbound authentication for agentaab → #21 tools behind Access … chosen in #21's design") is answered in §3.3
 - **Versioned contract:** `agentaab.run-tool-binding.v1` (agentaab side) ↔ `explorer-tools/v1` (this document). §4, §5.3, §7.1 and §10 are kept 1:1 with #1477 spec §2–§4; a change to either side is a `v2` (§10.3)
-- **Status:** Design Review (Stage 1), revision 2 (aligned with #1477 and Jerry's D1–D5 rulings of 2026-12-09; PR opened only after #20 merges)
+- **Status:** Design Review (Stage 1), revision 3 (aligned with #1477 @ `de71944e`, incl. its reviews 6251511287 / 6251756891, and Jerry's D1–D5 rulings of 2026-12-09)
 
 ## 1. Product Boundary & Goal
 
@@ -37,7 +37,7 @@ The tools are exposed twice, through one implementation: a versioned REST API an
 | Tools in single-agent runs | `single-agent-definition-v1`: tool kinds `mcp` (with `endpoint`) and `function`; limits `max_tool_calls`, `max_parallel_tool_calls` (≤ 8, #1016 closed) | Bounded tool-using runs exist |
 | Tool credentials | `runtimeAgentSkillExecution.ts` → `createRuntimeWorkspaceConnectionResolvers(env, { appSlug, appType })` → **creator workspace connection** credentials (`static_secret`, `bearer`, OAuth kinds) | **One credential per creator connection.** There is no per-End-User, per-run credential, and no trusted per-run injection of workspace scope or revision |
 | End-User delegated connectors | #1355 **open** | Not available |
-| Run-scoped application context tools | #1473 **open**; contract PR #1477 open (docs only, HEAD `1a5cc1a7`), implementation not started | Not available; contract agreed in §10 |
+| Run-scoped application context tools | #1473 **open**; contract PR #1477 open (docs only, HEAD `de71944e`), implementation not started | Not available; contract agreed in §10 |
 | Strict structured results / validator repair | #1472 **open**, no linked PR | Not available |
 | Explorer dogfood | #1476 **open**, tracking only | Integration acceptance lives there |
 
@@ -116,7 +116,7 @@ The middleware verifies the `Cf-Access-Jwt-Assertion` exactly as #9 §13.4 speci
 | Routes | Edge (Access) | Worker check (always, not only the edge) | Then |
 | --- | --- | --- | --- |
 | **Human routes:** every existing and new `/api/*` route except the tool routes below, incl. `POST /api/v1/grants`, `GET /api/v1/grants/:id`, `GET /api/v1/grants/:id/audit` | The main Access application, policy "Jerry only" | User assertion, `aud` = main app tag, identity = Jerry (#9 §13.4). A service assertion is always `403` | Normal handling; grants are minted only here or by Explorer server code (§4.2) |
-| **Tool routes:** `GET /api/v1/tools`, `POST /api/v1/tools/:name`, `POST /mcp`, `POST /api/v1/grants/:id/bind`, `POST /api/v1/grants/:id/revoke` | **Production:** the same main application ("Jerry only"); no service token. **Isolated test environment only (D1):** a second Access application scoped to exactly these paths, policy = Jerry **or** the one test service token | User assertion as above, **or** (test environment only) a service assertion per §3.3 | **Plus** a valid grant (§4.4). Neither assertion alone reads any data. `bind`/`revoke` act only on the grant whose bearer token is presented (§4.3) |
+| **Tool routes:** `GET /api/v1/tools`, `POST /api/v1/tools/:name`, `POST /mcp`, `POST /api/v1/grants/:id/bind`, `POST /api/v1/grants/:id/verify`, `POST /api/v1/grants/:id/revoke` | **Production:** the same main application ("Jerry only"); no service token. **Isolated test environment only (D1):** a second Access application scoped to exactly these paths, policy = Jerry **or** the one test service token | User assertion as above, **or** (test environment only) a service assertion per §3.3 | **Plus** a valid grant (§4.4). Neither assertion alone reads any data. `bind`/`verify`/`revoke` act only on the grant whose bearer token is presented (§4.3) |
 
 `POST /api/v1/grants/:id/revoke` is in both classes: Jerry may revoke any of his grants with his user assertion; a service caller may revoke only the grant it presents (§4.3). Service assertions are rejected on every route outside the tool routes, even if Access were misconfigured to forward one.
 
@@ -162,7 +162,8 @@ interface ToolGrant {
   runRef: {
     issuer: "agentaab" | "local";
     runId: string | null;             // agentaab: never usable while null (§4.3); local: always null
-    appSlug: string | null;           // agentaab: the capability Explorer starts; checked at bind
+    appSlug: string | null;           // agentaab: the capability Explorer starts; checked at bind/verify
+    agentaabUserHash: string | null;  // agentaab: the run's End User principal as agentaab derives it (§4.2); checked on every call
   };
   binding: null | {                   // only for explicit_bind_proof (§4.3)
     clientRunId: string;              // ^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$, e.g. "crid_…"
@@ -186,9 +187,11 @@ interface ToolGrant {
 
 | Who mints | How | When |
 | --- | --- | --- |
-| Explorer server, for its own agentaab invocations (#9 organize/ask turns) | Internal function `mintToolGrant({ tools, revision, runRef, binding, limits, ttlSeconds })`, called by Explorer's server code with the turn's pinned base revision and the tool set the capability needs. Returns the token, grant ID, scope digest and, for `explicit_bind_proof`, the one-time bind secret. Explorer assembles the `tool_bindings` entry from these (§10.1) and keeps the token and bind secret only in memory for the outbound agentaab request | Per run; per rebind (§4.3) |
+| Explorer server, for its own agentaab invocations (#9 organize/ask turns) | Internal function `mintToolGrant({ tools, revision, runRef, binding, limits, ttlSeconds })` (`runRef` includes `appSlug` and `agentaabUserHash`, below), called by Explorer's server code with the turn's pinned base revision and the tool set the capability needs. Returns the token, grant ID, scope digest and, for `explicit_bind_proof`, the one-time bind secret. Explorer assembles the `tool_bindings` entry from these (§10.1) and keeps the token and bind secret only in memory for the outbound agentaab request | Per run; per rebind (§4.3) |
 | Jerry, for a desktop MCP client | `POST /api/v1/grants` (Access user identity, §3.2), body `{ tools, revision?, ttlSeconds? }`; `revision` defaults to head and is resolved and returned. Always `issuer = "local"` | On demand, interactively |
 | Local dev (`worker/dev.ts`) | `pnpm agent:grant:local -- --tools … --revision … [--issuer agentaab --mode prebound|bind-proof]` calls the dev Worker's grant route and prints the values a local test needs | Tests and local use |
+
+**Principal mapping (Explorer principal → agentaab End User), fixed by the issuer.** Explorer starts every agentaab run itself, server to server, acting for the verified Explorer principal of that turn (#9 owns the call). It always names the End User as `end_user_id = agentaabEndUserId(principalId) = "exp_" + hex(SHA-256("explorer-end-user:v1:" + principalId))[0:32]`, a stable, non-reversible ID that carries no email. agentaab derives `runtime_user_hash = sha256Hex("${app_slug}:${end_user_id}")` (#1477 spec §3.2). Explorer computes the same value at mint and stores it as `agent_tool_grants.agentaab_user_hash`. In `prebound_run_id`, agentaab's run-creation response also returns `runtime_user_hash`; Explorer mints only if it equals its own computation, otherwise it cancels the run and mints nothing. The binding between the two principals is therefore decided by Explorer, the trusted issuer, from its own verified principal; it is never taken from a request body, a model or agentaab alone.
 
 Nobody else mints: no tool route and no service caller can create a grant (D4). `POST /api/v1/grants/:id/revoke` revokes (§4.3). Explorer also revokes a run's grant when it receives that run's terminal result (success, failure, cancel, timeout), so a finished run cannot keep reading; agentaab does the same from its side (#1477 spec §4.2).
 
@@ -201,28 +204,50 @@ An earlier draft bound an agentaab grant on its first tool call. That left a win
 | **`prebound_run_id`** | Durable agentaab runs (#1477 TD §4.2) | Explorer first creates the run with `tool_binding_mode: "deferred_grant"`; agentaab returns the run ID and holds the run in a not-queued waiting state for at most 60 s. Explorer then mints the grant **with `run_id` already set** and calls agentaab's `bind-tools`. The grant is usable only with that run ID; there is no unbound moment |
 | **`explicit_bind_proof`** | Synchronous runs (`chat-messages`, `completion-messages`) and single-request durable runs (#1477 TD §4.1) | Explorer mints the grant with `run_id = NULL`, a fresh `client_run_id`, a 256-bit one-time bind secret (`egb_…`, stored only as `bind_proof_hash`) and `bind_deadline_at ≤ created_at + 60 s`, and sends both in the same `tool_bindings` entry. Before the model's first turn, agentaab calls `POST /api/v1/grants/:id/bind` (below). Until that succeeds every tool route answers `403 GRANT_NOT_BOUND`, and the token alone cannot bind |
 
+**Issuer receipt.** `bind` and `verify` both return the same authoritative receipt, taken from the grant row, never from the request:
+
+```ts
+interface GrantReceipt {
+  grant_id: string; run_id: string; app_slug: string;
+  runtime_user_hash: string;                     // = agent_tool_grants.agentaab_user_hash
+  audience: "explorer-tools/v1";
+  resource_scope_digest: string;                 // recomputed from the grant's workspace and principal (§4.1)
+  revision: { seq: number; revisionId: string };
+  allowed_tool_ids: ToolName[];                  // = grant.tools
+  expires_at: string;
+}
+```
+
+agentaab compares it with its entry principal, the binding it was given and, on rebind, the stored original (#1477 spec §3.2). A caller-supplied digest is therefore checked against the issuer's value and never trusted alone.
+
 **`POST /api/v1/grants/:id/bind`** (tool route; caller = the test service token in the isolated environment, or Jerry's user assertion in local tests):
 
-- Headers: `Authorization: Bearer egt_…`, `X-Agentaab-Run-Id`. Body: `{ run_id, client_run_id, bind_secret, app_slug }` (strict schema, ≤ 2 KB). `X-Agentaab-Run-Id` must equal `run_id`.
+- Headers: `Authorization: Bearer egt_…`, `X-Agentaab-Run-Id`, `X-Agentaab-User-Hash`. Body: `{ run_id, client_run_id, bind_secret, app_slug, runtime_user_hash }` (strict schema, ≤ 2 KB). The headers must equal `run_id` and `runtime_user_hash`.
 - One atomic statement:
-  `UPDATE agent_tool_grants SET run_id = ?, bound_at = ?, bind_proof_hash = NULL WHERE id = ? AND token_hash = ? AND run_issuer = 'agentaab' AND run_id IS NULL AND bind_proof_hash = ? AND client_run_id = ? AND app_slug = ? AND revoked_at IS NULL AND expires_at > ? AND bind_deadline_at > ? RETURNING id`.
+  `UPDATE agent_tool_grants SET run_id = ?, bound_at = ?, bind_proof_hash = NULL WHERE id = ? AND token_hash = ? AND run_issuer = 'agentaab' AND run_id IS NULL AND bind_proof_hash = ? AND client_run_id = ? AND app_slug = ? AND agentaab_user_hash = ? AND revoked_at IS NULL AND expires_at > ? AND bind_deadline_at > ? RETURNING *`.
   The proof is destroyed in the same statement, so it works at most once.
-- No row → a follow-up read of the grant (already authenticated by `id` + `token_hash`) picks the first matching code: `GRANT_REVOKED`, `GRANT_EXPIRED` (`401`); `run_issuer` not `agentaab` → `GRANT_BINDING_PROOF_INVALID` (`403`); `run_id` set → `GRANT_ALREADY_BOUND` (`409`); `GRANT_BINDING_EXPIRED` (deadline passed, `403`); otherwise `GRANT_BINDING_PROOF_INVALID` (`403`). An unknown token or a token that does not belong to `:id` is `401 TOKEN_INVALID`, the same as on tool routes. A failed bind changes nothing; the 60 s deadline bounds guessing, and the secret has 256 bits.
-- Success → `200 { bound: true, grant_id, run_id }`. Audited like a tool call (`tool = "grant.bind"`). agentaab drops the bind secret from memory (#1477 TD §4.1); Explorer drops its copy when the run request returns.
+- No row → a follow-up read of the grant (already authenticated by `id` + `token_hash`) picks the first matching code: `GRANT_REVOKED`, `GRANT_EXPIRED` (`401`); `run_issuer` not `agentaab` → `GRANT_BINDING_PROOF_INVALID` (`403`); `agentaab_user_hash` differs → `GRANT_PRINCIPAL_MISMATCH` (`403`); `run_id` set → `GRANT_ALREADY_BOUND` (`409`); deadline passed → `GRANT_BINDING_EXPIRED` (`403`); otherwise `GRANT_BINDING_PROOF_INVALID` (`403`). An unknown token or a token that does not belong to `:id` is `401 TOKEN_INVALID`, the same as on tool routes. A failed bind changes nothing; the 60 s deadline bounds guessing, and the secret has 256 bits.
+- Success → `200 { bound: true, ...GrantReceipt }`. Audited (`tool = "grant.bind"`). agentaab drops the bind secret from memory (#1477 TD §4.1); Explorer drops its copy when the run request returns.
 
-**`POST /api/v1/grants/:id/revoke`:** Jerry may revoke any grant of his (user assertion). Any other caller must present the grant itself: `Authorization: Bearer egt_…` for that `:id` **and**, for a bound agentaab grant, `X-Agentaab-Run-Id` equal to its `run_id`. Idempotent: an already revoked or expired grant returns `200 { revoked: true }`. This is how agentaab self-revokes when a run ends (#1477 spec §4.2 item 4).
+**`POST /api/v1/grants/:id/verify`** (tool route, read-only): used by agentaab before it stores a `prebound_run_id` binding and on every `rebind-tools` (#1477 spec §3.2).
 
-**Rebind for durable runs (#1477 TD §4.2):** when a durable run's grant expires or is revoked, agentaab parks the run in `tool_binding:rebind`. Explorer, if it still wants the run to continue, mints a **new** grant for the same `run_id`, same workspace, principal, audience and revision, and a subset of the original tools, and submits it with `rebind-tools`. agentaab checks `(binding_id, tool_source, audience, resource_scope_digest, revision.seq, revision.revisionId)` are equal and the tool set is a subset; Explorer guarantees the same by construction and revokes the old grant if it is still active. `REVISION_MISMATCH`, `REVISION_UNAVAILABLE`, `GRANT_RUN_MISMATCH` and `WORKSPACE_FORBIDDEN` are terminal for the run and are never fixed by a rebind.
+- Headers: `Authorization: Bearer egt_…`, `X-Agentaab-Run-Id`, `X-Agentaab-User-Hash`. Body: `{ run_id, app_slug, runtime_user_hash }` (strict, ≤ 1 KB); the headers must equal the body.
+- Checks, in order, all against the grant row: the bearer belongs to `:id` (`401 TOKEN_INVALID`) → not revoked / not expired (`401 GRANT_REVOKED` / `GRANT_EXPIRED`) → `run_issuer = 'agentaab'` and `run_id` not null (`403 GRANT_NOT_BOUND`) → `run_id` equals (`403 GRANT_RUN_MISMATCH`) → `agentaab_user_hash` equals (`403 GRANT_PRINCIPAL_MISMATCH`) → `app_slug` equals (`403 GRANT_BINDING_PROOF_INVALID`) → **current authorization**: the principal can still read the workspace (`403 WORKSPACE_FORBIDDEN`) and the pinned revision still exists with that `revisionId` (`409 REVISION_MISMATCH` / `410 REVISION_UNAVAILABLE`).
+- Success → `200 { verified: true, ...GrantReceipt }`. Writes nothing to the grant, does not count toward `maxCalls` and is not limited by `maxParallelCalls`; it writes one audit row (`tool = "grant.verify"`).
 
-**Replay.** A token presented with a different `X-Agentaab-Run-Id` than the grant's `run_id` gets `403 GRANT_RUN_MISMATCH`. For agentaab grants both `X-Agentaab-Run-Id` and `X-Agentaab-Tool-Call-Id` are **required** on every tool call (missing → `403 GRANT_RUN_MISMATCH` / `400 INVALID_ARGS`); they come from agentaab's trusted dispatcher, never from the model. agentaab's single bounded retry of a read-only call reuses the same tool-call ID (#1477 spec §2.5); Explorer counts it as another call against the budget and writes a second audit row with the same tool-call ID.
+**`POST /api/v1/grants/:id/revoke`:** Jerry may revoke any grant of his (user assertion). Any other caller must present the grant itself: `Authorization: Bearer egt_…` for that `:id` **and**, for a bound agentaab grant, `X-Agentaab-Run-Id` and `X-Agentaab-User-Hash` equal to its `run_id` and `agentaab_user_hash`. Idempotent: an already revoked or expired grant returns `200 { revoked: true }`. This is how agentaab self-revokes when a run ends (#1477 spec §4.2 item 4). It is the secondary path. The **primary** path does not depend on agentaab: Explorer revokes the grant itself, by ID in its own database: for a synchronous run when its run request returns or times out, and for a durable run when Explorer observes it terminal or cancels it. If agentaab no longer holds the bearer, its self-revoke is simply skipped, and Explorer's own revoke and the short TTL still close the grant.
+
+**Rebind for durable runs (#1477 TD §4.2):** when a durable run's grant expires or is revoked, agentaab parks the run in `tool_binding:rebind`. Explorer, if it still wants the run to continue, mints a **new** grant for the same `run_id`, `app_slug` and `agentaab_user_hash`, the same workspace, principal, audience and revision, and a subset of the original tools (prebound), and submits it with `rebind-tools`. agentaab calls `verify` and compares the receipt with the stored original. Explorer revokes the old grant if it is still active. `REVISION_MISMATCH`, `REVISION_UNAVAILABLE`, `GRANT_RUN_MISMATCH`, `GRANT_PRINCIPAL_MISMATCH` and `WORKSPACE_FORBIDDEN` are terminal for the run and are never fixed by a rebind.
+
+**Replay.** For agentaab grants, `X-Agentaab-Run-Id`, `X-Agentaab-User-Hash` and `X-Agentaab-Tool-Call-Id` are **required** on every tool call. A missing or different run ID → `403 GRANT_RUN_MISMATCH`; a missing or different user hash → `403 GRANT_PRINCIPAL_MISMATCH`; a missing tool-call ID → `400 INVALID_ARGS`. They come from agentaab's trusted dispatcher, never from the model. agentaab's single bounded retry of a read-only call reuses the same tool-call ID (#1477 spec §2.5). Explorer counts the retry as another call against the budget and writes a second audit row with the same tool-call ID, so the tool-call ID is an audit key, not a replay lock (#1477 spec §4.1 item 3).
 
 **Local grants** (desktop MCP via Jerry's `cloudflared` login) have `runRef.issuer = "local"`, no run binding and no run headers. Their protection is Jerry's user assertion on every call, a short expiry, a narrow tool list, the per-grant budget and explicit revocation.
 
 ### 4.4 Request authentication
 
 - `Authorization: Bearer egt_…` only. Tokens in query strings, bodies or cookies are rejected (`401 TOKEN_LOCATION_INVALID`).
-- Checks on tool calls, in order, fail closed: tool routes enabled (`AGENT_TOOLS_ENABLED`; off → `503 AGENT_API_DISABLED`) → Access caller verified for the tool routes (§3.2; no Access configuration → `503 AUTH_NOT_CONFIGURED`) → token hash exists → not revoked → not expired → audience → for `issuer = "agentaab"`: `run_id` not null (`GRANT_NOT_BOUND`) and run header equals it (`GRANT_RUN_MISMATCH`) → tool in `tools` → per-grant budget and parallelism (§7) → the workspace is still readable by the grant's `principalId` (`WorkspaceAuthorizer`, so removing a user's access stops their grants) → `revision.revisionId` still exists at `revision.seq` (§7.1).
-- `X-Agentaab-Run-Id` and `X-Agentaab-Tool-Call-Id` are used for binding checks and audit correlation only; they never widen scope.
+- Checks on tool calls, in order, fail closed: tool routes enabled (`AGENT_TOOLS_ENABLED`; off → `503 AGENT_API_DISABLED`) → Access caller verified for the tool routes (§3.2; no Access configuration → `503 AUTH_NOT_CONFIGURED`) → token hash exists → not revoked → not expired → audience → for `issuer = "agentaab"`: `run_id` not null (`GRANT_NOT_BOUND`), run header equals it (`GRANT_RUN_MISMATCH`) and user-hash header equals `agentaab_user_hash` (`GRANT_PRINCIPAL_MISMATCH`) → tool in `tools` → per-grant budget and parallelism (§7) → the workspace is still readable by the grant's `principalId` (`WorkspaceAuthorizer`, so removing a user's access stops their grants) → `revision.revisionId` still exists at `revision.seq` (§7.1).
+- `X-Agentaab-Run-Id`, `X-Agentaab-User-Hash` and `X-Agentaab-Tool-Call-Id` are used for binding checks and audit correlation only; they never widen scope.
 - Errors on this path return HTTP `401`/`403` with `WWW-Authenticate: Bearer error="invalid_token"` where applicable, and a code from §7.1. They never say whether a token, grant or workspace exists beyond what the code requires.
 
 ## 5. Tool Catalog (`src/agentTools/catalog.ts`)
@@ -325,7 +350,12 @@ interface ValidatePatchResult {
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Anything else → JSON-RPC `-32601`.
 - Protocol versions: `2025-11-25` (what agentaab requires; #1477 fails closed on anything else, so for `2025-11-25` the server always answers `2025-11-25`) and `2025-06-18`/`2025-03-26` for older desktop clients. The server answers with the client's version when supported, else its latest.
 - Stateless: no `Mcp-Session-Id` is issued. Each POST carries the bearer token and is fully authorized. `GET /mcp` (server-sent stream) → `405`.
-- `tools/list` returns only the tools in the presenting grant. `tools/call` results: `structuredContent` = the tool output, `content` = one text block with the same JSON inside #20's data envelope, and `isError: true` with `{ code }` for tool-level errors.
+- `tools/list` returns only the tools in the presenting grant. Successful `tools/call` results: `structuredContent` = the tool output, `content` = one text block with the same JSON inside #20's data envelope.
+- **Error placement (locked with #1477 spec §2.5, "MCP Streamable HTTP and REST share one classifier").** Every error carries one §7.1 `code`, in exactly one of three places, decided by where it is detected:
+  1. **HTTP non-2xx with a JSON body `{ error, code }`, the same body as REST:** everything decided before the JSON-RPC message is dispatched, i.e. the §4.4 checks up to and including run and principal binding (`AGENT_API_DISABLED`, `AUTH_NOT_CONFIGURED`, `TOKEN_*`, `GRANT_EXPIRED`, `GRANT_REVOKED`, `GRANT_NOT_BOUND`, `GRANT_RUN_MISMATCH`, `GRANT_PRINCIPAL_MISMATCH`), plus `413 INPUT_TOO_LARGE` for an oversized body. A `401`/`403` from the Access edge has no Explorer JSON, which is how agentaab tells the two apart.
+  2. **HTTP 200 JSON-RPC `error`:** only malformed JSON-RPC, unknown methods (`-32601`), a wrong protocol version, and a `tools/call` whose `params` are not `{ name: string, arguments?: object }` (`-32602`, `error.data = { code: "INVALID_ARGS" }`). `error.message` is a fixed string; `error.data` carries only `code`.
+  3. **HTTP 200 `tools/call` result with `isError: true`:** everything detected after the tool is identified, i.e. the rest of §4.4 and the tool itself: `TOOL_NOT_AVAILABLE`, `TOOL_NOT_GRANTED`, `GRANT_BUDGET_EXHAUSTED`, `PARALLEL_LIMIT` (with `retryAfterSeconds: 1`), `WORKSPACE_FORBIDDEN`, `INVALID_ARGS` (argument schema), `CURSOR_INVALID`, `LIMIT_EXCEEDED`, `RESULT_TOO_LARGE`, `REVISION_NOT_GRANTED`, `REVISION_MISMATCH`, `REVISION_UNAVAILABLE`, `SEARCH_INDEX_UNAVAILABLE`. The result is `structuredContent = { code, error, retryAfterSeconds? }` and `content = [{ type: "text", text: JSON.stringify(structuredContent) }]`. The two always hold the **same** object, under 1 KB, so agentaab's structured-first, text-fallback parser and its conflict check (#1477) can never see two different codes.
+- The REST twin returns the same `code` for the same condition, with the HTTP status of §7.1. A shared test drives every §7.1 code through REST and MCP and asserts the same code and the classifier input agentaab would derive.
 - `Origin` header: if present and not on the configured allowlist, reject (DNS-rebinding protection from the MCP spec). Browser clients are not a P0 use case.
 - **Library:** use `@modelcontextprotocol/sdk`'s web-standard Streamable HTTP server transport in stateless mode if slice 1 shows it runs on Workers within the bundle and CPU limits. Otherwise implement the five methods directly (agentaab's `agentMcp.ts` shows that this is small). Either way the handlers are the shared tool handlers.
 
@@ -346,7 +376,8 @@ MCP authorization-spec OAuth (protected-resource metadata, authorization server,
 | `POST /api/v1/grants` | Mint a `local` grant (Jerry's user assertion only, §4.2) |
 | `GET /api/v1/grants/:id` | Grant metadata and usage (Jerry only; never the token) |
 | `GET /api/v1/grants/:id/audit` | Returned refs per call (Jerry only, §8) |
-| `POST /api/v1/grants/:id/bind` | One-time bind for `explicit_bind_proof` (tool route, §4.3) |
+| `POST /api/v1/grants/:id/bind` | One-time bind for `explicit_bind_proof`, returns the issuer receipt (tool route, §4.3) |
+| `POST /api/v1/grants/:id/verify` | Read-only check of a bound agentaab grant, returns the issuer receipt (tool route, §4.3) |
 | `POST /api/v1/grants/:id/revoke` | Revoke (Jerry, or the holder of that grant, §4.3) |
 
 - Other methods on these routes → `405`.
@@ -366,6 +397,7 @@ All errors use `{ error, code }` with IDs and numbers only. #20's internal codes
 | `GRANT_EXPIRED` / `GRANT_REVOKED` | 401 | Grant past `expires_at` / revoked | poison; durable may rebind |
 | `GRANT_NOT_BOUND` | 403 | agentaab grant with `run_id` null | poison, terminal |
 | `GRANT_RUN_MISMATCH` | 403 | Run header missing or ≠ `run_id` | poison, terminal |
+| `GRANT_PRINCIPAL_MISMATCH` | 403 | User-hash header or body missing or ≠ `agentaab_user_hash` (tool call, `bind`, `verify`, `revoke`) | poison, terminal; reject before turn 1 at bind/verify |
 | `GRANT_BINDING_PROOF_INVALID` / `GRANT_BINDING_EXPIRED` | 403 | Bind: wrong proof, client run ID or app slug / deadline passed | fail before turn 1 |
 | `GRANT_ALREADY_BOUND` | 409 | Bind on a bound grant | fail before turn 1 |
 | `WORKSPACE_FORBIDDEN` | 403 | Principal lost read access | poison, terminal |
@@ -422,25 +454,29 @@ D5 is approved: the contract is fixed now and both sides implement it in paralle
 | Tool allowlist (spec §2.2): the five P0 tools, `read_only`, `parallel_safe`; P1 and write names → `TOOL_NOT_AVAILABLE` | §5.1 (same canonical names and aliases); `ToolGrant.tools` ⊇ `allowed_tool_ids` |
 | `tool_source`, `transport` (`mcp_streamable_http` / `rest_v1`) | `https://<explorer origin>/mcp` / `/api/v1/tools/*`; same handlers (T1) |
 | `authorization: "Bearer egt_…"`, `grant_id: "grt_…"` | §4.1 token and ID |
-| `revocation_endpoint` | `https://<same origin>/api/v1/grants/<grant_id>/revoke` (§4.3) |
+| `revocation_endpoint` (default derived the same way if omitted) | `https://<same origin>/api/v1/grants/<grant_id>/revoke` (§4.3); primary revocation is Explorer's own (§4.3) |
 | `resource_scope_digest` | §4.1 scope digest |
 | `workspace_id` (optional correlation tag) | Not sent by Explorer (scope lives only in the grant) |
 | `revision: { seq, revisionId }` | `ToolGrant.revision` (#20 `RevisionRef` without `namespace`, which is always the default for tools). Read results carry `revision`, `graph_validate_patch` carries `baseRevision`; both always equal the grant revision, so agentaab's response check (#1477 TD §3.1) holds |
 | `expires_at` (≤ now + 3,600 s) | `ToolGrant.expiresAt` (§5.3) |
 | `limits` (`max_calls`, `max_response_bytes_total`, `max_call_ms`, `max_parallel_calls`) | `ToolGrant.limits` (§5.3); same defaults and hard maxima |
-| `binding_proof: { mode: "prebound_run_id" }` | Grant minted with `run_id` set (§4.3) |
+| `binding_proof: { mode: "prebound_run_id", verify_endpoint? }` | Grant minted with `run_id` and `agentaab_user_hash` set after checking agentaab's returned `runtime_user_hash` (§4.2, §4.3) |
 | `binding_proof: { mode: "explicit_bind_proof", client_run_id, bind_secret, bind_endpoint }` | Grant minted unbound with proof hash and 60 s deadline; `bind_endpoint` = `https://<same origin>/api/v1/grants/<grant_id>/bind` (§4.3) |
 | Layer 1: `CF-Access-Client-Id/Secret` from an agentaab connection, tool paths only | §3.3 (isolated test environment only) |
-| Trusted headers `X-Agentaab-Run-Id`, `X-Agentaab-Tool-Call-Id` | Required for agentaab grants (§4.3, §4.4); recorded in audit (§8) |
+| Trusted headers `X-Agentaab-Run-Id`, `X-Agentaab-User-Hash`, `X-Agentaab-Tool-Call-Id` | Required for agentaab grants on tool calls, `bind`, `verify` and self-`revoke` (§4.3, §4.4); recorded in audit (§8) |
+| Entry principal `runtime_user_hash = sha256Hex("${app_slug}:${end_user_id}")` | `agent_tool_grants.agentaab_user_hash`, fixed by Explorer at mint from its verified principal via `agentaabEndUserId` (§4.2); mismatch → `GRANT_PRINCIPAL_MISMATCH` |
+| Issuer receipt from `/bind` and `/verify` (`runtime_user_hash`, `resource_scope_digest`, `revision`, `audience`, `allowed_tool_ids`, `expires_at`) | `GrantReceipt` (§4.3), built from the grant row only |
+| `prebound_run_id.verify_endpoint` (default `https://<origin>/api/v1/grants/<grant_id>/verify`) | `POST /api/v1/grants/:id/verify` (§4.3): read-only, no budget, checks bearer, revocation, expiry, run, principal, app and current authorization |
+| MCP `tools/call` `result.isError: true` with `structuredContent = { code, error, retryAfterSeconds? }` and the same JSON in `content[0].text`; JSON-RPC `error.data.code`; HTTP non-2xx `{ error, code }` | §6.2 error placement; both MCP payloads are always identical |
 | Redirects refused (`maxRedirects: 0`) | Tool routes never redirect |
 | MCP Streamable HTTP `2025-11-25`, stateless JSON, no `Mcp-Session-Id`, `GET /mcp` → `405` | §6.2 |
 | Error enumeration and fail-closed handling (spec §2.5) | §7.1 |
 | Parallel read-only batches, one bounded retry with the same tool-call ID (spec §4.3) | Per-grant `in_flight` cap (§7); retries counted and audited (§4.3) |
 | Results stay data (`trust.untrusted_content`), stable IDs kept when the context engine trims (spec §4.3) | #20 data envelope and trust labels (§5.4); results always carry stable IDs and `completeness`/`truncation`/`missing` |
 
-**The five Explorer changes #1477 asks for (spec §4.1)** are all in this revision: bind columns on `agent_tool_grants` (§12.3), the `bind` endpoint (§4.3), `GRANT_NOT_BOUND` for unbound agentaab grants (§4.3), self-revocation by the grant holder (§4.3), and service assertions limited to the tool routes (§3.2).
+**Every Explorer change #1477 asks for is in this revision.** From spec §4.1 (first round): bind columns (§12.3), the `bind` endpoint, `GRANT_NOT_BOUND`, self-revocation, and service assertions limited to tool routes. From the additional alignment list (reviews 6251511287 / 6251756891): `agentaab_user_hash` with `GRANT_PRINCIPAL_MISMATCH` on tool calls, `bind`, `verify` and `revoke`; the issuer receipt and the read-only `verify` endpoint (§4.3); the issuer-side principal mapping (§4.2); and the MCP error placement (§6.2). Items in those reviews that concern only agentaab (D1 batch atomicity of its credential writes, keeping a revocation-only bearer handle after local wipe, durable slot ledger, S1/S3 test design) need nothing new from Explorer. Explorer's primary revocation (§4.3) makes their failure modes converge regardless.
 
-**One wording difference to fix on #1477's side, not a contract change:** #1477's S1 scenario expects `graph_validate_patch` to return `conflict` after head moves. The status for that case is `stale` (§5.5, the same name #16 uses). Explorer will not add a `conflict` alias.
+The validator status for a moved head is `stale` (§5.5); #1477 has adopted it.
 
 Explorer owns resource authorization, retrieval, validation, review and commit. agentaab owns only dispatch and credential handling.
 
@@ -494,7 +530,11 @@ The Explorer slices (§12.2, 1–3) need nothing from agentaab and are tested lo
 | Second `bind` (same or other run ID), incl. concurrent binds racing | Exactly one `200`; the rest `409 GRANT_ALREADY_BOUND`; `run_id` is the winner's |
 | `bind` with `X-Agentaab-Run-Id` ≠ body `run_id`; `bind` on a `local` grant | `403 GRANT_BINDING_PROOF_INVALID` |
 | `bind` on a prebound grant | `409 GRANT_ALREADY_BOUND` |
-| `revoke` by a service caller with another grant's token, or with a wrong run header | `401 TOKEN_INVALID` / `403 GRANT_RUN_MISMATCH`; grant unchanged |
+| `revoke` by a service caller with another grant's token, or with a wrong run header / user hash | `401 TOKEN_INVALID` / `403 GRANT_RUN_MISMATCH` / `403 GRANT_PRINCIPAL_MISMATCH`; grant unchanged |
+| Two principals A and B (two `agentaabEndUserId`s): A's run presents B's valid grant to `bind`, `verify` and tool calls (REST and MCP); a rebind presents a grant minted for B | `403 GRANT_PRINCIPAL_MISMATCH` everywhere; no data read; B's grant unchanged |
+| `verify` on an unbound `explicit_bind_proof` grant; with a wrong run ID / app slug; after the principal lost workspace access; after the pinned revision's `revisionId` changed | `403 GRANT_NOT_BOUND` / `GRANT_RUN_MISMATCH` / `GRANT_BINDING_PROOF_INVALID` / `WORKSPACE_FORBIDDEN` / `409 REVISION_MISMATCH`; `calls_used` unchanged |
+| `bind` and `verify` receipts | Equal to the grant row (digest recomputed, tools, revision, expiry, user hash); a caller-supplied digest never appears in a receipt |
+| MCP error placement | For every §7.1 code: REST and MCP yield the same code; MCP tool-level errors have identical `structuredContent` and `content[0].text`; pre-dispatch errors are non-2xx JSON; `-32602` carries `data.code = "INVALID_ARGS"` |
 | Service caller on `POST /api/v1/grants` (mint) | `403` |
 | Service assertion in the production configuration (`ACCESS_SERVICE_CLIENT_IDS` unset) | `403` on every route |
 | Principal removed from workspace after minting | `403 WORKSPACE_FORBIDDEN` |
@@ -520,7 +560,7 @@ The Explorer slices (§12.2, 1–3) need nothing from agentaab and are tested lo
 | # | Scenario | How | Pass | Evidence |
 | --- | --- | --- | --- | --- |
 | **S1** | Real MCP client end to end | Mint a local grant; run the Inspector CLI `tools/list` and `tools/call graph_search` on a Chinese query, then `graph_get_evidence` on a returned ref | Only granted tools listed; results carry the grant revision and verified quotes | CLI output |
-| **S2** | Refuse writes, widening and binding races | Call `graph_commit`, call `graph_search` with an extra `workspaceId`, call with another workspace's node ID, call after revoke; mint an `explicit_bind_proof` grant, call before `bind`, `bind` with a wrong secret, `bind` correctly, replay with another run ID | `TOOL_NOT_AVAILABLE`, `INVALID_ARGS`, `missing`, `GRANT_REVOKED`; `GRANT_NOT_BOUND`, `GRANT_BINDING_PROOF_INVALID`, `200`, `GRANT_RUN_MISMATCH`; table hashes unchanged | Responses and hashes (matches #1477 S2) |
+| **S2** | Refuse writes, widening and binding races | Call `graph_commit`, call `graph_search` with an extra `workspaceId`, call with another workspace's node ID, call after revoke; mint an `explicit_bind_proof` grant, call before `bind`, `bind` with a wrong secret, `bind` with another principal's user hash, `bind` correctly, replay with another run ID and with another user hash | `TOOL_NOT_AVAILABLE`, `INVALID_ARGS`, `missing`, `GRANT_REVOKED`; `GRANT_NOT_BOUND`, `GRANT_BINDING_PROOF_INVALID`, `GRANT_PRINCIPAL_MISMATCH`, `200` with a receipt equal to the grant, `GRANT_RUN_MISMATCH`, `GRANT_PRINCIPAL_MISMATCH`; table hashes unchanged | Responses and hashes (matches #1477 S2) |
 | **S3** | Validation, stale base, zero writes | Validate a valid patch; commit a manual edit to a touched node; validate again; validate an invalid reference | `valid` → `stale` with drift → `invalid` with `repairable`; no proposal rows; same digest for the same candidate | Responses and table hashes |
 
 ## 12. Implementation Order, D1 Migration & Release Prerequisites
@@ -560,7 +600,8 @@ CREATE TABLE agent_tool_grants (
   revision_id TEXT NOT NULL,
   run_issuer TEXT NOT NULL,            -- agentaab | local
   run_id TEXT,                         -- agentaab: set at mint (prebound) or by bind; tool routes reject NULL (§4.3)
-  app_slug TEXT,                       -- agentaab: capability Explorer starts; checked at bind
+  app_slug TEXT,                       -- agentaab: capability Explorer starts; checked at bind/verify
+  agentaab_user_hash TEXT,             -- agentaab: required; sha256Hex(app_slug:agentaabEndUserId(principal)) (§4.2)
   client_run_id TEXT,                  -- explicit_bind_proof only
   bind_proof_hash TEXT,                -- SHA-256 of the one-time bind secret; NULL after bind
   bind_deadline_at TEXT,               -- <= created_at + 60 s
@@ -589,7 +630,7 @@ CREATE TABLE agent_tool_audit (
   caller_kind TEXT NOT NULL,           -- user | service
   caller_id TEXT NOT NULL,             -- Jerry's identity or the service client ID (never a secret)
   transport TEXT NOT NULL,             -- rest | mcp
-  tool TEXT NOT NULL,                  -- tool name, or grant.bind / grant.revoke
+  tool TEXT NOT NULL,                  -- tool name, or grant.bind / grant.verify / grant.revoke
   args_digest TEXT NOT NULL,
   revision_seq INTEGER,
   status TEXT NOT NULL,                -- ok | error code
