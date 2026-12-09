@@ -1475,6 +1475,7 @@ ol.plain {
   .workspace.diff-workspace {
     grid-template-columns: 200px minmax(0, 1fr) 280px;
   }
+}
 
 /* conversation panel (#9 slice 3a) */
 .workspace.with-conversation {
