@@ -2,6 +2,7 @@ import type { LayoutBatchInput, LayoutBatchResult, NodeLayoutInput, NodeLayoutRe
 import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
+  ClaimBasis,
   ConflictInfo,
   EdgeType,
   ExplorationEdge,
@@ -37,7 +38,11 @@ import type {
   Source,
   SourceAnchor,
   SourceKind,
+  SourceMetadataChange,
+  SourceMetadataSnapshot,
   SourceOrigin,
+  SourcePatch,
+  SourcePatchResult,
 } from "./types";
 
 export interface NewProposal {
@@ -76,6 +81,8 @@ export interface NewDraftNodeSpec {
   generationType?: GenerationType;
   anchor?: SourceAnchor | null;
   claimAttribution?: Partial<ClaimAttribution>;
+  /** Asserted by trusted producers only (never parsed from requests); checked against `generationType`. */
+  claimBasis?: ClaimBasis;
   frontier?: {
     potential?: Level | null;
     uncertainty?: Level | null;
@@ -276,6 +283,10 @@ export interface GraphRepository {
   ): Promise<ProposalView>;
   getSource(id: string): Promise<Source>;
   listSources(): Promise<Source[]>;
+  /** Auditable source reclassification and citation details (S3). */
+  updateSource(id: string, patch: SourcePatch): Promise<SourcePatchResult>;
+  listSourceHistory(id: string): Promise<SourceMetadataChange[]>;
+  getSourceMetadataAt(input?: { revision?: number; sourceMetadataCutoff?: Record<string, number> }): Promise<SourceMetadataSnapshot>;
 
   getActiveSession(): Promise<ExplorationSession | null>;
   startSession(title: string): Promise<ExplorationSession>;
@@ -326,7 +337,9 @@ export class UnprocessableError extends Error {
 export class ConflictError extends Error {
   constructor(
     message: string,
-    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED" | "STALE_LAYOUT" | "NODE_PINNED",
+    readonly code:
+      | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
+      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

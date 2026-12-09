@@ -16,6 +16,7 @@ import {
   reconstructAnchorsFromChanges,
   reconstructGraphFromChanges,
 } from "../domain/diff";
+import { RECLASSIFIED_SUFFIX, attributionViolation, producerClaimBasis, withClaimBasis } from "../domain/attribution";
 import {
   applyPatch,
   checkSelectionDependencies,
@@ -47,8 +48,11 @@ import {
 } from "../domain/repository";
 import {
   authorshipOf,
+  claimBasisOf,
+  normalizeClaimOrigin,
   normalizeSourceOrigin,
   type ActorType,
+  type ClaimAttribution,
   type CommittedDiff,
   type Authorship,
   type BlockedOp,
@@ -71,6 +75,7 @@ import {
   type MergeCandidate,
   type NewEdge,
   type NewNode,
+  type NodeFieldsPatch,
   type NodePatch,
   type NodeRevision,
   type NodeSourceAnchor,
@@ -83,8 +88,14 @@ import {
   type Provenance,
   type ReviewLogEntry,
   type Source,
+  type SourceMetadata,
+  type SourceMetadataChange,
+  type SourceMetadataSnapshot,
+  type SourcePatch,
+  type SourcePatchResult,
 } from "../domain/types";
 import { sanitizeClaimAttribution } from "../import/extraction";
+import { deriveFromSourceOrigin, isQuotedLine } from "../import/heuristicExtractor";
 import { extractionToPatch, hashSourceContent } from "../import/extractionToPatch";
 import {
   HYBRID_MAP,
@@ -145,6 +156,9 @@ import {
   toRevisionRef,
   toSession,
   toSource,
+  toSourceMetadataChange,
+  sourceMetadataOf,
+  isHeadBarrierError,
   type EdgeRow,
   type EventRow,
   type GraphCursorRow,
@@ -157,10 +171,13 @@ import {
   type ReviewLogRow,
   type RevisionRow,
   type SessionRow,
+  type SourceMetadataChangeRow,
   type SourceRow,
 } from "./sqlHelpers";
 
 export { summarizeEvents };
+
+const MAX_REASON = 280;
 
 const NODE_SELECT = `
   SELECT n.*, f.node_id AS f_node_id, f.potential, f.uncertainty, f.next_action, f.blocked_by,
@@ -176,6 +193,8 @@ export interface RepositoryOptions {
   newId?: () => string;
   /** Test hook between planning a review mutation and its batch. */
   beforeDecisionCommit?: () => Promise<void>;
+  /** Test hook between planning a source update and its batch. */
+  beforeSourceCommit?: () => Promise<void>;
 }
 
 type ReviewAction = "decide" | "edit" | "refresh";
@@ -221,7 +240,7 @@ type OriginalPayload = Record<string, unknown> & DraftContent & { dependsOn: str
 type LayoutField = "x" | "y" | "pinned";
 const LAYOUT_FIELDS: readonly LayoutField[] = ["x", "y", "pinned"];
 const LIVE_LAYOUT: Record<LayoutField, string> = { x: "n.x", y: "n.y", pinned: "json(CASE n.pinned WHEN 1 THEN 'true' ELSE 'false' END)" };
-const NODE_PATCH_COLUMNS: ReadonlyArray<[Exclude<keyof NodePatch, LayoutField>, string]> = [
+const NODE_PATCH_COLUMNS: ReadonlyArray<[Exclude<keyof NodeFieldsPatch, LayoutField>, string]> = [
   ["type", "type"],
   ["title", "title"],
   ["body", "body"],
@@ -237,6 +256,7 @@ export class SqlGraphRepository implements GraphRepository {
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly beforeDecisionCommit?: () => Promise<void>;
+  private readonly beforeSourceCommit?: () => Promise<void>;
   private revisionSchemaCache: boolean | null = null;
   private layoutSchemaCache: boolean | null = null;
 
@@ -248,6 +268,7 @@ export class SqlGraphRepository implements GraphRepository {
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => crypto.randomUUID());
     this.beforeDecisionCommit = options.beforeDecisionCommit;
+    this.beforeSourceCommit = options.beforeSourceCommit;
   }
 
   private async reviewConflict(proposalId: string, reviewSeq: number): Promise<never> {
@@ -492,9 +513,12 @@ export class SqlGraphRepository implements GraphRepository {
         confidence: null,
         domain: input.domain?.trim() || parent?.domain || "",
         sourceRefs: [],
-        claimAttribution: input.claimAttribution
-          ? sanitizeClaimAttribution(input.claimAttribution, "human")
-          : { origin: "personal", speaker: null, evidence: null },
+        claimAttribution: {
+          ...(input.claimAttribution
+            ? sanitizeClaimAttribution(input.claimAttribution, "human")
+            : { origin: "personal" as const, speaker: null, evidence: null }),
+          basis: "human",
+        },
         x,
         y,
         pinned: spatial.pinned,
@@ -575,7 +599,14 @@ export class SqlGraphRepository implements GraphRepository {
     });
   }
 
-  async updateNode(id: string, patch: NodePatch): Promise<ExplorationNode> {
+  async updateNode(id: string, input: NodePatch): Promise<ExplorationNode> {
+    const { claimAttribution: correction, attributionReason, expectedAttribution, ...patch } = input;
+    if (correction?.origin !== undefined && normalizeClaimOrigin(correction.origin) !== correction.origin) {
+      throw new ValidationError(`invalid claimAttribution.origin ${String(correction.origin)}`);
+    }
+    if (attributionReason !== undefined && attributionReason.length > MAX_REASON) {
+      throw new ValidationError(`attributionReason must be at most ${MAX_REASON} characters`);
+    }
     if (patch.title !== undefined && !patch.title.trim()) throw new ValidationError("title cannot be empty");
     if (patch.confidence != null && (patch.confidence < 0 || patch.confidence > 1)) {
       throw new ValidationError("confidence must be between 0 and 1");
@@ -594,6 +625,10 @@ export class SqlGraphRepository implements GraphRepository {
       const after: ExplorationNode = { ...before, ...knowledgePatch, title: knowledgePatch.title?.trim() ?? before.title, updatedAt: ts };
       const textChanged = after.title !== before.title || after.body !== before.body;
       if (textChanged && before.authorship === "ai") after.authorship = "mixed";
+      if (correction) {
+        const next = this.correctedAttribution(before, correction, attributionReason, expectedAttribution);
+        if (next) after.claimAttribution = next;
+      }
       if (after.frontier) after.frontier = { ...after.frontier, lastExploredAt: ts };
 
       const knowledgeChanged = !nodeKnowledgeEqual(before, after);
@@ -652,6 +687,14 @@ export class SqlGraphRepository implements GraphRepository {
         key === "sourceRefs" ? JSON.stringify(after.sourceRefs) : (after[key] as SqlValue),
       ]);
       if (after.authorship !== before.authorship) assignments.push(["authorship", after.authorship]);
+      if (knowledgeChanged && after.claimAttribution !== before.claimAttribution) {
+        assignments.push(
+          ["claim_origin", after.claimAttribution.origin],
+          ["claim_speaker", after.claimAttribution.speaker],
+          ["claim_evidence", after.claimAttribution.evidence],
+          ["claim_basis", claimBasisOf(after.claimAttribution)],
+        );
+      }
       assignments.push(["updated_at", ts]);
       // Ahead of the updates, so the change row reads the layout as it stands inside this batch.
       if (revisionChange) statements.push(this.insertRevisionChangeStmt(revisionChange, moved));
@@ -680,6 +723,33 @@ export class SqlGraphRepository implements GraphRepository {
       }
       return this.requireNode(id);
     });
+  }
+
+  /**
+   * The attribution a human correction produces, or null when it changes nothing (no write, no revision).
+   * Throws `STALE_ATTRIBUTION` when the caller corrected a value that is no longer current.
+   */
+  private correctedAttribution(
+    before: ExplorationNode,
+    correction: NonNullable<NodePatch["claimAttribution"]>,
+    reason: string | undefined,
+    expected: NodePatch["expectedAttribution"],
+  ): ClaimAttribution | null {
+    const current = before.claimAttribution;
+    if (expected && (expected.origin !== current.origin || (expected.speaker ?? null) !== current.speaker)) {
+      throw new ConflictError("the attribution changed since you opened it", "STALE_ATTRIBUTION", { current });
+    }
+    const origin = correction.origin ?? current.origin;
+    const violation = attributionViolation(before.provenance.generationType, { origin });
+    if (violation) throw new UnprocessableError(violation, "ATTRIBUTION_NOT_ALLOWED", { nodeId: before.id });
+    const note = reason?.trim();
+    const explicit = typeof correction.evidence === "string" && correction.evidence.trim();
+    const clean = sanitizeClaimAttribution(
+      { origin, speaker: correction.speaker, evidence: explicit || `Corrected by you${note ? `: ${note}` : ""}` },
+      "human",
+    );
+    if (clean.origin === current.origin && clean.speaker === current.speaker) return null;
+    return { ...clean, basis: "human" };
   }
 
   /** The spatial part of a legacy node patch: both coordinates or neither, never null. */
@@ -1014,6 +1084,8 @@ export class SqlGraphRepository implements GraphRepository {
       const mergedCount = (into.provenance.mergedCount ?? 0) + 1 + (from.provenance.mergedCount ?? 0);
       const provenance: Provenance = { ...into.provenance, mergedCount };
       const claimAttribution = mergeClaimAttribution(into, from);
+      const mergeViolation = attributionViolation(into.provenance.generationType, claimAttribution);
+      if (mergeViolation) throw new UnprocessableError(mergeViolation, "ATTRIBUTION_NOT_ALLOWED", { nodeId: intoId });
       const merged: ExplorationNode = {
         ...into,
         sourceRefs,
@@ -1054,13 +1126,14 @@ export class SqlGraphRepository implements GraphRepository {
 
       entityStmts.push(
         {
-          sql: `UPDATE nodes SET source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, provenance = ?, updated_at = ?
+          sql: `UPDATE nodes SET source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, claim_basis = ?, provenance = ?, updated_at = ?
                 WHERE id = ? AND workspace_id = ?`,
           params: [
             JSON.stringify(sourceRefs),
             claimAttribution.origin,
             claimAttribution.speaker,
             claimAttribution.evidence,
+            claimBasisOf(claimAttribution),
             JSON.stringify(provenance),
             ts,
             intoId,
@@ -1598,7 +1671,11 @@ export class SqlGraphRepository implements GraphRepository {
         confidence: extracted.confidence,
         domain: input.domain,
         sourceRefs: [sourceId],
-        claimAttribution: sanitizeClaimAttribution(extracted.claimAttribution, extracted.generationType),
+        claimAttribution: withClaimBasis(
+          sanitizeClaimAttribution(extracted.claimAttribution, extracted.generationType),
+          extracted.generationType,
+          producerClaimBasis(extracted.generationType, extracted.claimBasis),
+        ),
         x: null,
         y: null,
         pinned: false,
@@ -1742,6 +1819,10 @@ export class SqlGraphRepository implements GraphRepository {
           const nodeId = spec.id ?? this.newId();
           const generationType = spec.generationType ?? "import";
           const authorship = authorshipOf(generationType);
+          const violation = attributionViolation(generationType, spec.claimAttribution);
+          if (violation) {
+            throw new UnprocessableError(`node "${spec.title}": ${violation}`, "ATTRIBUTION_NOT_ALLOWED", { nodeId: spec.id ?? null });
+          }
           // Drafts stay unplaced unless the patch gives both coordinates; the map settles them (#8 §4.2).
           const { x, y } = normalizeSpatial({ x: spec.x ?? null, y: spec.y ?? null, pinned: false });
           draftNodes.set(nodeId, {
@@ -1755,7 +1836,7 @@ export class SqlGraphRepository implements GraphRepository {
             confidence: spec.confidence ?? null,
             domain: spec.domain ?? domain,
             sourceRefs: [sourceId],
-            claimAttribution: sanitizeClaimAttribution(spec.claimAttribution, generationType),
+            claimAttribution: withClaimBasis(sanitizeClaimAttribution(spec.claimAttribution, generationType), generationType, spec.claimBasis),
             x,
             y,
             pinned: false,
@@ -1941,6 +2022,13 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => "",
       anchors: acceptedAnchors,
     });
+    if (effect.violations.length > 0) {
+      throw new UnprocessableError(
+        `patch validation failed: ${effect.violations.map((e) => e.message).join("; ")}`,
+        "INVALID_PATCH",
+        { errors: effect.violations },
+      );
+    }
     if (effect.changes.length === 0) allOps = [];
 
     const status = allOps.length === 0 ? "no_change" : "open";
@@ -2053,17 +2141,28 @@ export class SqlGraphRepository implements GraphRepository {
     }
     conflicts.forEach(block);
     for (const error of invalid) block({ opId: error.opId, reason: error.message });
-    const conflicted = conflicts.length > 0 || invalid.length > 0 || active.some((op) => op.status === "conflict");
     blockDependents("blocked_dependency", new Set(blocked.keys()));
 
+    // An op that only becomes invalid on the state the earlier ops produce is blocked too, as the commit refuses it.
     let changeCount = 0;
-    const applied = applyPatch(
-      context.graph,
-      active.filter((op) => op.status === "pending" && !blocked.has(op.id)),
-      context.draftNodes,
-      context.draftEdges,
-      { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors },
-    );
+    let applied: ReturnType<typeof applyPatch>;
+    let sequenceInvalid = false;
+    for (;;) {
+      applied = applyPatch(
+        context.graph,
+        active.filter((op) => op.status === "pending" && !blocked.has(op.id)),
+        context.draftNodes,
+        context.draftEdges,
+        { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors },
+      );
+      const fresh = applied.violations.filter((v) => !blocked.has(v.opId));
+      if (fresh.length === 0) break;
+      sequenceInvalid = true;
+      for (const error of fresh) block({ opId: error.opId, reason: error.message });
+      blockDependents("blocked_dependency", new Set(blocked.keys()));
+      changeCount = 0;
+    }
+    const conflicted = sequenceInvalid || conflicts.length > 0 || invalid.length > 0 || active.some((op) => op.status === "conflict");
     return computeGraphDiff({
       from: toRevisionRef(head),
       to: {
@@ -2554,6 +2653,9 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => this.newId(),
       anchors: context.anchors,
     });
+    if (applied.violations.length > 0) {
+      throw new UnprocessableError(applied.violations[0]!.message, applied.violations[0]!.code, { errors: applied.violations });
+    }
     if (applied.changes.length === 0) {
       const { next, update, event } = resolve([], null);
       return {
@@ -2593,7 +2695,7 @@ export class SqlGraphRepository implements GraphRepository {
     for (const node of applied.updatedNodes.values()) {
       statements.push({
         sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
-              source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, provenance = ?, authorship = ?, updated_at = ?
+              source_refs = ?, claim_origin = ?, claim_speaker = ?, claim_evidence = ?, claim_basis = ?, provenance = ?, authorship = ?, updated_at = ?
               WHERE id = ? AND workspace_id = ?`,
         params: [
           node.type,
@@ -2607,6 +2709,7 @@ export class SqlGraphRepository implements GraphRepository {
           node.claimAttribution.origin,
           node.claimAttribution.speaker,
           node.claimAttribution.evidence,
+          claimBasisOf(node.claimAttribution),
           JSON.stringify(node.provenance),
           node.authorship,
           ts,
@@ -2729,6 +2832,19 @@ export class SqlGraphRepository implements GraphRepository {
         domain: draft.domain,
         claimAttribution: draft.claimAttribution,
       };
+      const violation = attributionViolation(draft.provenance.generationType, input.node.claimAttribution);
+      if (violation) {
+        throw new UnprocessableError(`edited operation is invalid: ${violation}`, "ATTRIBUTION_NOT_ALLOWED", { nodeId: draft.id });
+      }
+      const sanitized = input.node.claimAttribution
+        ? sanitizeClaimAttribution(input.node.claimAttribution, draft.provenance.generationType)
+        : draft.claimAttribution;
+      // A reviewer who changes the perspective has decided it, so it is no longer something an importer derived.
+      const attributionChanged =
+        sanitized.origin !== draft.claimAttribution.origin || sanitized.speaker !== draft.claimAttribution.speaker;
+      const editedAttribution: ClaimAttribution = attributionChanged
+        ? { ...sanitized, basis: "human" }
+        : { ...sanitized, ...(draft.claimAttribution.basis ? { basis: draft.claimAttribution.basis } : {}) };
       const nextNode: ExplorationNode = {
         ...draft,
         ...(input.node.type !== undefined ? { type: input.node.type } : {}),
@@ -2738,9 +2854,7 @@ export class SqlGraphRepository implements GraphRepository {
         ...(input.node.stopNote !== undefined ? { stopNote: input.node.stopNote } : {}),
         ...(input.node.confidence !== undefined ? { confidence: input.node.confidence } : {}),
         ...(input.node.domain !== undefined ? { domain: input.node.domain.trim() } : {}),
-        ...(input.node.claimAttribution !== undefined
-          ? { claimAttribution: sanitizeClaimAttribution(input.node.claimAttribution, draft.provenance.generationType) }
-          : {}),
+        ...(input.node.claimAttribution !== undefined ? { claimAttribution: editedAttribution } : {}),
         updatedAt: ts,
       };
       const textChanged = nextNode.title !== draft.title || nextNode.body !== draft.body;
@@ -2748,7 +2862,7 @@ export class SqlGraphRepository implements GraphRepository {
       draftNodes.set(nextNode.id, nextNode);
       statements.push({
         sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
-              claim_origin = ?, claim_speaker = ?, claim_evidence = ?, authorship = ?, updated_at = ?
+              claim_origin = ?, claim_speaker = ?, claim_evidence = ?, claim_basis = ?, authorship = ?, updated_at = ?
               WHERE id = ? AND workspace_id = ? AND proposal_id = ?`,
         params: [
           nextNode.type,
@@ -2761,6 +2875,7 @@ export class SqlGraphRepository implements GraphRepository {
           nextNode.claimAttribution.origin,
           nextNode.claimAttribution.speaker,
           nextNode.claimAttribution.evidence,
+          claimBasisOf(nextNode.claimAttribution),
           nextNode.authorship,
           ts,
           nextNode.id,
@@ -3779,6 +3894,251 @@ export class SqlGraphRepository implements GraphRepository {
     return rows.map(toSource);
   }
 
+  async listSourceHistory(id: string): Promise<SourceMetadataChange[]> {
+    await this.getSource(id);
+    const rows = await this.db.all<SourceMetadataChangeRow>(
+      `SELECT * FROM source_metadata_changes WHERE workspace_id = ? AND source_id = ? ORDER BY seq`,
+      [this.ws, id],
+    );
+    return rows.map(toSourceMetadataChange);
+  }
+
+  /**
+   * Source reclassification and citation details (spec §5.2). Source text is never touched. Every guard is a unique
+   * slot or a NOT NULL barrier inside one batch, so a lost race aborts everything and the caller is shown a fresh
+   * preview instead of a silently different change.
+   */
+  async updateSource(id: string, patch: SourcePatch): Promise<SourcePatchResult> {
+    if (patch.origin !== undefined && normalizeSourceOrigin(patch.origin) !== patch.origin) {
+      throw new ValidationError(`invalid origin ${String(patch.origin)}`);
+    }
+    if (patch.reason !== undefined && patch.reason.length > MAX_REASON) {
+      throw new ValidationError(`reason must be at most ${MAX_REASON} characters`);
+    }
+
+    const plan = await this.planSourceUpdate(id, patch);
+    const { preview, source, next, nodeChanges, head, reapply } = plan;
+    const metadataChanged = JSON.stringify(sourceMetadataOf(source)) !== JSON.stringify(next);
+    if (patch.dryRun) return preview;
+
+    // A real write is checked against what the caller saw before anything else, even when it would change nothing.
+    if (patch.expected) {
+      const stale = this.staleSourceError(patch.expected, preview, reapply);
+      if (stale) throw stale;
+    }
+    if (!metadataChanged && nodeChanges.length === 0) return preview;
+
+    const ts = this.timestamp();
+    const session = await this.getActiveSession();
+    const metadataSeq = source.metadataSeq ?? 0;
+    const changed = nodeChanges.map((c) => ({ before: c.before, after: { ...c.after, updatedAt: ts } }));
+    const revId = changed.length > 0 ? this.newId() : null;
+    const nextSeq = head.seq + 1;
+    const statements: SqlStatement[] = [
+      {
+        sql: `INSERT INTO source_metadata_changes
+                (workspace_id, source_id, seq, before, after, reason, graph_revision_seq, head_at_write, head_asserted, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) FROM graph_revisions WHERE workspace_id = ?), ${
+                reapply ? "(SELECT CASE WHEN COALESCE(MAX(seq), 0) = ? THEN 1 END FROM graph_revisions WHERE workspace_id = ?)" : "1"
+              }, ?)`,
+        params: [
+          this.ws,
+          id,
+          metadataSeq + 1,
+          JSON.stringify(sourceMetadataOf(source)),
+          JSON.stringify(next),
+          patch.reason?.trim() || null,
+          revId ? nextSeq : null,
+          // head_at_write is read here, in the batch, not from the pre-read head: a metadata-only write does not
+          // pin the head, so the head it really landed on may be newer than the one this request started from.
+          this.ws,
+          ...(reapply ? [head.seq, this.ws] : []),
+          ts,
+        ],
+      },
+      {
+        sql: `UPDATE sources SET origin = ?, author = ?, publisher = ?, original_url = ?, published_at = ?, metadata_seq = ?
+              WHERE id = ? AND workspace_id = ? AND metadata_seq = ?`,
+        params: [next.origin, next.author, next.publisher, next.originalUrl, next.publishedAt, metadataSeq + 1, id, this.ws, metadataSeq],
+      },
+    ];
+
+    if (revId) {
+      const changes: GraphRevisionChange[] = changed.map((c, ord) => ({
+        id: this.newId(),
+        revisionId: revId,
+        revisionSeq: nextSeq,
+        ord,
+        opId: null,
+        entityType: "node",
+        entityId: c.after.id,
+        changeKind: "updated",
+        before: c.before,
+        after: c.after,
+      }));
+      const summary = computeGraphDiff({
+        from: toRevisionRef(head),
+        to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+        label: `Rev ${nextSeq}`,
+        stateAtFrom: { nodes: changed.map((c) => c.before), edges: [] },
+        changes,
+      }).summary;
+      statements.push(this.insertGraphRevisionStmt({ id: revId, head, kind: "manual", session, summary, ts }));
+      for (const change of changes) statements.push(this.insertRevisionChangeStmt(change));
+      for (const { before, after } of changed) {
+        statements.push(
+          {
+            sql: `UPDATE nodes SET claim_origin = ?, claim_evidence = ?, updated_at = ?
+                  WHERE id = ? AND workspace_id = ? AND claim_basis = 'source' AND claim_origin = ? AND claim_speaker IS ?`,
+            params: [after.claimAttribution.origin, after.claimAttribution.evidence, ts, after.id, this.ws, before.claimAttribution.origin, before.claimAttribution.speaker],
+          },
+          this.revision(after, "human", { generationType: "human" }, session, await this.latestRevisionId(after.id), ts),
+          this.event(session, "human", "updated", "node", after.id, before, after, ts, revId),
+        );
+      }
+    }
+    statements.push(this.event(session, "human", "updated", "source", id, sourceMetadataOf(source), next, ts, revId));
+
+    if (this.beforeSourceCommit) await this.beforeSourceCommit();
+    try {
+      await this.db.batch(statements);
+    } catch (err) {
+      if (isUniqueConstraintError(err) || isHeadBarrierError(err)) {
+        const fresh = await this.planSourceUpdate(id, { ...patch, dryRun: true });
+        const slotTaken = (fresh.source.metadataSeq ?? 0) !== metadataSeq;
+        throw new ConflictError(
+          slotTaken ? "the source changed since you looked at it" : "the graph changed since you looked at it",
+          slotTaken ? "STALE_SOURCE" : "STALE_HEAD",
+          { ...fresh.preview },
+        );
+      }
+      throw err;
+    }
+
+    const written = await this.getSource(id);
+    const headAfter = revId ? nextSeq : head.seq;
+    return { ...preview, source: written, expected: { metadataSeq: written.metadataSeq ?? 0, headSeq: headAfter } };
+  }
+
+  private staleSourceError(
+    expected: NonNullable<SourcePatch["expected"]>,
+    preview: SourcePatchResult,
+    reapply: boolean,
+  ): ConflictError | null {
+    if (expected.metadataSeq !== preview.expected.metadataSeq) {
+      return new ConflictError("the source changed since you looked at it", "STALE_SOURCE", { ...preview });
+    }
+    if (reapply && expected.headSeq !== undefined && expected.headSeq !== preview.expected.headSeq) {
+      return new ConflictError("the graph changed since you looked at it", "STALE_HEAD", { ...preview });
+    }
+    return null;
+  }
+
+  /** Read phase of a source update: everything the batch will write, computed in memory from one head read. */
+  private async planSourceUpdate(id: string, patch: SourcePatch) {
+    // Head first: a writer that lands afterwards takes head + 1 and aborts the batch instead of being overwritten.
+    const head = (await this.pinHead()) ?? (await this.getHead()).revision;
+    const source = await this.getSource(id);
+    const next: SourceMetadata = {
+      origin: patch.origin ?? source.origin,
+      author: patch.author === undefined ? (source.author ?? null) : patch.author,
+      publisher: patch.publisher === undefined ? (source.publisher ?? null) : patch.publisher,
+      originalUrl: patch.originalUrl === undefined ? (source.originalUrl ?? null) : patch.originalUrl,
+      publishedAt: patch.publishedAt === undefined ? (source.publishedAt ?? null) : patch.publishedAt,
+    };
+    const reapply = patch.reapplyToNodes === true && next.origin !== source.origin;
+    const skipped: SourcePatchResult["skipped"] = { content: 0, model: 0, generated: 0, human: 0, merge: 0, legacy: 0, unchanged: 0 };
+    const nodeChanges: Array<{ before: ExplorationNode; after: ExplorationNode }> = [];
+    if (reapply) {
+      const rows = await this.db.all<NodeRow>(
+        `${NODE_SELECT} WHERE n.workspace_id = ? AND n.proposal_id IS NULL AND json_extract(n.provenance, '$.sourceId') = ? ORDER BY n.created_at, n.id`,
+        [this.ws, id],
+      );
+      for (const node of rows.map(toNode)) {
+        const basis = claimBasisOf(node.claimAttribution);
+        if (basis !== "source" || node.provenance.generationType !== "import") {
+          skipped[basis === "source" ? "legacy" : basis] += 1;
+          continue;
+        }
+        const quote = node.provenance.anchor?.quote ?? "";
+        const derived = deriveFromSourceOrigin(next.origin, isQuotedLine(quote.split("\n")[0] ?? ""));
+        if (derived.origin === node.claimAttribution.origin) {
+          skipped.unchanged += 1;
+          continue;
+        }
+        nodeChanges.push({
+          before: node,
+          after: {
+            ...node,
+            updatedAt: this.timestamp(),
+            claimAttribution: {
+              origin: derived.origin,
+              speaker: node.claimAttribution.speaker,
+              evidence: derived.evidence ? `${derived.evidence}${RECLASSIFIED_SUFFIX}` : "Source reclassified by you",
+              basis: "source",
+            },
+          },
+        });
+      }
+    }
+    const preview: SourcePatchResult = {
+      source: { ...source, ...next, metadataSeq: source.metadataSeq ?? 0 },
+      updatedNodeIds: nodeChanges.map((c) => c.after.id),
+      skipped,
+      expected: { metadataSeq: source.metadataSeq ?? 0, headSeq: head.seq },
+    };
+    return { preview, source, next, nodeChanges, head, reapply };
+  }
+
+  /**
+   * Source details as of a graph revision (spec §7), the rule a Snapshot export uses so it never drifts:
+   * - `revision` alone is fixed: baseline plus every correction committed with it (`graph_revision_seq <= r`) or
+   *   written while head was below it (`head_at_write < r`). Corrections made while `r` was head are excluded.
+   * - no `revision` is live: current values, with `sourceMetadataCutoff` recorded so it can be replayed.
+   * - `revision` with `sourceMetadataCutoff` replays a live export: each source at the given correction number.
+   */
+  async getSourceMetadataAt(input: { revision?: number; sourceMetadataCutoff?: Record<string, number> } = {}): Promise<SourceMetadataSnapshot> {
+    const head = (await this.getHead()).seq;
+    const { revision = head, sourceMetadataCutoff: cutoff } = input;
+    if (!Number.isSafeInteger(revision) || revision < 0 || revision > head) {
+      throw new ValidationError(`revision must be an integer between 0 and ${head}`);
+    }
+    const sources = await this.listSources();
+    const rows = (
+      await this.db.all<SourceMetadataChangeRow>(`SELECT * FROM source_metadata_changes WHERE workspace_id = ? ORDER BY source_id, seq`, [this.ws])
+    ).map(toSourceMetadataChange);
+    const bySource = new Map<string, SourceMetadataChange[]>();
+    for (const row of rows) bySource.set(row.sourceId, [...(bySource.get(row.sourceId) ?? []), row]);
+
+    if (cutoff) {
+      for (const [sourceId, seq] of Object.entries(cutoff)) {
+        const source = sources.find((x) => x.id === sourceId);
+        if (!source || !Number.isSafeInteger(seq) || seq < 0 || seq > (source.metadataSeq ?? 0)) {
+          throw new ValidationError(`sourceMetadataCutoff for ${sourceId} does not exist`);
+        }
+        const row = bySource.get(sourceId)?.find((r) => r.seq === seq);
+        if (row && (row.headAtWrite > revision || (row.graphRevisionSeq !== null && row.graphRevisionSeq > revision))) {
+          throw new ValidationError(`sourceMetadataCutoff for ${sourceId} includes a correction written after revision ${revision}`);
+        }
+      }
+    }
+
+    const mode: SourceMetadataSnapshot["mode"] = input.revision === undefined || cutoff ? "live" : "fixed";
+    const recorded: Record<string, number> = {};
+    const snapshot = sources.map((source) => {
+      const changes = bySource.get(source.id) ?? [];
+      const current = sourceMetadataOf(source);
+      let included: SourceMetadataChange[];
+      if (cutoff) included = changes.filter((c) => c.seq <= (cutoff[source.id] ?? 0));
+      else if (input.revision === undefined) included = changes;
+      else included = changes.filter((c) => (c.graphRevisionSeq !== null ? c.graphRevisionSeq <= revision : c.headAtWrite < revision));
+      const last = included[included.length - 1];
+      recorded[source.id] = last?.seq ?? 0;
+      return { id: source.id, ...(last ? last.after : changes[0] ? changes[0].before : current) };
+    });
+    return { mode, revision, sourceMetadataCutoff: recorded, sources: snapshot };
+  }
+
   async getActiveSession(): Promise<ExplorationSession | null> {
     const row = await this.db.first<SessionRow>(
       `SELECT * FROM exploration_sessions WHERE workspace_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
@@ -3874,11 +4234,19 @@ export class SqlGraphRepository implements GraphRepository {
       cursors = cuRows.map(toGraphCursor);
     }
 
+    const metadataRows = await this.db.all<SourceMetadataChangeRow>(
+      `SELECT * FROM source_metadata_changes WHERE workspace_id = ? ORDER BY source_id, seq`,
+      [this.ws],
+    );
+
     return {
       version: 1,
       exportedAt: this.timestamp(),
       ...graph,
+      // The basis is always explicit in an export; a node without one was written before it was recorded.
+      nodes: graph.nodes.map((n) => ({ ...n, claimAttribution: { ...n.claimAttribution, basis: claimBasisOf(n.claimAttribution) } })),
       sources: sources.map(toSource),
+      sourceMetadataChanges: metadataRows.map(toSourceMetadataChange),
       revisions: revisions.map(toRevision),
       sessions: sessions.map(toSession),
       events,
@@ -4139,9 +4507,9 @@ export class SqlGraphRepository implements GraphRepository {
     return [
       {
         sql: `INSERT INTO nodes (id, workspace_id, proposal_id, type, title, body, status, stop_note, confidence, domain, source_refs,
-                claim_origin, claim_speaker, claim_evidence,
+                claim_origin, claim_speaker, claim_evidence, claim_basis,
                 x, y, pinned, authorship, generation_type, provenance, approved_by_human, approved_at, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         params: [
           node.id,
           this.ws,
@@ -4157,6 +4525,7 @@ export class SqlGraphRepository implements GraphRepository {
           node.claimAttribution.origin,
           node.claimAttribution.speaker,
           node.claimAttribution.evidence,
+          claimBasisOf(node.claimAttribution),
           node.x,
           node.y,
           node.pinned ? 1 : 0,

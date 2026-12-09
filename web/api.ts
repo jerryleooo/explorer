@@ -17,7 +17,10 @@ import type {
   ProposalView,
   Source,
   SourceKind,
+  SourceMetadataChange,
   SourceOrigin,
+  SourcePatch,
+  SourcePatchResult,
 } from "../src/domain/types";
 import type { ComparisonView } from "../src/domain/comparisonView";
 import type {
@@ -101,6 +104,8 @@ export const api = {
   ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, { "Idempotency-Key": idempotencyKey }),
   sources: () => request<Source[]>("GET", "/sources"),
   source: (id: string) => request<Source>("GET", `/sources/${id}`),
+  updateSource: (id: string, patch: SourcePatch) => request<SourcePatchResult>("PATCH", `/sources/${id}`, patch),
+  sourceHistory: (id: string) => request<SourceMetadataChange[]>("GET", `/sources/${id}/history`),
   activeSession: () => request<ExplorationSession | null>("GET", "/sessions/active"),
   startSession: (title: string) => request<ExplorationSession>("POST", "/sessions", { title }),
   endSession: (id: string) => request<ExplorationSession>("POST", `/sessions/${id}/end`),

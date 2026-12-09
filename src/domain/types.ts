@@ -44,16 +44,33 @@ export const CLAIM_ORIGINS = ["personal", "external", "ai", "mixed", "unknown"] 
 /** Whose perspective or claim an individual node expresses, orthogonal to graph authorship and human approval. */
 export type ClaimOrigin = (typeof CLAIM_ORIGINS)[number];
 
+/**
+ * How a node's claim attribution was determined; decides what a source reclassification may re-derive.
+ * `legacy` rows (and writers that do not assert a basis) are never re-derived.
+ */
+export const CLAIM_BASES = ["source", "content", "model", "generated", "human", "merge", "legacy"] as const;
+export type ClaimBasis = (typeof CLAIM_BASES)[number];
+
 export interface ClaimAttribution {
   origin: ClaimOrigin;
   speaker: string | null;
   evidence: string | null;
+  /** Assigned by the writer, never trusted from requests or model output. Absent means `legacy`. */
+  basis?: ClaimBasis;
+}
+
+export function claimBasisOf(attribution: Pick<ClaimAttribution, "basis"> | null | undefined): ClaimBasis {
+  return attribution?.basis ?? "legacy";
 }
 
 export const UNKNOWN_CLAIM_ATTRIBUTION: ClaimAttribution = { origin: "unknown", speaker: null, evidence: null };
 
 export function normalizeSourceOrigin(value: unknown): SourceOrigin {
   return typeof value === "string" && (SOURCE_ORIGINS as readonly string[]).includes(value) ? (value as SourceOrigin) : "unknown";
+}
+
+export function normalizeClaimBasis(value: unknown): ClaimBasis {
+  return typeof value === "string" && (CLAIM_BASES as readonly string[]).includes(value) ? (value as ClaimBasis) : "legacy";
 }
 
 export function normalizeClaimOrigin(value: unknown): ClaimOrigin {
@@ -145,7 +162,61 @@ export interface Source {
   name: string;
   content: string;
   contentHash?: string | null;
+  /** Optional citation details (S3). Stored only; the URL is never fetched. */
+  author?: string | null;
+  publisher?: string | null;
+  originalUrl?: string | null;
+  publishedAt?: string | null;
+  /** Compare-and-swap slot for source metadata corrections; 0 until the first correction. */
+  metadataSeq?: number;
   createdAt: string;
+}
+
+/** The auditable subset of a source that `PATCH /api/sources/:id` changes. */
+export interface SourceMetadata {
+  origin: SourceOrigin;
+  author: string | null;
+  publisher: string | null;
+  originalUrl: string | null;
+  publishedAt: string | null;
+}
+
+export interface SourceMetadataChange {
+  sourceId: string;
+  seq: number;
+  before: SourceMetadata;
+  after: SourceMetadata;
+  reason: string | null;
+  graphRevisionSeq: number | null;
+  headAtWrite: number;
+  createdAt: string;
+}
+
+/** Source details at a graph revision; the building block of a Snapshot export (#16). */
+export interface SourceMetadataSnapshot {
+  mode: "fixed" | "live";
+  revision: number;
+  sourceMetadataCutoff: Record<string, number>;
+  sources: Array<{ id: string } & SourceMetadata>;
+}
+
+export interface SourcePatch {
+  origin?: SourceOrigin;
+  author?: string | null;
+  publisher?: string | null;
+  originalUrl?: string | null;
+  publishedAt?: string | null;
+  reapplyToNodes?: boolean;
+  reason?: string;
+  dryRun?: boolean;
+  expected?: { metadataSeq: number; headSeq?: number };
+}
+
+export interface SourcePatchResult {
+  source: Source;
+  updatedNodeIds: string[];
+  skipped: { content: number; model: number; generated: number; human: number; merge: number; legacy: number; unchanged: number };
+  expected: { metadataSeq: number; headSeq: number };
 }
 
 export interface ExtractorInfo {
@@ -207,6 +278,8 @@ export interface NodeContent {
   stopNote: string | null;
   confidence: number | null;
   domain: string;
+  /** Present on revisions written since attribution corrections became auditable. */
+  claimAttribution?: ClaimAttribution;
 }
 
 export interface NodeRevision {
@@ -229,7 +302,7 @@ export interface ExplorationSession {
   summary: string | null;
 }
 
-export type EntityType = "node" | "edge" | "frontier" | "proposal";
+export type EntityType = "node" | "edge" | "frontier" | "proposal" | "source";
 export type EventType = "created" | "updated" | "deleted" | "merged" | "accepted" | "discarded";
 
 export interface GraphEvent {
@@ -258,9 +331,17 @@ export interface NewNode {
   parent?: { nodeId: string; edgeType: EdgeType };
 }
 
-export type NodePatch = Partial<
+export type NodeFieldsPatch = Partial<
   Pick<ExplorationNode, "type" | "title" | "body" | "status" | "stopNote" | "confidence" | "domain" | "sourceRefs" | "x" | "y" | "pinned">
 >;
+
+export type NodePatch = NodeFieldsPatch & {
+  /** Human correction of the node's perspective (S3). Written as basis `human`. */
+  claimAttribution?: Partial<Pick<ClaimAttribution, "origin" | "speaker" | "evidence">>;
+  attributionReason?: string;
+  /** The attribution the user saw; a mismatch returns 409 STALE_ATTRIBUTION. */
+  expectedAttribution?: Pick<ClaimAttribution, "origin" | "speaker">;
+};
 
 export interface NewEdge {
   sourceId: string;
@@ -282,6 +363,8 @@ export interface ExtractedNode {
   confidence: number | null;
   anchor: SourceAnchor | null;
   claimAttribution?: ClaimAttribution;
+  /** Set only by the structural importer: `source` for no-speaker lines, `content` for speaker cues. */
+  claimBasis?: ClaimBasis;
   frontier: { nextAction: string | null; potential: Level | null; uncertainty: Level | null } | null;
 }
 
@@ -694,6 +777,7 @@ export interface GraphExport extends Graph {
   version: 1;
   exportedAt: string;
   sources: Source[];
+  sourceMetadataChanges: SourceMetadataChange[];
   revisions: NodeRevision[];
   sessions: ExplorationSession[];
   events: GraphEvent[];

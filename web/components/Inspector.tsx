@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import {
+  CLAIM_ORIGINS,
   EDGE_TYPES,
   LEVELS,
   NODE_STATUSES,
@@ -13,12 +14,14 @@ import {
   type NodeRevision,
   type NodeStatus,
   type NodeType,
-  type SourceOrigin,
+  type Source,
 } from "../../src/domain/types";
-import { describeMergedAnchor } from "../../src/domain/attribution";
+import { attributionViolation, describeMergedAnchor, originallyExtractedAs } from "../../src/domain/attribution";
 import { api } from "../api";
+import { SourceDetailRows } from "./SourceDetails";
 import {
   AUTHORSHIP_LABEL,
+  CLAIM_ORIGIN_LABEL,
   EDGE_TYPE_LABEL,
   GENERATION_LABEL,
   LEVEL_LABEL,
@@ -49,7 +52,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
   const [form, setForm] = useState(() => formOf(node));
   useEffect(() => setForm(formOf(node)), [node]);
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(node));
-  const sourceOrigin = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId)?.origin : undefined;
+  const source = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId) : undefined;
 
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -130,7 +133,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
       <SpatialSection node={node} mutate={mutate} />
       <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
       <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
-      <ProvenanceSection node={node} sourceOrigin={sourceOrigin} />
+      <ProvenanceSection node={node} source={source} mutate={mutate} />
       <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
       <Revisions node={node} />
 
@@ -384,7 +387,7 @@ function Connections({
   );
 }
 
-export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNode; sourceOrigin?: SourceOrigin }) {
+export function ProvenanceSection({ node, source, mutate }: { node: ExplorationNode; source?: Source; mutate?: Mutate }) {
   const p = node.provenance;
   const anchor = p.anchor;
   const mergedAnchor = describeMergedAnchor(node);
@@ -397,11 +400,13 @@ export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNod
         <dd>
           {formatClaimAttribution(node.claimAttribution)}
           {node.claimAttribution.evidence && <div className="muted small">{node.claimAttribution.evidence}</div>}
+          {mutate && <PerspectiveCorrection node={node} mutate={mutate} />}
         </dd>
-        {sourceOrigin && (
+        {source && (
           <>
             <dt>Source origin</dt>
-            <dd>{SOURCE_ORIGIN_LABEL[sourceOrigin]}</dd>
+            <dd>{SOURCE_ORIGIN_LABEL[source.origin]}</dd>
+            <SourceDetailRows source={source} />
           </>
         )}
         <dt>Created by</dt>
@@ -438,6 +443,79 @@ export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNod
         </div>
       )}
     </section>
+  );
+}
+
+/** Corrects whose perspective a node expresses; the original extraction stays visible in the audit trail. */
+function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
+  const [open, setOpen] = useState(false);
+  const [origin, setOrigin] = useState(node.claimAttribution.origin);
+  const [speaker, setSpeaker] = useState(node.claimAttribution.speaker ?? "");
+  const [reason, setReason] = useState("");
+  const [original, setOriginal] = useState<ReturnType<typeof originallyExtractedAs>>(null);
+  const attribution = node.claimAttribution;
+  useEffect(() => {
+    setOrigin(attribution.origin);
+    setSpeaker(attribution.speaker ?? "");
+  }, [attribution.origin, attribution.speaker]);
+  useEffect(() => {
+    if (attribution.basis !== "human" || node.proposalId !== null) {
+      setOriginal(null);
+      return;
+    }
+    let live = true;
+    api.events({ entityId: node.id }).then((events) => live && setOriginal(originallyExtractedAs(events)), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [node.id, node.proposalId, attribution.basis, node.updatedAt]);
+
+  const personalBlocked = attributionViolation(node.provenance.generationType, { origin: "personal" });
+  const changed = origin !== attribution.origin || speaker.trim() !== (attribution.speaker ?? "");
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const done = await mutate(() =>
+      api.updateNode(node.id, {
+        claimAttribution: { origin, speaker: speaker.trim() || null },
+        attributionReason: reason.trim() || undefined,
+        expectedAttribution: { origin: attribution.origin, speaker: attribution.speaker },
+      }),
+    );
+    if (done) {
+      setOpen(false);
+      setReason("");
+    }
+  };
+
+  return (
+    <>
+      {original && <div className="muted small">Originally extracted as: {formatClaimAttribution(original)}</div>}
+      {!open ? (
+        <button className="link small" type="button" onClick={() => setOpen(true)}>
+          Correct
+        </button>
+      ) : (
+        <form className="stack perspective-correction" onSubmit={save} aria-label="Correct perspective">
+          <label className="field">
+            <span>Whose perspective is this?</span>
+            <select value={origin} onChange={(e) => setOrigin(e.target.value as typeof origin)}>
+              {CLAIM_ORIGINS.map((o) => (
+                <option key={o} value={o} disabled={o === "personal" && personalBlocked !== null} title={o === "personal" ? (personalBlocked ?? undefined) : undefined}>
+                  {CLAIM_ORIGIN_LABEL[o]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {personalBlocked && <p className="muted small">{personalBlocked}</p>}
+          <input value={speaker} onChange={(e) => setSpeaker(e.target.value)} placeholder="Speaker or publication (optional)" aria-label="Speaker" maxLength={120} />
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why? (optional)" aria-label="Reason" maxLength={280} />
+          <div className="row">
+            <button className="btn small primary" type="submit" disabled={!changed}>Save</button>
+            <button className="btn small ghost" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </>
   );
 }
 

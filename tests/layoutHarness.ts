@@ -155,6 +155,8 @@ export function legacyDb(driver: DriverName): LegacyDb {
   for (const file of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql"]) {
     sqlite.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
   }
+  // The repository writes the attribution columns (S3); they are independent of the map store this harness migrates.
+  sqlite.exec(readFileSync(join(MIGRATIONS, "0006_attribution_corrections.sql"), "utf8"));
   const db: SqlDatabase = driver === "NodeSqliteDatabase" ? new NodeSqliteDatabase(sqlite) : new D1SqlDatabase(new D1Shim({ sqlite, skipMigrations: true }).asD1Database());
   return {
     sqlite,
