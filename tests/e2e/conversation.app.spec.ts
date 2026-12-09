@@ -55,6 +55,10 @@ test("S1: empty map with the conversation panel open and the composer in Add to 
   const panel = await page.getByTestId("conversation-panel").boundingBox();
   expect(canvas!.width).toBeGreaterThan(panel!.width);
   await page.screenshot({ path: `${out}/S1-empty-map-composer.png` });
+  await page.getByRole("button", { name: "中", exact: true }).click();
+  await expect(page.getByTestId("mode-structural")).toContainText("结构化导入");
+  await expect(page.getByTestId("thread-empty")).toBeVisible();
+  await page.screenshot({ path: `${out}/S1-zh-empty-map-composer.png` });
 });
 
 test("send A: a draft card, a tray entry, the accepted map and revision count untouched; Enter during IME composition does not submit", async ({ page, request }) => {
@@ -245,10 +249,9 @@ test("a stale draft shows the banner and a tray flag after another draft is acce
   await expect(page.getByTestId("stale-banner").first()).toContainText("Based on rev");
 });
 
-test("Chinese: labels, summary templates and input are shown in Chinese; user content is verbatim; S1/S5 zh variants", async ({ page, request }) => {
+test("Chinese: labels, summary templates and input are shown in Chinese; user content is verbatim; S5 zh variant", async ({ page, request }) => {
   await openMap(page, "zh");
   await expect(page.getByTestId("mode-structural")).toContainText("结构化导入");
-  await page.screenshot({ path: `${out}/S1-zh-empty-map-composer.png` });
   await textbox(page).fill(A_ZH);
   await page.getByTestId("text-origin").selectOption("personal");
   await send(page).click();
