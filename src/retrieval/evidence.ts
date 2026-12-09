@@ -54,6 +54,7 @@ export async function readExcerpts(
   essentialNodes: ReadonlySet<string> = new Set(assocs.map((a) => a.ref.nodeId)),
 ): Promise<{ excerpts: Map<Association, Excerpt | null>; sources: Map<string, SourceMeta | null>; skipped: Set<Association> }> {
   const skipped = new Set<Association>();
+  const unreadSources = new Set<string>();
   const ess = (a: Association) => essentialNodes.has(a.ref.nodeId);
   const need = <T extends Planned>(p: T, essential: boolean): T => (essential ? { ...p, essential: true } : p);
   const sources = new Map<string, SourceMeta | null>();
@@ -69,10 +70,16 @@ export async function readExcerpts(
   const addMeta = (id: string, essential: boolean) => {
     if (metaDone.has(id)) return;
     metaDone.add(id);
-    roundA.add(need(sourceMeta(session.ws, id), essential), (rows) => sources.set(id, rows && rows[0] ? sourceMetaFromRow(rows[0]) : null));
+    // A read that was skipped by a cap is not "no row": any excerpt of this source is omitted, never described with
+    // metadata that is not the metadata at r (§7.3).
+    roundA.add(need(sourceMeta(session.ws, id), essential), (rows) => {
+      if (!rows) unreadSources.add(id);
+      sources.set(id, rows && rows[0] ? sourceMetaFromRow(rows[0]) : null);
+    });
     // §7.3: pinned results keep the metadata of their revision, so a later correction never changes their trust.
     if (history) {
       roundA.add(need(sourceMetaAt(session.ws, id, session.r!), essential), (rows) => {
+        if (!rows) unreadSources.add(id);
         const before = rows?.[0] ? (JSON.parse((rows[0] as { before: string }).before) as { origin?: string | null }) : null;
         if (before) pastOrigin.set(id, normalizeSourceOrigin(before.origin));
       });
@@ -98,6 +105,7 @@ export async function readExcerpts(
   session.reserve({ rounds: 0, statements: essentialCount, rows: essentialCount * 2 });
   await roundA.run(session);
   session.release();
+  for (const a of assocs) if (unreadSources.has(a.ref.sourceId)) skipped.add(a);
   for (const [id, origin] of pastOrigin) {
     const live = sources.get(id);
     if (live) sources.set(id, { ...live, origin });
@@ -106,7 +114,7 @@ export async function readExcerpts(
   const roundB = new Round();
   for (const a of ordered) {
     const sp = spans.get(a);
-    if (!sp || sp.to <= sp.from) {
+    if (skipped.has(a) || !sp || sp.to <= sp.from) {
       excerpts.set(a, null);
       continue;
     }

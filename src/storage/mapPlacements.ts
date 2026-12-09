@@ -120,6 +120,18 @@ export function releaseGuard(batchId: string): SqlStatement {
   return { sql: `DELETE FROM map_layout_guards WHERE batch_id = ?`, params: [batchId] };
 }
 
+/**
+ * Batch-level head CAS: the accepted head is still `seq` when the batch runs. A failure is the dedicated guard error
+ * (`isLayoutGuardError`) and rolls the whole batch back. Pair with `releaseGuard(batchId)` as the batch's last statement.
+ */
+export function headGuard(ws: string, batchId: string, seq: number): SqlStatement {
+  return {
+    sql: `INSERT INTO map_layout_guards (batch_id, seq, ok)
+          SELECT ?, 0, CASE WHEN COALESCE((SELECT MAX(seq) FROM graph_revisions WHERE workspace_id = ?), 0) = ? THEN 1 ELSE 0 END`,
+    params: [batchId, ws, seq],
+  };
+}
+
 /** Single-node CAS: the node exists and its placement still equals `expect`. */
 export function nodeGuard(ws: string, batchId: string, nodeId: string, expect: SpatialState): SqlStatement {
   return {

@@ -121,6 +121,7 @@ import {
   encodeToken,
   ensurePlacementRows,
   envelopeGuards,
+  headGuard,
   insertPlacement,
   isLayoutGuardError,
   nodeGuard,
@@ -269,6 +270,11 @@ export interface ProposalDraft {
   producingSpeaker?: string | null;
   receipt?: CreationReceipt;
   receiptBody?: (result: PatchProposalResult) => unknown;
+  /**
+   * The head the caller's input was produced from. The write is guarded in its own batch: if the accepted head is no longer
+   * this seq, nothing (source, proposal, receipt) is written and the call fails with `HEAD_MOVED`.
+   */
+  expectedHeadSeq?: number;
   /** Set for a conversation turn (#9): it owns the proposal, covers several source occurrences and may refine a draft. */
   turn?: {
     turnId: string;
@@ -1743,6 +1749,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       mergeCandidates: adapted.mergeCandidates,
       receipt: input.receipt,
       receiptBody: (result) => result.proposal,
+      ...(input.expectedBaseSeq !== undefined ? { expectedHeadSeq: input.expectedBaseSeq } : {}),
     });
     return created.proposal;
   }
@@ -1897,14 +1904,20 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   private async persistProposal(draft: ProposalDraft): Promise<PatchProposalResult> {
     const { header, rows, ...created } = await this.prepareProposal(draft);
     const statements: SqlStatement[] = [];
+    const guardId = draft.expectedHeadSeq !== undefined ? this.newId() : null;
+    if (guardId !== null) statements.push(headGuard(this.ws, guardId, draft.expectedHeadSeq!));
     if (draft.source.insert) statements.push(draft.source.insert, ...(draft.source.lineStmts ?? []));
     statements.push(header, ...rows);
     if (draft.receipt) {
       statements.push(this.creationReceipt(draft.receipt, created.proposal.id, draft.receiptBody?.(created) ?? created));
     }
+    if (guardId !== null) statements.push(releaseGuard(guardId));
     try {
       await this.db.batch(statements);
     } catch (err) {
+      if (guardId !== null && isLayoutGuardError(err)) {
+        throw new ConflictError("the graph changed while the proposal was being produced; retry the import", "HEAD_MOVED", { expectedBaseSeq: draft.expectedHeadSeq });
+      }
       if (isUniqueConstraintError(err)) throw new UnprocessableError("an id in this patch is already in use", "INVALID_PATCH");
       throw err;
     }

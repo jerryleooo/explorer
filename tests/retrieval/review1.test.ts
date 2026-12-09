@@ -3,7 +3,12 @@ import { ConflictError } from "../../src/domain/repository";
 import { HeuristicExtractor } from "../../src/import/heuristicExtractor";
 import { importSource } from "../../src/import/importSource";
 import { buildExpectations } from "../fixtures/retrievalExpectations";
+import { NodeStates, Round } from "../../src/retrieval/reader";
 import { GraphQueryService } from "../../src/retrieval/service";
+import { Session, type Planned } from "../../src/retrieval/session";
+import { resolveEvidenceRefs, DEFAULT_EVIDENCE } from "../../src/retrieval/evidence";
+import { DEFAULT_LIMITS } from "../../src/retrieval/types";
+import { gated, type Gate } from "../layoutHarness";
 import type { QueryContext } from "../../src/retrieval/types";
 import { SqlGraphRepository } from "../../src/storage/sqlGraphRepository";
 import { openFixtureCopy } from "../fixtures/retrievalDb";
@@ -156,5 +161,52 @@ describe("blocked induced edges (more than one 49-ID block)", () => {
     const want = all.filter((e) => set.has(e.target_node_id)).map((e) => e.id).sort();
     expect(r.data.edges.map((e) => e.id).sort()).toEqual(want);
     expect(want.length).toBeGreaterThan(0);
+  });
+});
+
+describe("review round 2", () => {
+  it("a skipped source-history seek omits the excerpt instead of describing it with today's origin", async () => {
+    const sourceId = (await new GraphQueryService(db).getNodes(ctx, { ids: ["ext-injection"], evidencePerNode: 1 })).data.nodes[0]!.evidence[0]!.ref.sourceId;
+    const pin = (await repo.getHead()).seq;
+    await repo.updateSource(sourceId, { origin: "personal", reason: "reclassified after the pin" });
+    await commitOps([{ opId: "rv2-after-meta", kind: "update_node", nodeId: "filler-00001", set: { title: "after metadata write" } }]);
+    // A session whose planner skips the history seek (as a tight cap can) while admitting every other statement.
+    class SkipHistory extends Session {
+      override async round(extra: Planned[]) {
+        const kept = extra.map((p, i) => ({ p, i })).filter(({ p }) => p.label !== "source_meta_at");
+        const res = await super.round(kept.map((k) => k.p));
+        const out: Array<{ rows: unknown[] } | null> = extra.map(() => null);
+        kept.forEach((k, n) => (out[k.i] = res[n] ?? null));
+        return out;
+      }
+    }
+    const mk = () => new SkipHistory(db, ctx, { ...DEFAULT_LIMITS }, { seq: pin, revisionId: null, fromCursor: false }, { useIndex: false, now: () => Date.now(), queryId: "rv2" });
+    const session = mk();
+    const states = new NodeStates(session);
+    const r1 = new Round();
+    states.want(r1, ["ext-injection"]);
+    await r1.run(session);
+    const ref = (await new GraphQueryService(db).getNodes(ctx, { ids: ["ext-injection"], evidencePerNode: 1, revision: pin })).data.nodes[0]!.evidence[0]!.ref;
+    const items = await resolveEvidenceRefs(session, states, [ref], DEFAULT_EVIDENCE);
+    expect(items).toEqual([]);
+    expect(session.truncation).toContainEqual(expect.objectContaining({ kind: "evidence", entityRef: { type: "node", id: "ext-injection" } }));
+    // The unrestricted pinned read still carries the pinned origin.
+    const ok = await new GraphQueryService(db).getNodes(ctx, { ids: ["ext-injection"], evidencePerNode: 1, revision: pin });
+    expect(ok.data.nodes[0]!.evidence[0]!.documentOrigin).toBe("external");
+  });
+
+  it("a commit after the head check and before the proposal write fails with HEAD_MOVED and writes nothing", async () => {
+    const gate: Gate = {};
+    const guarded = new SqlGraphRepository(gated(db, gate), { workspaceId: "default", maintainSearchIndex: false });
+    const count = async () => (await db.first<{ n: number }>(`SELECT (SELECT COUNT(*) FROM sources WHERE name = 'barrier.md') + (SELECT COUNT(*) FROM proposals WHERE source_id IN (SELECT id FROM sources WHERE name = 'barrier.md')) AS n`))!.n;
+    const base = (await repo.getHead()).seq;
+    const before = await count();
+    gate.run = async () => void (await commitOps([{ opId: "rv2-barrier", kind: "update_node", nodeId: "filler-00004", set: { title: "landed after the head check" } }]));
+    const extraction = new HeuristicExtractor().extract({ source: { kind: "markdown", origin: "personal", name: "barrier.md", content: "Q: what lands late?" }, existing: [], domainHint: "fixture" });
+    await expect(
+      guarded.createProposal({ source: { kind: "markdown", origin: "personal", name: "barrier.md", content: "Q: what lands late?" }, domain: "fixture", extraction: await extraction, mergeCandidates: [], inputKind: "import", expectedBaseSeq: base }),
+    ).rejects.toMatchObject({ code: "HEAD_MOVED" });
+    expect(await count()).toBe(before);
+    expect((await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM map_layout_guards`))!.n).toBe(0);
   });
 });
