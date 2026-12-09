@@ -420,14 +420,7 @@ export function validatePatch(
         if (!acceptedNodes.has(op.fromId) && !draftNodes.has(op.fromId)) {
           errors.push({ opId: item.id, code: "DANGLING_REFERENCE", message: `merge source node ${op.fromId} not found` });
         }
-        const mergeInto = acceptedNodes.get(op.intoId);
-        const mergeFrom = acceptedNodes.get(op.fromId) ?? draftNodes.get(op.fromId);
-        if (mergeInto && mergeFrom && mergeInto.id !== mergeFrom.id) {
-          const mergeViolation = attributionViolation(mergeInto.provenance.generationType, mergeClaimAttribution(mergeInto, mergeFrom));
-          if (mergeViolation) {
-            errors.push({ opId: item.id, code: "ATTRIBUTION_NOT_ALLOWED", field: "claimAttribution", message: mergeViolation });
-          }
-        }
+        // The attribution invariant is not checked here: it depends on the state earlier ops leave, so applyPatch judges it.
         break;
       }
 

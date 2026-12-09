@@ -658,6 +658,28 @@ describe.each(DRIVERS)("[%s] C5: merging never makes an AI-generated survivor pe
     expect((await repo.getNode(other.id))!.claimAttribution.origin).toBe("external");
   });
 
+  it("accepts a batch that first corrects a personal node to external and then merges it into an AI survivor", async () => {
+    const { db } = make();
+    const repo = new SqlGraphRepository(db, { now: NOW });
+    const seeded = await repo.createPatchProposal({
+      operations: [{ kind: "add_node", node: { id: "ai-survivor", type: "hypothesis", title: "AI invented idea", generationType: "ai_generated", claimAttribution: { origin: "ai" } } }],
+    });
+    await repo.decideOperations(seeded.proposal.id, { accept: "all", idempotencyKey: "seed" });
+    const mine = (await repo.createNode({ type: "hypothesis", title: "Mislabelled personal", claimAttribution: { origin: "personal" } })).node;
+    // Judged on the initial state this merge would be personal into AI; after the correction it is not.
+    const patch = await repo.createPatchProposal({
+      operations: [
+        { opId: "correct", kind: "update_node", nodeId: mine.id, set: { claimAttribution: { origin: "external", speaker: "Broker", evidence: null } } },
+        { opId: "merge", kind: "merge_nodes", fromId: mine.id, intoId: "ai-survivor", dependsOn: ["correct"] },
+      ],
+    });
+    expect(patch.proposal.status).toBe("open");
+    await repo.decideOperations(patch.proposal.id, { accept: "all", idempotencyKey: "reverse-legal" });
+    const survivor = (await repo.getNode("ai-survivor"))!;
+    expect(survivor.claimAttribution.origin).not.toBe("personal");
+    expect(await repo.getNode(mine.id)).toBeNull();
+  });
+
   it("refuses a merge_nodes op when it is created, so preview and commit agree", async () => {
     const { repo, mine, head } = await seedLegacySurvivor();
     const err = await repo.createPatchProposal({ operations: [{ kind: "merge_nodes", fromId: mine.id, intoId: "ai-survivor" }] }).catch((e) => e);
