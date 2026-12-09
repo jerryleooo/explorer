@@ -55,7 +55,11 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
       // A reply that arrives after another input started its own request is dropped.
       const settle = (patch: Partial<Outcome>) => setOutcome((now) => (now.owner === owner ? { ...now, busy: false, ...patch } : now));
       const reload = async (message: string) => {
-        await onDone(shown.current === owner ? message : "");
+        try {
+          await onDone(shown.current === owner ? message : "");
+        } catch {
+          // The caller keeps decisions off and offers its own retry when the re-read fails.
+        }
       };
       setOutcome({ ...idle(owner), busy: true });
       try {

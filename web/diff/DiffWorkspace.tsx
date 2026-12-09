@@ -191,16 +191,26 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   }, [data, liveGraph, model]);
 
   const reload = comparison.reload;
+  // A failed re-read after a decision or a conflict keeps decisions off until a read succeeds.
+  const [rereadError, setRereadError] = useState<string | null>(null);
+  const reread = useCallback(async () => {
+    try {
+      await refresh();
+      setRereadError(null);
+    } catch (e) {
+      setRereadError(e instanceof Error ? e.message : "could not read the graph");
+    }
+    reload();
+  }, [refresh, reload]);
   const onDecided = useCallback(
     async (message: string) => {
-      await refresh();
-      reload();
+      await reread();
       setSelectedOps(new Set());
       if (message) setNotice(message);
     },
-    [refresh, reload, setNotice],
+    [reread, setNotice],
   );
-  const review = useReview({ proposalId, version: comparison.ready ? (data?.reviewSeq ?? null) : null }, ops, onDecided);
+  const review = useReview({ proposalId, version: comparison.ready && !rereadError ? (data?.reviewSeq ?? null) : null }, ops, onDecided);
 
   const nameOf = useCallback(
     (id: string) => model?.union.nodes.find((n) => n.id === id)?.title ?? live.get(id)?.title ?? data?.originalNames.get(id) ?? id,
@@ -532,6 +542,12 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                   : null
               }
             />
+            {(comparison.error || rereadError) && (
+              <div className="review-alert conflict" role="alert" data-testid="reread-failed">
+                <span>Could not read the latest version of this input ({comparison.error ?? rereadError}). Decisions stay off until it loads.</span>
+                <button type="button" className="btn small" onClick={() => void reread()}>Retry reading</button>
+              </div>
+            )}
             {(ops.length > 0 || review.conflict || review.error) && (
               <ReviewBar
                 review={review}
