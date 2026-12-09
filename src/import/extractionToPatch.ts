@@ -1,3 +1,4 @@
+import { producerClaimBasis } from "../domain/attribution";
 import { edgeKey } from "../domain/patch";
 import type { NewDraftEdgeSpec, NewDraftNodeSpec, NewPatchOpInput } from "../domain/repository";
 import type {
@@ -172,6 +173,7 @@ export function extractionToPatch(
       generationType: n.generationType,
       anchor: n.anchor,
       claimAttribution,
+      claimBasis: producerClaimBasis(n.generationType, n.claimBasis),
       frontier: n.frontier
         ? {
             potential: n.frontier.potential,
@@ -296,6 +298,7 @@ export function conflictingClaimToPatchOps(
         generationType,
         anchor: incoming.anchor ?? null,
         claimAttribution: sanitizeClaimAttribution(incoming.claimAttribution, generationType),
+        claimBasis: producerClaimBasis(generationType, undefined),
       },
     },
     {

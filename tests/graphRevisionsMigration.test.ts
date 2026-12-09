@@ -57,6 +57,8 @@ describe.each(DRIVERS)("[%s] AC6: migration 0001-0003 seeded -> 0004 preserves a
 
     // Apply 0004 migration on top of live data
     rawDb.exec(readFileSync(join(migrationsDir, "0004_graph_revisions.sql"), "utf8"));
+    // The repository reads the current schema (source details, claim basis); 0004's own effects are asserted below.
+    rawDb.exec(readFileSync(join(migrationsDir, "0006_attribution_corrections.sql"), "utf8"));
 
     const repo = new SqlGraphRepository(wrap(rawDb), {
       now: () => new Date("2026-12-08T10:00:00.000Z"),

@@ -1,4 +1,4 @@
-import type { ClaimAttribution, ClaimOrigin, ExplorationNode, SourceOrigin } from "./types";
+import type { ClaimAttribution, ClaimBasis, ClaimOrigin, ExplorationNode, GenerationType, GraphEvent, SourceOrigin } from "./types";
 
 export const SOURCE_ORIGIN_LABEL: Record<SourceOrigin, string> = {
   personal: "My thinking",
@@ -94,4 +94,76 @@ export function describeMergedAnchor(node: Pick<ExplorationNode, "provenance" | 
       ? `Merged from ${node.sourceRefs.length} sources${mergedCount > 0 ? ` (${claimCount} claims)` : ""} · quote shows surviving anchor only; original anchors preserved in event history.`
       : `Merged from ${claimCount} claims in this source · quote shows surviving anchor only; original anchors preserved in event history.`;
   return { heading: "Primary source anchor", note };
+}
+
+/** Evidence strings the structural importer emits when a line has no speaker cue (kept in sync with migration 0006). */
+export const STRUCTURAL_EVIDENCE = [
+  "Inherited from personal source",
+  "Inherited from external source",
+  "Quoted line in external source",
+  "Unattributed blockquote",
+] as const;
+
+export const RECLASSIFIED_SUFFIX = "; source reclassified by you";
+
+/**
+ * Which basis a writer may assert for a given generation type. The importer's own marker is only honoured when it
+ * is consistent with who wrote the node, so model output or API input can never claim to be `source`.
+ */
+export function allowedClaimBasis(generationType: GenerationType, requested: ClaimBasis | undefined): ClaimBasis | undefined {
+  switch (generationType) {
+    case "import":
+      return requested === "source" || requested === "content" ? requested : undefined;
+    case "ai_extracted":
+    case "ai_transformed":
+      return requested === "model" ? "model" : undefined;
+    case "ai_generated":
+      return requested === "generated" ? "generated" : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * How a producer's claim attribution was determined (spec §5.1): only the structural importer marks `source` or
+ * `content`; every model-produced node is `model` or `generated`, so a source reclassification never re-derives it.
+ */
+export function producerClaimBasis(generationType: GenerationType, marked: ClaimBasis | undefined): ClaimBasis | undefined {
+  if (generationType === "import") return marked;
+  return generationType === "ai_generated" ? "generated" : "model";
+}
+
+/** Attaches a basis to a sanitized attribution only when the writer may assert it. */
+export function withClaimBasis(attribution: ClaimAttribution, generationType: GenerationType, requested: ClaimBasis | undefined): ClaimAttribution {
+  const basis = allowedClaimBasis(generationType, requested);
+  const { basis: _ignored, ...rest } = attribution;
+  return basis ? { ...rest, basis } : rest;
+}
+
+/**
+ * The single server-side rule (spec §5.3.1): an AI-generated claim can never be labelled the user's own thinking.
+ * Returns the reason when violated, otherwise null.
+ */
+export function attributionViolation(
+  generationType: GenerationType | null | undefined,
+  attribution: Partial<Pick<ClaimAttribution, "origin">> | null | undefined,
+): string | null {
+  if (generationType === "ai_generated" && attribution?.origin === "personal") {
+    return 'an AI-generated claim cannot be labelled "My thinking"; use "Make my own version" to write your own claim linked to it';
+  }
+  return null;
+}
+
+/**
+ * What a node was originally extracted as, read from its audit trail: the value before the first human correction.
+ * Null when the node was never corrected. Events are in chronological order.
+ */
+export function originallyExtractedAs(events: readonly GraphEvent[]): ClaimAttribution | null {
+  for (const event of events) {
+    if (event.entityType !== "node" || event.eventType !== "updated") continue;
+    const before = (event.before as { claimAttribution?: ClaimAttribution } | null)?.claimAttribution;
+    const after = (event.after as { claimAttribution?: ClaimAttribution } | null)?.claimAttribution;
+    if (before && after?.basis === "human" && before.basis !== "human") return before;
+  }
+  return null;
 }
