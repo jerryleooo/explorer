@@ -90,7 +90,7 @@ describe("claim basis is assigned by the writer", () => {
   });
 });
 
-describe("C3: migration 0005 backfills claim_basis from provable writers only", () => {
+describe("C3: migration 0006 backfills claim_basis from provable writers only", () => {
   const seed = (db: DatabaseSync) => {
     for (const file of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql"]) {
       db.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
@@ -128,7 +128,7 @@ describe("C3: migration 0005 backfills claim_basis from provable writers only", 
     const db = new DatabaseSync(":memory:");
     db.exec("PRAGMA foreign_keys = ON");
     seed(db);
-    db.exec(readFileSync(join(MIGRATIONS, "0005_attribution_corrections.sql"), "utf8"));
+    db.exec(readFileSync(join(MIGRATIONS, "0006_attribution_corrections.sql"), "utf8"));
     const basis = Object.fromEntries((db.prepare(`SELECT id, claim_basis FROM nodes`).all() as Array<{ id: string; claim_basis: string }>).map((r) => [r.id, r.claim_basis]));
     expect(basis).toEqual({
       "s-personal": "source",
@@ -151,7 +151,7 @@ describe("C3: migration 0005 backfills claim_basis from provable writers only", 
   });
 
   it("fails if the importer's evidence strings drift from the backfill", () => {
-    const sql = readFileSync(join(MIGRATIONS, "0005_attribution_corrections.sql"), "utf8");
+    const sql = readFileSync(join(MIGRATIONS, "0006_attribution_corrections.sql"), "utf8");
     for (const evidence of STRUCTURAL_EVIDENCE) expect(sql).toContain(`'${evidence}'`);
     const emitted = new Set<string | null>();
     for (const origin of SOURCE_ORIGINS) for (const quoted of [false, true]) emitted.add(deriveFromSourceOrigin(origin, quoted).evidence);

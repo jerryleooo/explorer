@@ -283,6 +283,8 @@ function SpatialSection({ node, mutate }: { node: ExplorationNode; mutate: Mutat
         <button
           className={`btn small${node.pinned ? " primary" : " ghost"}`}
           type="button"
+          disabled={!node.pinned && (node.x == null || node.y == null)}
+          title={node.x == null || node.y == null ? "Drag the card once before locking its position" : undefined}
           onClick={() => void mutate(() => api.updateNode(node.id, { pinned: !node.pinned }))}
         >
           {node.pinned ? "⌖ Locked" : "⌖ Lock position"}

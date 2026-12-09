@@ -572,7 +572,7 @@ describe("A3: legacy migration 0001+0002 -> 0003, explicit/unspecified origins, 
     rawDb.exec(readFileSync(join(migrationsDir, "0003_source_and_claim_attribution.sql"), "utf8"));
     // The repository writes the current schema (revisions, claim basis); the legacy rows above are what this test proves.
     rawDb.exec(readFileSync(join(migrationsDir, "0004_graph_revisions.sql"), "utf8"));
-    rawDb.exec(readFileSync(join(migrationsDir, "0005_attribution_corrections.sql"), "utf8"));
+    rawDb.exec(readFileSync(join(migrationsDir, "0006_attribution_corrections.sql"), "utf8"));
 
     const adapter: SqlDatabase = {
       async all<T>(sql: string, params: SqlValue[] = []) {

@@ -96,7 +96,7 @@ export function describeMergedAnchor(node: Pick<ExplorationNode, "provenance" | 
   return { heading: "Primary source anchor", note };
 }
 
-/** Evidence strings the structural importer emits when a line has no speaker cue (kept in sync with migration 0005). */
+/** Evidence strings the structural importer emits when a line has no speaker cue (kept in sync with migration 0006). */
 export const STRUCTURAL_EVIDENCE = [
   "Inherited from personal source",
   "Inherited from external source",

@@ -1,5 +1,6 @@
 import { UnprocessableError, ValidationError, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
+import { LAYOUT_MODES, type LayoutBatchInput, type LayoutTarget, type NodeLayoutInput, type PlacementQuery, type SpatialChange } from "../src/domain/spatial";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
@@ -555,4 +556,101 @@ export function parseEditOperation(body: unknown): EditOperationInput {
   res.idempotencyKey = requiredKey(o.idempotencyKey);
   Object.assign(res, parseExpectedReviewSeq(o));
   return res;
+}
+
+function finite(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new ValidationError(`${field} must be a finite number`);
+  return value;
+}
+
+function positive(value: unknown, field: string): number {
+  const n = finite(value, field);
+  if (n <= 0) throw new ValidationError(`${field} must be greater than zero`);
+  return n;
+}
+
+/** Required but nullable: an unplaced node is expected as `null`, never as an omitted field. */
+function expectCoordinate(o: Json, field: string): number | null {
+  if (!(field in o)) throw new ValidationError(`${field} is required (use null for an unplaced node)`);
+  return o[field] === null ? null : finite(o[field], field);
+}
+
+const FORBIDDEN_LAYOUT_FIELDS = ["pinned", "respectPins"] as const;
+
+/** `PATCH /api/layout` body (§8.1). Automatic layout cannot name pins at all, so any such field is rejected. */
+export function parseLayoutBatch(body: unknown): LayoutBatchInput {
+  const o = object(body);
+  for (const field of FORBIDDEN_LAYOUT_FIELDS) {
+    if (field in o) throw new ValidationError(`${field} is not accepted: automatic layout never reads or writes pins`);
+  }
+  if (!Array.isArray(o.targets) || o.targets.length === 0) throw new ValidationError("targets must be a non-empty array");
+  const seen = new Set<string>();
+  const targets = o.targets.map((raw, i): LayoutTarget => {
+    const t = object(raw);
+    for (const field of FORBIDDEN_LAYOUT_FIELDS) {
+      if (field in t) throw new ValidationError(`targets[${i}].${field} is not accepted: automatic layout never reads or writes pins`);
+    }
+    const id = str(t.id, `targets[${i}].id`);
+    if (seen.has(id)) throw new ValidationError(`targets[${i}].id is duplicated`);
+    seen.add(id);
+    return {
+      id,
+      x: finite(t.x, `targets[${i}].x`),
+      y: finite(t.y, `targets[${i}].y`),
+      width: positive(t.width, `targets[${i}].width`),
+      height: positive(t.height, `targets[${i}].height`),
+      expectX: expectCoordinate(t, "expectX"),
+      expectY: expectCoordinate(t, "expectY"),
+    };
+  });
+  if ((o.envelopes !== undefined && !Array.isArray(o.envelopes))) throw new ValidationError("envelopes must be an array");
+  const envelopes = ((o.envelopes as unknown[] | undefined) ?? []).map((raw, i) => {
+    const e = object(raw);
+    for (const field of ["x", "y", ...FORBIDDEN_LAYOUT_FIELDS]) {
+      if (field in e) throw new ValidationError(`envelopes[${i}].${field} is not accepted: an envelope fill never moves or pins a card`);
+    }
+    const id = str(e.id, `envelopes[${i}].id`);
+    if (seen.has(id)) throw new ValidationError(`envelopes[${i}].id is duplicated`);
+    seen.add(id);
+    return { id, width: positive(e.width, `envelopes[${i}].width`), height: positive(e.height, `envelopes[${i}].height`) };
+  });
+  return {
+    viewId: str(o.viewId, "viewId"),
+    snapshotToken: str(o.snapshotToken, "snapshotToken"),
+    mode: oneOf(LAYOUT_MODES, o.mode, "mode"),
+    targets,
+    envelopes,
+  };
+}
+
+/** `PATCH /api/nodes/:id/layout` body: a deliberate drag, pin or unpin with its required expectation. */
+export function parseNodeLayout(body: unknown): NodeLayoutInput {
+  const o = object(body);
+  const change: SpatialChange = {};
+  if ((o.x === undefined) !== (o.y === undefined)) throw new ValidationError("x and y must be provided together");
+  if (o.x !== undefined) {
+    change.x = finite(o.x, "x");
+    change.y = finite(o.y, "y");
+  }
+  if (o.pinned !== undefined) {
+    if (typeof o.pinned !== "boolean") throw new ValidationError("pinned must be a boolean");
+    change.pinned = o.pinned;
+  }
+  if (change.x === undefined && change.pinned === undefined) throw new ValidationError("nothing to change: provide x and y, or pinned");
+  if (o.expect === undefined || o.expect === null) throw new ValidationError("expect is required on this route");
+  const e = object(o.expect);
+  if (typeof e.pinned !== "boolean") throw new ValidationError("expect.pinned must be a boolean");
+  const x = expectCoordinate(e, "x");
+  const y = expectCoordinate(e, "y");
+  if ((x === null) !== (y === null)) throw new ValidationError("expect.x and expect.y must both be numbers or both null");
+  return { change, expect: { x, y, pinned: e.pinned } };
+}
+
+export function parsePlacementQuery(query: { viewId?: string; proposalId?: string; cursor?: string; limit?: string }): PlacementQuery {
+  return {
+    viewId: query.viewId ?? "hybrid-map",
+    ...(query.proposalId ? { proposalId: query.proposalId } : {}),
+    ...(query.cursor ? { cursor: query.cursor } : {}),
+    ...(query.limit !== undefined ? { limit: parseNonNegativeInt(query.limit, "limit") } : {}),
+  };
 }
