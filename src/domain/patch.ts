@@ -1,4 +1,4 @@
-import { coalesceChanges, contributingOpIds, deepEqual, frontierKnowledge, nodeKnowledge } from "./diff";
+import { coalesceChanges, contributingOpIds, deepEqual, edgeKnowledgeEqual, nodeKnowledgeEqual, frontierKnowledge, nodeKnowledge } from "./diff";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
@@ -757,6 +757,17 @@ export function orderSelectedOps(selectedOps: readonly PatchOperation[]): PatchO
   return result;
 }
 
+function isIdle({ changeKind, entityType, before, after }: GraphRevisionChange): boolean {
+  if (changeKind !== "updated" || !before || !after) return false;
+  if (entityType === "node") {
+    const [a, b] = [before as ExplorationNode, after as ExplorationNode];
+    return nodeKnowledgeEqual(a, b) && deepEqual(a.provenance, b.provenance);
+  }
+  if (entityType === "edge") return edgeKnowledgeEqual(before as ExplorationEdge, after as ExplorationEdge);
+  if (entityType === "frontier") return deepEqual(frontierKnowledge(before as FrontierState), frontierKnowledge(after as FrontierState));
+  return false;
+}
+
 /**
  * Pure in-memory patch application. Used identically for draft preview AND atomic commit
  * so preview diff === committed diff when head == base.
@@ -1111,12 +1122,26 @@ export function applyPatch(
     }
   }
 
+  // Rows that end where they started are not knowledge changes: drop them together with their writes.
+  const effective: GraphRevisionChange[] = [];
+  const idle = new Set<string>();
+  for (const change of coalesceChanges(changes)) {
+    if (!isIdle(change)) {
+      effective.push(change);
+      continue;
+    }
+    idle.add(`${change.entityType}:${change.entityId}`);
+    if (change.entityType === "node") updatedNodes.delete(change.entityId);
+    if (change.entityType === "edge") updatedEdges.delete(change.entityId);
+    if (change.entityType === "frontier") upsertedFrontiers.delete(change.entityId);
+  }
+
   return {
     nextGraph: {
       nodes: [...nodes.values()],
       edges: [...edges.values()],
     },
-    changes: coalesceChanges(changes),
+    changes: effective.map((c, i) => ({ ...c, ord: i })),
     anchorsAdded,
     anchorsUpdated,
     anchorsDeleted,
@@ -1128,7 +1153,7 @@ export function applyPatch(
     deletedEdgeIds,
     upsertedFrontiers,
     deletedFrontierNodeIds,
-    nodeRevisions,
-    events,
+    nodeRevisions: nodeRevisions.filter((r) => !idle.has(`node:${r.node.id}`)),
+    events: events.filter((e) => !idle.has(`${e.entityType}:${e.entityId}`)),
   };
 }
