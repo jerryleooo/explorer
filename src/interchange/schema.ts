@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import {
+  CLAIM_BASES,
   CLAIM_ORIGINS,
   EDGE_TYPES,
   GENERATION_TYPES,
@@ -67,11 +68,15 @@ const body = z.string().max(L.bodyChars);
 const confidence = z.number().min(0).max(1).nullable();
 const coordinate = z.number().finite().nullable();
 
-export const claimAttributionSchema = z.strictObject({
+/** The claim attribution an author may declare (a Patch): never a `basis`, which only the writer assigns (#3). */
+export const claimAttributionDeclaredSchema = z.strictObject({
   origin: claimOrigin,
   speaker: z.string().max(L.speakerChars).nullable(),
   evidence: z.string().max(L.evidenceChars).nullable(),
 });
+
+/** Persisted attribution of a node or anchor: `basis` records how it was determined; absent means `legacy` (#3 S3). */
+export const claimAttributionSchema = claimAttributionDeclaredSchema.extend({ basis: z.enum(CLAIM_BASES).optional() }).strict();
 
 export const sourceAnchorSchema = z.strictObject({
   lineStart: z.number().int().min(0),
@@ -168,6 +173,11 @@ export const sourceRecordSchema = z.strictObject({
   name: z.string().max(L.titleChars * 4),
   content: z.string().max(L.sourceChars),
   contentHash: digestSchema,
+  /** Optional citation details (#3 S3), as of the snapshot's revision. Stored only; never fetched. */
+  author: z.string().max(L.titleChars * 4).nullable().optional(),
+  publisher: z.string().max(L.titleChars * 4).nullable().optional(),
+  originalUrl: z.string().max(2048).nullable().optional(),
+  publishedAt: z.string().max(80).nullable().optional(),
   createdAt: timestampSchema,
 });
 
@@ -220,6 +230,8 @@ export const snapshotSchema = z.strictObject({
     historyComplete: z.boolean(),
   }),
   scope: scopeSchema.nullable(),
+  /** How source details were resolved (#3 §7): `fixed` per revision, or `live` with the cutoff that replays it. */
+  sourceMetadata: z.strictObject({ mode: z.enum(["fixed", "live"]), cutoff: z.record(idSchema, z.number().int().min(0)) }),
   nodes: z.array(nodeRecordSchema),
   edges: z.array(edgeRecordSchema),
   boundary: z.array(boundaryRefSchema),
@@ -246,7 +258,7 @@ const knowledgeSet = z.strictObject({
   stopNote: z.string().max(L.bodyChars).nullable().optional(),
   confidence: confidence.optional(),
   domain: z.string().max(L.titleChars).optional(),
-  claimAttribution: claimAttributionSchema.optional(),
+  claimAttribution: claimAttributionDeclaredSchema.optional(),
   sourceRefs: z.array(idSchema).optional(),
 });
 
@@ -269,7 +281,7 @@ export const draftNodeSchema = z.strictObject({
   stopNote: z.string().max(L.bodyChars).nullable().optional(),
   generationType: generationType.optional(),
   anchor: sourceAnchorSchema.nullable().optional(),
-  claimAttribution: claimAttributionSchema.partial().optional(),
+  claimAttribution: claimAttributionDeclaredSchema.partial().optional(),
   frontier: frontierKnowledge.partial().nullable().optional(),
   x: coordinate.optional(),
   y: coordinate.optional(),
@@ -308,7 +320,7 @@ export const patchOpSchema = z.discriminatedUnion("kind", [
     nodeId: refSchema,
     sourceId: idSchema.optional(),
     anchor: sourceAnchorSchema.nullable().optional(),
-    claimAttribution: claimAttributionSchema.partial().optional(),
+    claimAttribution: claimAttributionDeclaredSchema.partial().optional(),
   }),
   z.strictObject({ kind: z.literal("set_frontier"), nodeId: refSchema, set: frontierKnowledge, expect: frontierKnowledge.nullable().optional() }),
   z.strictObject({ kind: z.literal("clear_frontier"), nodeId: refSchema, expect: frontierKnowledge.optional() }),

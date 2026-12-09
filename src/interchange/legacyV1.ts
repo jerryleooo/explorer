@@ -32,7 +32,7 @@ export interface LegacySnapshot {
 }
 
 /** Keys added by #6 on top of `version: 1`; the v1 reader ignores them and says so (§4.7). */
-const ADDITIVE_KEYS = ["graphRevisions", "revisionChanges", "proposalOperations", "proposalReviewLog", "sourceAnchors", "cursors"] as const;
+const ADDITIVE_KEYS = ["sourceMetadataChanges", "graphRevisions", "revisionChanges", "proposalOperations", "proposalReviewLog", "sourceAnchors", "cursors"] as const;
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row => (typeof value === "object" && value !== null ? (value as Row) : {});
@@ -145,6 +145,10 @@ export async function convertLegacyV1(
       id: source.id,
       kind: source.kind,
       origin: source.origin ?? "unknown",
+      author: source.author ?? null,
+      publisher: source.publisher ?? null,
+      originalUrl: source.originalUrl ?? null,
+      publishedAt: source.publishedAt ?? null,
       name: source.name,
       content,
       contentHash: await contentHashOf(content),

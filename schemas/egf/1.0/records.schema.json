@@ -108,6 +108,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "source",
+                "content",
+                "model",
+                "generated",
+                "human",
+                "merge",
+                "legacy"
+              ]
             }
           },
           "required": [
@@ -710,6 +722,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "source",
+                "content",
+                "model",
+                "generated",
+                "human",
+                "merge",
+                "legacy"
+              ]
             }
           },
           "required": [
@@ -771,6 +795,50 @@
         "contentHash": {
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "author": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publisher": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "originalUrl": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publishedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "createdAt": {
           "type": "string",

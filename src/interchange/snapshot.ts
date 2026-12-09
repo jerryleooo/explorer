@@ -1,5 +1,5 @@
 /** Pure Snapshot construction from an accepted graph at one revision (spec §4.2.1). No I/O, no clock unless `now` is passed. */
-import type { Authorship, EdgeType, ExplorationEdge, ExplorationNode, Graph, GenerationType, NodeSourceAnchor, Source } from "../domain/types";
+import type { Authorship, EdgeType, ExplorationEdge, ExplorationNode, Graph, GenerationType, NodeSourceAnchor, Source, SourceMetadataSnapshot } from "../domain/types";
 import { artifactDigest, contentHashOf } from "./canonical";
 import {
   EGF_FORMAT,
@@ -14,7 +14,7 @@ import {
   type SourceRecord,
 } from "./schema";
 
-export const GENERATOR = { name: "explorer", version: "0.1.0", schemaLevel: "0005" } as const;
+export const GENERATOR = { name: "explorer", version: "0.1.0", schemaLevel: "0007" } as const;
 
 export type LayoutMode = "none" | "live" | "historical-hint";
 
@@ -37,6 +37,8 @@ export interface SnapshotInput {
   graph: Graph;
   anchors: NodeSourceAnchor[];
   sources: Source[];
+  /** Source details as of the revision (#3 §7); overrides the live columns of `sources`. */
+  sourceMetadata: SourceMetadataSnapshot;
   scope?: ScopeRequest | null;
   layout?: LayoutMode;
   /** Placement per node id for `layout: "live"` (the live node columns); `graph` supplies hints otherwise. */
@@ -191,19 +193,27 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
     if (node.provenance.sourceId) referenced.add(node.provenance.sourceId);
   }
   anchors.forEach((a) => referenced.add(a.sourceId));
+  const metadata = new Map(input.sourceMetadata.sources.map((m) => [m.id, m]));
   const sources: SourceRecord[] = [];
   for (const source of input.sources) {
     if (!referenced.has(source.id)) continue;
-    sources.push({
+    const details = metadata.get(source.id);
+    const record: SourceRecord = {
       id: source.id,
       kind: source.kind,
-      origin: source.origin,
+      origin: details?.origin ?? source.origin,
       name: source.name,
       content: source.content,
       contentHash: await contentHashOf(source.content),
       createdAt: source.createdAt,
-    });
+    };
+    // Details as of the revision win outright (a correction to null is a value); the live columns are only a fallback.
+    const pick = <K extends "author" | "publisher" | "originalUrl" | "publishedAt">(key: K): string | null => (details ? details[key] : (source[key] ?? null));
+    Object.assign(record, { author: pick("author"), publisher: pick("publisher"), originalUrl: pick("originalUrl"), publishedAt: pick("publishedAt") });
+    sources.push(record);
   }
+  const cutoff: Record<string, number> = {};
+  for (const source of sources) cutoff[source.id] = input.sourceMetadata.sourceMetadataCutoff[source.id] ?? 0;
 
   const scope: Scope | null = scoped
     ? {
@@ -226,6 +236,7 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
     ...(input.deterministic ? {} : { generatedAt: (input.now ?? new Date()).toISOString() }),
     revision: { namespace: input.namespace, ...input.revision },
     scope,
+    sourceMetadata: { mode: input.sourceMetadata.mode, cutoff },
     nodes: nodes.map((n) => nodeRecord(n, layout, input.livePlacements)).sort(byId),
     edges: edges.sort(byId),
     boundary: boundary.sort((a, b) => byId(a.edge, b.edge)),

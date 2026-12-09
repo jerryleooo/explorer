@@ -103,3 +103,60 @@ describe.each(drivers)("snapshot export (%s)", (_name, create) => {
     expect(JSON.parse(canonicalize(snapshot))).toEqual(JSON.parse(JSON.stringify(snapshot)));
   });
 });
+
+describe.each(drivers)("snapshot export carries #3 attribution state (%s)", (_name, create) => {
+  const setup = async () => {
+    const db = create();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphF(repo);
+    return { repo, seed, deps: { repo, namespaces: new SqlNamespaceStore(db) } };
+  };
+
+  it("carries claim attribution basis as of the revision and reads it back as valid", async () => {
+    const { repo, seed, deps } = await setup();
+    const before = seed.headSeq;
+    await repo.updateNode(seed.ids.a!, { claimAttribution: { origin: "external", speaker: "Analyst" }, attributionReason: "fixing" });
+    const after = (await repo.getHead()).seq;
+    expect(after).toBeGreaterThan(before);
+    const old = await exportSnapshot(deps, { revision: before, deterministic: true });
+    const now = await exportSnapshot(deps, { revision: after, deterministic: true });
+    const oldNode = old.nodes.find((n) => n.id === seed.ids.a)!;
+    const newNode = now.nodes.find((n) => n.id === seed.ids.a)!;
+    expect(oldNode.claimAttribution.basis).not.toBe("human");
+    expect(newNode.claimAttribution).toMatchObject({ origin: "external", speaker: "Analyst", basis: "human" });
+    const result = await validateArtifact(prettyCanonical(now));
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("C6a: fixed snapshots never drift, live ones record a cutoff that replays them", async () => {
+    const { repo, seed, deps } = await setup();
+    const sourceId = seed.sourceIds.external;
+    const r = seed.headSeq;
+    await repo.updateSource(sourceId, { origin: "personal", author: "First" });
+    const fixedBefore = prettyCanonical(await exportSnapshot(deps, { revision: r, deterministic: true }));
+    await repo.updateSource(sourceId, { author: "Second" });
+    const fixedAfter = prettyCanonical(await exportSnapshot(deps, { revision: r, deterministic: true }));
+    expect(fixedAfter).toBe(fixedBefore);
+    const fixed = JSON.parse(fixedAfter) as { sourceMetadata: { mode: string }; sources: Array<{ id: string; origin: string; author: string | null }> };
+    expect(fixed.sourceMetadata.mode).toBe("fixed");
+    expect(fixed.sources.find((s) => s.id === sourceId)).toMatchObject({ origin: "external", author: null });
+
+    const live = await exportSnapshot(deps, { revision: "head", deterministic: true });
+    expect(live.sourceMetadata.mode).toBe("live");
+    expect(live.sources.find((s) => s.id === sourceId)).toMatchObject({ origin: "personal", author: "Second" });
+    expect(live.sourceMetadata.cutoff[sourceId]).toBe(2);
+
+    await repo.updateSource(sourceId, { author: "Third" });
+    const replay = await exportSnapshot(deps, { revision: live.revision.seq, sourceMetadataCutoff: live.sourceMetadata.cutoff, deterministic: true });
+    expect(prettyCanonical(replay)).toBe(prettyCanonical(live));
+    await expect(exportSnapshot(deps, { revision: live.revision.seq, sourceMetadataCutoff: { [sourceId]: 99 } })).rejects.toThrow(/does not exist/);
+  });
+
+  it("live layout comes from the Hybrid Map placements, not the stale node columns", async () => {
+    const { repo, seed, deps } = await setup();
+    const node = (await repo.getGraph()).nodes.find((n) => n.id === seed.ids.b)!;
+    await repo.setNodeLayout(node.id, { change: { x: 4000, y: 4100 }, expect: { x: node.x, y: node.y, pinned: node.pinned } });
+    const live = await exportSnapshot(deps, { revision: "head", layout: true, deterministic: true });
+    expect(live.nodes.find((n) => n.id === seed.ids.b)!.layout).toEqual({ x: 4000, y: 4100, pinned: false });
+  });
+});

@@ -1,5 +1,7 @@
 /** Snapshot export over the repository port (spec §5.1). Reads only; the one write is the lazily minted lineage namespace. */
 import { ConflictError, UnprocessableError, ValidationError, type GraphRepository } from "../domain/repository";
+import { HYBRID_MAP } from "../domain/spatial";
+import { isSchemaMigrationError } from "../storage/sql";
 import type { EdgeType } from "../domain/types";
 import { EDGE_TYPES } from "../domain/types";
 import { buildSnapshot, UnknownScopeRootError, type ScopeRequest } from "./snapshot";
@@ -11,8 +13,10 @@ export interface NamespaceStore {
 }
 
 export interface SnapshotExportParams {
-  /** A concrete revision `seq`, or "head". */
+  /** A concrete revision `seq` (fixed source details) or "head" (live). */
   revision: number | "head";
+  /** Replays a live export of `revision`: source details per source at the recorded correction number (#3 §7). */
+  sourceMetadataCutoff?: Record<string, number>;
   roots?: string[];
   depth?: number;
   domains?: string[];
@@ -43,6 +47,18 @@ export function parseSnapshotQuery(get: (name: string) => string | undefined, ge
   }
   const edgeTypes = list("edgeType");
   for (const type of edgeTypes) if (!(EDGE_TYPES as readonly string[]).includes(type)) throw new ValidationError(`unknown edgeType ${type}`);
+  let sourceMetadataCutoff: Record<string, number> | undefined;
+  const cutoffRaw = get("sourceMetadataCutoff");
+  if (cutoffRaw !== undefined) {
+    if (revision === "head") throw new ValidationError("sourceMetadataCutoff needs an explicit revision");
+    try {
+      const parsed: unknown = JSON.parse(cutoffRaw);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
+      sourceMetadataCutoff = parsed as Record<string, number>;
+    } catch {
+      throw new ValidationError("sourceMetadataCutoff must be a JSON object of source id to correction number");
+    }
+  }
   const flag = (name: string) => {
     const raw = get(name);
     if (raw === undefined) return false;
@@ -53,6 +69,7 @@ export function parseSnapshotQuery(get: (name: string) => string | undefined, ge
   if ((depth !== undefined || edgeTypes.length > 0) && roots.length === 0) throw new ValidationError("depth and edgeType need at least one root");
   return {
     revision,
+    sourceMetadataCutoff,
     roots: roots.length > 0 ? roots : undefined,
     depth,
     domains: domains.length > 0 ? domains : undefined,
@@ -76,16 +93,18 @@ export async function exportSnapshot(
     const head = await repo.getHead();
     const seq = params.revision === "head" ? head.seq : params.revision;
     if (seq > head.seq) throw new UnprocessableError(`unknown revision ${seq}`, "INVALID_REVISION");
-    const [namespace, sources, at, row, livePlacements] = await Promise.all([
+    const [namespace, sources, at, row, livePlacements, sourceMetadata] = await Promise.all([
       namespaces.getOrCreateNamespace(),
       repo.listSources(),
       repo.getGraphAt(seq),
       repo.listGraphRevisions({ beforeSeq: seq + 1, limit: 1 }),
-      live ? repo.getGraph().then((g) => new Map(g.nodes.map((n) => [n.id, { x: n.x, y: n.y, pinned: n.pinned }]))) : Promise.resolve(undefined),
+      live ? readLivePlacements(repo) : Promise.resolve(undefined),
+      // `head` is live; a named revision is fixed; a named revision with a cutoff replays a live export.
+      repo.getSourceMetadataAt(params.revision === "head" ? {} : { revision: seq, sourceMetadataCutoff: params.sourceMetadataCutoff }),
     ]);
     const revision = row[0];
     if (!revision || revision.seq !== seq) throw new UnprocessableError(`unknown revision ${seq}`, "INVALID_REVISION");
-    if (params.revision === "head" && (await repo.getHead()).seq !== seq) continue;
+    if (params.revision === "head" && ((await repo.getHead()).seq !== seq || sourceMetadata.revision !== seq)) continue;
 
     const scope: ScopeRequest | null = params.roots
       ? { rootNodeIds: params.roots, depth: params.depth ?? DEFAULT_SCOPE_DEPTH, domains: params.domains ?? null, edgeTypes: params.edgeTypes ?? null }
@@ -99,6 +118,7 @@ export async function exportSnapshot(
         graph: { nodes: at.nodes, edges: at.edges },
         anchors: at.anchors,
         sources,
+        sourceMetadata,
         scope,
         layout: !params.layout ? "none" : live ? "live" : "historical-hint",
         livePlacements,
@@ -111,4 +131,29 @@ export async function exportSnapshot(
     }
   }
   throw new ConflictError("the graph kept changing while exporting; retry", "HEAD_MOVED");
+}
+
+/**
+ * The live Hybrid Map placements (#8): the view state a head export carries. Read page by page under #8's
+ * snapshot token; a layout write in between invalidates the token, so the read restarts instead of mixing states.
+ * Without the #8 tables the node columns would be stale or absent, so nodes then carry no layout.
+ */
+async function readLivePlacements(repo: GraphRepository): Promise<Map<string, { x: number | null; y: number | null; pinned: boolean }>> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const out = new Map<string, { x: number | null; y: number | null; pinned: boolean }>();
+    let cursor: string | undefined;
+    try {
+      do {
+        const page = await repo.getPlacements({ viewId: HYBRID_MAP, cursor, limit: 500 });
+        for (const item of page.items) out.set(item.id, { x: item.x, y: item.y, pinned: item.pinned });
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      return out;
+    } catch (error) {
+      if (isSchemaMigrationError(error)) return out;
+      if (error instanceof ConflictError && error.code === ("STALE_LAYOUT" as string)) continue;
+      throw error;
+    }
+  }
+  throw new ConflictError("the map layout kept changing while exporting; retry", "HEAD_MOVED");
 }

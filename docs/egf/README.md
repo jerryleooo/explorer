@@ -29,24 +29,30 @@ Strings are preserved exactly (no Unicode normalization); lone surrogates and in
 
 ## Snapshot
 
-`GET /api/interchange/snapshot?revision=<seq|head>&root=<id>&depth=<0..5>&domain=<d>&edgeType=<t>&layout=0|1&deterministic=0|1`
+`GET /api/interchange/snapshot?revision=<seq|head>&sourceMetadataCutoff=<json>&root=<id>&depth=<0..5>&domain=<d>&edgeType=<t>&layout=0|1&deterministic=0|1`
 or `pnpm egf export snapshot --db <sqlite file> …`. The accepted graph at one revision, whole or scoped.
 
 | Block | Records |
 | --- | --- |
 | `revision` | `{ namespace, seq, revisionId, historyComplete }` |
 | `scope` | `null` or `{ rootNodeIds, depth, domains, edgeTypes }` |
+| `sourceMetadata` | `{ mode: "fixed"\|"live", cutoff: { [sourceId]: correctionNumber } }` — how source details were resolved (below) |
 | `nodes` | `{ id, type, title, body, status, stopNote, confidence, domain, sourceRefs, claimAttribution, attribution, createdAt, updatedAt, layout? }` |
 | `edges` | `{ id, sourceId, targetId, type, metadata, attribution, createdAt }` (parallel edges are separate records) |
 | `boundary` | `{ edge, outside: { nodeId, type, title, domain, side } }` — edges crossing the scope; the outside node is only a stub |
 | `frontiers` | `{ nodeId, potential, uncertainty, nextAction, blockedBy, reopenCondition, lastExploredAt, authorship, generationType, approvedByHuman }` |
 | `anchors` | `{ id, nodeId, sourceId, lineStart, lineEnd, quote, claimAttribution, createdAt }` (additional evidence anchors; the primary anchor stays in `attribution.provenance.anchor`) |
-| `sources` | `{ id, kind, origin, name, content, contentHash, createdAt }`; `contentHash` is `sha256:` of the exact UTF-8 text and is recomputed by readers |
+| `sources` | `{ id, kind, origin, name, content, contentHash, createdAt }`; `contentHash` is `sha256:` of the exact UTF-8 text and is recomputed by readers; `origin` and the optional citation details `author`, `publisher`, `originalUrl`, `publishedAt` (never fetched) are as of the revision |
 
 Records are sorted by ID so equal content gives equal bytes. Drafts and proposals are never exported by a Snapshot.
 
-**Layout** (`layout=1`) is view state, never knowledge. `revision=head` carries the live placement
-(`features: ["layout:live"]`); an explicit revision carries the position hint recorded in that revision's change
+**Source details** follow #3 §7: naming `revision=r` is **fixed** (baseline plus corrections committed with or before `r`, so it
+never drifts, even when `r` is head); `revision=head` (or no `revision`) is **live** (current values) and records the
+`cutoff` per source. Passing `revision=r` together with `sourceMetadataCutoff={…}` replays a live export byte for byte;
+a cutoff that does not exist or postdates `r` is a `400`. A snapshot carries no correction history.
+
+**Layout** (`layout=1`) is view state, never knowledge. `revision=head` carries the live Hybrid Map placement of #8
+(`features: ["layout:live"]`, read under the placement snapshot token); an explicit revision carries the position hint recorded in that revision's change
 rows (`"layout:historical-hint"`) and never reads later placements, so exporting revision *r*, dragging nodes and
 exporting *r* again is byte-identical.
 
@@ -91,6 +97,9 @@ stubs; and a patch.
 
 - The historical-layout fallback for nodes without a recorded hint (#8 §4.3 ghost cascade) is not on `main`; such
   nodes simply carry no `layout`.
+- Source metadata history before the attribution-correction migration reads each source at its baseline; the snapshot
+  does not yet label that as incomplete beyond `revision.historyComplete`.
 - `FrontierRecord` has no `createdAt`: the domain model does not carry it, so it cannot be exported faithfully. The
   Workspace Archive will carry the raw row.
+- A Patch can only declare `origin`/`speaker`/`evidence`; `basis` is writer-assigned and rejected as an unknown field.
 - The #6 request parser is hand-written (not zod); `PATCH_OP_KINDS` and a parity test keep both in step.

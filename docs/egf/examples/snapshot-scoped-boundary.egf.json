@@ -29,7 +29,7 @@
       }
     }
   ],
-  "contentDigest": "sha256:44cb819fb86e57ce253fc111bc9f4bf412de0c365914472c4f423d8a16c3e29e",
+  "contentDigest": "sha256:a9f10bd29ae4c0800497e9166ddcea1f62ccd3776469ffd5783456f0d335495c",
   "edges": [
     {
       "attribution": {
@@ -56,7 +56,7 @@
   "frontiers": [],
   "generator": {
     "name": "explorer",
-    "schemaLevel": "0005",
+    "schemaLevel": "0007",
     "version": "0.1.0"
   },
   "kind": "snapshot",
@@ -75,6 +75,7 @@
       },
       "body": "第一行\n第二行 with \"quotes\" and emoji 🧠\n  indented",
       "claimAttribution": {
+        "basis": "human",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -103,6 +104,7 @@
       },
       "body": "",
       "claimAttribution": {
+        "basis": "human",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -134,6 +136,10 @@
     "rootNodeIds": [
       "id-00023"
     ]
+  },
+  "sourceMetadata": {
+    "cutoff": {},
+    "mode": "live"
   },
   "sources": []
 }

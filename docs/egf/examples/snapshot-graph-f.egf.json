@@ -16,7 +16,7 @@
     }
   ],
   "boundary": [],
-  "contentDigest": "sha256:4aa4b822c92cfda162863b6e34ca6e1931e9cceac5681fb754941b1394a6000d",
+  "contentDigest": "sha256:df6686f03cea5436bf77ec65e87a70f0e15a2454c77272e516a1e0edd87d9b96",
   "edges": [
     {
       "attribution": {
@@ -202,7 +202,7 @@
   ],
   "generator": {
     "name": "explorer",
-    "schemaLevel": "0005",
+    "schemaLevel": "0007",
     "version": "0.1.0"
   },
   "kind": "snapshot",
@@ -308,6 +308,7 @@
       },
       "body": "第一行\n第二行 with \"quotes\" and emoji 🧠\n  indented",
       "claimAttribution": {
+        "basis": "human",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -342,6 +343,7 @@
       },
       "body": "Edited body 𝒳",
       "claimAttribution": {
+        "basis": "merge",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -375,6 +377,7 @@
       },
       "body": "",
       "claimAttribution": {
+        "basis": "human",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -408,6 +411,7 @@
       },
       "body": "",
       "claimAttribution": {
+        "basis": "human",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -441,6 +445,7 @@
       },
       "body": "",
       "claimAttribution": {
+        "basis": "human",
         "evidence": null,
         "origin": "personal",
         "speaker": null
@@ -471,24 +476,39 @@
     "seq": 24
   },
   "scope": null,
+  "sourceMetadata": {
+    "cutoff": {
+      "id-00052": 0,
+      "id-00063": 0
+    },
+    "mode": "live"
+  },
   "sources": [
     {
+      "author": null,
       "content": "> Analyst: CoWoS is fully booked\nsecond line",
       "contentHash": "sha256:2103e9fc69f384f8375c85650a40874cef7df654fb4ab975360b8069dddeb15f",
       "createdAt": "2026-01-01T00:00:14.000Z",
       "id": "id-00052",
       "kind": "markdown",
       "name": "semi-note.md",
-      "origin": "external"
+      "origin": "external",
+      "originalUrl": null,
+      "publishedAt": null,
+      "publisher": null
     },
     {
+      "author": null,
       "content": "I think packaging is NOT the limit\nbecause of 台积电 expansion",
       "contentHash": "sha256:7fef075f31488dcf34a4019ece6e0d60aabe4a688958569aa1f96399dc0e9ffc",
       "createdAt": "2026-01-01T00:00:17.000Z",
       "id": "id-00063",
       "kind": "text",
       "name": "my-notes.txt",
-      "origin": "personal"
+      "origin": "personal",
+      "originalUrl": null,
+      "publishedAt": null,
+      "publisher": null
     }
   ]
 }

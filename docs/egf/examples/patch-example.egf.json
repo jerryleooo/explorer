@@ -4,13 +4,13 @@
     "revisionId": "id-00122",
     "seq": 24
   },
-  "contentDigest": "sha256:d42e3cd0895634da48b921d8f8713ebf569e4ed24d62e7c200202026d7db944d",
+  "contentDigest": "sha256:556212a5d62718f05b9714cde8760c26d3d58f66d32735fdb7cecd89084e7b0b",
   "features": [],
   "format": "explorer-graph",
   "formatVersion": "1.0",
   "generator": {
     "name": "explorer",
-    "schemaLevel": "0005",
+    "schemaLevel": "0007",
     "version": "0.1.0"
   },
   "kind": "patch",
