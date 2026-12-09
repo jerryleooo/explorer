@@ -486,7 +486,7 @@ describe("review hardening", () => {
     expect(result.diagnostics[0]).toMatchObject({ code: "LIMIT_EXCEEDED", limit: { name: "archiveEntryBytes" } });
     expect(grown).toBeLessThan(48 * 1024 * 1024);
     expect(Date.now() - started).toBeLessThan(20_000); // generous: the suite runs in parallel; the point is bounded work, not speed
-  });
+  }, 60_000); // building the 120 MiB level-9 fixture alone can exceed vitest's 5 s default when the files run in parallel
 
   it("only delivers a ZIP its own reader accepts: highly compressible archives are stored, oversize ones are 413", async () => {
     const { db, deps } = await setup();

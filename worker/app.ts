@@ -17,6 +17,9 @@ import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
 import { importSource } from "../src/import/importSource";
+import { RetrievalError } from "../src/retrieval/errors";
+import { GraphQueryService } from "../src/retrieval/service";
+import type { QueryContext } from "../src/retrieval/types";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
@@ -127,6 +130,7 @@ app.use(async (c, next) => {
 
 app.onError((err, c) => {
   if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
+  if (err instanceof RetrievalError) return c.json({ error: err.code, code: err.code, ...err.details }, err.status as 400);
   if (err instanceof ConversationError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, err.status);
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
@@ -425,6 +429,20 @@ app.post("/conversation/turns/:id/retry", async (c) => {
   return replayed ? c.json({ turn, replayed: true }, 200) : c.json({ turn }, 201);
 });
 app.post("/conversation/turns/:id/cancel", async (c) => c.json({ turn: await turns(c).cancel(c.req.param("id")) }));
+
+// Graph-aware retrieval (#20). The trusted context comes from the shared access seam, never from the request body.
+const queryContext = (c: Context<AppEnv>): QueryContext => ({ workspaceId: c.var.access.workspaceId, principal: { kind: "user", id: c.var.access.actor } });
+async function graphBody(c: Context<AppEnv>): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json().catch(() => null);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new RetrievalError("INVALID_QUERY", { field: "body" });
+  return body as Record<string, unknown>;
+}
+const graphService = (c: Context<AppEnv>) => new GraphQueryService(new D1SqlDatabase(c.env.DB), { log: (line) => console.log(JSON.stringify(line)) });
+app.post("/graph/search", async (c) => c.json(await graphService(c).search(queryContext(c), (await graphBody(c)) as never)));
+app.post("/graph/context", async (c) => c.json(await graphService(c).retrieveContext(queryContext(c), (await graphBody(c)) as never)));
+app.post("/graph/nodes", async (c) => c.json(await graphService(c).getNodes(queryContext(c), (await graphBody(c)) as never)));
+app.post("/graph/neighborhood", async (c) => c.json(await graphService(c).getNeighborhood(queryContext(c), (await graphBody(c)) as never)));
+app.post("/graph/evidence", async (c) => c.json(await graphService(c).getEvidence(queryContext(c), (await graphBody(c)) as never)));
 
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));

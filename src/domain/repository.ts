@@ -55,6 +55,11 @@ export interface NewProposal {
   attachTo?: { nodeId: string; edgeType: EdgeType };
   inputKind?: ProposalInputKind;
   receipt?: CreationReceipt;
+  /**
+   * The revision the extractor was shown (#20 §10.3). If the head has moved by the time the proposal is created, the
+   * request fails with `HEAD_MOVED` instead of recording a newer input base than the bytes the producer saw.
+   */
+  expectedBaseSeq?: number;
 }
 
 /** Identity of a keyed submission, written in the same batch as the proposal (§4.1.1). */

@@ -207,6 +207,10 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   interchange_job_steps: "operational log of this database",
   map_layout_guards: "transient compare-and-set rows, empty outside a batch",
   conversation_thread_locks: "transient lock; export refuses while one exists",
+  graph_search_terms: "derived lexical index (#20); rebuilt from accepted nodes by the index writer, not knowledge",
+  graph_search_index_state: "derived index cursor and lease (#20); an imported workspace starts uninitialized and is rebuilt",
+  graph_search_index_fence: "derived index write fence (#20); not knowledge",
+  graph_source_lines: "derived line-offset index of source text (#20); rebuilt from sources.content, not knowledge",
   workspaces: "workspace registry; its namespace is the manifest namespace, the rest is bookkeeping of this database",
 };
 

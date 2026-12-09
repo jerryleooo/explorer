@@ -88,6 +88,22 @@ Implementation status, the migration reverse script and what is blocked: `docs/c
 `pnpm build` use `wrangler.jsonc` (entry `worker/index.ts`), which **always** verifies the Cloudflare Access assertion
 and answers `503 AUTH_NOT_CONFIGURED` when it is not configured. Never deploy with `wrangler.dev.jsonc`.
 
+### Graph-aware context retrieval (#20)
+
+Import, explore-next and `POST /api/graph/{search,context,nodes,neighborhood,evidence}` read a bounded, revision-pinned
+slice of the accepted graph through `src/retrieval/` (design: `docs/spec-graph-context-retrieval.md`). The lexical index
+is derived data in `graph_search_*` tables (migration `0009`) and is kept current by the write paths.
+
+```bash
+pnpm search:rebuild:local              # build/refresh the index of the local wrangler D1, with no step limit
+pnpm accept:retrieval [--driver node|d1shim|local-d1]   # spec §13.3 scenarios S1–S4 (+ exact bytes); artifacts/accept-retrieval/<driver>/
+pnpm bench:retrieval [--driver …] [--runs 30]           # first-400 baseline vs bounded retrieval; artifacts/bench-retrieval/<driver>.json
+pnpm gen:expectations                  # regenerates tests/fixtures/retrieval/expectations.v1.json from the seeded fixture
+```
+
+`local-d1` starts `wrangler dev --local` (the dev entry, fixed local identity) on a throw-away state directory; it never
+touches a Cloudflare account, resource or remote database.
+
 To enable AI extraction locally, put the agentaab runtime settings in `.dev.vars` (git-ignored):
 
 ```

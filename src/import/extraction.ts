@@ -13,6 +13,7 @@ import {
   type SourceKind,
   type SourceOrigin,
 } from "../domain/types";
+import { splitLines } from "../retrieval/sourceLines";
 
 export interface ExtractionInput {
   source: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string };
@@ -27,8 +28,9 @@ export interface GraphExtractor {
   extract(input: ExtractionInput): Promise<Extraction>;
 }
 
+/** LF separates lines and one trailing CR per line is dropped (CRLF); a lone CR is not a line break. */
 export function sourceLines(content: string): string[] {
-  return content.replace(/\r\n?/g, "\n").split("\n");
+  return splitLines(content);
 }
 
 /** Prefixes each line with its 1-based number so an extractor can cite exact anchors. */
@@ -39,7 +41,7 @@ export function numberLines(content: string): string {
 }
 
 const MAX_TITLE = 280;
-const MAX_QUOTE = 600;
+export const MAX_QUOTE = 600;
 const MAX_SPEAKER = 120;
 const MAX_EVIDENCE = 240;
 
@@ -86,6 +88,11 @@ export function sanitizeExtraction(raw: Extraction, content: string, existingIds
   return { ...raw, domain: raw.domain.trim(), nodes, edges, mergeCandidates };
 }
 
+/** The one rule that turns cited lines into an anchor quote; evidence verification uses the same function. */
+export function quoteOfLines(lines: readonly string[]): string {
+  return lines.join("\n").trim().slice(0, MAX_QUOTE);
+}
+
 export function resolveAnchor(anchor: SourceAnchor, lines: string[]): SourceAnchor | null {
   let start = Math.trunc(anchor.lineStart);
   let end = Math.trunc(anchor.lineEnd);
@@ -95,7 +102,7 @@ export function resolveAnchor(anchor: SourceAnchor, lines: string[]): SourceAnch
     start = end = found + 1;
   }
   end = clamp(Number.isFinite(end) && end >= start ? end : start, start, lines.length);
-  const quote = lines.slice(start - 1, end).join("\n").trim().slice(0, MAX_QUOTE);
+  const quote = quoteOfLines(lines.slice(start - 1, end));
   return { lineStart: start, lineEnd: end, quote };
 }
 

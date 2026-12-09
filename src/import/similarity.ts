@@ -1,11 +1,12 @@
 import type { ExplorationNode, ExtractedNode } from "../domain/types";
+import { cjkRuns, latinWords, normalizeText } from "../retrieval/tokenize";
 
 /** Latin words plus CJK character bigrams, so Chinese titles compare sensibly without a tokenizer. */
 export function tokens(text: string): Set<string> {
   const out = new Set<string>();
-  const lower = text.toLowerCase();
-  for (const word of lower.match(/[a-z0-9]+/g) ?? []) if (word.length > 1 && !STOPWORDS.has(word)) out.add(word);
-  for (const run of lower.match(/[㐀-鿿]+/g) ?? []) {
+  const normalized = normalizeText(text);
+  for (const word of latinWords(normalized)) out.add(word);
+  for (const run of cjkRuns(normalized)) {
     if (run.length === 1) out.add(run);
     for (let i = 0; i < run.length - 1; i++) out.add(run.slice(i, i + 2));
   }
@@ -33,7 +34,7 @@ export interface LexicalMatch {
 }
 
 /** Best existing match per extracted node, for "possible merge" review. Conservative by design. */
-export function lexicalMergeCandidates(extracted: ExtractedNode[], existing: ExplorationNode[], threshold = 0.6): LexicalMatch[] {
+export function lexicalMergeCandidates(extracted: ExtractedNode[], existing: Array<Pick<ExplorationNode, "id" | "title">>, threshold = 0.6): LexicalMatch[] {
   const matches: LexicalMatch[] = [];
   for (const node of extracted) {
     let best: LexicalMatch | null = null;
@@ -47,5 +48,3 @@ export function lexicalMergeCandidates(extracted: ExtractedNode[], existing: Exp
   }
   return matches;
 }
-
-const STOPWORDS = new Set(["the", "a", "an", "of", "to", "in", "on", "and", "or", "is", "are", "for", "with", "does", "do", "why", "how", "what"]);

@@ -224,6 +224,8 @@ export interface ExtractorInfo {
   capabilityVersion: string;
   model?: string;
   traceId?: string;
+  /** Set to "unavailable" when the search index could not serve merge-candidate search (#20 §10.3). */
+  mergeCandidates?: "unavailable";
 }
 
 export interface MergeCandidate {

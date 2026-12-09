@@ -581,6 +581,9 @@ describe("A3: legacy migration 0001+0002 -> 0003, explicit/unspecified origins, 
       async first<T>(sql: string, params: SqlValue[] = []) {
         return (rawDb.prepare(sql).get(...params) as T | undefined) ?? null;
       },
+      async readBatch(statements: SqlStatement[]) {
+        return statements.map((s) => ({ rows: rawDb.prepare(s.sql).all(...(s.params ?? [])) as unknown[], rowsRead: null }));
+      },
       async readSnapshot(statements: SqlStatement[]) {
         return statements.map((s) => rawDb.prepare(s.sql).all(...(s.params ?? [])) as Array<Record<string, unknown>>);
       },
