@@ -51,6 +51,8 @@ src/domain/     types, GraphRepository port, pure graph/frontier logic
 src/import/     extraction port + contract, agentaab and structural extractors, sanitising, merge matching
 capability/     generated agentaab Single Agent definition for extract-exploration-graph
 src/storage/    SqlGraphRepository over a tiny SqlDatabase port + D1 adapter
+src/layout/     pure, deterministic map layout (docs/spec-natural-exploration-map.md); not wired to the canvas yet
+prototypes/     layout candidate comparison page, run by `pnpm exec playwright test`
 migrations/     plain SQLite-subset schema (D1 now, local SQLite for a future Tauri app)
 ```
 
