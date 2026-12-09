@@ -5,7 +5,12 @@ import { isSchemaMigrationError } from "../storage/sql";
 import type { EdgeType } from "../domain/types";
 import { EDGE_TYPES } from "../domain/types";
 import { buildSnapshot, UnknownScopeRootError, type ScopeRequest } from "./snapshot";
+import { prettyCanonical } from "./canonical";
+import { boundDiagnostics } from "./diagnostics";
+import { LimitExceededError } from "./errors";
+import { API_LIMITS, type InterchangeLimits } from "./limits";
 import type { Snapshot } from "./schema";
+import { validateArtifact } from "./validate";
 
 /** Source of the stable lineage namespace of one workspace (spec §2). */
 export interface NamespaceStore {
@@ -156,4 +161,39 @@ async function readLivePlacements(repo: GraphRepository): Promise<Map<string, { 
     }
   }
   throw new ConflictError("the map layout kept changing while exporting; retry", "HEAD_MOVED");
+}
+
+export interface SnapshotExportDeps {
+  repo: GraphRepository;
+  namespaces: NamespaceStore;
+  now?: () => Date;
+  /** Format limits to hold the export to (API by default; the CLI passes its own). */
+  limits?: InterchangeLimits;
+}
+
+/**
+ * Exports a Snapshot and its serialized form, holding the result to the same validation a reader applies. A stored
+ * graph that the format cannot express (for example a title longer than the format's limit, or a source reference
+ * with no source) is refused here with explicit diagnostics instead of producing a file Explorer itself would reject.
+ * Nothing is truncated or rewritten.
+ */
+export async function exportSnapshotText(deps: SnapshotExportDeps, params: SnapshotExportParams): Promise<{ snapshot: Snapshot; text: string }> {
+  const limits = deps.limits ?? API_LIMITS;
+  const snapshot = await exportSnapshot(deps, params);
+  const text = prettyCanonical(snapshot);
+  const bytes = new TextEncoder().encode(text).byteLength;
+  if (bytes > limits.documentBytes) throw new LimitExceededError("documentBytes", limits.documentBytes, `the snapshot is ${bytes} bytes; use the CLI for exports above ${limits.documentBytes}`);
+  const check = await validateArtifact(text, { limits });
+  const errors = check.diagnostics.filter((d) => d.severity === "error");
+  if (errors.length > 0 && errors.every((d) => d.code === "LIMIT_EXCEEDED")) {
+    throw new LimitExceededError("snapshot", limits.documentBytes, `${errors[0]!.message}; use the CLI for larger exports`);
+  }
+  if (!check.valid) {
+    const bounded = boundDiagnostics(check.diagnostics, limits.diagnostics);
+    throw new UnprocessableError("the stored graph cannot be expressed in this format version; nothing was exported", "SNAPSHOT_NOT_REPRESENTABLE", {
+      diagnostics: bounded.diagnostics,
+      ...(bounded.truncated ? { truncated: true, total: bounded.total } : {}),
+    });
+  }
+  return { snapshot, text };
 }

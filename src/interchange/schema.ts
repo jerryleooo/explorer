@@ -231,7 +231,14 @@ export const snapshotSchema = z.strictObject({
   }),
   scope: scopeSchema.nullable(),
   /** How source details were resolved (#3 §7): `fixed` per revision, or `live` with the cutoff that replays it. */
-  sourceMetadata: z.strictObject({ mode: z.enum(["fixed", "live"]), cutoff: z.record(idSchema, z.number().int().min(0)) }),
+  sourceMetadata: z.strictObject({
+    mode: z.enum(["fixed", "live"]),
+    cutoff: z.record(idSchema, z.number().int().min(0)),
+    /** Details before a source's first recorded correction are the baseline values, not a recorded history. */
+    history: z.literal("from-baseline"),
+    /** False when the export carries live view state (`layout:live`): replaying it with the cutoff reproduces knowledge, not that layout. */
+    replayable: z.boolean(),
+  }),
   nodes: z.array(nodeRecordSchema),
   edges: z.array(edgeRecordSchema),
   boundary: z.array(boundaryRefSchema),

@@ -134,7 +134,7 @@ export async function validateArtifact(input: string | Uint8Array | unknown, opt
 
   const negotiated = negotiate(doc);
   if ("diagnostics" in negotiated) return fail(negotiated.diagnostics, { formatVersion: typeof doc.formatVersion === "string" ? doc.formatVersion : null });
-  const { kind, formatVersion, droppable } = negotiated;
+  const { kind, formatVersion, dropKeys } = negotiated;
 
   const limitProblems = checkCounts(doc, kind, limits);
   if (limitProblems.length > 0) return fail(limitProblems, { kind, formatVersion });
@@ -144,11 +144,17 @@ export async function validateArtifact(input: string | Uint8Array | unknown, opt
   const lossReport: LossEntry[] = [];
   let data: unknown = doc;
   let parsed = schema.safeParse(data);
-  // Minor-version tolerance: unknown fields of an unknown declared feature are dropped, with a loss entry (§4.5 rule 4).
-  for (let round = 0; !parsed.success && droppable && round < 4; round++) {
-    const unknownOnly = parsed.error.issues.every((issue) => issue.code === "unrecognized_keys");
-    if (!unknownOnly) break;
-    data = stripUnknown(data, parsed.error.issues as UnrecognizedIssue[], lossReport);
+  // Minor-version tolerance (§4.5 rule 4): only fields that belong to a declared optional feature this reader does not
+  // know are dropped, each with a loss entry. Anything else unknown stays an error. A field belongs to a feature when
+  // its key equals the feature's base name (`annotations` for `annotations` or `annotations:v2`).
+  for (let round = 0; !parsed.success && dropKeys.size > 0 && round < 4; round++) {
+    const issues: UnrecognizedIssue[] = [];
+    for (const issue of parsed.error.issues) {
+      if (issue.code === "unrecognized_keys") issues.push({ code: "unrecognized_keys", keys: issue.keys, path: issue.path.filter((p): p is string | number => typeof p !== "symbol") });
+    }
+    const stripped = stripAttributable(data, issues, dropKeys, lossReport);
+    if (!stripped) break;
+    data = stripped;
     parsed = schema.safeParse(data);
   }
   if (!parsed.success) {
@@ -193,7 +199,7 @@ async function validateLegacy(doc: Record<string, unknown>, limits: InterchangeL
   };
 }
 
-type Negotiated = { kind: "snapshot" | "patch"; formatVersion: string; droppable: boolean } | { diagnostics: Diagnostic[] };
+type Negotiated = { kind: "snapshot" | "patch"; formatVersion: string; dropKeys: Set<string> } | { diagnostics: Diagnostic[] };
 
 /** Version and feature negotiation on the raw envelope (spec §4.5 rules 1-4). */
 function negotiate(doc: Record<string, unknown>): Negotiated {
@@ -224,8 +230,13 @@ function negotiate(doc: Record<string, unknown>): Negotiated {
     return { diagnostics: [diag("SCHEMA_INVALID", "/kind", 'kind must be "snapshot" or "patch"')] };
   }
   const features = Array.isArray(doc.features) ? doc.features : [];
-  const unknownFeatures = features.some((feature) => typeof feature === "string" && !supported.has(feature));
-  return { kind: doc.kind, formatVersion: doc.formatVersion as string, droppable: minor > EGF_MINOR && unknownFeatures };
+  const dropKeys = new Set<string>();
+  if (minor > EGF_MINOR) {
+    for (const feature of features) {
+      if (typeof feature === "string" && !supported.has(feature)) dropKeys.add(feature.split(":")[0]!);
+    }
+  }
+  return { kind: doc.kind, formatVersion: doc.formatVersion as string, dropKeys };
 }
 
 function checkCounts(doc: Record<string, unknown>, kind: "snapshot" | "patch", limits: InterchangeLimits): Diagnostic[] {
@@ -259,18 +270,22 @@ interface UnrecognizedIssue {
   path: Array<string | number>;
 }
 
-function stripUnknown(data: unknown, issues: UnrecognizedIssue[], loss: LossEntry[]): unknown {
+/** Removes only the attributable unknown keys; returns null when nothing could be dropped. */
+function stripAttributable(data: unknown, issues: UnrecognizedIssue[], dropKeys: ReadonlySet<string>, loss: LossEntry[]): unknown {
   const copy = structuredClone(data) as Record<string, unknown>;
+  let dropped = 0;
   for (const issue of issues) {
     let target: unknown = copy;
     for (const segment of issue.path) target = (target as Record<string | number, unknown>)[segment];
     if (typeof target !== "object" || target === null) continue;
     for (const key of issue.keys) {
+      if (!dropKeys.has(key)) continue;
       delete (target as Record<string, unknown>)[key];
       loss.push({ code: "unknown_optional_field", message: `dropped ${jsonPointer([...issue.path, key])}` });
+      dropped++;
     }
   }
-  return copy;
+  return dropped > 0 ? copy : null;
 }
 
 function issueDiagnostics(issue: z.core.$ZodIssue, kind: "snapshot" | "patch"): Diagnostic[] {

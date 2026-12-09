@@ -29,6 +29,9 @@ Strings are preserved exactly (no Unicode normalization); lone surrogates and in
 
 ## Snapshot
 
+The first export of a workspace may write: it creates the #6 baseline revision if none exists and mints the lineage
+namespace. Beyond that it reads only.
+
 `GET /api/interchange/snapshot?revision=<seq|head>&sourceMetadataCutoff=<json>&root=<id>&depth=<0..5>&domain=<d>&edgeType=<t>&layout=0|1&deterministic=0|1`
 or `pnpm egf export snapshot --db <sqlite file> …`. The accepted graph at one revision, whole or scoped.
 
@@ -36,7 +39,7 @@ or `pnpm egf export snapshot --db <sqlite file> …`. The accepted graph at one 
 | --- | --- |
 | `revision` | `{ namespace, seq, revisionId, historyComplete }` |
 | `scope` | `null` or `{ rootNodeIds, depth, domains, edgeTypes }` |
-| `sourceMetadata` | `{ mode: "fixed"\|"live", cutoff: { [sourceId]: correctionNumber } }` — how source details were resolved (below) |
+| `sourceMetadata` | `{ mode: "fixed"\|"live", cutoff: { [sourceId]: correctionNumber }, history: "from-baseline", replayable }` — how source details were resolved (below) |
 | `nodes` | `{ id, type, title, body, status, stopNote, confidence, domain, sourceRefs, claimAttribution, attribution, createdAt, updatedAt, layout? }` |
 | `edges` | `{ id, sourceId, targetId, type, metadata, attribution, createdAt }` (parallel edges are separate records) |
 | `boundary` | `{ edge, outside: { nodeId, type, title, domain, side } }` — edges crossing the scope; the outside node is only a stub |
@@ -49,7 +52,12 @@ Records are sorted by ID so equal content gives equal bytes. Drafts and proposal
 **Source details** follow #3 §7: naming `revision=r` is **fixed** (baseline plus corrections committed with or before `r`, so it
 never drifts, even when `r` is head); `revision=head` (or no `revision`) is **live** (current values) and records the
 `cutoff` per source. Passing `revision=r` together with `sourceMetadataCutoff={…}` replays a live export byte for byte;
-a cutoff that does not exist or postdates `r` is a `400`. A snapshot carries no correction history.
+a cutoff that does not exist or postdates `r` is a `400`. A snapshot carries no correction history, and `history: "from-baseline"` says
+so explicitly: a source's details before its first recorded correction are its baseline values, not a recorded history.
+**Replay boundary:** `replayable` is `false` when the export carries `layout:live`, because placements are mutable view
+state that is not versioned; replaying such an export with its `cutoff` reproduces the knowledge and source details,
+and `layout=1` on the replay yields the recorded hints (`layout:historical-hint`) instead of the live positions. An
+export without live layout replays byte for byte.
 
 **Layout** (`layout=1`) is view state, never knowledge. `revision=head` carries the live Hybrid Map placement of #8
 (`features: ["layout:live"]`, read under the placement snapshot token); an explicit revision carries the position hint recorded in that revision's change
@@ -78,7 +86,11 @@ the artifact. It writes nothing. Diagnostics carry a stable `code`, a JSON Point
 - MINOR changes only add optional fields/features/kinds; MAJOR changes anything else.
 - Higher major → `UNSUPPORTED_VERSION`; a `requires` entry the reader lacks → `UNSUPPORTED_REQUIRED_FEATURE`.
 - Unknown fields are `UNKNOWN_FIELD`, except those a newer MINOR adds for a declared optional feature unknown to this
-  reader: those are dropped and listed in the loss report.
+  reader. A field belongs to a feature when its key equals the feature's base name (`annotations` for `annotations` or
+  `annotations:v2`); only those are dropped and listed in the loss report, every other unknown field is still an error.
+- Export is held to the same validation a reader applies: a stored graph the format cannot express (e.g. a title over
+  the 280-character limit) is refused with `422 SNAPSHOT_NOT_REPRESENTABLE` and diagnostics, never exported silently
+  invalid; over-size exports are `413 LIMIT_EXCEEDED` on the API (use the CLI, whose limits are higher).
 - `GET /api/interchange/capabilities` lists versions, kinds, features, the legacy reader and the limits.
 
 ## Legacy `GraphExport v1`
@@ -97,8 +109,6 @@ stubs; and a patch.
 
 - The historical-layout fallback for nodes without a recorded hint (#8 §4.3 ghost cascade) is not on `main`; such
   nodes simply carry no `layout`.
-- Source metadata history before the attribution-correction migration reads each source at its baseline; the snapshot
-  does not yet label that as incomplete beyond `revision.historyComplete`.
 - `FrontierRecord` has no `createdAt`: the domain model does not carry it, so it cannot be exported faithfully. The
   Workspace Archive will carry the raw row.
 - A Patch can only declare `origin`/`speaker`/`evidence`; `basis` is writer-assigned and rejected as an unknown field.

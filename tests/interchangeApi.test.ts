@@ -84,6 +84,18 @@ describe("interchange HTTP API", () => {
     expect(deep.status).toBe(413);
   });
 
+  it("refuses an export the format cannot express (422 SNAPSHOT_NOT_REPRESENTABLE) without altering stored data", async () => {
+    const { call, repo } = harness();
+    const seed = await seedGraphF(repo);
+    await repo.updateNode(seed.ids.q!, { title: "y".repeat(300) });
+    const res = await call("/interchange/snapshot?deterministic=1");
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as any;
+    expect(body.code).toBe("SNAPSHOT_NOT_REPRESENTABLE");
+    expect(body.diagnostics[0]).toMatchObject({ code: "SCHEMA_INVALID" });
+    expect((await repo.getNode(seed.ids.q!))!.title).toHaveLength(300);
+  });
+
   it("does not change the accepted graph, revision head or cursor (F1)", async () => {
     const { call, shim, repo } = harness();
     await seedGraphF(repo);

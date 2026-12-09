@@ -29,7 +29,7 @@
       }
     }
   ],
-  "contentDigest": "sha256:a9f10bd29ae4c0800497e9166ddcea1f62ccd3776469ffd5783456f0d335495c",
+  "contentDigest": "sha256:fad6ef7be0bea028b3c3dfaa90f8ab935119df2d43f249205cb310842b3899e5",
   "edges": [
     {
       "attribution": {
@@ -139,7 +139,9 @@
   },
   "sourceMetadata": {
     "cutoff": {},
-    "mode": "live"
+    "history": "from-baseline",
+    "mode": "live",
+    "replayable": true
   },
   "sources": []
 }

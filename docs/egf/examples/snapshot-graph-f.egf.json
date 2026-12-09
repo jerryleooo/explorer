@@ -16,7 +16,7 @@
     }
   ],
   "boundary": [],
-  "contentDigest": "sha256:df6686f03cea5436bf77ec65e87a70f0e15a2454c77272e516a1e0edd87d9b96",
+  "contentDigest": "sha256:8159935b8beadd249eaab164d0624b502778e8831d075863c1ee1f70c1e31de9",
   "edges": [
     {
       "attribution": {
@@ -481,7 +481,9 @@
       "id-00052": 0,
       "id-00063": 0
     },
-    "mode": "live"
+    "history": "from-baseline",
+    "mode": "live",
+    "replayable": false
   },
   "sources": [
     {

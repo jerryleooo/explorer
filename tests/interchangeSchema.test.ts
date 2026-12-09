@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { prettyCanonical } from "../src/interchange/canonical";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
-import { EGF_VERSION, PATCH_OP_KINDS, SUPPORTED_FEATURES, patchOpSchema } from "../src/interchange/schema";
+import { toPatchRequestOp } from "../src/interchange/patchRequest";
+import { EGF_VERSION, PATCH_OP_KINDS, SUPPORTED_FEATURES, patchOpSchema, patchOperationSchema, type PatchOperationArtifact } from "../src/interchange/schema";
 import { validateArtifact } from "../src/interchange/validate";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { parsePatchOpInput } from "../worker/validation";
@@ -35,14 +36,45 @@ describe("EGF schemas", () => {
     }
   });
 
-  it("covers every #6 patch operation kind with the same names as the request parser", () => {
+  it("covers every #6 patch operation kind by name", () => {
     const kinds = patchOpSchema.options.map((option) => option.shape.kind.value).sort();
     expect(kinds).toEqual([...PATCH_OP_KINDS].sort());
-    // The #6 parser knows every kind and rejects anything else.
-    for (const kind of PATCH_OP_KINDS) {
-      expect(() => parsePatchOpInput({ kind, opId: "x" })).not.toThrow(/unknown patch operation kind/);
-    }
     expect(() => parsePatchOpInput({ kind: "drop_table" })).toThrow(/unknown patch operation kind/);
+  });
+
+  it("an EGF operation maps to what the #6 request parser reads, field by field (null, absent and expect kept)", () => {
+    const operations: PatchOperationArtifact[] = [
+      { opId: "a", dependsOn: [], op: { kind: "add_node", nodeId: "$n", node: { type: "evidence", title: "T", body: "B", domain: "d", confidence: null, status: "open", stopNote: null, generationType: "human", anchor: { lineStart: 1, lineEnd: 2, quote: "q" }, claimAttribution: { origin: "external", speaker: "S" }, frontier: { nextAction: "go" }, x: 1, y: null } } },
+      { opId: "b", dependsOn: ["a"], op: { kind: "add_edge", edgeId: "$e", sourceId: "$n", targetId: "n1", type: "supports", generationType: "ai_extracted" } },
+      { opId: "c", dependsOn: [], op: { kind: "update_node", nodeId: "n1", set: { confidence: null, stopNote: null }, expect: { confidence: 0.5 } } },
+      { opId: "d", dependsOn: [], op: { kind: "remove_node", nodeId: "n1", expect: { title: "T" } } },
+      { opId: "e", dependsOn: [], op: { kind: "update_edge", edgeId: "e1", set: { type: "led_to" }, expect: { type: "supports" } } },
+      { opId: "f", dependsOn: [], op: { kind: "remove_edge", edgeId: "e1", expect: { type: "supports" } } },
+      { opId: "g", dependsOn: [], op: { kind: "merge_nodes", fromId: "n1", intoId: "n2" } },
+      { opId: "h", dependsOn: [], op: { kind: "attach_source", nodeId: "n1", sourceId: "s1", anchor: { lineStart: 1, lineEnd: 1, quote: "x" }, claimAttribution: { origin: "personal" } } },
+      { opId: "i", dependsOn: [], op: { kind: "set_frontier", nodeId: "n1", set: { potential: "high", uncertainty: null, nextAction: "n", blockedBy: null, reopenCondition: null }, expect: null } },
+      { opId: "j", dependsOn: [], op: { kind: "clear_frontier", nodeId: "n1", expect: { potential: "low", uncertainty: null, nextAction: null, blockedBy: null, reopenCondition: null } } },
+      { opId: "k", dependsOn: [], op: { kind: "set_status", nodeId: "n1", status: "parked", stopNote: "later", expect: { status: "open" } } },
+    ];
+    expect(new Set(operations.map((o) => o.op.kind))).toEqual(new Set(PATCH_OP_KINDS));
+    for (const operation of operations) {
+      expect(patchOperationSchema.safeParse(operation).success, operation.opId).toBe(true);
+      const parsed = parsePatchOpInput(toPatchRequestOp(operation)) as unknown as Record<string, any>;
+      expect(parsed.kind).toBe(operation.op.kind);
+      expect(parsed.opId).toBe(operation.opId);
+      expect(parsed.dependsOn).toEqual(operation.dependsOn);
+    }
+    const parse = (id: string) => parsePatchOpInput(toPatchRequestOp(operations.find((o) => o.opId === id)!)) as unknown as Record<string, any>;
+    expect(parse("a").node).toMatchObject({ id: "$n", title: "T", confidence: null, stopNote: null, x: 1, y: null, anchor: { quote: "q" }, claimAttribution: { origin: "external", speaker: "S" }, frontier: { nextAction: "go" } });
+    expect(parse("b").edge).toMatchObject({ id: "$e", sourceId: "$n", targetId: "n1", type: "supports", generationType: "ai_extracted" });
+    expect(parse("c")).toMatchObject({ set: { confidence: null, stopNote: null }, expect: { confidence: 0.5 } });
+    expect(parse("e")).toMatchObject({ set: { type: "led_to" }, expect: { type: "supports" } });
+    expect(parse("i").expect).toBeNull();
+    expect(parse("j").expect).toMatchObject({ potential: "low" });
+    expect(parse("k")).toMatchObject({ status: "parked", stopNote: "later", expect: { status: "open" } });
+    // The #6 parser also rejects what EGF rejects.
+    expect(() => parsePatchOpInput({ kind: "update_edge", edgeId: "e1", set: { type: "causes" } })).toThrow();
+    expect(patchOperationSchema.safeParse({ opId: "x", dependsOn: [], op: { kind: "update_edge", edgeId: "e1", set: { type: "causes" } } }).success).toBe(false);
   });
 
   it("publishes its features and version", () => {
@@ -81,6 +113,20 @@ describe("version negotiation (spec §4.5)", () => {
     expect(lenient.diagnostics).toEqual([]);
     expect(lenient.valid).toBe(true);
     expect(lenient.lossReport).toEqual([{ code: "unknown_optional_field", message: "dropped /annotations" }]);
+
+    // A declared feature does not license every unknown field: only fields of that feature are dropped.
+    const mixed = await validateArtifact(
+      await reseal((d) => {
+        d.formatVersion = "1.1";
+        d.features = ["annotations"];
+        d.annotations = [];
+        d.surprise = 1;
+        (d.operations as any[])[0].extra = true;
+      }),
+    );
+    expect(mixed.valid).toBe(false);
+    expect(mixed.diagnostics.map((d) => `${d.code}@${d.path}`).sort()).toEqual(["UNKNOWN_FIELD@/operations/0/extra", "UNKNOWN_FIELD@/surprise"]);
+    expect(mixed.lossReport).toEqual([{ code: "unknown_optional_field", message: "dropped /annotations" }]);
 
     const undeclared = await validateArtifact(await reseal((d) => ((d.formatVersion = "1.3"), (d.annotations = []))));
     expect(undeclared.diagnostics.some((d) => d.code === "UNKNOWN_FIELD")).toBe(true);

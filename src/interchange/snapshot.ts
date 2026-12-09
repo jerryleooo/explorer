@@ -236,7 +236,7 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
     ...(input.deterministic ? {} : { generatedAt: (input.now ?? new Date()).toISOString() }),
     revision: { namespace: input.namespace, ...input.revision },
     scope,
-    sourceMetadata: { mode: input.sourceMetadata.mode, cutoff },
+    sourceMetadata: { mode: input.sourceMetadata.mode, cutoff, history: "from-baseline" as const, replayable: layout !== "live" },
     nodes: nodes.map((n) => nodeRecord(n, layout, input.livePlacements)).sort(byId),
     edges: edges.sort(byId),
     boundary: boundary.sort((a, b) => byId(a.edge, b.edge)),

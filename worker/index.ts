@@ -5,8 +5,8 @@ import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
 import { importSource } from "../src/import/importSource";
-import { exportSnapshot, parseSnapshotQuery } from "../src/interchange/export";
-import { prettyCanonical } from "../src/interchange/canonical";
+import { LimitExceededError } from "../src/interchange/errors";
+import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
 import { describeValidation, validateArtifact } from "../src/interchange/validate";
@@ -52,20 +52,10 @@ type Bindings = Env & {
 };
 type AppEnv = { Bindings: Bindings; Variables: { repo: GraphRepository; access: AccessContext; namespaces: SqlNamespaceStore } };
 
-/** A request body larger than its cap (spec §9.1). */
-class PayloadTooLargeError extends Error {
-  constructor(
-    readonly limit: string,
-    readonly max: number,
-  ) {
-    super(`request body exceeds ${max} bytes`);
-  }
-}
-
 /** Reads a body with a hard byte cap, aborting as soon as it is exceeded (never buffers an oversized upload). */
 async function readCapped(request: Request, max: number): Promise<Uint8Array> {
   const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > max) throw new PayloadTooLargeError("documentBytes", max);
+  if (Number.isFinite(declared) && declared > max) throw new LimitExceededError("documentBytes", max);
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
@@ -76,7 +66,7 @@ async function readCapped(request: Request, max: number): Promise<Uint8Array> {
     total += value.byteLength;
     if (total > max) {
       await reader.cancel();
-      throw new PayloadTooLargeError("documentBytes", max);
+      throw new LimitExceededError("documentBytes", max);
     }
     chunks.push(value);
   }
@@ -102,7 +92,7 @@ app.use(async (c, next) => {
 });
 
 app.onError((err, c) => {
-  if (err instanceof PayloadTooLargeError) return c.json({ error: err.message, code: "LIMIT_EXCEEDED", limit: err.limit, max: err.max }, 413);
+  if (err instanceof LimitExceededError) return c.json({ error: err.message, code: "LIMIT_EXCEEDED", limit: err.limit, max: err.max }, 413);
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
   if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
@@ -160,10 +150,10 @@ app.get("/interchange/snapshot", async (c) => {
     (name) => c.req.query(name),
     (name) => c.req.queries(name) ?? [],
   );
-  const snapshot = await exportSnapshot({ repo: c.var.repo, namespaces: c.var.namespaces }, params);
+  const { snapshot, text } = await exportSnapshotText({ repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS }, params);
   c.header("Content-Type", "application/json; charset=utf-8");
   c.header("Content-Disposition", `attachment; filename="explorer-snapshot-r${snapshot.revision.seq}.egf.json"`);
-  return c.body(prettyCanonical(snapshot));
+  return c.body(text);
 });
 
 /** Dry run: validates any JSON artifact and writes nothing (spec §7.5). */

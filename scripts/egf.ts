@@ -8,8 +8,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ValidationError } from "../src/domain/repository";
-import { prettyCanonical } from "../src/interchange/canonical";
-import { exportSnapshot, parseSnapshotQuery } from "../src/interchange/export";
+import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
 import { EGF_VERSION } from "../src/interchange/schema";
@@ -85,8 +84,7 @@ export async function main(args: string[]): Promise<number> {
       try {
         const workspaceId = flag("workspace") ?? "default";
         const repo = new SqlGraphRepository(db, { workspaceId });
-        const snapshot = await exportSnapshot({ repo, namespaces: new SqlNamespaceStore(db, workspaceId) }, params);
-        const text = prettyCanonical(snapshot);
+        const { snapshot, text } = await exportSnapshotText({ repo, namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS }, params);
         const output = flag("output");
         if (output) {
           writeFileSync(output, text);

@@ -191,11 +191,20 @@
             "minimum": 0,
             "maximum": 9007199254740991
           }
+        },
+        "history": {
+          "type": "string",
+          "const": "from-baseline"
+        },
+        "replayable": {
+          "type": "boolean"
         }
       },
       "required": [
         "mode",
-        "cutoff"
+        "cutoff",
+        "history",
+        "replayable"
       ],
       "additionalProperties": false
     },
