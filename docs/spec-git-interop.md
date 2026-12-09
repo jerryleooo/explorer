@@ -64,7 +64,7 @@ Workers cannot run Git, and Explorer must not hold Git credentials. Mirroring th
 
 - **Local database:** `egf git export --db <sqlite file> --repo <path>`.
 - **Production (later):** `egf git export --remote https://<explorer host> --access-token-file <file> --repo <path>` reads `GET /api/interchange/snapshot?revision=…` and `GET /api/revisions…` through Jerry's own Cloudflare Access identity (#16 §13.1: `cloudflared access login`, single HTTPS origin, no cross-origin redirects, token never stored or logged). This is within "only Jerry" and needs no new credential.
-- **Unattended/scheduled mirroring** of production (cron, CI) would need an Access **service token** → listed in §10 as a decision for Jerry; not designed as available.
+- **Unattended/scheduled mirroring** of production (cron, CI) is **not offered**: Jerry decided (#16 §13.2) that production gets no machine access — Access service tokens are used only for tool paths in an isolated test environment. Mirroring production is always an interactive run under Jerry's own login.
 
 ### 4.2 Algorithm
 
@@ -180,8 +180,6 @@ Fixture: #16 Graph F persisted through the repository (typed nodes/edges, source
 
 - Production target is #16 §13: new `explorer` Worker + D1 behind Cloudflare Access (only Jerry), deployed after all issues pass acceptance; nothing is created now. Phase 1/2 are verified locally against local databases and local/bare repositories only.
 - Remote CLI mode uses Jerry's own Access identity (`cloudflared access login`), interactively. No new credential.
-- **Pending Jerry's decision (not designed as available):**
-  1. Unattended or scheduled mirroring of production (needs an Access **service token** — same item as #16 §13.2.1).
-  2. Pushing to a **hosted remote** (GitHub/GitLab etc.): which remote, private visibility, and that a private repository is acceptable as a long-lived copy of all source text (history retention). Until decided, documentation and tests use local bare remotes only.
-  3. Any shared or public mirror.
+- **Decided by Jerry (#16 §13.2):** no unattended or scheduled mirroring of production (no production service token); no shared or public mirror or any access beyond Jerry.
+- **Pending Jerry's decision (not designed as available):** pushing to a **hosted remote** (GitHub/GitLab etc.): which remote, private visibility owned by Jerry only, and that a private repository is acceptable as a long-lived copy of all source text (history retention). Until decided, documentation and tests use local bare remotes only.
 - Authorization limits: no production deployment or remote migration, no Cloudflare resources, no hosted Git repository creation, no pushes outside temporary local repositories, no `.github/workflows` changes, no paid/live LLM calls.
