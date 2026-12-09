@@ -1,5 +1,15 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
+import {
+  PERSPECTIVE_BUCKETS,
+  PERSPECTIVE_LABEL,
+  PERSPECTIVE_LEGEND,
+  SOURCE_ORIGIN_LABEL,
+  perspectiveBucket,
+  sourcePerspectiveBucket,
+  togglePerspective,
+  type PerspectiveFilter,
+} from "../../src/domain/attribution";
 import type { ExplorationNode, Graph, Source } from "../../src/domain/types";
 
 export interface MapSidebarProps {
@@ -7,6 +17,8 @@ export interface MapSidebarProps {
   sources: Source[];
   activeDomain: string | null;
   onlyFrontiers: boolean;
+  perspective: PerspectiveFilter;
+  onPerspectiveChange: (next: PerspectiveFilter) => void;
   onSelectDomain: (domain: string | null) => void;
   onSelectFrontier: (nodeId: string) => void;
   onToggleOnlyFrontiers: () => void;
@@ -15,6 +27,7 @@ export interface MapSidebarProps {
 
 export function MapSidebar(props: MapSidebarProps) {
   const { graph, sources, activeDomain, onlyFrontiers, onSelectDomain, onSelectFrontier, onToggleOnlyFrontiers, onOpenImport } = props;
+  const { perspective, onPerspectiveChange } = props;
 
   const domainCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -41,9 +54,9 @@ export function MapSidebar(props: MapSidebarProps) {
       if (n.provenance.sourceId) referenced.add(n.provenance.sourceId);
       for (const id of n.sourceRefs) referenced.add(id);
     }
-    if (activeDomain === null) return sources;
-    return sources.filter((s) => referenced.has(s.id));
-  }, [scopedNodes, sources, activeDomain]);
+    const inDomain = activeDomain === null ? sources : sources.filter((s) => referenced.has(s.id));
+    return perspective ? inDomain.filter((s) => perspective.has(sourcePerspectiveBucket(s.origin))) : inDomain;
+  }, [scopedNodes, sources, activeDomain, perspective]);
 
   return (
     <aside className="left-sidebar">
@@ -84,13 +97,16 @@ export function MapSidebar(props: MapSidebarProps) {
       <div className="sidebar-section">
         <div className="sidebar-title">Materials · {scopedSources.length}</div>
         {scopedSources.length === 0 ? (
-          <p className="muted small">No materials yet.</p>
+          <p className="muted small">{perspective ? "No materials match the perspective filter." : "No materials yet."}</p>
         ) : (
           <div className="sidebar-list">
             {scopedSources.map((s) => (
               <Link key={s.id} to={`/sources/${s.id}`} className="sidebar-doc">
                 <span className="doc-badge">{s.kind === "markdown" ? "MD" : s.kind === "conversation" ? "CHAT" : "TXT"}</span>
-                <span className="truncate">{s.name}</span>
+                <span className="doc-text">
+                  <span className="truncate">{s.name}</span>
+                  <span className="muted truncate">{SOURCE_ORIGIN_LABEL[s.origin]}</span>
+                </span>
               </Link>
             ))}
           </div>
@@ -104,6 +120,30 @@ export function MapSidebar(props: MapSidebarProps) {
         <div className="sidebar-title">View</div>
         <button className={`sidebar-nav${onlyFrontiers ? " active" : ""}`} onClick={onToggleOnlyFrontiers}>
           <span>◉ Frontier only</span>
+        </button>
+      </div>
+
+      <div className="sidebar-section" role="group" aria-label="Perspective">
+        <div className="sidebar-title">Perspective</div>
+        {PERSPECTIVE_BUCKETS.map((bucket) => {
+          const pressed = perspective?.has(bucket) ?? false;
+          return (
+            <button
+              key={bucket}
+              className={`sidebar-nav perspective-toggle${pressed ? " active" : ""}`}
+              aria-pressed={pressed}
+              onClick={() => onPerspectiveChange(togglePerspective(perspective, bucket))}
+            >
+              <span className="doc-text">
+                <span>{PERSPECTIVE_LABEL[bucket]}</span>
+                <span className="perspective-legend">{PERSPECTIVE_LEGEND[bucket]}</span>
+              </span>
+              <span className="sidebar-count">{scopedNodes.filter((n) => perspectiveBucket(n.claimAttribution) === bucket).length}</span>
+            </button>
+          );
+        })}
+        <button className="btn ghost small sidebar-add" disabled={!perspective} onClick={() => onPerspectiveChange(null)}>
+          Show all
         </button>
       </div>
     </aside>

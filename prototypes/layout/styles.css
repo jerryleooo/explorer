@@ -1,0 +1,98 @@
+:root {
+  --bg: #f6f5f2;
+  --surface: #ffffff;
+  --border: #d9d5cc;
+  --text: #1d1c1a;
+  --muted: #6f6b63;
+  --spine: #6f6b63;
+  --cross: #a8a399;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151514;
+    --surface: #1e1e1c;
+    --border: #3d3c37;
+    --text: #ecebe7;
+    --muted: #9b978e;
+    --spine: #aaa69c;
+    --cross: #66625b;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+}
+header {
+  padding: 10px 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+main {
+  flex: 1;
+  min-height: 0;
+}
+.measure {
+  position: absolute;
+  visibility: hidden;
+  top: 0;
+  left: 0;
+}
+.proto-card {
+  width: max-content;
+  min-width: 156px;
+  max-width: 272px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--type);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.proto-card.uniform {
+  width: 240px;
+}
+.proto-card.new {
+  outline: 2px dashed #2f5bd3;
+}
+.proto-meta {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.proto-title {
+  font-size: 14px;
+  line-height: 20px;
+}
+.type-question { --type: #2f6fd6; }
+.type-hypothesis { --type: #8250c4; }
+.type-evidence { --type: #12877a; }
+.type-experiment { --type: #b8770b; }
+.type-finding { --type: #2e8540; }
+.type-opportunity { --type: #c2417a; }
+.react-flow__handle {
+  opacity: 0;
+}
+.react-flow__edge.spine .react-flow__edge-path {
+  stroke: var(--spine);
+  stroke-width: 2;
+}
+.react-flow__edge.cross .react-flow__edge-path {
+  stroke: var(--cross);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 6;
+}
+.react-flow__edge.edge-contradicts .react-flow__edge-path {
+  stroke: #c0392b;
+}
