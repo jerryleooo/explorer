@@ -128,13 +128,13 @@ export class AnchorWindows {
   }
 
   /** Plans the read of node `nodeId`'s first `n` anchors. `n` = 32 for rescoring, k + 1 for evidence. */
-  want(round: Round, nodeId: string, n: number, wideningFrom?: number): void {
+  want(round: Round, nodeId: string, n: number, wideningFrom?: number, essential = false): void {
     const prev = this.result.get(nodeId);
     if (prev?.exact) return;
     const { touching } = this.deltaAnchorsOf(nodeId);
     const w = wideningFrom ? 2 * wideningFrom + touching : n + 1 + touching;
     this.window.set(nodeId, w);
-    round.add(anchorWindow(this.session.ws, nodeId, w), (rows) => {
+    round.add(essential ? { ...anchorWindow(this.session.ws, nodeId, w), essential: true } : anchorWindow(this.session.ws, nodeId, w), (rows) => {
       if (!rows) return;
       const { ids, items } = this.deltaAnchorsOf(nodeId);
       const live = (rows as unknown[]).map(anchorFromRow);

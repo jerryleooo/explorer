@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { d1ShimDriver, deployedEntryStatus, nodeDriver, type Driver, type DriverName } from "./driver";
 import { localD1Driver } from "./localD1";
+import type { Expectations } from "../fixtures/retrievalExpectations";
 
 /**
  * `pnpm accept:retrieval [--driver node|d1shim|local-d1]` — spec §13.3 scenarios S1–S4 against the same fixture and
@@ -159,6 +160,28 @@ describe(`accept:retrieval (${driverName})`, () => {
         expect((ev as any).quoteVerified).toBe(true); // eslint-disable-line @typescript-eslint/no-explicit-any
         expect(r.body.trace.sourceBytesRead).toBeLessThan(2 * 1024 * 1024);
         out[nodeId] = { rounds: r.body.trace.rounds, sourceBytesRead: r.body.trace.sourceBytesRead, quoteSha256: sha(ev.quote) };
+      }
+      return out;
+    });
+  });
+
+  it("S6 default patch_matching: seed evidence is verified while search, expansion and evidence compete for the budget", async () => {
+    await scenario("S6", async () => {
+      const expectations = JSON.parse(readFileSync(join(import.meta.dirname, "..", "fixtures", "retrieval", "expectations.v1.json"), "utf8")) as Expectations;
+      const out: Record<string, unknown> = {};
+      for (const c of expectations.cases.filter((x) => x.purpose === "patch_matching").slice(0, 4)) {
+        const r = await ask("context", { purpose: c.purpose, query: c.query });
+        expect(r.status).toBe(200);
+        const nodes = items(r) as any[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+        for (const e of c.expectedEvidence) {
+          const item = nodes.find((n) => n.id === e.nodeId)?.evidence.find((x: any) => x.lineStart === e.lineStart && x.lineEnd === e.lineEnd); // eslint-disable-line @typescript-eslint/no-explicit-any
+          expect(item?.quote, `${c.id} seed evidence`).toBe(e.quote);
+          expect(item?.quoteVerified).toBe(true);
+        }
+        // No item is an unread stored quote; what the work caps cut is reported, not implied complete.
+        expect(nodes.flatMap((n) => n.evidence).every((x: any) => x.quoteVerified)).toBe(true); // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (r.body.completeness === "partial") expect(r.body.partialReasons.length).toBeGreaterThan(0);
+        out[c.id] = { completeness: r.body.completeness, partialReasons: r.body.partialReasons, truncation: r.body.truncation, statements: r.body.trace.statements, rounds: r.body.trace.rounds, evidenceVerified: c.expectedEvidence.length };
       }
       return out;
     });

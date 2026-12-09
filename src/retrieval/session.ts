@@ -9,6 +9,8 @@ export interface Planned extends SqlStatement {
   /** Exact UTF-8 bytes this statement will read from sources, reserved before it is issued. */
   bytes?: number;
   label: string;
+  /** Required work (seed evidence): may use the allowance that optional work leaves reserved for it. */
+  essential?: boolean;
 }
 
 export interface ChangeRow {
@@ -102,10 +104,27 @@ export class Session {
     return this.opts.now() - this.started;
   }
 
-  /** True when no further round may be issued. */
-  exhausted(): boolean {
+  private held = { rounds: 0, statements: 0, rows: 0 };
+
+  /** Holds back allowance for essential work that is still to come; optional work then sees a smaller budget. */
+  reserve(h: { rounds: number; statements: number; rows: number }): void {
+    this.held = { ...h };
+  }
+
+  release(): void {
+    this.held = { rounds: 0, statements: 0, rows: 0 };
+  }
+
+  /** True when no further round may be issued. `optional` work also respects the allowance held for essential work. */
+  exhausted(optional = false): boolean {
     if (this.rounds === 0) return false;
-    return this.rounds >= this.limits.maxRounds || this.elapsed() >= this.limits.deadlineMs || this.statements >= this.limits.maxStatements || this.rowsReserved >= this.limits.maxRowsExamined;
+    const h = optional ? this.held : { rounds: 0, statements: 0, rows: 0 };
+    return (
+      this.rounds + h.rounds >= this.limits.maxRounds ||
+      this.elapsed() >= this.limits.deadlineMs ||
+      this.statements + h.statements >= this.limits.maxStatements ||
+      this.rowsReserved + h.rows >= this.limits.maxRowsExamined
+    );
   }
 
   markPartial(reason: PartialReason): void {
@@ -190,10 +209,11 @@ export class Session {
     const issued: Array<{ planned: Planned; slot: number }> = [];
     const room = Math.max(0, this.limits.roundStatements - std.length);
     extra.forEach((p, slot) => {
+      const h = p.essential || this.rounds === 0 ? { statements: 0, rows: 0 } : this.held;
       const fits =
         issued.length < room &&
-        this.statements + std.length + issued.length + 1 <= this.limits.maxStatements &&
-        this.rowsReserved + rows + p.reserve <= this.limits.maxRowsExamined &&
+        this.statements + h.statements + std.length + issued.length + 1 <= this.limits.maxStatements &&
+        this.rowsReserved + h.rows + rows + p.reserve <= this.limits.maxRowsExamined &&
         this.sourceBytes + bytes + (p.bytes ?? 0) <= this.limits.maxSourceBytes;
       if (!fits) return;
       issued.push({ planned: p, slot });

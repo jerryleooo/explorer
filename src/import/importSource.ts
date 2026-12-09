@@ -101,6 +101,7 @@ async function extractAndPropose(
     extraction: final,
     mergeCandidates: [...byKey.values()],
     inputKind: "import",
+    ...(base !== undefined ? { expectedBaseSeq: base } : {}),
     receipt,
   });
 }

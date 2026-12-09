@@ -335,15 +335,16 @@ async function proposeNextLayer(
   aiExtractor: GraphExtractor | null | undefined,
   receipt: CreationReceipt | undefined,
 ): Promise<Proposal> {
+  // The revision this proposal is produced from: read first, pinned for the neighbourhood, and re-checked when the
+  // proposal is created, so a commit in between is rejected instead of being recorded as the input base.
+  const ready = await repo.ensureRetrievalReady();
+  const retrievalOn = ready.status !== "unsupported" && ready.status !== "uninitialized";
+  const base = retrievalOn ? (await repo.getHead()).seq : undefined;
   const node = await repo.getNode(nodeId);
   if (!node) throw new NotFoundError(`node ${nodeId} not found`);
 
   // Bounded read around the explored node (#20): its neighbours, not the whole graph.
-  const ready = await repo.ensureRetrievalReady();
-  const around =
-    ready.status === "unsupported" || ready.status === "uninitialized"
-      ? []
-      : (await repo.getNeighborhood({ ids: [nodeId], depth: 1, fanout: 32, maxNodes: 60 })).data.nodes;
+  const around = retrievalOn ? (await repo.getNeighborhood({ ids: [nodeId], depth: 1, fanout: 32, maxNodes: 60, revision: base })).data.nodes : [];
   const neighbors = around.filter((n) => n.id !== nodeId);
 
   const briefLines = [
@@ -369,6 +370,7 @@ async function proposeNextLayer(
 
   const edgeType: EdgeType = node.type === "evidence" || node.type === "experiment" ? "derived_from" : "led_to";
   return repo.createProposal({
+    ...(base !== undefined ? { expectedBaseSeq: base } : {}),
     source: { kind: "text", origin: "mixed", name: `Explore: ${truncate(node.title, 48)}`, content: brief },
     domain: node.domain || extraction.domain,
     extraction,

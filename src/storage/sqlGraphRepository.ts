@@ -1713,6 +1713,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
 
     // Head before graph: a commit in between then shows up as a change since this input's base.
     const head = await this.ensureBaseline();
+    if (input.expectedBaseSeq !== undefined && head.seq !== input.expectedBaseSeq) {
+      throw new ConflictError("the graph changed while the proposal was being produced; retry the import", "HEAD_MOVED", { expectedBaseSeq: input.expectedBaseSeq, headSeq: head.seq });
+    }
     const ts = this.timestamp();
     const graph = await this.getGraph();
     const existingAnchorsByNodeId = await this.loadExistingAnchorsByNodeId();

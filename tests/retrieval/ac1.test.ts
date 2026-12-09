@@ -115,7 +115,8 @@ describe("AC1 expectations (planted topics)", () => {
       const r = await svc.retrieveContext(ctx, { purpose: c.purpose, query: c.query });
       const top = [...r.data.nodes].slice(0, c.k).map((n) => n.id);
       for (const id of c.expectedIds) if (!top.includes(id)) failures.push(`${c.id}: missing ${id}`);
-      for (const id of c.forbiddenIds) if (r.data.nodes.some((n) => n.id === id && n.reasons.some((x) => x.kind === "lexical"))) failures.push(`${c.id}: forbidden ${id}`);
+      for (const id of c.forbiddenIds) if (r.data.nodes.some((n) => n.id === id)) failures.push(`${c.id}: forbidden ${id}`);
+      for (const id of c.forbiddenLexicalIds) if (r.data.nodes.some((n) => n.id === id && n.reasons.some((x) => x.kind === "lexical"))) failures.push(`${c.id}: lexically forbidden ${id}`);
       for (const e of c.expectedEvidence) {
         const node = r.data.nodes.find((n) => n.id === e.nodeId);
         const item = node?.evidence.find((x) => x.lineStart === e.lineStart && x.lineEnd === e.lineEnd);
@@ -172,7 +173,7 @@ describe("AC1 traversal", () => {
   });
 
   it("dense hub: partial with scan_window when a filter excludes the whole window", async () => {
-    const r = await svc.getNeighborhood(ctx, { ids: ["hub"], direction: "out", depth: 1, fanout: 4, filters: { nodeTypes: ["hypothesis"] } });
+    const r = await svc.getNeighborhood(ctx, { ids: ["hub"], direction: "out", depth: 1, fanout: 4, filters: { nodeTypes: ["question", "hypothesis"] } });
     expect(r.completeness).toBe("partial");
     expect(r.partialReasons).toContain("scan_window");
   });

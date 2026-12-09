@@ -253,7 +253,8 @@ export class GraphQueryService {
       const seeds: Selected[] = [];
       for (const id of ids) {
         const node = states.get(id);
-        if (node) seeds.push({ node, score: FOCUS_SCORE, hop: 0, reasons: [{ kind: "focus" }] });
+        // A focus ID the filters exclude is reported like an unknown one: the filter is part of the request's scope.
+        if (node && passesFilters(node, q.filters)) seeds.push({ node, score: FOCUS_SCORE, hop: 0, reasons: [{ kind: "focus" }] });
         else session.missing.push({ type: "node", id });
       }
       const selected = await traverse(session, states, seeds, { direction: q.direction ?? "both", edgeTypes: q.edgeTypes, depth, fanout, maxNodes, filters: q.filters, purpose: "focus" });
@@ -308,13 +309,18 @@ export class GraphQueryService {
     return this.finishEvidence(session, discovery, nodeIds, opts);
   }
 
-  private async finishEvidence(session: Session, discovery: EvidenceDiscovery, nodeIds: string[], opts: EvidenceOptions): Promise<Map<string, EvidenceItem[]>> {
+  private async finishEvidence(session: Session, discovery: EvidenceDiscovery, nodeIds: string[], opts: EvidenceOptions, essential?: ReadonlySet<string>): Promise<Map<string, EvidenceItem[]>> {
     await discovery.settle();
     const perNode = new Map(nodeIds.map((id) => [id, discovery.associations(id)] as const));
     const all = [...perNode.values()].flat();
-    const { excerpts, sources } = await readExcerpts(session, all, opts);
+    const { excerpts, sources, skipped } = await readExcerpts(session, all, opts, essential);
     const out = new Map<string, EvidenceItem[]>();
-    for (const [id, assocs] of perNode) out.set(id, toItems(assocs, excerpts, sources));
+    for (const [id, assocs] of perNode) {
+      const items = toItems(assocs, excerpts, sources, skipped);
+      out.set(id, items);
+      // Evidence the work caps kept us from reading is reported, never replaced by an unread stored quote.
+      if (items.length < assocs.length) session.truncation.push({ kind: "evidence", entityRef: { type: "node", id }, shown: items.length, hasMore: true });
+    }
     return out;
   }
 
@@ -350,7 +356,7 @@ export class GraphQueryService {
       const seeds = new Map<string, Selected>();
       for (const id of focus) {
         const node = states.get(id);
-        if (!node) session.missing.push({ type: "node", id });
+        if (!node || !passesFilters(node, q.filters)) session.missing.push({ type: "node", id });
         else seeds.set(id, { node, score: FOCUS_SCORE, hop: 0, reasons: [{ kind: "focus" }] });
       }
       const focusCount = seeds.size;
@@ -364,14 +370,32 @@ export class GraphQueryService {
       }
       const seedIds = new Set(seeds.keys());
       const ordered = [...seeds.values()].sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : 1));
+      if (perNode > 0 && seeds.size > 0) {
+        // Seed evidence is required work: hold its statements back from expansion and induced edges. Per seed: one
+        // anchor window, and per cited excerpt a source read, a source-history read, a line-offset read and a span read.
+        const lim = session.limits;
+        const per = 1 + 4 * Math.min(perNode, 2);
+        const n = Math.min(seeds.size, 40);
+        session.reserve({
+          rounds: 3,
+          statements: Math.min(n * per, Math.floor(lim.maxStatements / 2)),
+          rows: Math.min(n * 12 * (perNode + 1), Math.floor(lim.maxRowsExamined / 4)),
+        });
+      }
       const selected = await traverse(session, states, ordered, { direction: q.direction ?? "both", edgeTypes: q.edgeTypes, depth, fanout, maxNodes, filters: q.filters, purpose });
 
-      const evidenceIds = [...selected.values()].sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : 1)).filter((s) => seedIds.has(s.node.id) || s.hop > 0).slice(0, 40).map((s) => s.node.id);
-      const discovery = new EvidenceDiscovery(session, states, perNode > 0 ? evidenceIds : [], perNode);
+      // Seeds always get evidence; the cap applies to their neighbours (cut ones are reported, not dropped silently).
+      const byScore = [...selected.values()].sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : 1));
+      const seedEvidence = byScore.filter((s) => seedIds.has(s.node.id)).map((s) => s.node.id);
+      const neighbourEvidence = byScore.filter((s) => !seedIds.has(s.node.id) && s.hop > 0).map((s) => s.node.id);
+      if (neighbourEvidence.length > 40) session.truncation.push({ kind: "evidence", shown: 40, hasMore: true });
+      const evidenceIds = [...seedEvidence, ...neighbourEvidence.slice(0, 40)];
+      const discovery = new EvidenceDiscovery(session, states, perNode > 0 ? evidenceIds : [], perNode, new Set(seedEvidence));
       const shared = new Round();
       discovery.plan(shared);
       const edges = await inducedAmong(session, [...selected.keys()], shared);
-      const evidence = perNode > 0 ? await this.finishEvidence(session, discovery, evidenceIds, { ...DEFAULT_EVIDENCE, perNode }) : new Map<string, EvidenceItem[]>();
+      session.release();
+      const evidence = perNode > 0 ? await this.finishEvidence(session, discovery, evidenceIds, { ...DEFAULT_EVIDENCE, perNode }, new Set(seedEvidence)) : new Map<string, EvidenceItem[]>();
 
       const nodes = this.sortedNodes(selected, maxBody, evidence);
       const retrievedEdges = this.toEdges(edges);

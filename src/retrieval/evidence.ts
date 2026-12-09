@@ -1,7 +1,7 @@
 import { normalizeSourceOrigin, type ClaimAttribution, type SourceOrigin } from "../domain/types";
 import { MAX_QUOTE, quoteOfLines } from "../import/extraction";
 import { AnchorWindows, NodeStates, Round } from "./reader";
-import type { Session } from "./session";
+import type { Planned, Session } from "./session";
 import { anchorFromRow, anchorsByIds, sourceLineBlocks, sourceMeta, sourceMetaAt, sourceMetaFromRow, sourceSpan, type AnchorState, type NodeState, type SourceMeta } from "./statements";
 import { LINES_PER_BLOCK, splitLines } from "./sourceLines";
 import { evidenceTrust } from "./trust";
@@ -50,29 +50,43 @@ export async function readExcerpts(
   session: Session,
   assocs: Association[],
   opts: EvidenceOptions,
-): Promise<{ excerpts: Map<Association, Excerpt | null>; sources: Map<string, SourceMeta | null> }> {
+  /** Nodes whose evidence is required (seeds): their statements may use the allowance held for them. */
+  essentialNodes: ReadonlySet<string> = new Set(assocs.map((a) => a.ref.nodeId)),
+): Promise<{ excerpts: Map<Association, Excerpt | null>; sources: Map<string, SourceMeta | null>; skipped: Set<Association> }> {
+  const skipped = new Set<Association>();
+  const ess = (a: Association) => essentialNodes.has(a.ref.nodeId);
+  const need = <T extends Planned>(p: T, essential: boolean): T => (essential ? { ...p, essential: true } : p);
   const sources = new Map<string, SourceMeta | null>();
   const pastOrigin = new Map<string, SourceOrigin>();
   const excerpts = new Map<Association, Excerpt | null>();
   const spans = new Map<Association, { from: number; to: number; b0: number; first: number; lines: number } | null>();
   const roundA = new Round();
   const history = session.r !== null && (await session.hasSourceHistory());
-  for (const id of new Set(assocs.map((a) => a.ref.sourceId))) {
-    roundA.add(sourceMeta(session.ws, id), (rows) => sources.set(id, rows && rows[0] ? sourceMetaFromRow(rows[0]) : null));
+  // Required (seed) evidence first, so a work cap never starves it in favour of neighbours; the second round's
+  // statements for the required associations stay reserved while the first round plans optional ones.
+  const ordered = [...assocs.filter(ess), ...assocs.filter((a) => !ess(a))];
+  const metaDone = new Set<string>();
+  const addMeta = (id: string, essential: boolean) => {
+    if (metaDone.has(id)) return;
+    metaDone.add(id);
+    roundA.add(need(sourceMeta(session.ws, id), essential), (rows) => sources.set(id, rows && rows[0] ? sourceMetaFromRow(rows[0]) : null));
     // §7.3: pinned results keep the metadata of their revision, so a later correction never changes their trust.
     if (history) {
-      roundA.add(sourceMetaAt(session.ws, id, session.r!), (rows) => {
+      roundA.add(need(sourceMetaAt(session.ws, id, session.r!), essential), (rows) => {
         const before = rows?.[0] ? (JSON.parse((rows[0] as { before: string }).before) as { origin?: string | null }) : null;
         if (before) pastOrigin.set(id, normalizeSourceOrigin(before.origin));
       });
     }
-  }
-  for (const a of assocs) {
+  };
+  for (const a of ordered.filter(ess)) addMeta(a.ref.sourceId, true);
+  for (const a of ordered) {
+    addMeta(a.ref.sourceId, ess(a));
     const first = Math.max(1, a.lineStart);
     const last = Math.max(first, Math.min(a.lineEnd, first + opts.maxLines - 1));
     const b0 = Math.floor((first - 1) / LINES_PER_BLOCK);
     const b1 = Math.floor((last - 1) / LINES_PER_BLOCK);
-    roundA.add(sourceLineBlocks(session.ws, a.ref.sourceId, b0, b1 + 1), (rows) => {
+    roundA.add(need(sourceLineBlocks(session.ws, a.ref.sourceId, b0, b1 + 1), ess(a)), (rows) => {
+      if (!rows) skipped.add(a);
       const offsets = new Map((rows ?? []).map((r) => [(r as { block: number }).block, (r as { byte_offset: number }).byte_offset]));
       const from = offsets.get(b0);
       const topBlock = Math.max(...offsets.keys(), -1);
@@ -80,20 +94,24 @@ export async function readExcerpts(
       spans.set(a, from === undefined || to === undefined || !rows ? null : { from, to, b0, first, lines: last - first + 1 });
     });
   }
+  const essentialCount = assocs.filter(ess).length;
+  session.reserve({ rounds: 0, statements: essentialCount, rows: essentialCount * 2 });
   await roundA.run(session);
+  session.release();
   for (const [id, origin] of pastOrigin) {
     const live = sources.get(id);
     if (live) sources.set(id, { ...live, origin });
   }
 
   const roundB = new Round();
-  for (const a of assocs) {
+  for (const a of ordered) {
     const sp = spans.get(a);
     if (!sp || sp.to <= sp.from) {
       excerpts.set(a, null);
       continue;
     }
-    roundB.add(sourceSpan(session.ws, a.ref.sourceId, sp.from, sp.to - sp.from), (rows) => {
+    roundB.add(need(sourceSpan(session.ws, a.ref.sourceId, sp.from, sp.to - sp.from), ess(a)), (rows) => {
+      if (!rows) skipped.add(a);
       const bytes = rows && rows[0] ? toBytes((rows[0] as { chunk: unknown }).chunk) : null;
       if (!bytes) return void excerpts.set(a, null);
       let text: string;
@@ -119,16 +137,19 @@ export async function readExcerpts(
   }
   if (roundB.size) await roundB.run(session);
   for (const a of assocs) if (!excerpts.has(a)) excerpts.set(a, null);
-  return { excerpts, sources };
+  return { excerpts, sources, skipped };
 }
 
+/** Evidence whose excerpt read was skipped by the work caps is omitted (never a stored quote posing as read). */
 export function toItems(
   assocs: Association[],
   excerpts: Map<Association, Excerpt | null>,
   sources: Map<string, SourceMeta | null>,
+  skipped: ReadonlySet<Association> = new Set(),
 ): EvidenceItem[] {
   const out: EvidenceItem[] = [];
   for (const a of assocs) {
+    if (skipped.has(a)) continue;
     const src = sources.get(a.ref.sourceId);
     if (!src) continue;
     const ex = excerpts.get(a);
@@ -184,12 +205,13 @@ export class EvidenceDiscovery {
     private readonly states: NodeStates,
     private readonly nodeIds: string[],
     private readonly k: number,
+    private readonly essential: ReadonlySet<string> = new Set(nodeIds),
   ) {
     this.anchors = new AnchorWindows(session);
   }
 
   plan(round: Round): void {
-    for (const id of this.nodeIds) this.anchors.want(round, id, this.k + 1);
+    for (const id of this.nodeIds) this.anchors.want(round, id, this.k + 1, undefined, this.essential.has(id));
   }
 
   /** Widens inexact windows in further rounds while the caps allow, else marks `scan_window`. */
@@ -198,7 +220,7 @@ export class EvidenceDiscovery {
       const bad = this.anchors.inexact();
       if (!bad.length || this.session.exhausted()) break;
       const round = new Round();
-      for (const b of bad) this.anchors.want(round, b.nodeId, this.k + 1, b.window);
+      for (const b of bad) this.anchors.want(round, b.nodeId, this.k + 1, b.window, this.essential.has(b.nodeId));
       await round.run(this.session);
     }
     if (this.anchors.inexact().length) this.session.markPartial("scan_window");
@@ -261,6 +283,12 @@ export async function resolveEvidenceRefs(
     }
   }
   const valid = assocs.flatMap((x) => (x.assoc ? [x.assoc] : []));
-  const { excerpts, sources } = await readExcerpts(session, valid, opts);
-  return toItems(valid, excerpts, sources);
+  const { excerpts, sources, skipped } = await readExcerpts(session, valid, opts);
+  const items = toItems(valid, excerpts, sources, skipped);
+  if (items.length < valid.length) {
+    for (const nodeId of new Set(valid.filter((a) => skipped.has(a)).map((a) => a.ref.nodeId))) {
+      session.truncation.push({ kind: "evidence", entityRef: { type: "node", id: nodeId }, shown: items.filter((i) => i.ref.nodeId === nodeId).length, hasMore: true });
+    }
+  }
+  return items;
 }

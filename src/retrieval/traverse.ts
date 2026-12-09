@@ -100,10 +100,14 @@ export async function traverse(
       session.truncation.push({ kind: "max_nodes", shown: selected.size, hasMore: true });
       break;
     }
+    if (session.exhausted(true)) {
+      session.markPartial("work_cap");
+      break;
+    }
     const candidates = new Map<string, { contributions: Array<{ parent: string; edge: EdgeState; dir: Dir; value: number }> }>();
     const perRound = Math.max(1, Math.floor((session.limits.roundStatements - 6) / dirs.length));
     for (let i = 0; i < frontier.length; i += perRound) {
-      if (i > 0 && session.exhausted()) {
+      if (i > 0 && session.exhausted(true)) {
         session.markPartial("work_cap");
         break;
       }
@@ -156,17 +160,34 @@ async function expandBatch(
   for (const nodeId of nodeIds) for (const dir of dirs) pending.push({ nodeId, dir, window: need + deltaCountTouching(session, nodeId) });
   const done = new Map<string, Expansion>();
   const deltaIds = () => new Set(session.deltaOf("edge").map((c) => c.entityId));
+  const survivors = (x: Expansion, type: EdgeType): EdgeState[] => {
+    const out: EdgeState[] = [];
+    for (const e of x.byType.get(type)?.items ?? []) {
+      const other = x.dir === "out" ? e.targetId : e.sourceId;
+      if (other === x.nodeId) continue;
+      const n = states.get(other);
+      if (n && passesFilters(n, p.filters)) out.push(e);
+    }
+    return out;
+  };
   const surviving = (x: Expansion) => {
     const out: EdgeState[] = [];
-    for (const [, w] of x.byType) {
-      for (const e of w.items) {
-        const other = x.dir === "out" ? e.targetId : e.sourceId;
-        if (other === x.nodeId) continue;
-        const n = states.get(other);
-        if (n && passesFilters(n, p.filters)) out.push(e);
-      }
-    }
+    for (const t of x.byType.keys()) out.push(...survivors(x, t));
     return out.sort(compareEdgeOrder);
+  };
+  /**
+   * A FULL window of type t may hide qualifying edges of t that rank after t's own window items. They could still enter the
+   * first `need` results unless enough survivors already rank ahead of them: every higher-priority type's survivors plus
+   * t's own. Filters are applied before that count, so a window whose endpoints are all filtered out is not "complete".
+   */
+  const starvedOf = (x: Expansion): boolean => {
+    let ahead = 0;
+    for (const t of [...x.byType.keys()].sort((a, b) => EDGE_PRIORITY.indexOf(a) - EDGE_PRIORITY.indexOf(b))) {
+      const own = survivors(x, t).length;
+      if (x.fullTypes.has(t) && ahead + own < need) return true;
+      ahead += own;
+    }
+    return false;
   };
 
   let work = pending;
@@ -209,8 +230,8 @@ async function expandBatch(
     const next: typeof work = [];
     for (const x of ex) {
       const inexact = [...x.byType.values()].some((w) => !w.exact);
-      const starved = x.fullTypes.size > 0 && surviving(x).length < need;
-      if ((inexact || starved) && attempt < 2 && !session.exhausted()) next.push({ nodeId: x.nodeId, dir: x.dir, window: 2 * x.window + deltaCountTouching(session, x.nodeId) });
+      const starved = starvedOf(x);
+      if ((inexact || starved) && attempt < 2 && !session.exhausted(true)) next.push({ nodeId: x.nodeId, dir: x.dir, window: 2 * x.window + deltaCountTouching(session, x.nodeId) });
       else if (inexact || starved) session.markPartial("scan_window");
     }
     work = next;
@@ -227,13 +248,10 @@ async function expandBatch(
 export async function inducedAmong(session: Session, selectedIds: string[], prelude?: Round): Promise<EdgeState[]> {
   const ids = [...selectedIds].sort(compareBytes);
   const idSet = new Set(ids);
-  const found = new Map<string, EdgeState>();
+  // Live rows are overlaid with the delta folded by the LAST round (each round re-reads head and change rows in its own
+  // snapshot), so an edge committed between rounds is reconciled against the same snapshot that returned it.
+  const liveRows: EdgeState[] = [];
   const deltaEdges = session.deltaOf("edge");
-  const deltaIds = new Set(deltaEdges.map((c) => c.entityId));
-  for (const c of deltaEdges) {
-    const b = c.before as EdgeState | null;
-    if (b && idSet.has(b.sourceId) && idSet.has(b.targetId)) found.set(b.id, b);
-  }
   const chunkSize = idChunk(4) - 0;
   const work: Array<{ stmt: Planned; u: string }> = [];
   for (const u of ids) {
@@ -244,7 +262,7 @@ export async function inducedAmong(session: Session, selectedIds: string[], prel
   const perRound = Math.max(1, session.limits.roundStatements - 6 - (prelude?.size ?? 0));
   let first = true;
   for (let i = 0; i < work.length || first; i += perRound) {
-    if (!first && session.exhausted()) {
+    if (!first && session.exhausted(true)) {
       session.markPartial("work_cap");
       break;
     }
@@ -256,13 +274,20 @@ export async function inducedAmong(session: Session, selectedIds: string[], prel
         if (!rows) return;
         if (rows.length >= limit) session.markPartial("scan_window");
         for (const r of rows) {
-          const e = edgeFromRow(r);
-          if (!deltaIds.has(e.id)) found.set(e.id, e);
+          liveRows.push(edgeFromRow(r));
         }
       });
     }
     await round.run(session);
     if (i + perRound >= work.length) break;
+  }
+  const finalDelta = session.deltaOf("edge");
+  const deltaIds = new Set(finalDelta.map((c) => c.entityId));
+  const found = new Map<string, EdgeState>();
+  for (const e of liveRows) if (!deltaIds.has(e.id)) found.set(e.id, e);
+  for (const c of finalDelta) {
+    const b = c.before as EdgeState | null;
+    if (b && idSet.has(b.sourceId) && idSet.has(b.targetId)) found.set(b.id, b);
   }
   return [...found.values()].sort((a, b) => compareBytes(a.id, b.id));
 }
