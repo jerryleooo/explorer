@@ -120,3 +120,48 @@ describe("expectedReviewSeq over HTTP", () => {
     expect((await send(`${base}/accept`, { expectedReviewSeq: 0 })).status).toBe(200);
   });
 });
+
+describe("routes with an optional body", () => {
+  async function harness() {
+    const shim = new D1Shim();
+    const env = { DB: shim.asD1Database() } as unknown as Env;
+    const repo = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()));
+    const id = (await repo.createPatchProposal({ operations: OPERATIONS })).proposal.id;
+    const nodeId = (await repo.createNode({ type: "question", title: "Explore me" })).node.id;
+    const post = async (path: string, body?: string) => {
+      const res = await app.request(
+        `http://localhost/api${path}`,
+        { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": "header-key" }, body },
+        env,
+      );
+      return res.status;
+    };
+    const state = async () => ({
+      status: (await repo.getProposal(id)).proposal.status,
+      open: (await repo.listProposals()).length,
+      head: (await repo.getHead()).seq,
+      diff: JSON.stringify(((await repo.getProposalDiff(id)) as { pending?: { entries: unknown[] } }).pending?.entries.length ?? 0),
+    });
+    return { id, nodeId, post, state };
+  }
+
+  const garbled = ['{"expectedReviewSeq":7', "null", "[]", "7", "expectedReviewSeq=7"];
+
+  it.each(["accept", "discard", "refresh", "explore"])("%s rejects a body that is not a JSON object and writes nothing", async (route) => {
+    const run = await harness();
+    const path = route === "explore" ? `/nodes/${run.nodeId}/explore` : `/proposals/${run.id}/${route}`;
+    const before = await run.state();
+
+    for (const body of garbled) expect([body, await run.post(path, body)]).toEqual([body, 400]);
+    expect(await run.state()).toEqual(before);
+  });
+
+  it.each([
+    ["accept", "accepted"],
+    ["discard", "discarded"],
+  ])("%s still works with no body", async (route, status) => {
+    const run = await harness();
+    expect(await run.post(`/proposals/${run.id}/${route}`)).toBe(200);
+    expect((await run.state()).status).toBe(status);
+  });
+});
