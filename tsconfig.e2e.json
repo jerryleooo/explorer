@@ -5,5 +5,5 @@
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.tmp/e2e.tsbuildinfo"
   },
-  "include": ["tests/e2e"]
+  "include": ["tests/e2e", "prototypes/layout/vite.config.ts"]
 }

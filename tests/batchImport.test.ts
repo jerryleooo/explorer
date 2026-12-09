@@ -32,7 +32,7 @@ describe("C1: per-document origin in batch import", () => {
     const outcome = await importStaged(files, importOne, (f) => order.push(f.name));
 
     expect(outcome.failures).toEqual([]);
-    expect(outcome.last?.sourceName).toBe("loose.md");
+    expect(outcome.imported.map((p) => p.sourceName)).toEqual(["mine.md", "report.md", "loose.md"]);
     expect(order).toEqual(["mine.md", "report.md", "loose.md"]);
     expect(await storedOrigins()).toEqual(["loose.md=unknown", "mine.md=personal", "report.md=external"]);
     const exported = await repo.exportAll();
@@ -53,7 +53,7 @@ describe("C1: per-document origin in batch import", () => {
 
     const retry = await importStaged(staged, importOne, drop);
 
-    expect(retry.last).toBeNull();
+    expect(retry.imported).toEqual([]);
     expect(staged).toHaveLength(1);
     expect(await storedOrigins()).toEqual(["loose.md=unknown", "mine.md=personal"]);
   });

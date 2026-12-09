@@ -15,6 +15,9 @@ function OriginOptions() {
   ));
 }
 
+const noChangeNotice = (proposals: Proposal[]) =>
+  `No new knowledge changes detected in ${proposals.map((p) => `“${p.sourceName}”`).join(", ")}.`;
+
 export function ImportPanel({ domains }: { domains: string[] }) {
   const { aiExtraction, refresh, setNotice } = useStore();
   const navigate = useNavigate();
@@ -38,21 +41,28 @@ export function ImportPanel({ domains }: { domains: string[] }) {
     setStagedState(stagedRef.current);
   };
 
-  const importOne = (s: { name: string; content: string }, sourceOrigin: SourceOrigin, index: number, total: number) => {
-    setBusy(`${extractor === "ai" ? "Reading" : "Structuring"} ${s.name}${total > 1 ? ` (${index + 1}/${total})` : ""}…`);
-    return api.importSource({
-      kind: guessSourceKind(s.name, s.content),
-      origin: sourceOrigin,
-      name: s.name,
-      content: s.content,
-      domain: domain || undefined,
-      extractor,
-    });
+  // One key per identical request, so retrying after a lost response replays instead of importing twice.
+  const retryKeys = useRef(new Map<string, string>());
+  const retryKey = (file: StagedFile) => {
+    const request = JSON.stringify([file.id, file.origin, domain, extractor]);
+    const key = retryKeys.current.get(request) ?? crypto.randomUUID();
+    retryKeys.current.set(request, key);
+    return key;
   };
 
-  /** Opens the new proposal, unless that would throw away files still waiting here. */
-  const openProposal = (proposal: Proposal) => {
-    if (stagedRef.current.length === 0) navigate(`/proposals/${proposal.id}`);
+  const importOne = (s: { name: string; content: string }, sourceOrigin: SourceOrigin, index: number, total: number, key?: string) => {
+    setBusy(`${extractor === "ai" ? "Reading" : "Structuring"} ${s.name}${total > 1 ? ` (${index + 1}/${total})` : ""}…`);
+    return api.importSource(
+      {
+        kind: guessSourceKind(s.name, s.content),
+        origin: sourceOrigin,
+        name: s.name,
+        content: s.content,
+        domain: domain || undefined,
+        extractor,
+      },
+      key,
+    );
   };
 
   /** One file or pasted text: imported straight away with the panel's origin. */
@@ -67,24 +77,31 @@ export function ImportPanel({ domains }: { domains: string[] }) {
       await refresh();
     }
     if (!proposal) return;
-    if (stagedRef.current.length) setNotice(`Imported ${source.name}; it is waiting for your review. Your staged files are still here.`);
-    openProposal(proposal);
+    if (proposal.status === "no_change") setNotice(noChangeNotice([proposal]));
+    // Opening the proposal would throw away files still waiting here.
+    else if (stagedRef.current.length) setNotice(`Imported ${source.name}; it is waiting for your review. Your staged files are still here.`);
+    else navigate(`/proposals/${proposal.id}`);
   };
 
   const importBatch = async () => {
     const files = stagedRef.current;
-    const { last, failures } = await importStaged(
+    const { imported, failures } = await importStaged(
       files,
-      (file, i) => importOne(file, file.origin, i, files.length),
+      (file, i) => importOne(file, file.origin, i, files.length, retryKey(file)),
       (file) => setStaged((current) => current.filter((f) => f.id !== file.id)),
     );
     setBusy(null);
+    const notices: string[] = [];
     if (failures.length) {
       const named = failures.map((f) => `${f.file.name} (${f.message})`).join(", ");
-      setNotice(`Import failed: ${named}. Imported ${files.length - failures.length} of ${files.length}; failed files are still staged.`);
+      notices.push(`Import failed: ${named}. Imported ${imported.length} of ${files.length}; failed files are still staged.`);
     }
+    const unchanged = imported.filter((p) => p.status === "no_change");
+    if (unchanged.length) notices.push(noChangeNotice(unchanged));
+    if (notices.length) setNotice(notices.join(" "));
     await refresh();
-    if (last) openProposal(last);
+    const last = imported.filter((p) => p.status !== "no_change").at(-1);
+    if (last && stagedRef.current.length === 0) navigate(`/proposals/${last.id}`);
   };
 
   const onFiles = async (files: FileList | File[] | null) => {

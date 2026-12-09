@@ -9,8 +9,8 @@ export interface StagedFile {
 }
 
 export interface BatchOutcome<R> {
-  /** Result of the last successful import, if any. */
-  last: R | null;
+  /** Results of the successful imports, in order. */
+  imported: R[];
   failures: Array<{ file: StagedFile; message: string }>;
 }
 
@@ -23,10 +23,10 @@ export async function importStaged<R>(
   importOne: (file: StagedFile, index: number) => Promise<R>,
   onImported: (file: StagedFile) => void,
 ): Promise<BatchOutcome<R>> {
-  const outcome: BatchOutcome<R> = { last: null, failures: [] };
+  const outcome: BatchOutcome<R> = { imported: [], failures: [] };
   for (const [index, file] of files.entries()) {
     try {
-      outcome.last = await importOne(file, index);
+      outcome.imported.push(await importOne(file, index));
     } catch (e) {
       outcome.failures.push({ file, message: (e as Error).message });
       continue;

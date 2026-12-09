@@ -88,6 +88,41 @@ test.describe("C1: batch import", () => {
     console.log("C1 failure run:", expected.join(", "), "| run2-empty.md still staged as external");
   });
 
+  test("retrying after a lost response does not import twice", async ({ page, request }) => {
+    await page.goto("/");
+    await page.locator('input[type="file"]').setInputFiles([md("lost-a.md"), md("lost-b.md")]);
+    // The server handles the first request, but the browser never sees the answer.
+    let dropped = false;
+    await page.route("**/api/imports", async (route) => {
+      if (dropped) return route.fallback();
+      dropped = true;
+      expect((await route.fetch()).status()).toBe(201);
+      await route.abort("connectionreset");
+    });
+    await page.getByRole("button", { name: "Import 2 files" }).click();
+    await expect(page.locator(".notice")).toContainText("lost-a.md");
+
+    const replayed = page.waitForResponse((r) => r.url().endsWith("/api/imports"));
+    await page.getByRole("button", { name: "Import 1 file" }).click();
+    expect((await replayed).headers()["idempotency-replayed"]).toBe("true");
+    await expect(page).toHaveURL(/\/proposals\//);
+    const proposals = (await (await request.get("/api/proposals")).json()) as Array<{ sourceName: string }>;
+    expect(proposals.filter((p) => p.sourceName.startsWith("lost-")).map((p) => p.sourceName).sort()).toEqual(["lost-a.md", "lost-b.md"]);
+  });
+
+  test("reports files that change nothing and still opens the new proposal", async ({ page, request }) => {
+    const known = "Q: Is this already on the map?";
+    const first = await (await request.post("/api/imports", { data: { kind: "markdown", name: "same-known.md", content: known } })).json();
+    expect((await request.post(`/api/proposals/${first.id}/accept`)).ok()).toBe(true);
+
+    await page.goto("/");
+    await page.locator('input[type="file"]').setInputFiles([md("same-new.md"), md("same-known.md", known)]);
+    await page.getByRole("button", { name: "Import 2 files" }).click();
+    await expect(page).toHaveURL(/\/proposals\//);
+    await expect(page.locator(".notice")).toContainText("No new knowledge changes detected in “same-known.md”.");
+    await expect(page.getByText("same-new.md").first()).toBeVisible();
+  });
+
   test("stages dropped files and imports a single one straight away", async ({ page, request }) => {
     await page.goto("/");
     const drop = async (names: string[]) => {
@@ -112,13 +147,16 @@ test.describe("C1: batch import", () => {
 });
 
 test.describe("C2: perspective filter", () => {
+  // Its own domain, so nodes accepted by other tests are not on this map.
+  const domain = "HBM";
+
   test.beforeAll(async ({ request }) => {
     for (const [name, origin, content] of [
       ["hbm-mixed.md", "mixed", MIXED],
       ["personal-note.md", "personal", "Hypothesis: HBM demand may be overestimated"],
       ["analyst-report.md", "external", "Evidence: HBM supply will be constrained"],
     ]) {
-      const proposal = await (await request.post("/api/imports", { data: { kind: "markdown", name, origin, content } })).json();
+      const proposal = await (await request.post("/api/imports", { data: { kind: "markdown", name, origin, content, domain } })).json();
       expect((await request.post(`/api/proposals/${proposal.id}/accept`)).ok()).toBe(true);
     }
   });
@@ -137,7 +175,7 @@ test.describe("C2: perspective filter", () => {
 
   test("filters the map, sidebar and search without moving nodes or writing anything", async ({ page, request }) => {
     const before = await history(request);
-    await page.goto("/map");
+    await page.goto(`/map/${domain}`);
     await expect(cards(page)).toHaveCount(8);
     const baseline = await positions(page);
     const unmoved = async () => {
@@ -158,7 +196,7 @@ test.describe("C2: perspective filter", () => {
 
     await toggle(page, "External perspectives").click();
     await toggle(page, "AI suggestions").click();
-    await expect(page).toHaveURL(/\/map\?perspective=external,ai$/);
+    await expect(page).toHaveURL(/\/map\/HBM\?perspective=external,ai$/);
     await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveText(
       "Showing 3 of 8 nodes · Perspective: External, AI · Show all",
     );
@@ -172,7 +210,7 @@ test.describe("C2: perspective filter", () => {
     await page.screenshot({ path: `${out}/c2-external-ai.png` });
     await page.getByRole("status").getByRole("button", { name: "Show all" }).click();
     await expect(cards(page)).toHaveCount(8);
-    await expect(page).toHaveURL(/\/map$/);
+    await expect(page).toHaveURL(/\/map\/HBM$/);
     await unmoved();
 
     // The selected node stays visible whatever the filter.
@@ -193,7 +231,7 @@ test.describe("C2: perspective filter", () => {
     await outside.click();
     await expect(rows).toHaveCount(2);
     await expect(rows.filter({ hasText: "My thinking" })).toHaveCount(1);
-    await expect(page).toHaveURL(/\/map$/);
+    await expect(page).toHaveURL(/\/map\/HBM$/);
     await expect(outside).toHaveCount(0);
     await expect(cards(page)).toHaveCount(8);
 
@@ -205,7 +243,7 @@ test.describe("C2: perspective filter", () => {
     await expect(page).toHaveURL(/\/graph\/[^?]+\?perspective=external$/);
     await expect(page.getByRole("status").filter({ hasText: "Showing" })).toContainText("Perspective: External");
 
-    await page.goto("/map?perspective=bogus");
+    await page.goto(`/map/${domain}?perspective=bogus`);
     await expect(cards(page)).toHaveCount(8);
     expect(await history(request)).toEqual(before);
     console.log("C2: events/revisions unchanged by filtering:", before.join("/"));
