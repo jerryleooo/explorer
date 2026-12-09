@@ -37,6 +37,8 @@ export interface Trace {
   queryId: string;
   rounds: number;
   statements: number;
+  /** Statements issued per template label (seeds, edge windows, induced edges, anchors, evidence, standard reads). */
+  statementsByLabel: Record<string, number>;
   rowsScanned: number;
   rowsReturned: number;
   sourceBytesRead: number;

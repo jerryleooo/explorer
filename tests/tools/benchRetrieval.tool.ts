@@ -111,11 +111,13 @@ it(`bench:retrieval (${driverName})`, async () => {
 
     if (hitsK < c.expectedIds.length) failures.push(`${c.id}: bounded top-${K} missed ${c.expectedIds.filter((id) => !topK.includes(id)).join(",")}`);
     if (forbiddenHits > 0) failures.push(`${c.id}: bounded returned ${forbiddenHits} forbidden (${forbiddenReturned.join(",")})`);
+    const unexpectedPartial = (res.body.partialReasons as string[]).filter((x) => x !== "term_postings_capped");
+    if (unexpectedPartial.length) failures.push(`${c.id}: partial ${unexpectedPartial.join(",")} with default caps (statements ${res.body.trace.statements})`);
     if (c.expectedEvidence.length && evidenceHit < c.expectedEvidence.length) failures.push(`${c.id}: verified evidence covered ${evidenceHit}/${c.expectedEvidence.length}`);
     if (boundDup > 0) failures.push(`${c.id}: bounded merge candidates missed the duplicate`);
     perCase.push({
       id: c.id, lang: c.lang, purpose: c.purpose, expected: c.expectedIds.length,
-      bounded: { selected: ids.length, recallAtK: round(hitsK / c.expectedIds.length), recallAll: round(hitsAll / c.expectedIds.length), precisionAtK: round(hitsK / Math.max(1, Math.min(K, ids.length))), forbiddenHits, forbiddenAsNeighbour, partialReasons: res.body.partialReasons, evidenceItems: evidenceItems.length, evidenceUnverified: evidenceItems.filter((x) => !x.quoteVerified).length, evidenceOmitted, forbiddenIds: forbiddenReturned, evidenceCovered: c.expectedEvidence.length ? round(evidenceHit / c.expectedEvidence.length) : null, packChars: data.pack.chars, packBytes: data.pack.bytes, packTokens: data.pack.estimatedTokens, completeness: res.body.completeness },
+      bounded: { selected: ids.length, recallAtK: round(hitsK / c.expectedIds.length), recallAll: round(hitsAll / c.expectedIds.length), precisionAtK: round(hitsK / Math.max(1, Math.min(K, ids.length))), forbiddenHits, forbiddenAsNeighbour, partialReasons: res.body.partialReasons, statements: res.body.trace.statements, rounds: res.body.trace.rounds, statementsByLabel: res.body.trace.statementsByLabel, selectedNodes: ids.length, evidenceItems: evidenceItems.length, evidenceUnverified: evidenceItems.filter((x) => !x.quoteVerified).length, evidenceOmitted, forbiddenIds: forbiddenReturned, evidenceCovered: c.expectedEvidence.length ? round(evidenceHit / c.expectedEvidence.length) : null, packChars: data.pack.chars, packBytes: data.pack.bytes, packTokens: data.pack.estimatedTokens, completeness: res.body.completeness },
       baseline: { selected: first.length, recall: round(baseHits / c.expectedIds.length), precision: round(baseHits / first.length), forbiddenHits: baseForbidden, evidenceCovered: c.expectedEvidence.length ? 0 : null, packChars: baselineText.length, packBytes: bytes(baselineText), packTokens: estimateTokens(baselineText) },
       merge: { cases: merged, baselineDuplicateMissed: baseDup, baselineFalseMerges: baseFalse, boundedDuplicateMissed: boundDup, boundedFalseMerges: boundFalse },
     });
@@ -160,7 +162,7 @@ it(`bench:retrieval (${driverName})`, async () => {
   const out = join(process.cwd(), "artifacts", "bench-retrieval");
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, `${driverName}.json`), JSON.stringify({ meta, aggregate, failures, perCase }, null, 2));
-  console.log(`\nBENCH_CASES\n${perCase.map((r) => { const b = r.bounded as Record<string, unknown>; return `${r.id}\t${r.purpose}\t${b.completeness}\t${JSON.stringify(b.partialReasons)}\trecall@${K}=${b.recallAtK}\tevidence=${b.evidenceCovered}\titems=${b.evidenceItems}/unverified=${b.evidenceUnverified}/omitted=${b.evidenceOmitted}\tforbidden=${b.forbiddenHits}`; }).join("\n")}\nBENCH_META ${JSON.stringify(meta)}\nBENCH_AGGREGATE ${JSON.stringify(aggregate, null, 2)}\nBENCH_FAILURES (${failures.length})\n${failures.join("\n")}`);
+  console.log(`\nBENCH_STATEMENTS\n${perCase.filter((r) => r.purpose === "patch_matching").map((r) => { const b = r.bounded as Record<string, unknown>; return `${r.id}\tnodes=${b.selectedNodes}\trounds=${b.rounds}\tstatements=${b.statements}\t${JSON.stringify(b.statementsByLabel)}\t${JSON.stringify(b.partialReasons)}`; }).join("\n")}\nBENCH_CASES\n${perCase.map((r) => { const b = r.bounded as Record<string, unknown>; return `${r.id}\t${r.purpose}\t${b.completeness}\t${JSON.stringify(b.partialReasons)}\trecall@${K}=${b.recallAtK}\tevidence=${b.evidenceCovered}\titems=${b.evidenceItems}/unverified=${b.evidenceUnverified}/omitted=${b.evidenceOmitted}\tforbidden=${b.forbiddenHits}`; }).join("\n")}\nBENCH_META ${JSON.stringify(meta)}\nBENCH_AGGREGATE ${JSON.stringify(aggregate, null, 2)}\nBENCH_FAILURES (${failures.length})\n${failures.join("\n")}`);
   ro.close();
   await driver.close();
 });

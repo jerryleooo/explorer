@@ -115,6 +115,8 @@ describe("AC1 expectations (planted topics)", () => {
       const r = await svc.retrieveContext(ctx, { purpose: c.purpose, query: c.query });
       const top = [...r.data.nodes].slice(0, c.k).map((n) => n.id);
       for (const id of c.expectedIds) if (!top.includes(id)) failures.push(`${c.id}: missing ${id}`);
+      // Default caps: no case may hit a work cap. Only the fixture's planted common term may make a result partial.
+      if (r.partialReasons.some((x) => x !== "term_postings_capped")) failures.push(`${c.id}: partial ${r.partialReasons.join(",")} (statements ${r.trace.statements})`);
       for (const id of c.forbiddenIds) if (r.data.nodes.some((n) => n.id === id)) failures.push(`${c.id}: forbidden ${id}`);
       for (const id of c.forbiddenLexicalIds) if (r.data.nodes.some((n) => n.id === id && n.reasons.some((x) => x.kind === "lexical"))) failures.push(`${c.id}: lexically forbidden ${id}`);
       for (const e of c.expectedEvidence) {

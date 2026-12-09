@@ -1,7 +1,7 @@
 import { EDGE_TYPES, NODE_STATUSES, NODE_TYPES, type EdgeType } from "../domain/types";
 import { PERSPECTIVE_BUCKETS } from "../domain/attribution";
 import type { SqlDatabase } from "../storage/sql";
-import { DEFAULT_EVIDENCE, EvidenceDiscovery, readExcerpts, resolveEvidenceRefs, toItems, type EvidenceOptions } from "./evidence";
+import { DEFAULT_EVIDENCE, EvidenceDiscovery, primaryAssociation, readExcerpts, resolveEvidenceRefs, toItems, type EvidenceOptions } from "./evidence";
 import { RetrievalError } from "./errors";
 import { packContext, type Budget, type Pack } from "./pack";
 import { FOCUS_SCORE, canonicalJson, decodeCursor, encodeCursor, sha256Hex } from "./rank";
@@ -371,15 +371,16 @@ export class GraphQueryService {
       const seedIds = new Set(seeds.keys());
       const ordered = [...seeds.values()].sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : 1));
       if (perNode > 0 && seeds.size > 0) {
-        // Seed evidence is required work: hold its statements back from expansion and induced edges. Per seed: one
-        // anchor window, and per cited excerpt a source read, a source-history read, a line-offset read and a span read.
+        // Seed evidence is required work: hold its statements back from expansion and induced edges. The need is known
+        // from the seeds' own state: one anchor window per seed, four reads per cited excerpt (source, source history,
+        // line offsets, span) for each seed with a primary citation, and room for one anchor-derived excerpt.
         const lim = session.limits;
-        const per = 1 + 4 * Math.min(perNode, 2);
         const n = Math.min(seeds.size, 40);
+        const primary = [...seeds.values()].slice(0, 40).filter((s) => primaryAssociation(s.node) !== null).length;
         session.reserve({
           rounds: 3,
-          statements: Math.min(n * per, Math.floor(lim.maxStatements / 2)),
-          rows: Math.min(n * 12 * (perNode + 1), Math.floor(lim.maxRowsExamined / 4)),
+          statements: Math.min(n + 4 * primary + 4, Math.floor(lim.maxStatements / 2)),
+          rows: Math.min(n * (perNode + 1) + 16 * (primary + 1), Math.floor(lim.maxRowsExamined / 4)),
         });
       }
       const selected = await traverse(session, states, ordered, { direction: q.direction ?? "both", edgeTypes: q.edgeTypes, depth, fanout, maxNodes, filters: q.filters, purpose });

@@ -65,6 +65,7 @@ export class Session {
   readonly missing: EntityRef[] = [];
   rounds = 0;
   statements = 0;
+  private readonly byLabel: Record<string, number> = {};
   rowsReserved = 0;
   rowsScanned = 0;
   rowsReturned = 0;
@@ -226,6 +227,7 @@ export class Session {
     const results = await this.db.readBatch(all.map((s) => ({ sql: s.sql, params: s.params })));
     this.rounds += 1;
     this.statements += all.length;
+    for (const s of all) this.byLabel[s.label] = (this.byLabel[s.label] ?? 0) + 1;
     this.rowsReserved += rows;
     this.sourceBytes += bytes;
     results.forEach((res, i) => {
@@ -332,6 +334,7 @@ export class Session {
       queryId: this.opts.queryId,
       rounds: this.rounds,
       statements: this.statements,
+      statementsByLabel: { ...this.byLabel },
       rowsScanned: this.rowsScanned,
       rowsReturned: this.rowsReturned,
       sourceBytesRead: this.sourceBytes,

@@ -54,14 +54,21 @@ export function edgeWindow(ws: string, nodeId: string, dir: "out" | "in", type: 
   };
 }
 
-/** Induced edges from `sourceId` to the given targets by exact endpoint seeks on the pair index. */
-export function inducedEdges(ws: string, sourceId: string, targetIds: string[], limit: number): Planned[] {
-  return chunkArray(targetIds, idChunk(4)).map((chunk) => ({
+/** IDs per side of an induced-edge block: workspace + both ID lists + LIMIT stay within the 100-parameter limit. */
+export const INDUCED_BLOCK = Math.floor((MAX_PARAMS - 2) / 2);
+
+/**
+ * Edges from any of `sources` to any of `targets` by exact endpoint seeks on the pair index
+ * `(workspace_id, source_node_id, target_node_id, type, id)`: both IN lists constrain consecutive index columns, so rows
+ * examined equal matching edges (never a hub's incident edges). `|sources| + |targets| + 2 ≤ 100`.
+ */
+export function inducedBlock(ws: string, sources: string[], targets: string[], limit: number): Planned {
+  return {
     label: "induced_edges",
-    sql: `SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND source_node_id = ? AND target_node_id IN (${marks(chunk.length)}) LIMIT ?`,
-    params: [ws, sourceId, ...chunk, limit],
+    sql: `SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND source_node_id IN (${marks(sources.length)}) AND target_node_id IN (${marks(targets.length)}) LIMIT ?`,
+    params: [ws, ...sources, ...targets, limit],
     reserve: limit,
-  }));
+  };
 }
 
 export function anchorWindow(ws: string, nodeId: string, limit: number): Planned {

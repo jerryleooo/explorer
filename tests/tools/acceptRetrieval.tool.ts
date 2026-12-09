@@ -169,7 +169,7 @@ describe(`accept:retrieval (${driverName})`, () => {
     await scenario("S6", async () => {
       const expectations = JSON.parse(readFileSync(join(import.meta.dirname, "..", "fixtures", "retrieval", "expectations.v1.json"), "utf8")) as Expectations;
       const out: Record<string, unknown> = {};
-      for (const c of expectations.cases.filter((x) => x.purpose === "patch_matching").slice(0, 4)) {
+      for (const c of expectations.cases.filter((x) => x.purpose === "patch_matching")) {
         const r = await ask("context", { purpose: c.purpose, query: c.query });
         expect(r.status).toBe(200);
         const nodes = items(r) as any[]; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -180,7 +180,9 @@ describe(`accept:retrieval (${driverName})`, () => {
         }
         // No item is an unread stored quote; what the work caps cut is reported, not implied complete.
         expect(nodes.flatMap((n) => n.evidence).every((x: any) => x.quoteVerified)).toBe(true); // eslint-disable-line @typescript-eslint/no-explicit-any
-        if (r.body.completeness === "partial") expect(r.body.partialReasons.length).toBeGreaterThan(0);
+        // Default caps: only the fixture's planted common term (en topics) may make a case partial, never a work cap.
+        expect(r.body.partialReasons.filter((x: string) => x !== "term_postings_capped"), `${c.id} partial reasons`).toEqual([]);
+        expect(r.body.trace.statements).toBeLessThanOrEqual(400);
         out[c.id] = { completeness: r.body.completeness, partialReasons: r.body.partialReasons, truncation: r.body.truncation, statements: r.body.trace.statements, rounds: r.body.trace.rounds, evidenceVerified: c.expectedEvidence.length };
       }
       return out;

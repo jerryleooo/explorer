@@ -91,7 +91,8 @@ describe("retrieval gates", () => {
     const want: Array<[RegExp, RegExp]> = [
       [/FROM edges WHERE .*source_node_id = \? AND type/, /idx_edges_acc_src_type/],
       [/FROM edges WHERE .*target_node_id = \? AND type/, /idx_edges_acc_tgt_type/],
-      [/FROM edges WHERE .*target_node_id IN/, /idx_edges_acc_pair/],
+      // Induced-edge blocks: both IN lists must constrain the index (a source-only prefix would examine a hub's whole range).
+      [/FROM edges WHERE .*source_node_id IN .*target_node_id IN/, /idx_edges_acc_pair \(workspace_id=\? AND source_node_id=\? AND target_node_id=\?\)/],
       [/FROM node_source_anchors WHERE .*node_id = \?/, /idx_anchors_acc_node/],
       [/FROM graph_search_terms WHERE .*term = \?/, /idx_search_terms_rank/],
       [/FROM source_metadata_changes WHERE/, /idx_source_meta_head/],

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ConflictError } from "../../src/domain/repository";
 import { HeuristicExtractor } from "../../src/import/heuristicExtractor";
 import { importSource } from "../../src/import/importSource";
+import { buildExpectations } from "../fixtures/retrievalExpectations";
 import { GraphQueryService } from "../../src/retrieval/service";
 import type { QueryContext } from "../../src/retrieval/types";
 import { SqlGraphRepository } from "../../src/storage/sqlGraphRepository";
@@ -139,5 +140,21 @@ describe("evidence skipped by the work caps is omitted explicitly", () => {
     for (const n of r.data.nodes) for (const e of n.evidence) expect(e.quoteVerified).toBe(true);
     expect(r.data.nodes.flatMap((n) => n.evidence).length).toBeGreaterThan(0);
     if (r.completeness === "partial") expect(r.partialReasons.length).toBeGreaterThan(0);
+  });
+});
+
+describe("blocked induced edges (more than one 49-ID block)", () => {
+  it("return exactly the accepted edges among the selected nodes, in 9 statements for 120 nodes", async () => {
+    const c = buildExpectations(await import("../fixtures/retrievalDb").then((m) => m.builtFixture().then((b) => b.fixture))).cases.find((x) => x.id === "patch-01-zh")!;
+    const r = await new GraphQueryService(db).retrieveContext(ctx, { purpose: c.purpose, query: c.query });
+    const ids = r.data.nodes.map((n) => n.id);
+    expect(ids.length).toBeGreaterThan(98); // three blocks
+    expect(r.trace.statementsByLabel.induced_edges).toBe(Math.ceil(ids.length / 49) ** 2);
+    expect(r.partialReasons).not.toContain("scan_window");
+    const set = new Set(ids);
+    const all = await db.all<{ id: string; source_node_id: string; target_node_id: string }>(`SELECT id, source_node_id, target_node_id FROM edges WHERE workspace_id = 'default' AND proposal_id IS NULL AND source_node_id <> target_node_id AND source_node_id IN (SELECT value FROM json_each(?))`, [JSON.stringify(ids)]);
+    const want = all.filter((e) => set.has(e.target_node_id)).map((e) => e.id).sort();
+    expect(r.data.edges.map((e) => e.id).sort()).toEqual(want);
+    expect(want.length).toBeGreaterThan(0);
   });
 });

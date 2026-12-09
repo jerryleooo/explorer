@@ -2,7 +2,7 @@ import { EDGE_TYPES, type EdgeType } from "../domain/types";
 import { EDGE_PRIORITY, compareEdgeOrder, neighbourContribution, OPEN_FRONTIER_BONUS } from "./rank";
 import { NodeStates, Round, resolveWindow, type WindowResult } from "./reader";
 import type { Session } from "./session";
-import { edgeFromRow, inducedEdges, idChunk, ACCEPTED_EDGE, type EdgeState, type NodeState } from "./statements";
+import { edgeFromRow, inducedBlock, INDUCED_BLOCK, ACCEPTED_EDGE, type EdgeState, type NodeState } from "./statements";
 import { passesFilters } from "./search";
 import { compareBytes } from "./tokenize";
 import type { Planned } from "./session";
@@ -30,18 +30,26 @@ type Dir = "out" | "in";
 /** D1 allows at most 5 terms in a compound SELECT; a statement carries at most this many per-type reads. */
 export const MAX_COMPOUND_TERMS = 5;
 
-/** Per (node, direction): UNION ALL statements of per-type index range reads, each `LIMIT W`, ≤ 5 types each (§6.2). */
-function incidentEdges(ws: string, nodeId: string, dir: Dir, types: EdgeType[], window: number): Planned[] {
-  const col = dir === "out" ? "source_node_id" : "target_node_id";
-  const part = `SELECT * FROM (SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND ${col} = ? AND type = ? ORDER BY id LIMIT ?)`;
+/**
+ * Per node: UNION ALL statements of per-(direction, type) index range reads, each `LIMIT W` and tagged with its direction,
+ * ≤ 5 terms each (D1's compound limit). Both directions share statements, so a node with 7 edge types costs 3 statements
+ * instead of 4 (§6.2).
+ */
+function incidentEdges(ws: string, nodeId: string, reads: Array<{ dir: Dir; window: number }>, types: EdgeType[]): Planned[] {
+  const terms = reads.flatMap((r) => types.map((t) => ({ ...r, type: t })));
   const out: Planned[] = [];
-  for (let i = 0; i < types.length; i += MAX_COMPOUND_TERMS) {
-    const group = types.slice(i, i + MAX_COMPOUND_TERMS);
+  for (let i = 0; i < terms.length; i += MAX_COMPOUND_TERMS) {
+    const group = terms.slice(i, i + MAX_COMPOUND_TERMS);
     out.push({
-      label: `incident_edges_${dir}`,
-      sql: group.map(() => part).join(" UNION ALL "),
-      params: group.flatMap((t) => [ws, nodeId, t, window]),
-      reserve: group.length * window,
+      label: "incident_edges",
+      sql: group
+        .map((g) => {
+          const col = g.dir === "out" ? "source_node_id" : "target_node_id";
+          return `SELECT * FROM (SELECT *, '${g.dir}' AS _dir FROM edges WHERE ${ACCEPTED_EDGE} AND ${col} = ? AND type = ? ORDER BY id LIMIT ?)`;
+        })
+        .join(" UNION ALL "),
+      params: group.flatMap((g) => [ws, nodeId, g.type, g.window]),
+      reserve: group.reduce((n, g) => n + g.window, 0),
     });
   }
   return out;
@@ -193,28 +201,31 @@ async function expandBatch(
   let work = pending;
   for (let attempt = 0; attempt < 3 && work.length > 0; attempt++) {
     const round = new Round();
-    const buffers = new Map<string, { rows: unknown[]; pending: number }>();
-    for (const w of work) {
-      const stmts = incidentEdges(session.ws, w.nodeId, w.dir, types, w.window);
-      const key = `${w.nodeId}|${w.dir}`;
-      buffers.set(key, { rows: [], pending: stmts.length });
+    const buffers = new Map<string, { rows: Array<Record<string, unknown>>; pending: number }>();
+    const byNode = new Map<string, typeof work>();
+    for (const w of work) byNode.set(w.nodeId, [...(byNode.get(w.nodeId) ?? []), w]);
+    for (const [nodeId, items] of byNode) {
+      const stmts = incidentEdges(session.ws, nodeId, items.map((w) => ({ dir: w.dir, window: w.window })), types);
+      buffers.set(nodeId, { rows: [], pending: stmts.length });
       for (const stmt of stmts) {
         round.add(stmt, (rows) => {
-          const buf = buffers.get(key)!;
+          const buf = buffers.get(nodeId)!;
           if (!rows) return; // skipped by the work caps: the expansion stays incomplete
-          buf.rows.push(...rows);
+          buf.rows.push(...(rows as Array<Record<string, unknown>>));
           buf.pending -= 1;
           if (buf.pending > 0) return;
           const ids = deltaIds();
-          const byType = new Map<EdgeType, WindowResult<EdgeState>>();
-          const fullTypes = new Set<EdgeType>();
-          const live = buf.rows.map(edgeFromRow);
-          for (const t of types) {
-            const own = live.filter((e) => e.type === t);
-            if (own.length >= w.window) fullTypes.add(t);
-            byType.set(t, resolveWindow({ live: own, window: w.window, deltaIds: ids, deltaItems: deltaEdgesOf(session, w.nodeId, w.dir, t), n: need }));
+          for (const w of items) {
+            const byType = new Map<EdgeType, WindowResult<EdgeState>>();
+            const fullTypes = new Set<EdgeType>();
+            const mine = buf.rows.filter((r) => r._dir === w.dir).map(edgeFromRow);
+            for (const t of types) {
+              const own = mine.filter((e) => e.type === t);
+              if (own.length >= w.window) fullTypes.add(t);
+              byType.set(t, resolveWindow({ live: own, window: w.window, deltaIds: ids, deltaItems: deltaEdgesOf(session, w.nodeId, w.dir, t), n: need }));
+            }
+            done.set(`${w.nodeId}|${w.dir}`, { nodeId: w.nodeId, dir: w.dir, window: w.window, byType, fullTypes });
           }
-          done.set(key, { nodeId: w.nodeId, dir: w.dir, window: w.window, byType, fullTypes });
         });
       }
     }
@@ -252,12 +263,14 @@ export async function inducedAmong(session: Session, selectedIds: string[], prel
   // snapshot), so an edge committed between rounds is reconciled against the same snapshot that returned it.
   const liveRows: EdgeState[] = [];
   const deltaEdges = session.deltaOf("edge");
-  const chunkSize = idChunk(4) - 0;
-  const work: Array<{ stmt: Planned; u: string }> = [];
-  for (const u of ids) {
-    const others = ids.filter((x) => x !== u);
-    const d = deltaEdges.filter((c) => (c.before as EdgeState | null)?.sourceId === u || (c.after as EdgeState | null)?.sourceId === u).length;
-    for (const stmt of inducedEdges(session.ws, u, others, 2 * Math.min(chunkSize, others.length) + d)) work.push({ stmt, u });
+  // Ordered pairs of ID blocks: ceil(N / 49)² statements instead of one per selected node.
+  const blocks: string[][] = [];
+  for (let i = 0; i < ids.length; i += INDUCED_BLOCK) blocks.push(ids.slice(i, i + INDUCED_BLOCK));
+  const work: Array<{ stmt: Planned }> = [];
+  for (const a of blocks) {
+    const inA = new Set(a);
+    const d = deltaEdges.filter((c) => inA.has((c.before as EdgeState | null)?.sourceId ?? "") || inA.has((c.after as EdgeState | null)?.sourceId ?? "")).length;
+    for (const b of blocks) work.push({ stmt: inducedBlock(session.ws, a, b, 2 * (a.length + b.length) + d) });
   }
   const perRound = Math.max(1, session.limits.roundStatements - 6 - (prelude?.size ?? 0));
   let first = true;
@@ -274,7 +287,8 @@ export async function inducedAmong(session: Session, selectedIds: string[], prel
         if (!rows) return;
         if (rows.length >= limit) session.markPartial("scan_window");
         for (const r of rows) {
-          liveRows.push(edgeFromRow(r));
+          const e = edgeFromRow(r);
+          if (e.sourceId !== e.targetId) liveRows.push(e);
         }
       });
     }
