@@ -4,7 +4,7 @@ import type { ConversationTurn } from "../../src/conversation/types";
 import { SOURCE_ORIGINS, type SourceOrigin } from "../../src/domain/types";
 import { ApiError, api, type SubmitTurnRequest } from "../api";
 import { useStore } from "../store";
-import { clearDraft, emptyDraft, loadDraft, saveDraft, type ComposerDraft } from "./composerStore";
+import { emptyDraft, loadDraft, saveDraft, type ComposerDraft } from "./composerStore";
 import { STRINGS, timeAgo, useLang, type Lang } from "./i18n";
 import { TurnCard, originChip, type TurnActions } from "./TurnCard";
 import { useConversation } from "./useConversation";
@@ -72,21 +72,17 @@ export function ConversationPanel({
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const loaded = useRef(false);
 
   // Restore the composer (text, attachments, origins and the last error) from IndexedDB.
   useEffect(() => {
     void loadDraft().then((stored) => {
-      loaded.current = true;
       setDraft(stored ?? emptyDraft());
     });
     api.capabilities().then((c) => setAiConversation(Boolean(c.aiConversation)), () => undefined);
   }, []);
 
   useEffect(() => {
-    if (!draft || !loaded.current) return;
-    const id = setTimeout(() => void saveDraft(draft), 250);
-    return () => clearTimeout(id);
+    if (draft) void saveDraft(draft);
   }, [draft]);
 
   const update = useCallback((patch: Partial<ComposerDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d)), []);
@@ -126,7 +122,6 @@ export function ConversationPanel({
         if (e instanceof ApiError && e.status !== undefined) {
           const items = (e.details?.items as Array<{ name: string; reason: string; limit?: number }> | undefined) ?? undefined;
           setDraft((d) => (d ? { ...d, error: { message: e.message, code: e.code, status: e.status, items } } : d));
-          if (current) void saveDraft({ ...current, error: { message: e.message, code: e.code, status: e.status, items } });
         } else {
           // Network error: reconcile before offering another send; never resubmit blindly.
           const found = await api.turnByClientId(request.clientTurnId).then(() => true, () => false);
@@ -137,8 +132,12 @@ export function ConversationPanel({
       if (acknowledged) {
         if (current) {
           const next = { ...emptyDraft(), textOrigin: current.textOrigin, mode: current.mode, intent: current.intent, includeDrafts: current.includeDrafts };
-          setDraft(next);
-          await clearDraft();
+          setDraft((latest) => {
+            if (latest === current) return next;
+            if (latest?.clientTurnId !== current.clientTurnId) return latest;
+            // Keep edits made during submission, but never reuse the acknowledged request's key.
+            return { ...latest, clientTurnId: next.clientTurnId, error: null };
+          });
         }
         await Promise.all([reload(), refresh()]);
       }

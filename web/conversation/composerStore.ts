@@ -77,11 +77,3 @@ export async function saveDraft(draft: ComposerDraft): Promise<void> {
     /* retention is best effort; the in-memory draft still works */
   }
 }
-
-export async function clearDraft(): Promise<void> {
-  try {
-    await run("readwrite", (s) => s.delete(KEY));
-  } catch {
-    /* ignore */
-  }
-}

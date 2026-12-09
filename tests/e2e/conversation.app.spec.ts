@@ -194,6 +194,49 @@ test("a network error keeps the text, reconciles by clientTurnId, and sending ag
   expect((await get(request, "/conversation")).turns).toHaveLength(turnsBefore + 1);
 });
 
+test("an acknowledged send keeps edits typed while waiting, even after reload", async ({ page, request }) => {
+  const before = (await get(request, "/conversation")).turns.length;
+  await openMap(page);
+  let holdFirstResponse = true;
+  let notifyAdmitted!: () => void;
+  let releaseResponse!: () => void;
+  const admitted = new Promise<void>((resolve) => { notifyAdmitted = resolve; });
+  const released = new Promise<void>((resolve) => { releaseResponse = resolve; });
+  await page.route("**/api/conversation/turns", async (route) => {
+    if (route.request().method() !== "POST" || !holdFirstResponse) {
+      await route.continue();
+      return;
+    }
+    holdFirstResponse = false;
+    const response = await route.fetch();
+    notifyAdmitted();
+    await released;
+    await route.fulfill({ response });
+  });
+
+  await textbox(page).fill("Question: Which retention metric should we track first?");
+  await send(page).click();
+  const nextText = "Hypothesis: Weekly retention is a better signal";
+  try {
+    await admitted;
+    await textbox(page).fill(nextText);
+    await page.getByTestId("text-origin").selectOption("personal");
+  } finally {
+    releaseResponse();
+  }
+  await expect(cards(page)).toHaveCount(before + 1);
+  await expect(send(page)).toBeEnabled();
+  await expect(textbox(page)).toHaveValue(nextText);
+
+  await page.reload();
+  await expect(textbox(page)).toHaveValue(nextText);
+  await expect(page.getByTestId("text-origin")).toHaveValue("personal");
+  await send(page).click();
+  await expect(cards(page)).toHaveCount(before + 2);
+  const thread = await get(request, "/conversation");
+  expect(thread.turns.at(-1).messages[0].source.preview).toBe(nextText);
+});
+
 test("S11/S12: when AI fails the turn shows the real reason, keeps the input, offers Retry, Edit & resend and a structural option that claims no AI analysis", async ({ page, request }) => {
   await openMap(page);
   await page.getByTestId("mode-ai").click();
