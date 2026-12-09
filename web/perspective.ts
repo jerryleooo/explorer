@@ -24,7 +24,7 @@ export function usePerspective() {
   );
 
   /** Carries the active filter to another map view. */
-  const withPerspective = useCallback((path: string) => (value ? `${path}?${PARAM}=${value}` : path), [value]);
+  const withPerspective = useCallback((path: string) => (value ? `${path}${path.includes("?") ? "&" : "?"}${PARAM}=${value}` : path), [value]);
 
   return { filter, setFilter, withPerspective };
 }

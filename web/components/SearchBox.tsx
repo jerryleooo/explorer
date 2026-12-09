@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { PERSPECTIVE_LABEL, perspectiveBucket } from "../../src/domain/attribution";
 import { searchNodes } from "../../src/domain/viewFilter";
+import { focusPath } from "../diff/arrival";
 import { NODE_TYPE_LABEL, isEditingText } from "../labels";
 import { usePerspective } from "../perspective";
 import { useStore } from "../store";
@@ -9,7 +10,8 @@ import { useStore } from "../store";
 export function SearchBox() {
   const { graph } = useStore();
   const navigate = useNavigate();
-  const { filter, setFilter, withPerspective } = usePerspective();
+  const location = useLocation();
+  const { filter, setFilter } = usePerspective();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -37,7 +39,7 @@ export function SearchBox() {
   const go = (id: string) => {
     setQuery("");
     input.current?.blur();
-    navigate(withPerspective(`/graph/${id}`));
+    navigate(focusPath(id, location.search));
   };
 
   return (

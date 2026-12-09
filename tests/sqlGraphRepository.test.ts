@@ -132,7 +132,7 @@ describe("sessions and provenance", () => {
 });
 
 describe("spatial layout and pin locks", () => {
-  it("persists node coordinates and pin state, and places new children near their parent", async () => {
+  it("persists node coordinates and pin state, and leaves new children unplaced for the map to settle", async () => {
     const { node: parent } = await repo.createNode({ type: "question", title: "Root", x: 120, y: 80, pinned: true });
     expect(parent).toMatchObject({ x: 120, y: 80, pinned: true });
 
@@ -141,9 +141,7 @@ describe("spatial layout and pin locks", () => {
       title: "Child",
       parent: { nodeId: parent.id, edgeType: "led_to" },
     });
-    expect(child.x).not.toBeNull();
-    expect(child.y).not.toBeNull();
-    expect(child.pinned).toBe(false);
+    expect(child).toMatchObject({ x: null, y: null, pinned: false });
 
     const moved = await repo.updateNode(child.id, { x: 440, y: 200, pinned: true });
     expect(moved).toMatchObject({ x: 440, y: 200, pinned: true });

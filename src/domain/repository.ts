@@ -1,3 +1,4 @@
+import type { LayoutBatchInput, LayoutBatchResult, NodeLayoutInput, NodeLayoutResult, PlacementPage, PlacementQuery } from "./spatial";
 import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
@@ -292,12 +293,21 @@ export interface GraphRepository {
   resolveRevisionAt(time: string): Promise<TimeResolution>;
   resolveTimeRange(fromTime: string, toTime: string): Promise<TimeResolution & { fromSeq?: number; toSeq?: number; fromTime: string; toTime: string; rule: "half-open"; empty?: boolean }>;
   getProposalDiff(id: string): Promise<ProposalDiff>;
+  getComparisonView(query: import("./comparisonView").ComparisonQuery): Promise<import("./comparisonView").ComparisonView | { available: false; reason: string }>;
   createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult & { replayed?: boolean }>;
   decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult>;
   editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation>;
   refreshProposal(proposalId: string, options?: ReviewOptions): Promise<RefreshProposalResult & { replayed?: boolean }>;
   getCursor(name?: string): Promise<CursorStatus>;
   ackCursor(revisionSeq: number, name?: string): Promise<CursorStatus>;
+
+  // Natural Exploration Map presentation store (#8): layout never creates graph revisions.
+  /** One page of every eligible placement (accepted and the authorized preview's drafts), ignoring visibility filters. */
+  getPlacements(query: PlacementQuery): Promise<PlacementPage>;
+  /** Atomic, guarded batch for incremental settlement and Tidy. */
+  applyLayout(input: LayoutBatchInput): Promise<LayoutBatchResult>;
+  /** Deliberate manual drag, pin or unpin of one node. */
+  setNodeLayout(id: string, input: NodeLayoutInput): Promise<NodeLayoutResult>;
 }
 
 export class NotFoundError extends Error {}
@@ -316,7 +326,7 @@ export class UnprocessableError extends Error {
 export class ConflictError extends Error {
   constructor(
     message: string,
-    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED",
+    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED" | "STALE_LAYOUT" | "NODE_PINNED",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

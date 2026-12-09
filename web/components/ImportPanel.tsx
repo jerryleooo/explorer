@@ -3,7 +3,9 @@ import { useNavigate } from "react-router";
 import { importStaged, type StagedFile } from "../../src/domain/batchImport";
 import { SOURCE_ORIGINS, type Proposal, type SourceOrigin } from "../../src/domain/types";
 import { api } from "../api";
+import { inputPath, watchInteraction } from "../diff/arrival";
 import { SOURCE_ORIGIN_LABEL, guessSourceKind } from "../labels";
+import { usePerspective } from "../perspective";
 import { useStore } from "../store";
 
 const ACCEPTED = ".md,.markdown,.txt,.text";
@@ -19,8 +21,9 @@ const noChangeNotice = (proposals: Proposal[]) =>
   `No new knowledge changes detected in ${proposals.map((p) => `“${p.sourceName}”`).join(", ")}.`;
 
 export function ImportPanel({ domains }: { domains: string[] }) {
-  const { aiExtraction, refresh, setNotice } = useStore();
+  const { aiExtraction, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
+  const { withPerspective } = usePerspective();
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,40 +71,57 @@ export function ImportPanel({ domains }: { domains: string[] }) {
   /** One file or pasted text: imported straight away with the panel's origin. */
   const importNow = async (source: { name: string; content: string }) => {
     let proposal: Proposal | null = null;
+    const interrupted = watchInteraction();
+    let busyElsewhere = false;
     try {
       proposal = await importOne(source, origin, 0, 1);
     } catch (e) {
       setNotice(`Import failed: ${(e as Error).message}`);
     } finally {
       setBusy(null);
-      await refresh();
+      try {
+        await refresh();
+      } finally {
+        busyElsewhere = interrupted();
+      }
     }
     if (!proposal) return;
     if (proposal.status === "no_change") setNotice(noChangeNotice([proposal]));
     // Opening the proposal would throw away files still waiting here.
     else if (stagedRef.current.length) setNotice(`Imported ${source.name}; it is waiting for your review. Your staged files are still here.`);
-    else navigate(`/proposals/${proposal.id}`);
+    else if (busyElsewhere) setArrival(proposal);
+    else navigate(withPerspective(inputPath(proposal.id)));
   };
 
   const importBatch = async () => {
-    const files = stagedRef.current;
-    const { imported, failures } = await importStaged(
-      files,
-      (file, i) => importOne(file, file.origin, i, files.length, retryKey(file)),
-      (file) => setStaged((current) => current.filter((f) => f.id !== file.id)),
-    );
-    setBusy(null);
-    const notices: string[] = [];
-    if (failures.length) {
-      const named = failures.map((f) => `${f.file.name} (${f.message})`).join(", ");
-      notices.push(`Import failed: ${named}. Imported ${imported.length} of ${files.length}; failed files are still staged.`);
+    const interrupted = watchInteraction();
+    let last: Proposal | undefined;
+    let busyElsewhere = false;
+    try {
+      const files = stagedRef.current;
+      const { imported, failures } = await importStaged(
+        files,
+        (file, i) => importOne(file, file.origin, i, files.length, retryKey(file)),
+        (file) => setStaged((current) => current.filter((f) => f.id !== file.id)),
+      );
+      setBusy(null);
+      const notices: string[] = [];
+      if (failures.length) {
+        const named = failures.map((f) => `${f.file.name} (${f.message})`).join(", ");
+        notices.push(`Import failed: ${named}. Imported ${imported.length} of ${files.length}; failed files are still staged.`);
+      }
+      const unchanged = imported.filter((p) => p.status === "no_change");
+      if (unchanged.length) notices.push(noChangeNotice(unchanged));
+      if (notices.length) setNotice(notices.join(" "));
+      await refresh();
+      last = imported.filter((p) => p.status !== "no_change").at(-1);
+    } finally {
+      busyElsewhere = interrupted();
     }
-    const unchanged = imported.filter((p) => p.status === "no_change");
-    if (unchanged.length) notices.push(noChangeNotice(unchanged));
-    if (notices.length) setNotice(notices.join(" "));
-    await refresh();
-    const last = imported.filter((p) => p.status !== "no_change").at(-1);
-    if (last && stagedRef.current.length === 0) navigate(`/proposals/${last.id}`);
+    if (last && stagedRef.current.length === 0) {
+      if (busyElsewhere) setArrival(last);
+      else navigate(withPerspective(inputPath(last.id)));
+    }
   };
 
   const onFiles = async (files: FileList | File[] | null) => {

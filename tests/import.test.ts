@@ -165,7 +165,8 @@ describe("exploreNextLayer", () => {
     const draftNodes = view.graph.nodes.filter((n) => n.proposalId === proposal.id);
     expect(draftNodes).toHaveLength(3);
     expect(draftNodes.every((n) => n.authorship === "ai" && !n.approvedByHuman)).toBe(true);
-    expect(draftNodes.every((n) => n.x != null && n.y != null)).toBe(true);
+    // The map settles drafts through measured placement (#8); the server no longer guesses a spot.
+    expect(draftNodes.every((n) => n.x === null && n.y === null)).toBe(true);
     expect(view.graph.edges.every((e) => e.sourceId === root.id)).toBe(true);
     expect(await repo.getNode(root.id)).toMatchObject({ x: 200, y: 120 });
   });

@@ -18,12 +18,15 @@ export function Workspace(props: {
   onAcceptNode?: (id: string) => void;
   onExploreNext?: (id: string) => void;
   emptyInspector: ReactNode;
+  /** Replaces the selection inspector, for views that decide what the side panel shows. */
+  inspector?: ReactNode;
+  className?: string;
 }) {
   const { toolbar, leftSidebar, canvas, aside, graph, selection, mutate, onSelect, onCenterNode, onAcceptNode, onExploreNext, emptyInspector } = props;
   const node = selection?.kind === "node" ? graph.nodes.find((n) => n.id === selection.id) : undefined;
   const edge = selection?.kind === "edge" ? graph.edges.find((e) => e.id === selection.id) : undefined;
   return (
-    <main className={`workspace${leftSidebar ? " with-sidebar" : ""}`}>
+    <main className={`workspace${leftSidebar ? " with-sidebar" : ""}${props.className ? ` ${props.className}` : ""}`}>
       <div className="toolbar">{toolbar}</div>
       {leftSidebar}
       <div className="canvas">
@@ -31,7 +34,9 @@ export function Workspace(props: {
       </div>
       <aside className="side">
         {aside}
-        {node ? (
+        {props.inspector !== undefined ? (
+          props.inspector
+        ) : node ? (
           <NodeInspector
             key={node.id}
             node={node}
