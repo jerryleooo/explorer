@@ -65,14 +65,22 @@ describe.each(DRIVERS)("[%s] layout writes racing knowledge writes", (_name, mak
     expect((await run.repo.getHead()).seq).toBe(2);
   });
 
-  it("a mixed edit records the layout it replaced and the layout it set", async () => {
+  it("a mixed edit loses to a layout write that landed in between, with no partial write", async () => {
     const run = await setup();
     run.next.run = run.move;
-    await run.repo.updateNode(run.id, { title: "After", x: 30 });
+    await expect(run.repo.updateNode(run.id, { title: "After", x: 30, y: 40 })).rejects.toMatchObject({ code: "STALE_LAYOUT" });
+
+    expect(await run.live()).toEqual({ title: "Before", ...moved });
+    expect((await run.repo.getHead()).seq).toBe(1);
+  });
+
+  it("a mixed edit records the layout it replaced and the layout it set", async () => {
+    const run = await setup();
+    await run.repo.updateNode(run.id, { title: "After", x: 30, y: 40 });
 
     const row = await run.lastRow();
-    expect(row.before).toMatchObject({ x: 10, y: 20, pinned: true });
-    expect(row.after).toMatchObject({ x: 30, y: 20, pinned: true });
+    expect(row.before).toMatchObject({ title: "Before", x: 1, y: 2, pinned: false });
+    expect(row.after).toMatchObject({ title: "After", x: 30, y: 40, pinned: false });
   });
 
   it.each(["delete", "accept"] as const)("%s records the layout as it was inside the commit", async (action) => {
