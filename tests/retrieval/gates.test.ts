@@ -54,12 +54,12 @@ beforeAll(async () => {
   await battery(new GraphQueryService(spy));
 }, 120_000);
 
-const GUARDED = ["nodes", "edges", "node_source_anchors", "graph_search_terms", "graph_revision_changes", "graph_revisions", "sources", "graph_source_lines", "frontiers"];
+const GUARDED = ["nodes", "edges", "node_source_anchors", "graph_search_terms", "graph_revision_changes", "graph_revisions", "sources", "graph_source_lines", "frontiers", "source_metadata_changes"];
 
 describe("retrieval gates", () => {
   it("the battery exercised every statement family", () => {
     const sql = [...seen.keys()].join("\n");
-    for (const part of ["FROM nodes n", "FROM edges", "FROM node_source_anchors", "graph_search_terms", "graph_revision_changes", "graph_revisions", "graph_source_lines", "substr(CAST(content AS BLOB)", "FROM sources", "graph_search_index_state", "UNION ALL"]) {
+    for (const part of ["FROM nodes n", "FROM edges", "FROM node_source_anchors", "graph_search_terms", "graph_revision_changes", "graph_revisions", "graph_source_lines", "substr(CAST(content AS BLOB)", "FROM sources", "graph_search_index_state", "source_metadata_changes", "UNION ALL"]) {
       expect(sql, part).toContain(part);
     }
   });
@@ -86,6 +86,7 @@ describe("retrieval gates", () => {
       [/FROM edges WHERE .*target_node_id IN/, /idx_edges_acc_pair/],
       [/FROM node_source_anchors WHERE .*node_id = \?/, /idx_anchors_acc_node/],
       [/FROM graph_search_terms WHERE .*term = \?/, /idx_search_terms_rank/],
+      [/FROM source_metadata_changes WHERE/, /idx_source_meta_head/],
     ];
     for (const [pattern, index] of want) {
       const stmts = [...seen.values()].filter((s) => pattern.test(s.sql.replace(/\s+/g, " ")));

@@ -117,3 +117,63 @@ describe("AC2 writer lease and fence", () => {
     expect(found.data.items.map((n) => n.id)).toContain("fence-node");
   });
 });
+
+describe("AC2 source metadata at r (§7.3)", () => {
+  const extOrigin = async (svc: GraphQueryService, revision?: number) => {
+    const r = await svc.getNodes(ctx, { ids: ["ext-injection"], evidencePerNode: 1, ...(revision === undefined ? {} : { revision }) });
+    return { origin: r.data.nodes[0]!.evidence[0]!.documentOrigin, reasons: r.data.nodes[0]!.evidence[0]!.trust.reasons, seq: r.revision.seq };
+  };
+
+  it("a metadata-only correction first appears at the next revision, and pinned results never change", async () => {
+    const svc = new GraphQueryService(db);
+    const sourceId = fx.sources.ext!;
+    const h = (await repo.getHead()).seq;
+    const before = await extOrigin(svc);
+    expect(before).toMatchObject({ origin: "external", seq: h });
+    const written = await repo.updateSource(sourceId, { origin: "personal", reason: "test reclassification" });
+    expect(written).toBeTruthy();
+    // Written while head = h: invisible at h (both pinned and at head), visible from h + 1.
+    expect(await extOrigin(svc, h)).toMatchObject({ origin: "external" });
+    expect(await extOrigin(svc)).toMatchObject({ origin: "external", seq: h });
+    const h1 = await commitOps([{ opId: "after-meta", kind: "update_node", nodeId: "filler-00001", set: { title: "after metadata write" } }]);
+    expect(h1).toBe(h + 1);
+    expect(await extOrigin(svc, h)).toMatchObject({ origin: "external" });
+    expect(await extOrigin(svc, h1)).toMatchObject({ origin: "personal" });
+    expect((await extOrigin(svc)).reasons).not.toContain("external_document");
+    const row = await db.first<{ head_at_write: number }>(`SELECT head_at_write FROM source_metadata_changes WHERE source_id = ?`, [sourceId]);
+    expect(row!.head_at_write).toBe(h);
+  });
+
+  it("a metadata write racing a graph commit records the head it landed on and leaves the pinned revision unchanged", async () => {
+    const svc = new GraphQueryService(db);
+    const sourceId = fx.sources.ext!; // currently "personal" after the previous test
+    const pinned = (await repo.getHead()).seq;
+    const evidenceOf = async (seq: number) => {
+      const r = await svc.getNodes(ctx, { ids: ["ext-injection"], evidencePerNode: 5, revision: seq });
+      return r.data.nodes[0]?.evidence.map((e) => [e.documentOrigin, e.trust.reasons.join(",")]) ?? [];
+    };
+    const a = await evidenceOf(pinned);
+    expect(a.length).toBeGreaterThan(0);
+    expect(a[0]![0]).toBe("personal");
+    let landed = 0;
+    const racing = new SqlGraphRepository(db, {
+      workspaceId: "default",
+      maintainSearchIndex: false,
+      beforeSourceCommit: async () => {
+        // The write has read head h; a graph commit lands at h + 1 before its batch runs.
+        landed = await commitOps([{ opId: "race-commit", kind: "update_node", nodeId: "filler-00002", set: { title: "race winner" } }]);
+      },
+    });
+    await racing.updateSource(sourceId, { origin: "external", reason: "race" });
+    expect(landed).toBe(pinned + 1);
+    const row = await db.first<{ head_at_write: number }>(`SELECT head_at_write FROM source_metadata_changes WHERE source_id = ? ORDER BY seq DESC LIMIT 1`, [sourceId]);
+    expect(row!.head_at_write).toBe(landed);
+    // Queries pinned at the revision the commit created are unchanged before and after the write.
+    expect(await evidenceOf(pinned)).toEqual(a);
+    expect(await evidenceOf(landed)).toEqual(a);
+    // The correction becomes visible one revision later.
+    const next = await commitOps([{ opId: "race-next", kind: "update_node", nodeId: "filler-00003", set: { title: "after the race" } }]);
+    expect((await evidenceOf(next))[0]![0]).toBe("external");
+    expect(await evidenceOf(landed)).toEqual(a);
+  });
+});
