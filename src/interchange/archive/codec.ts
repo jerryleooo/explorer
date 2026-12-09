@@ -371,7 +371,12 @@ function columnSchema(col: ColumnSpec): z.ZodType {
   return col.nullable ? base.nullable() : base;
 }
 
-export function recordSchemaFor(spec: RecordSpec, features: ActiveFeatures = ALL_FEATURES): z.ZodType {
+/**
+ * The strict schema of one record type. At runtime it is built for the manifest's feature set (a gated field is
+ * required with its feature and unknown without it). The published JSON Schema accepts both complete shapes instead
+ * (`published: true`: gated fields optional), because a JSON Schema has no manifest to read; the runtime gate stays strict.
+ */
+export function recordSchemaFor(spec: RecordSpec, features: ActiveFeatures = ALL_FEATURES, published = false): z.ZodType {
   const shape: Record<string, z.ZodType> = {};
   for (const col of activeColumns(spec, features)) {
     const field = camel(col.column);
@@ -380,7 +385,7 @@ export function recordSchemaFor(spec: RecordSpec, features: ActiveFeatures = ALL
       shape[field] = z.unknown().refine((v) => v !== undefined, "required");
       shape[`${field}Text`] = z.string().optional();
     } else {
-      shape[field] = columnSchema(col);
+      shape[field] = published && col.feature ? columnSchema(col).optional() : columnSchema(col);
     }
   }
   if (spec.record === "source") {

@@ -776,9 +776,7 @@
         "inputBaseKind",
         "reviewBaseRevisionSeq",
         "inputPatchHash",
-        "inputKind",
-        "turnId",
-        "supersedesProposalId"
+        "inputKind"
       ],
       "additionalProperties": false
     },

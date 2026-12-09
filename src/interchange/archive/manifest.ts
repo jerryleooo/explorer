@@ -35,7 +35,7 @@ export { timestampSchema };
 export const ARCHIVE_SCHEMA_FILES = {
   "archive-manifest": archiveManifestSchema,
   "archive-records": z.strictObject({
-    ...Object.fromEntries(RECORD_SPECS.map((spec) => [spec.record, recordSchemaFor(spec)])),
+    ...Object.fromEntries(RECORD_SPECS.map((spec) => [spec.record, recordSchemaFor(spec, undefined, true)])),
     content: contentRecordSchema,
   }),
 } as const;

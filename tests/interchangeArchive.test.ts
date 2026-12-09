@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { deflateSync } from "fflate";
+import { z } from "zod";
 import { describe, expect, it } from "vitest";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { EXCLUDED_TABLES, RECORD_SPECS, camel, recordToRow, rowToRecord, unmappedColumns } from "../src/interchange/archive/codec";
@@ -601,3 +604,43 @@ describe("conversations feature set", () => {
   });
 });
 
+describe("published archive JSON Schema", () => {
+  const published = JSON.parse(readFileSync(join(import.meta.dirname, "..", "schemas/egf/1.0/archive-records.schema.json"), "utf8"));
+  const accepts = (record: string, value: unknown) => z.fromJSONSchema({ ...published.properties[record], $schema: published.$schema }).safeParse(value).success;
+
+  async function everyRecordAccepted(files: ArchiveFiles) {
+    const manifest = JSON.parse(dec.decode(files.get("manifest.json")!));
+    for (const entry of manifest.entries) {
+      const spec = RECORD_SPECS.find((s) => s.path === entry.path);
+      const lines = entry.path === "sources/contents.jsonl" ? jsonl(files, entry.path) : spec ? jsonl(files, entry.path) : [];
+      const record = spec ? spec.record : entry.path === "sources/contents.jsonl" ? "content" : null;
+      if (!record) continue;
+      for (const line of lines) expect(accepts(record, line), `${entry.path}`).toBe(true);
+    }
+  }
+
+  it("accepts the records of an export with and without the conversations feature", async () => {
+    const { deps } = await setup();
+    const withFeature = (await exportArchiveFiles(deps, { deterministic: true })).files;
+    expect(jsonl(withFeature, "proposals/proposals.jsonl").some((p) => "turnId" in p)).toBe(true);
+    await everyRecordAccepted(withFeature);
+
+    const db = new NodeSqliteDatabase();
+    db.db.exec(`DROP TABLE proposal_sources; DROP TABLE conversation_messages; DROP TABLE conversation_turn_outcomes; DROP TABLE conversation_thread_locks; DROP TABLE conversation_turn_attempts; DROP TABLE conversation_turns; DROP TABLE conversation_threads;`);
+    db.db.exec(`ALTER TABLE proposals DROP COLUMN turn_id; ALTER TABLE proposals DROP COLUMN supersedes_proposal_id;`);
+    const repo = new SqlGraphRepository(db);
+    await seedGraphF(repo);
+    const without = (await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true })).files;
+    expect(jsonl(without, "proposals/proposals.jsonl").every((p) => !("turnId" in p))).toBe(true);
+    await everyRecordAccepted(without);
+  });
+
+  it("still rejects what the format forbids (unknown field, wrong type)", async () => {
+    const { deps } = await setup();
+    const files = (await exportArchiveFiles(deps, { deterministic: true })).files;
+    const node = jsonl(files, "graph/nodes.jsonl")[0]!;
+    expect(accepts("node", { ...node, surprise: 1 })).toBe(false);
+    expect(accepts("node", { ...node, type: "banana" })).toBe(false);
+    expect(accepts("node", { ...node, id: "has space" })).toBe(false);
+  });
+});
