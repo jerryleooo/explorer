@@ -26,6 +26,10 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
   "+N nodes" summaries, breadcrumbs, semantic zoom (zoomed out shows titles only), keyboard shortcuts
   (`N` add branch, `F` frontier, `↵` focus, `⌫` delete, `[`/`]` depth, `/` search).
 - **Sessions & history.** Optional exploration sessions; every mutation goes to an append-only event log.
+- **Map layout store.** Positions, pins and card envelopes live in `map_placements` (migration `0005`), separate from
+  knowledge: `GET /api/layout` (paged obstacle snapshot + token), `PATCH /api/layout` (guarded incremental / Tidy batch),
+  `PATCH /api/nodes/:id/layout` (drag, pin, unpin). Layout writes never create a graph revision. After running an older
+  build against a migrated database, run `scripts/reconcile-map-placements.sql` before writing layout again.
 - **Export.** `GET /api/export` returns the whole graph with sources, revisions, sessions and events as JSON.
 
 ## Extractors
