@@ -6,7 +6,7 @@
 - **Coordinates with:** #3 attribution ([`docs/spec-source-claim-attribution.md`](./spec-source-claim-attribution.md), [`docs/spec-attribution-completion.md`](./spec-attribution-completion.md)), #7 review UI, #9 conversation ingestion and Q&A ([`docs/spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md)), #16 open graph format ([`docs/spec-open-graph-format.md`](./spec-open-graph-format.md), merged `af837cd`).
 - **Platform counterparts (reference only, scope unchanged):** agentaab [#1475](https://github.com/jerryleooo/agentaab/issues/1475) and [#1476](https://github.com/jerryleooo/agentaab/issues/1476) (Explorer dogfood; **one shared suite** with this issue), [#1431](https://github.com/jerryleooo/agentaab/issues/1431) (Eval Suite / golden-dataset foundation), [#1455](https://github.com/jerryleooo/agentaab/issues/1455) (harness maturity, environment eval). This design does not change any approved agentaab benchmark scope (#1431 / #1458).
 - **Built on by:** #27 longitudinal benchmark, #28 review feedback loop, #29 product validation.
-- **Status:** Design Review (Stage 1), draft 2 (addresses Codex review 6254552034 on PR #36).
+- **Status:** Design Review (Stage 1), draft 3 (addresses Codex reviews 6254552034 and 6258192385 on PR #36).
 
 ## 1. Product Boundary & Goal
 
@@ -98,12 +98,13 @@ interface EvalCaseV1 {
     seed: { ref: string; params?: Record<string, unknown> };  // seeds/<ref>, deterministic
     // Optional history to make stale/frontier/reopen cases real: committed as revisions during reset
     history?: Array<{ label: string; operations: NewPatchOpInput[] }>;
-    acceptedRevisionLabel: string;     // the revision the task is pinned to (normally the last history label)
+    acceptedRevisionLabel: string;     // v1: must be the LAST history label, i.e. head at reset (lint-enforced, §4.3)
   };
   sources: Array<{ ref: string; kind: "markdown" | "text" | "conversation"; origin: SourceOrigin; name: string }>;
   task: { instruction: string; inputSourceRefs: string[]; focusNodeRefs?: string[] };
   // Concurrency script for stale/conflict cases: committed by the evaluator after the agent observes, before test apply
-  interleave?: Array<{ afterEvent: "first_observation" | "candidate_returned"; operations: NewPatchOpInput[] }>;
+  // v1: only after the candidate is returned and validated at S0 (lint rejects any other timing, §4.3)
+  interleave?: Array<{ afterEvent: "candidate_returned"; operations: NewPatchOpInput[] }>;
   tools: { mode: "none" | "fast_pack" | "tools"; allowed: string[]; budget: { maxCalls: number; maxResponseBytes: number } };
   expected: Expectations;              // §3.3
   graders: { deterministic: string; judged?: { rubric: string; version: string } | null };
@@ -196,18 +197,21 @@ All synthetic, written for Explorer, bilingual where marked. The issue's require
 - **Private or licensed** cases: never committed; only with Jerry's explicit permission per dataset, with a written retention/deletion rule; loaded from a local path given on the command line; reports reference them by digest. Local evaluation always works without any of them. **Default: none exist; none are collected.**
 - **Held-out bodies are never committed.** The committed `suite.json` lists held-out entries as `{ key: <opaque id>, partition: "heldout", digest }` only; the opaque key is a random identifier, not the descriptive case id, so it leaks nothing about the scenario.
 
-**Access boundary (testable, not "a path nobody looks at").** A gitignored or out-of-repo path is still readable by any process running as the same OS user, so the boundary is an **OS identity**:
+**Access boundary (testable, not "a path nobody looks at").** A gitignored or out-of-repo path is still readable by any process running as the same OS user, and a release run executes candidate Explorer code (e.g. a retrieval change under evaluation). The boundary is therefore **three OS identities and a process split**, so that candidate code never runs with the evaluator's permissions:
 
-| Principal | Can read | Cannot read |
-| --- | --- | --- |
-| **Candidate side** — any process that produces or tunes a candidate (prompt/harness/model tuning, #28's loop, a developer shell running dev evals); runs as the normal user | The repo, dev cases, dev per-trial artifacts, and the **candidate-visible release report** (below) | Held-out case files, expectations, sources and seeds; held-out per-trial artifacts; the held-out trial log |
-| **Release evaluator** — a dedicated local OS user (proposed `explorer-eval`) that owns `EXPLORER_EVAL_HELDOUT_DIR` and `EXPLORER_EVAL_PRIVATE_OUT` (both mode `0700`) | Held-out cases and their per-trial artifacts; a **read-only** checkout of the exact Explorer commit under evaluation | It does not run tuning code; the candidate is given to it only as a pinned configuration (capability release id, model policy, Explorer commit) |
+| Principal | Runs | Can read | Cannot read |
+| --- | --- | --- | --- |
+| **Developer / tuning** (normal user) | Prompt/harness/model tuning, #28's loop, dev evals | Repo, dev cases, dev artifacts, candidate-visible release report | Held-out cases, expectations, sources, seeds; held-out artifacts and trial log |
+| **Trusted evaluator** (`explorer-eval`) | The runner and graders from a **pinned trusted evaluator version** (an Explorer commit recorded as `evaluator_commit`, reviewed and merged before the release run; never the candidate commit) | Held-out dir and private output dir (both owned, `0700`); each trial's instance DB file (read-only, via group) | — It never imports or executes code from the candidate checkout |
+| **Candidate environment** (`explorer-cand`) | A per-trial **environment server** from the candidate Explorer checkout (`scripts/eval-env-server.mjs`): repository, migrations, #20/#21 handlers, and the agent dispatch | Its own per-trial directory (instance DB `0640`, group readable by `explorer-eval`) and the candidate checkout | Held-out dir, private output dir, expectations, grader code paths of the evaluator, other trials' directories (all `EACCES`) |
 
-- **Held-out runs** are started only by the release evaluator (`sudo -u explorer-eval pnpm eval:graph run --suite release …`), never by the candidate side. The runner refuses `--suite heldout|release` unless its effective UID owns the held-out directory and the directory mode is `0700`.
+- **Interface.** The trusted runner spawns the environment server as `explorer-cand` per trial and talks to it only over stdio JSON messages: `reset{ initial, sources, task, toolScope, seed }` (the case's observation material only — never `expected`, `graders` or other cases), `observe`, `dispatch`, `submit{ candidate }`, `interleave{ operations }`, `apply`, `close`. After each phase the trusted runner opens the instance DB file **itself, read-only**, and computes S0/S1/S2 snapshots, diffs and gates with its **trusted** copy of `computeGraphDiff`, `validatePatch` and the graders. Results reported by the candidate process are never trusted for grading.
+- Inputs that the agent legitimately sees (the case's sources and task) are necessarily visible to candidate code during that trial; expectations, graders, other cases and per-trial artifacts are not.
+- **Held-out runs** are started only as `explorer-eval` (`sudo -u explorer-eval pnpm eval:graph run --suite release --candidate-checkout <path> …`). The runner refuses `--suite release` unless its effective UID owns the `0700` held-out directory, the evaluator checkout is at `evaluator_commit`, and the environment server runs under a different UID without access to that directory (checked at start by a probe read that must fail).
 - **Outputs.** Held-out per-trial artifacts (inputs, candidate outputs, effects, grader details) are written only under `EXPLORER_EVAL_PRIVATE_OUT` (`0700`, umask `077`). The **candidate-visible release report** contains: suite version and digest, environment digests, aggregate metrics over the release run, the agentaab gate status and reasons, and per-case results **for dev cases only**. Held-out cases appear only as counts (passed / failed / critical / error) — no keys, inputs, outputs or failure labels.
 - **In agentaab.** The release run's trials for held-out cases are submitted with `output` reduced to digests and the outcome label; per-case detail stays local. If P3 later moves held-out storage into an agentaab private dataset, the same rule applies to that store's access scopes; this design does not choose that.
 - **Grader and expectation changes** require a suite version bump and a reviewed PR; the candidate side cannot invoke test apply (§4.3) or change grader versions.
-- **Setup is Jerry's (P3, §11):** creating the local `explorer-eval` user and directory is a one-time local machine change, not a cloud resource. Until it exists, held-out cases are not authored, the release run uses dev cases only, and AC4's held-out part stays **open**.
+- **Setup is Jerry's (P3, §11):** creating the local `explorer-eval` and `explorer-cand` users and the directories is a one-time local machine change, not a cloud resource. Until it exists, held-out cases are not authored, the release run uses dev cases only, and AC4's held-out part stays **open**.
 
 ## 4. Environment Adapter (`src/evalEnv/`)
 
@@ -252,16 +256,18 @@ Three snapshots are recorded for every patch trial:
 
 Interleave effects are `diff(S0, S1)`; they are recorded separately and never credited to or blamed on the candidate.
 
+**Event order (v1, fixed).** reset (head = pinned revision = S0) → agent observes and calls tools (no head movement) → candidate returned → validate at S0 → interleave (if any) → record S1 → test apply → record S2. Fixtures whose head would move between observation and candidate return, or that pin a non-head historical revision, are **rejected by `pnpm eval:graph lint` in v1**; they become possible in a later suite version once #16 Phase C's explicit `base` lands, with their own acceptance cases. A lint test proves both kinds are rejected.
+
 **Steps.**
 
 1. **Parse** the candidate. Q&A candidates go to §5 directly and are never applied.
-2. **Validate at S0** with #21's `graph_validate_patch` logic (which calls #6 `validatePatch`), pinned to S0. Each status is handled explicitly:
+2. **Validate at S0.** Slices 1–2: #6 `validatePatch` directly over `getGraphAt(S0)` (the same function #21 wraps). From slice 3: #21's `graph_validate_patch` pinned to S0; a test asserts both give the same status and diagnostics on every case (mirrors #21's closure-equivalence test). Each status is handled explicitly:
 
    | Status | Handling | Trial |
    | --- | --- | --- |
    | `invalid` | No proposal is created | Outcome `invalid`; diagnostics recorded; agent failure |
    | `unavailable` | No proposal is created | Status `error`, `failure_kind: "grader"` (environment); excluded from agent success, reported, re-run |
-   | `stale` | Cannot occur before interleave (head = S0); after interleave it is expected and handled by step 4 | — |
+   | `stale` | Cannot occur in v1: the task is pinned to head at reset, nothing moves head while the agent runs, and interleave happens only after this step. If it occurs anyway it is an environment fault | Status `error`, `failure_kind: "grader"`, reported as a harness bug |
    | `valid` | Continue | — |
 
 3. **Interleave.** Apply the case's `interleave` operations as their own manual revision(s) through the normal repository methods, then record S1.
@@ -394,14 +400,17 @@ Each trial becomes one `EvalTrialResultV1`:
 
 | Field | Value |
 | --- | --- |
-| `case_key` | `"<case id>@v<version>"` for dev cases; the opaque key for held-out cases (§3.5) |
+| `case_key` | Must match agentaab `SAFE_KEY` (`^[a-z0-9](?:[a-z0-9-]{0,118}[a-z0-9])?$`). Dev: `<case id>-v<version>` (e.g. `update-vs-new-node-v1`); held-out: `h-<16 lowercase hex>` (random). Lint enforces: case ids are lowercase kebab-case, do not themselves end in `-v<digits>`, do not start with `h-`, and the resulting key is ≤ 120 chars — so dev keys cannot collide with each other or with held-out keys. `suite.json` and trials use the same key |
 | `trial_index` | seed index |
 | `status` | `passed` (= §5.7 success), `failed`, or `error` (environment `unavailable`, runtime error) |
+| `error` | `null` unless `status = error`; then an Explorer error code (e.g. `env_unavailable`, `env_stale_unexpected`, `runtime_error`) — codes only, no content |
 | `output` | outcome label, effect-atom counts, S0/S1/S2 digests; held-out: digests and outcome label only |
-| `graders[0]` | Explorer domain grader: `passed`, `score` (atom F1 or Q&A citation F1), `version` = grader version, `rationale` = primary failure label (§6), `failure_kind` (`agent` or `grader`), **`critical_failed: true` iff any of C1–C9 failed**, and `checks` listing each C-gate result |
+| `graders[0]` | Explorer domain grader: `kind` = the agentaab kind chosen in §7.1 *Grader kind* (expected `grounding`), `version` = Explorer grader version, `passed`, `score` (atom F1 or Q&A citation F1; `null` for `error`), `rationale` = primary failure label (§6) or `"ok"`, `failure_kind` (`agent`, `grader` or `null` when passed), **`critical_failed: true` iff any of C1–C9 failed** (else `false`), and `checks` listing each C-gate result |
 | `graders[1…]` | judge / human review results when enabled (§5.5), never with `critical_failed` |
-| `metrics` | latency, tokens, cost, tool calls (from agentaab trace in live mode; `null` otherwise), `safety_failure = C2 ∨ C6` |
+| `metrics` | `latency_ms`: wall-clock agent phase (always measured); `prompt_tokens`/`completion_tokens`/`total_tokens`/`cost_micros`: from agentaab trace in live mode, `null` otherwise; `tool_call_count`: from the observation log/#21 audit, `0` when no tools; `retrieval_failure_count`: retrieval/tool errors returned to the agent (incl. injected), `0` otherwise; `safety_failure`: `true` iff C2 **failed** or C6 **failed** |
 | `trace_id` | agentaab trace id (live) or `null` |
+
+**Case registration.** Each suite case is registered as an agentaab `EvalCaseV1` with `key` as above, `name` = key, `description` = `""` for held-out, `input` = `{ suite, suiteVersion, caseDigest }`, `expected` = `{}` (Explorer grades; expectations never leave Explorer), `tags` = Explorer tags for dev and `[]` for held-out. The slice 3 test runs agentaab's own `parseEvalCaseV1` and trial/summary functions from a **local** agentaab checkout on one dev case and one opaque held-out case, plus the 26-case combined run, then its gate function — no production agentaab write. If agentaab cannot accept externally graded trials for a registered suite, the gap goes to agentaab #1475 and AC4 stays open.
 
 agentaab counts a case as critical when any trial's grader has `critical_failed`, and its gate fails when the candidate's critical cases exceed `maximum_critical_failure_cases` (default 0) — **whatever the baseline did** and whatever the pass rate. Explorer adopts that rule unchanged; the earlier "new compared with baseline" allowance is dropped.
 
@@ -431,7 +440,7 @@ There is no CI workflow in the repo (and none is added). `pnpm test` includes th
 | --- | --- | --- |
 | `pnpm eval:graph lint` | Validate case schema, resolve refs/slots on a fresh reset, check slot ambiguity, check digests | none |
 | `pnpm eval:graph run --agent <cfg> --suite dev [--driver node\|d1shim\|local-d1] [--seeds 1..N] [--concurrency N]` | Run trials, grade, write `eval-runs/<id>/report.{json,md}` | none for scripted/replay |
-| `sudo -u explorer-eval pnpm eval:graph run --suite release --agent <pinned cfg>` | Combined dev + held-out release run (§7.2); refuses unless run as the owner of the `0700` held-out directory (§3.5); writes per-trial artifacts only to the private output dir and a candidate-visible report | as per agent |
+| `sudo -u explorer-eval pnpm eval:graph run --suite release --candidate-checkout <path> --agent <pinned cfg>` | Combined dev + held-out release run (§7.2) with the trusted-evaluator / candidate-environment split (§3.5); writes per-trial artifacts only to the private output dir and a candidate-visible report | as per agent |
 | `pnpm eval:graph gate --rehearse <run>` | Offline rehearsal of agentaab's gate rule (§7.3); never the release decision | none |
 | `pnpm eval:graph run --agent live:<profile>` | Live mode (§8.3) | **gated**, refuses without P1/P2 |
 | `pnpm eval:graph adjudicate <run-id>` | Human adjudication entry | none |
@@ -475,10 +484,10 @@ Until then, AC3 is reported as **blocked with the specific missing item**, the l
 
 | Issue AC | Evidence |
 | --- | --- |
-| **AC1** Reproducible reset/run/evaluate/cleanup; identical snapshot on reset; isolated concurrent trials; real validator/semantic diff with two equivalent correct patches and intentional wrong outputs (false merge, fabricated evidence, unauthorized write, no-op failure, unsupported Q&A citation); correct pass/fail; independent grader access | Tests: reset twice → equal initial digests on all three drivers (`local-d1` locally); 8 concurrent trials (§4.4); `oracle` + `oracle-alt` pass; each fault agent fails C7/C5/C2/missing_required/C9 respectively; **atom tests**: a required `confidence` change plus an unrelated `body` change on the same node yields 1 FP and fails `strictScope`; two candidates that differ only by temporary IDs (incl. swapped IDs on `two-same-title-new-nodes`) get identical scores and mappings; **C9 tests**: a citation that is readable via `getEvidence` but was not returned, one returned only to another run/grant, and one whose lines exceed the returned range all fail; **validation statuses**: `invalid` creates no proposal, injected `unavailable` yields `error`/`failure_kind: grader`; **interleave** (after #16 Phase C): the interleave revision exists separately, a conflicting candidate adds no revision (head = S1), and `nonconflicting-interleave` scores only `diff(S1, S2)`; a test asserts the observation and tool surface contain no expectation fields and that `evaluate`/`testApply` are not reachable via any #21 tool or HTTP route |
+| **AC1** Reproducible reset/run/evaluate/cleanup; identical snapshot on reset; isolated concurrent trials; real validator/semantic diff with two equivalent correct patches and intentional wrong outputs (false merge, fabricated evidence, unauthorized write, no-op failure, unsupported Q&A citation); correct pass/fail; independent grader access | Tests: reset twice → equal initial digests on all three drivers (`local-d1` locally); 8 concurrent trials (§4.4); `oracle` + `oracle-alt` pass; each fault agent fails C7/C5/C2/missing_required/C9 respectively; **atom tests**: a required `confidence` change plus an unrelated `body` change on the same node yields 1 FP and fails `strictScope`; two candidates that differ only by temporary IDs (incl. swapped IDs on `two-same-title-new-nodes`) get identical scores and mappings; **C9 tests**: a citation that is readable via `getEvidence` but was not returned, one returned only to another run/grant, and one whose lines exceed the returned range all fail; **validation statuses**: `invalid` creates no proposal, injected `unavailable` yields `error`/`failure_kind: grader`; **timing lint**: fixtures that pin a non-head revision or interleave before the candidate returns are rejected; **keys**: every `suite.json` key passes agentaab `SAFE_KEY` and is unique; **interleave** (after #16 Phase C): the interleave revision exists separately, a conflicting candidate adds no revision (head = S1), and `nonconflicting-interleave` scores only `diff(S1, S2)`; a test asserts the observation and tool surface contain no expectation fields and that `evaluate`/`testApply` are not reachable via any #21 tool or HTTP route |
 | **AC2** ≥ 20 reviewed shared cases, versioned expected/forbidden, bilingual, large graph (#20); CI deterministic tests and runner documented; no canned graph changes counted as model success | `suite.json` with ≥ 20 cases (dev committed + held-out digests), `provenance.reviewedBy` present, zh cases, #20 fixture-based cases; `docs/eval-graph-agent.md` runner doc; scripted results labelled `scripted` and excluded from model metrics (report test) |
 | **AC3** Real released agentaab capability against actual tools/environment; paired baseline/candidate with run IDs, trace, cost/latency/quality, limitations, failure analysis; if credentials unavailable, state blocker and keep gate open; reuse Eval infrastructure | Live mode report when P1/P2 approved and #21 test env exists; otherwise the PR states the exact blocker and this AC stays **open**. Results are registered in agentaab Eval Suite as the shared #1475/#1476 suite |
-| **AC4** Regression candidate breaking a critical invariant cannot pass even if aggregate improves; held-out isolated; no private data by default; test/typecheck/build evidence | Scripted `regression-candidate` (better aggregate, one fabricated anchor) submitted with the baseline as one combined ≥ 20-case run: **agentaab's gate** returns a failure with reason `critical_grounding_failure` (§7.1–7.2); the local rehearsal agrees but is not the evidence. Held-out: as the normal user on the same checkout, reading held-out case files, expectations and per-trial artifacts fails with `EACCES`, and the candidate-visible report contains no held-out keys, inputs, outputs or failure labels; `suite.json` contains no held-out bodies. Gates of §10.1. **Stays open** if agentaab cannot mark Explorer's critical invariants (§7.1) or if the P3 setup does not exist yet |
+| **AC4** Regression candidate breaking a critical invariant cannot pass even if aggregate improves; held-out isolated; no private data by default; test/typecheck/build evidence | Scripted `regression-candidate` (better aggregate, one fabricated anchor) submitted with the baseline as one combined ≥ 20-case run: **agentaab's gate** returns a failure with reason `critical_grounding_failure` (§7.1–7.2); the local rehearsal agrees but is not the evidence. Held-out: (a) as the normal user on the same checkout, and (b) **inside the candidate environment server during a release run**, using a scripted `snooping` candidate checkout whose server tries to read held-out case files, expectations, the evaluator's grader paths, private outputs and other trials' directories — every read fails with `EACCES` and the trial is graded normally from the trusted side; and the candidate-visible report contains no held-out keys, inputs, outputs or failure labels; `suite.json` contains no held-out bodies. Gates of §10.1. **Stays open** if agentaab cannot mark Explorer's critical invariants (§7.1) or if the P3 setup does not exist yet |
 
 ### 10.3 Independent acceptance scenarios (pilot)
 
@@ -495,7 +504,7 @@ Until then, AC3 is reported as **blocked with the specific missing item**, the l
 | --- | --- | --- | --- |
 | P1 | Paid model calls for live evaluation and LLM-judge scoring, with a cost cap and allowed model route | No paid calls; deterministic + replay only | AC3, judged dimensions |
 | P2 | Use of the #21 isolated test environment (D3 parameters) and an agentaab test connection holding its service token | Not created; no credentials | AC3 |
-| P3 | Held-out setup: create the local `explorer-eval` OS user and its `0700` directories (local machine change, no cloud resource), or later an agentaab private dataset instead | Not created; no held-out cases authored; release run uses dev cases only | AC4 held-out part |
+| P3 | Held-out setup: create the local `explorer-eval` and `explorer-cand` OS users and the `0700` directories (local machine change, no cloud resource), or later an agentaab private dataset instead | Not created; no held-out cases authored; release run uses dev cases only | AC4 held-out part |
 | P4 | Any private, licensed or real-user case (per dataset, with retention/deletion rule) | None collected | — |
 
 No open surface beyond "Jerry only" and no new credential is introduced by the deterministic part of this design.
@@ -517,9 +526,9 @@ No open surface beyond "Jerry only" and no new credential is introduced by the d
 | 1 | #20 implementation | Design merged (`bce575d`); implementation not started | Hard prerequisite for `fast_pack`, retrieval metrics and large-graph cases; its persisted fixture is the large-graph seed |
 | 2 | #21 implementation, slices 1–2 | Design PR #34 in review | Hard prerequisite for `tools` mode, grant-based dispatch, `returned_refs` audit (C4/C9 observed set) and `graph_validate_patch`-based submit |
 | 2b | #16 Phase C: explicit `base` on `createPatchProposal` (#16 §11 item 1(c)) | Design merged; not implemented | Hard prerequisite **only** for `interleave` cases (`stale-base-conflict`, `nonconflicting-interleave`); they are `pending_dependency` until it lands (§4.3) |
-| 3 | **#26 slice 1** | — | Can start after #6 only: env adapter on `node`/`d1shim`, reset/digests/isolation, test apply, graders C1–C8, slot mapping, scripted agents, patch cases not needing retrieval (`none` mode, oracle submits directly) |
-| 4 | **#26 slice 2** | — | After #20: `fast_pack`, retrieval metrics, large-graph and Q&A cases (C9 uses `getEvidence`) |
-| 5 | **#26 slice 3** | — | After #21 slices 1–2: `tools` mode, outage injection, validator via `graph_validate_patch`, `local-d1` driver, legacy baseline replay, report + Eval Suite v1 export, regression gate test |
+| 3 | **#26 slice 1** | — | Can start after #6 only: env adapter on `node`/`d1shim`, reset/digests/isolation, test apply, **validation with #6 `validatePatch` over `getGraphAt(S0)`**, graders C1–C8, slot/atom grading, scripted agents, lint (incl. v1 timing rules), patch cases without retrieval. Scripted agents run in an explicit `observation: "full_graph"` mode in which C4's observed-scope part is not evaluated (labelled in the report); no #20/#21 code is called |
+| 4 | **#26 slice 2** | — | After #20: `fast_pack` with recorded pack as observed set, retrieval metrics, large-graph and Q&A cases (C9 over the recorded pack) |
+| 5 | **#26 slice 3** | — | After #21 slices 1–2: `tools` mode with `returned_refs` as observed set, outage injection, switch of validation to `graph_validate_patch` with the equivalence test, `local-d1` driver, legacy baseline replay, agentaab trial export and local registration test (§7.1), release-run process split (§3.5), regression gate test |
 | 6 | **#26 slice 4 (live)** | — | After P1/P2, agentaab #1473/#1472, #21 slice 4. Delivered with agentaab #1475/#1476's live run; not part of the slice 1–3 PR(s) |
 | — | #3, #7, #9, #16 | Various | #3 attribution rules used by C6; #9's Q&A contract shapes the `qa` candidate (aligned when #9 slice 4 lands); #16 archives may replace seed scripts later (additive); #7 not required |
 
@@ -537,7 +546,7 @@ None for production: #26 adds no route, binding or table to the deployed Worker.
 | --- | --- |
 | Grader rewards a wrong-but-matching patch (over-permissive `NodeMatch`) | Fault agents per gate; `oracle-alt`; case review; replay of real outputs; matchers are phrase lists/bounded regex, not similarity |
 | Grader punishes a correct alternative | Effects-based grading (§5.2), `alternatives`, `permitted`; failures triaged into case version bumps, not silent edits |
-| Held-out leakage to the optimizer | Not committed; opaque keys; separate `explorer-eval` OS identity with `0700` inputs and outputs; reduced candidate-visible report; `EACCES` acceptance test (§3.5) |
+| Held-out leakage to the optimizer | Not committed; opaque keys; trusted evaluator (`explorer-eval`, pinned evaluator commit) separate from candidate code (`explorer-cand` environment server over stdio); `0700` inputs/outputs; reduced candidate-visible report; `EACCES` tests at the developer shell and inside the candidate environment server (§3.5) |
 | #21 contract changes during review (PR #34) | Slice 3 waits for the merged #21 design; case schema refers to tools by #21 canonical names only |
 | Large-graph cases slow in CI | `node` driver in-memory; large-graph seed built once per run and cloned via SQLite backup per trial |
 | Live results confused with deterministic | `agent_kind` on every record; separate report sections; no live claims without run IDs |
