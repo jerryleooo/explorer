@@ -102,8 +102,12 @@ export class D1Shim {
         if (failAt != null && i + 1 === failAt) {
           throw new Error(`INJECTED_WRITE_FAILURE at statement ${i + 1}`);
         }
-        this.sqlite.prepare(s.sql).run(...s.params);
-        results.push({ results: [], success: true, meta: {} });
+        if (/^\s*(select|with)\b/i.test(s.sql)) {
+          results.push({ results: this.sqlite.prepare(s.sql).all(...s.params) as T[], success: true, meta: {} });
+        } else {
+          this.sqlite.prepare(s.sql).run(...s.params);
+          results.push({ results: [], success: true, meta: {} });
+        }
       }
       this.sqlite.exec("COMMIT");
       return results;

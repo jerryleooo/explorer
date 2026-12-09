@@ -18,6 +18,18 @@ export class FileSqliteDatabase implements SqlDatabase {
     return (this.db.prepare(sql).get(...params) as T | undefined) ?? null;
   }
 
+  async readSnapshot(statements: SqlStatement[]): Promise<Array<Array<Record<string, unknown>>>> {
+    this.db.exec("BEGIN");
+    try {
+      const out = statements.map((s) => this.db.prepare(s.sql).all(...(s.params ?? [])) as Array<Record<string, unknown>>);
+      this.db.exec("COMMIT");
+      return out;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   async batch(statements: SqlStatement[]): Promise<void> {
     this.db.exec("BEGIN");
     try {

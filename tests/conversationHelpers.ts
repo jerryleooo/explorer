@@ -37,6 +37,9 @@ export class FaultDatabase implements SqlDatabase {
   first<T>(sql: string, params?: SqlValue[]): Promise<T | null> {
     return this.inner.first<T>(sql, params);
   }
+  readSnapshot(statements: SqlStatement[]) {
+    return this.inner.readSnapshot(statements);
+  }
   async batch(statements: SqlStatement[]): Promise<void> {
     this.lastBatchSize = statements.length;
     if (this.failAt !== null && this.failAt < statements.length) {
