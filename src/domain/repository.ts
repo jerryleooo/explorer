@@ -59,6 +59,8 @@ export interface CreationReceipt {
 
 export interface ReviewOptions {
   idempotencyKey?: string;
+  /** The review log position the caller saw (0 before any review); a different one is `REVIEW_CHANGED`. */
+  expectedReviewSeq?: number;
 }
 
 export interface NewDraftNodeSpec {
@@ -186,11 +188,10 @@ export interface PatchProposalResult {
   preview: GraphDiff;
 }
 
-export interface DecideOperationsInput {
+export interface DecideOperationsInput extends ReviewOptions {
   accept?: string[] | "all";
   reject?: string[];
   includeDependencies?: boolean;
-  idempotencyKey?: string;
   reason?: string;
 }
 
@@ -203,11 +204,10 @@ export interface DecideOperationsResult {
   rejectedDependents?: string[];
 }
 
-export interface EditOperationInput {
+export interface EditOperationInput extends ReviewOptions {
   op?: Partial<PatchOp>;
   node?: Partial<Pick<ExplorationNode, "type" | "title" | "body" | "status" | "stopNote" | "confidence" | "domain" | "claimAttribution">>;
   edge?: { type?: EdgeType; sourceId?: string; targetId?: string };
-  idempotencyKey?: string;
 }
 
 export interface RefreshProposalResult {
@@ -317,7 +317,7 @@ export class UnprocessableError extends Error {
 export class ConflictError extends Error {
   constructor(
     message: string,
-    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "ALREADY_DECIDED",
+    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

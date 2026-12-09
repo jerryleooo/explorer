@@ -87,7 +87,7 @@ import {
 } from "../domain/types";
 import { sanitizeClaimAttribution } from "../import/extraction";
 import { extractionToPatch, hashSourceContent } from "../import/extractionToPatch";
-import type { SqlDatabase, SqlStatement } from "./sql";
+import type { SqlDatabase, SqlStatement, SqlValue } from "./sql";
 import {
   baselineLabel,
   chunkArray,
@@ -160,6 +160,8 @@ interface ReviewPlan<T> {
   statements: SqlStatement[];
   /** Set when the plan commits a graph revision. */
   revisionId?: string;
+  /** Set when the plan writes no revision but is only valid on the head it read. */
+  pinsHead?: boolean;
 }
 
 interface ReviewContext {
@@ -182,6 +184,23 @@ type DraftContent = { node?: ExplorationNode; edge?: ExplorationEdge };
 type OriginalPayload = Record<string, unknown> & DraftContent & { dependsOn: string[] };
 
 /** GraphRepository over any SQLite-dialect database (D1 in web mode, local SQLite in tests/desktop). */
+type LayoutField = "x" | "y" | "pinned";
+const LAYOUT_FIELDS: readonly LayoutField[] = ["x", "y", "pinned"];
+const LIVE_LAYOUT: Record<LayoutField, string> = { x: "n.x", y: "n.y", pinned: "json(CASE n.pinned WHEN 1 THEN 'true' ELSE 'false' END)" };
+const NODE_PATCH_COLUMNS: ReadonlyArray<[keyof NodePatch, string]> = [
+  ["type", "type"],
+  ["title", "title"],
+  ["body", "body"],
+  ["status", "status"],
+  ["stopNote", "stop_note"],
+  ["confidence", "confidence"],
+  ["domain", "domain"],
+  ["sourceRefs", "source_refs"],
+  ["x", "x"],
+  ["y", "y"],
+  ["pinned", "pinned"],
+];
+
 export class SqlGraphRepository implements GraphRepository {
   private readonly ws: string;
   private readonly now: () => Date;
@@ -564,27 +583,21 @@ export class SqlGraphRepository implements GraphRepository {
         statements.push(this.insertGraphRevisionStmt({ id: revId, head, kind: "manual", session, summary, ts }));
       }
 
+      // Only the requested columns: layout writes skip the head CAS, so rewriting a whole pre-read row would undo
+      // whatever landed in between. Knowledge columns are written only under that CAS.
+      const written = NODE_PATCH_COLUMNS.filter(([key]) => patch[key] !== undefined && (knowledgeChanged || (LAYOUT_FIELDS as readonly string[]).includes(key)));
+      const assignments: Array<[string, SqlValue]> = written.map(([key, column]) => [
+        column,
+        key === "sourceRefs" ? JSON.stringify(after.sourceRefs) : key === "pinned" ? (after.pinned ? 1 : 0) : (after[key] as SqlValue),
+      ]);
+      if (after.authorship !== before.authorship) assignments.push(["authorship", after.authorship]);
+      assignments.push(["updated_at", ts]);
+      // Ahead of the update, so the change row reads the layout as it stands inside this batch.
+      if (change) statements.push(this.insertRevisionChangeStmt(change, LAYOUT_FIELDS.filter((key) => patch[key] !== undefined)));
       statements.push(
         {
-          sql: `UPDATE nodes SET type = ?, title = ?, body = ?, status = ?, stop_note = ?, confidence = ?, domain = ?,
-                source_refs = ?, x = ?, y = ?, pinned = ?, authorship = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`,
-          params: [
-            after.type,
-            after.title,
-            after.body,
-            after.status,
-            after.stopNote,
-            after.confidence,
-            after.domain,
-            JSON.stringify(after.sourceRefs),
-            after.x,
-            after.y,
-            after.pinned ? 1 : 0,
-            after.authorship,
-            ts,
-            id,
-            this.ws,
-          ],
+          sql: `UPDATE nodes SET ${assignments.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND workspace_id = ?`,
+          params: [...assignments.map(([, value]) => value), id, this.ws],
         },
         ...this.touchFrontier(before, ts),
         this.event(session, "human", "updated", "node", id, before, after, ts, revId),
@@ -593,7 +606,6 @@ export class SqlGraphRepository implements GraphRepository {
         const previous = await this.latestRevisionId(id);
         statements.push(this.revision(after, "human", { generationType: "human" }, session, previous, ts));
       }
-      if (change) statements.push(this.insertRevisionChangeStmt(change));
       if (knowledgeChanged) statements.push(...(await this.draftEditStmts(before.proposalId, ts)));
 
       try {
@@ -602,7 +614,7 @@ export class SqlGraphRepository implements GraphRepository {
         if ((useRevisions || before.proposalId) && isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
         throw err;
       }
-      return after;
+      return this.requireNode(id);
     });
   }
 
@@ -695,13 +707,13 @@ export class SqlGraphRepository implements GraphRepository {
       }
 
       statements.push(
+        ...changes.map((ch) => this.insertRevisionChangeStmt(ch)),
         ...edges.map((e) => this.event(session, "human", "deleted", "edge", e.id, e, null, ts, revId)),
         { sql: `DELETE FROM edges WHERE workspace_id = ? AND (source_node_id = ? OR target_node_id = ?)`, params: [this.ws, id, id] },
         { sql: `DELETE FROM frontiers WHERE node_id = ?`, params: [id] },
         { sql: `DELETE FROM node_source_anchors WHERE workspace_id = ? AND node_id = ?`, params: [this.ws, id] },
         { sql: `DELETE FROM nodes WHERE id = ? AND workspace_id = ?`, params: [id, this.ws] },
         this.event(session, "human", "deleted", "node", id, before, null, ts, revId),
-        ...changes.map((ch) => this.insertRevisionChangeStmt(ch)),
         ...(await this.draftEditStmts(before.proposalId, ts, { removedNodeIds: [id], removedEdgeIds: edges.map((e) => e.id) })),
       );
 
@@ -969,7 +981,7 @@ export class SqlGraphRepository implements GraphRepository {
         }).summary;
         statements.push(this.insertGraphRevisionStmt({ id: revId, head, kind: "manual", session, summary, ts }));
       }
-      statements.push(...entityStmts, ...changes.map((ch) => this.insertRevisionChangeStmt(ch)));
+      statements.push(...changes.map((ch) => this.insertRevisionChangeStmt(ch)), ...entityStmts);
       statements.push(...(await this.draftEditStmts(from.proposalId, ts, { removedNodeIds: [fromId], removedEdgeIds: droppedEdgeIds, repointedEdges })));
 
       try {
@@ -1808,7 +1820,7 @@ export class SqlGraphRepository implements GraphRepository {
       builtOps.push(newOp(opId, patchOp, dependsOn));
     }
 
-    const allOps = [...autoRemoveEdgeOps, ...builtOps].map((o, idx) => ({ ...o, ord: idx }));
+    let allOps = [...autoRemoveEdgeOps, ...builtOps].map((o, idx) => ({ ...o, ord: idx }));
 
     // Validate entire patch before persisting anything (§4.2)
     const validation = validatePatch(allOps, acceptedGraph, draftNodes, draftEdges, {
@@ -1823,6 +1835,16 @@ export class SqlGraphRepository implements GraphRepository {
         { errors: validation.errors },
       );
     }
+
+    const acceptedAnchors = await this.loadAcceptedAnchors();
+    const effect = applyPatch(acceptedGraph, allOps, draftNodes, draftEdges, {
+      ts,
+      revisionId: "",
+      revisionSeq: head.seq + 1,
+      newId: () => "",
+      anchors: acceptedAnchors,
+    });
+    if (effect.changes.length === 0) allOps = [];
 
     const status = allOps.length === 0 ? "no_change" : "open";
     const originals = allOps.map((op) => originalOpPayload(op, draftNodes, draftEdges));
@@ -1888,7 +1910,7 @@ export class SqlGraphRepository implements GraphRepository {
       head,
       operations: allOps,
       reviewLogSeq: 0,
-      context: { graph: acceptedGraph, draftNodes, draftEdges, changes: [], anchors: await this.loadAcceptedAnchors(), validSourceIds },
+      context: { graph: acceptedGraph, draftNodes, draftEdges, changes: [], anchors: acceptedAnchors, validSourceIds },
     });
     const created = { proposal, operations: allOps, preview };
     if (draft.receipt) {
@@ -2204,7 +2226,7 @@ export class SqlGraphRepository implements GraphRepository {
    * A failure at any point first checks whether the same key already committed.
    */
   private async reviewMutation<T>(
-    mutation: { proposalId: string; action: ReviewAction; key?: string; request: unknown },
+    mutation: { proposalId: string; action: ReviewAction; key?: string; expectedReviewSeq?: number; request: unknown },
     plan: (state: ReviewState) => Promise<ReviewPlan<T>>,
   ): Promise<{ result: T; replayed: boolean }> {
     const { proposalId, action, key } = mutation;
@@ -2227,6 +2249,10 @@ export class SqlGraphRepository implements GraphRepository {
     try {
       await this.ensureProposalOperations(await this.requireProposal(proposalId));
       slot = (await this.lastReviewSeq(proposalId)) + 1;
+      // A precondition, not part of the request: a stored result is replayed above whatever has happened since.
+      if (mutation.expectedReviewSeq !== undefined && mutation.expectedReviewSeq !== slot - 1) {
+        throw new ConflictError("the review changed since it was loaded", "REVIEW_CHANGED", { reviewSeq: slot - 1 });
+      }
       const head = await this.ensureBaseline();
       const state: ReviewState = {
         head,
@@ -2238,7 +2264,7 @@ export class SqlGraphRepository implements GraphRepository {
       };
       const planned = await plan(state);
       if (planned.statements.length === 0) return { result: planned.result, replayed: false };
-      if (planned.revisionId) committingSeq = head.seq + 1;
+      if (planned.revisionId || planned.pinsHead) committingSeq = head.seq + 1;
       if (this.beforeDecisionCommit) await this.beforeDecisionCommit();
       await this.db.batch([
         ...planned.statements,
@@ -2258,6 +2284,7 @@ export class SqlGraphRepository implements GraphRepository {
     } catch (err) {
       const winner = await replay();
       if (winner) return winner;
+      if (err instanceof ConflictError && err.code === "REVIEW_CHANGED") throw err;
       if (slot !== null && (await this.lastReviewSeq(proposalId)) >= slot) await this.reviewConflict(proposalId, slot);
       if (committingSeq !== null && isUniqueConstraintError(err) && (await this.ensureBaseline()).seq >= committingSeq) {
         throw new ConflictError("graph head moved concurrently; refresh and re-review", "HEAD_MOVED", { expectedHead: committingSeq - 1 });
@@ -2307,7 +2334,7 @@ export class SqlGraphRepository implements GraphRepository {
       reason: input.reason ?? null,
     };
     const { result, replayed } = await this.reviewMutation(
-      { proposalId, action: "decide", key: input.idempotencyKey, request },
+      { proposalId, action: "decide", key: input.idempotencyKey, expectedReviewSeq: input.expectedReviewSeq, request },
       (state) => this.planDecision(state, input),
     );
     return replayed ? { ...result, replayed: true } : result;
@@ -2394,6 +2421,32 @@ export class SqlGraphRepository implements GraphRepository {
       throw new ConflictError("proposal conflicts with newer revisions", "STALE_CONFLICT", { head: head.seq, reviewBase, conflicts });
     }
 
+    const allResolved = !allOps.some((o) => isActive(o) && !acceptSet.has(o.id) && !rejectSet.has(o.id));
+    const acceptStatements = (revisionId: string | null): SqlStatement[] =>
+      selected.map((op) => ({
+        sql: `UPDATE proposal_operations SET status = 'accepted', conflict = NULL, decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
+        params: [JSON.stringify(decided(op)), revisionId, op.id, this.ws],
+      }));
+    const resolve = (promotedNodeIds: readonly string[], revisionId: string | null) => {
+      const promoted = new Set(promotedNodeIds);
+      const candidates = allResolved ? [] : proposal.mergeCandidates.filter((c) => !promoted.has(c.proposedNodeId));
+      const next: Proposal = allResolved
+        ? { ...proposal, status: "accepted", resolvedAt: ts, mergeCandidates: [] }
+        : { ...proposal, mergeCandidates: candidates };
+      return {
+        next,
+        update: {
+          sql: `UPDATE proposals SET status = ?, resolved_at = ?, merge_candidates = ? WHERE id = ?`,
+          params: [next.status, next.resolvedAt, JSON.stringify(candidates), proposalId],
+        } satisfies SqlStatement,
+        event: this.event(session, "human", allResolved ? "accepted" : "updated", "proposal", proposalId, proposal, next, ts, revisionId),
+      };
+    };
+    const included = {
+      ...(dependencies.includedDependencies.length > 0 ? { includedDependencies: dependencies.includedDependencies } : {}),
+      ...(rejectedDependents.length > 0 ? { rejectedDependents } : {}),
+    };
+
     // Apply in memory with the same pure function the preview uses (§4.4 step 5)
     const nextSeq = head.seq + 1;
     const revId = this.newId();
@@ -2404,6 +2457,14 @@ export class SqlGraphRepository implements GraphRepository {
       newId: () => this.newId(),
       anchors: context.anchors,
     });
+    if (applied.changes.length === 0) {
+      const { next, update, event } = resolve([], null);
+      return {
+        pinsHead: true,
+        statements: [this.assertHeadStmt(head.seq), ...acceptStatements(null), ...rejectStatements, update, event],
+        result: { proposal: next, revision: null, rebased: false, replayed: false, ...included },
+      };
+    }
     const summary = computeGraphDiff({
       from: toRevisionRef(head),
       to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
@@ -2415,6 +2476,7 @@ export class SqlGraphRepository implements GraphRepository {
 
     const statements: SqlStatement[] = [
       this.insertGraphRevisionStmt({ id: revId, head, kind: "proposal", session, summary, ts, proposalId, reviewBaseSeq: reviewBase, reviewLogId }),
+      ...applied.changes.map((ch) => this.insertRevisionChangeStmt(ch)),
     ];
     // One or more statements per chunk keeps every statement under D1's 100 bound parameters.
     const forChunks = (ids: Iterable<string>, build: (marks: string, chunk: string[]) => SqlStatement) => {
@@ -2504,30 +2566,14 @@ export class SqlGraphRepository implements GraphRepository {
       const prevId = await this.latestRevisionId(nr.node.id);
       statements.push(this.revision(nr.node, nr.actorType, { generationType: "human" }, session, prevId, ts));
     }
-    statements.push(...applied.changes.map((ch) => this.insertRevisionChangeStmt(ch)));
 
-    for (const op of selected) {
-      statements.push({
-        sql: `UPDATE proposal_operations SET status = 'accepted', conflict = NULL, decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
-        params: [JSON.stringify(decided(op)), revId, op.id, this.ws],
-      });
-    }
-    statements.push(...rejectStatements);
-
-    const allResolved = !allOps.some((o) => isActive(o) && !acceptSet.has(o.id) && !rejectSet.has(o.id));
-    const promoted = new Set(applied.promotedNodeIds);
-    const candidates = allResolved ? [] : proposal.mergeCandidates.filter((c) => !promoted.has(c.proposedNodeId));
-    const next: Proposal = allResolved
-      ? { ...proposal, status: "accepted", resolvedAt: ts, mergeCandidates: [] }
-      : { ...proposal, mergeCandidates: candidates };
-    statements.push({
-      sql: `UPDATE proposals SET status = ?, resolved_at = ?, merge_candidates = ? WHERE id = ?`,
-      params: [next.status, next.resolvedAt, JSON.stringify(candidates), proposalId],
-    });
+    statements.push(...acceptStatements(revId), ...rejectStatements);
+    const { next, update, event } = resolve(applied.promotedNodeIds, revId);
+    statements.push(update);
     for (const ev of applied.events) {
       statements.push(this.event(session, ev.actorType, ev.eventType, ev.entityType, ev.entityId, ev.before, ev.after, ts, revId));
     }
-    statements.push(this.event(session, "human", allResolved ? "accepted" : "updated", "proposal", proposalId, proposal, next, ts, revId));
+    statements.push(event);
 
     return {
       revisionId: revId,
@@ -2549,16 +2595,16 @@ export class SqlGraphRepository implements GraphRepository {
         },
         rebased: head.seq > reviewBase,
         replayed: false,
-        ...(dependencies.includedDependencies.length > 0 ? { includedDependencies: dependencies.includedDependencies } : {}),
-        ...(rejectedDependents.length > 0 ? { rejectedDependents } : {}),
+        ...included,
       },
     };
   }
 
   async editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation> {
     const request = { opId, node: input.node ?? null, edge: input.edge ?? null, op: input.op ?? null };
-    const { result } = await this.reviewMutation({ proposalId, action: "edit", key: input.idempotencyKey, request }, (state) =>
-      this.planEdit(state, opId, input),
+    const { result } = await this.reviewMutation(
+      { proposalId, action: "edit", key: input.idempotencyKey, expectedReviewSeq: input.expectedReviewSeq, request },
+      (state) => this.planEdit(state, opId, input),
     );
     return result;
   }
@@ -2715,7 +2761,7 @@ export class SqlGraphRepository implements GraphRepository {
 
   async refreshProposal(proposalId: string, options: ReviewOptions = {}): Promise<RefreshProposalResult & { replayed?: boolean }> {
     const { result, replayed } = await this.reviewMutation(
-      { proposalId, action: "refresh", key: options.idempotencyKey, request: {} },
+      { proposalId, action: "refresh", key: options.idempotencyKey, expectedReviewSeq: options.expectedReviewSeq, request: {} },
       (state) => this.planRefresh(state),
     );
     return replayed ? { ...result, replayed: true } : result;
@@ -2767,10 +2813,12 @@ export class SqlGraphRepository implements GraphRepository {
     }
     const requested = nodeIds === undefined ? "*" : [...new Set(nodeIds)].sort();
     if (requested.length === 0) throw new ValidationError("select at least one node to accept");
-    // Derived from the request alone, so a retry after a lost response finds the stored result (§4.4).
-    const key = options.idempotencyKey ?? `legacy-accept:${id}:${await sha256Hex(canonicalJson(requested))}`;
+    // Derived from the request alone, so a retry after a lost response finds the stored result (§4.4). Accepting
+    // again after seeing a newer review is a new request.
+    const seen = options.expectedReviewSeq === undefined ? "" : `@${options.expectedReviewSeq}`;
+    const key = options.idempotencyKey ?? `legacy-accept:${id}:${await sha256Hex(canonicalJson(requested))}${seen}`;
     const { result, replayed } = await this.reviewMutation(
-      { proposalId: id, action: "decide", key, request: { legacy: "accept", nodeIds: requested } },
+      { proposalId: id, action: "decide", key, expectedReviewSeq: options.expectedReviewSeq, request: { legacy: "accept", nodeIds: requested } },
       async (state) => this.planDecision(state, await this.legacyAcceptSelection(state, requested)),
     );
     return { ...result.proposal, replayed };
@@ -2877,7 +2925,7 @@ export class SqlGraphRepository implements GraphRepository {
     }
     const key = options.idempotencyKey ?? `legacy-discard:${id}`;
     const { result, replayed } = await this.reviewMutation<Proposal>(
-      { proposalId: id, action: "decide", key, request: { legacy: "discard" } },
+      { proposalId: id, action: "decide", key, expectedReviewSeq: options.expectedReviewSeq, request: { legacy: "discard" } },
       async ({ proposal, operations, reviewLogId, session, ts }) => {
         if (proposal.status === "discarded") return { result: proposal, statements: [] };
         this.assertOpen(proposal);
@@ -2924,7 +2972,13 @@ export class SqlGraphRepository implements GraphRepository {
     options: ReviewOptions = {},
   ): Promise<ProposalView> {
     await this.reviewMutation(
-      { proposalId, action: "edit", key: options.idempotencyKey, request: { mergeCandidate: { proposedNodeId, existingNodeId, decision } } },
+      {
+        proposalId,
+        action: "edit",
+        key: options.idempotencyKey,
+        expectedReviewSeq: options.expectedReviewSeq,
+        request: { mergeCandidate: { proposedNodeId, existingNodeId, decision } },
+      },
       (state) => this.planMergeCandidate(state, proposedNodeId, existingNodeId, decision),
     );
     return this.getProposal(proposalId);
@@ -3217,6 +3271,8 @@ export class SqlGraphRepository implements GraphRepository {
   }
 
   async getProposalDiff(id: string): Promise<ProposalDiff> {
+    // Read before any content: a review landing meanwhile then fails `expectedReviewSeq` instead of passing it.
+    const reviewLogSeq = (await this.hasRevisionSchema()) ? await this.lastReviewSeq(id) : 0;
     const rawProposal = await this.requireProposal(id);
     if ((rawProposal.inputBaseRevisionSeq ?? rawProposal.baseRevisionSeq) === null && rawProposal.status !== "open") {
       return { available: false, proposalId: id, reason: "pre_revision_input" };
@@ -3225,13 +3281,12 @@ export class SqlGraphRepository implements GraphRepository {
     const head = await this.ensureBaseline();
     const { proposal, operations: allOps } = await this.ensureProposalOperations(rawProposal);
     const baseSeq = proposal.inputBaseRevisionSeq ?? proposal.baseRevisionSeq ?? 0;
-    const [baseRev, propRevRows, reviewLogSeq] = await Promise.all([
+    const [baseRev, propRevRows] = await Promise.all([
       this.requireGraphRevision(baseSeq),
       this.db.all<GraphRevisionRow>(
         `SELECT * FROM graph_revisions WHERE workspace_id = ? AND proposal_id = ? ORDER BY seq ASC`,
         [this.ws, id],
       ),
-      this.lastReviewSeq(id),
     ]);
 
     const preview = this.buildDraftPreview({
@@ -3691,24 +3746,54 @@ export class SqlGraphRepository implements GraphRepository {
     };
   }
 
-  private insertRevisionChangeStmt(ch: GraphRevisionChange): SqlStatement {
+  /** Fails the batch when the head has moved past `seq`, for a decision that writes no revision of its own. */
+  private assertHeadStmt(seq: number): SqlStatement {
     return {
-      sql: `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, seq, ord, op_id, entity_type, entity_id, change_kind, cause, before, after)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      params: [
-        ch.id,
-        this.ws,
-        ch.revisionId,
-        ch.revisionSeq!,
-        ch.ord,
-        ch.opId,
-        ch.entityType,
-        ch.entityId,
-        ch.changeKind,
-        ch.cause == null ? null : JSON.stringify(ch.cause),
-        ch.before == null ? null : JSON.stringify(ch.before),
-        ch.after == null ? null : JSON.stringify(ch.after),
-      ],
+      sql: `INSERT INTO graph_revisions SELECT * FROM graph_revisions
+            WHERE workspace_id = ? AND seq = ? AND EXISTS (SELECT 1 FROM graph_revisions WHERE workspace_id = ? AND seq > ?)`,
+      params: [this.ws, seq, this.ws, seq],
+    };
+  }
+
+  /**
+   * Node snapshots take x / y / pinned from the live row inside the batch: layout writes skip the head CAS, so
+   * the pre-read copy can be old. `moved` names the layout fields this write itself sets, kept from `after`.
+   */
+  private insertRevisionChangeStmt(ch: GraphRevisionChange, moved: readonly LayoutField[] = []): SqlStatement {
+    const columns = `INSERT INTO graph_revision_changes (id, workspace_id, revision_id, seq, ord, op_id, entity_type, entity_id, change_kind, cause, before, after)`;
+    const head: SqlValue[] = [
+      ch.id,
+      this.ws,
+      ch.revisionId,
+      ch.revisionSeq!,
+      ch.ord,
+      ch.opId,
+      ch.entityType,
+      ch.entityId,
+      ch.changeKind,
+      ch.cause == null ? null : JSON.stringify(ch.cause),
+    ];
+    const before = ch.before == null ? null : JSON.stringify(ch.before);
+    const after = ch.after == null ? null : JSON.stringify(ch.after);
+    if (ch.entityType !== "node") {
+      return { sql: `${columns} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, params: [...head, before, after] };
+    }
+    const params: SqlValue[] = [...head];
+    const snapshot = (value: string | null, fields: readonly LayoutField[]) => {
+      if (fields.length === 0) {
+        params.push(value);
+        return "?";
+      }
+      params.push(value, value);
+      return `CASE WHEN n.id IS NULL THEN ? ELSE json_set(?, ${fields.map((f) => `'$.${f}', ${LIVE_LAYOUT[f]}`).join(", ")}) END`;
+    };
+    const beforeSql = snapshot(before, LAYOUT_FIELDS);
+    // A merged row's `after` is only the pointer to the surviving node.
+    const afterSql = snapshot(after, ch.changeKind === "merged" ? [] : LAYOUT_FIELDS.filter((f) => !moved.includes(f)));
+    return {
+      sql: `${columns} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${beforeSql}, ${afterSql}
+            FROM (SELECT 1) LEFT JOIN nodes n ON n.id = ? AND n.workspace_id = ?`,
+      params: [...params, ch.entityId, this.ws],
     };
   }
 

@@ -10,6 +10,7 @@ import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import {
   parseAcceptProposal,
+  parseExpectedReviewSeq,
   parseAckCursor,
   parseDecideOperations,
   parseDiffFrom,
@@ -166,6 +167,21 @@ function creationResponse<T extends { replayed?: boolean }>(c: Context<AppEnv>, 
   return c.json(body, 201);
 }
 
+/** Zero bytes means "no options". Anything else must be a JSON object: a garbled request must not run unconditionally. */
+async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
+  // Counted in bytes: decoding would already drop a byte order mark.
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength === 0) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new ValidationError("request body is not valid JSON");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new ValidationError("expected a JSON object");
+  return body;
+}
+
 const headerKey = (c: Context<AppEnv>) => ({ idempotencyKey: c.req.header("Idempotency-Key") || undefined });
 
 app.post("/patches", async (c) => creationResponse(c, await c.var.repo.createPatchProposal(parsePatchProposal(await c.req.json()))));
@@ -178,7 +194,7 @@ app.delete("/nodes/:id", async (c) => {
 });
 app.post("/nodes/:id/merge", async (c) => c.json(await c.var.repo.mergeNodes(c.req.param("id"), parseMergeInto(await c.req.json()))));
 app.post("/nodes/:id/explore", async (c) => {
-  const { useAi } = parseExplore(await c.req.json().catch(() => undefined));
+  const { useAi } = parseExplore(await optionalBody(c));
   const agentaab = agentaabConfigFrom(c.env);
   const extractor = useAi && agentaab ? new AgentaabGraphExtractor(agentaab) : null;
   return creationResponse(c, await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, { ...headerKey(c), useAi }));
@@ -220,17 +236,23 @@ app.post("/proposals/:id/decisions", async (c) =>
   c.json(await c.var.repo.decideOperations(c.req.param("id"), parseDecideOperations(await c.req.json()))),
 );
 app.post("/proposals/:id/refresh", async (c) => {
-  const body: unknown = await c.req.json().catch(() => undefined);
+  const body = await optionalBody(c);
   return c.json(await c.var.repo.refreshProposal(c.req.param("id"), parseRefresh(body, headerKey(c).idempotencyKey)));
 });
 app.post("/proposals/:id/accept", async (c) => {
-  const nodeIds = parseAcceptProposal(await c.req.json().catch(() => undefined));
-  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), nodeIds, headerKey(c)));
+  const body = await optionalBody(c);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.acceptProposal(c.req.param("id"), parseAcceptProposal(body), options));
 });
-app.post("/proposals/:id/discard", async (c) => c.json(await c.var.repo.discardProposal(c.req.param("id"), headerKey(c))));
+app.post("/proposals/:id/discard", async (c) => {
+  const body = await optionalBody(c);
+  return c.json(await c.var.repo.discardProposal(c.req.param("id"), { ...headerKey(c), ...parseExpectedReviewSeq(body) }));
+});
 app.post("/proposals/:id/merge-candidates", async (c) => {
-  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(await c.req.json());
-  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, headerKey(c)));
+  const body: unknown = await c.req.json();
+  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(body);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));

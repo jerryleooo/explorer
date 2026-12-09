@@ -49,8 +49,21 @@ function requiredKey(value: unknown): string {
   return value;
 }
 
-export function parseRefresh(body: unknown, headerKey: string | undefined): { idempotencyKey: string } {
-  return { idempotencyKey: requiredKey(body === undefined ? headerKey : (object(body).idempotencyKey ?? headerKey)) };
+/** Optional precondition accepted by every review call; absent keeps the unconditional behaviour. */
+export function parseExpectedReviewSeq(body: unknown): { expectedReviewSeq?: number } {
+  const value = body === undefined || body === null ? undefined : object(body).expectedReviewSeq;
+  if (value === undefined) return {};
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new ValidationError("expectedReviewSeq must be a non-negative integer");
+  }
+  return { expectedReviewSeq: value };
+}
+
+export function parseRefresh(body: unknown, headerKey: string | undefined): { idempotencyKey: string; expectedReviewSeq?: number } {
+  return {
+    idempotencyKey: requiredKey(body === undefined ? headerKey : (object(body).idempotencyKey ?? headerKey)),
+    ...parseExpectedReviewSeq(body),
+  };
 }
 
 export function parseDiffPart(raw: string | undefined): "proposed" | "pending" | "committed" | "all" {
@@ -419,6 +432,7 @@ export function parseDecideOperations(body: unknown): DecideOperationsInput {
     reject,
     includeDependencies: o.includeDependencies === true,
     idempotencyKey: requiredKey(o.idempotencyKey),
+    ...parseExpectedReviewSeq(o),
     reason: o.reason === undefined ? undefined : str(o.reason, "reason"),
   };
 }
@@ -452,5 +466,6 @@ export function parseEditOperation(body: unknown): EditOperationInput {
     };
   }
   res.idempotencyKey = requiredKey(o.idempotencyKey);
+  Object.assign(res, parseExpectedReviewSeq(o));
   return res;
 }
