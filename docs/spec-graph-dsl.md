@@ -298,7 +298,7 @@ No network access; same as #16.
 ## 10. Implementation Order & Dependencies
 
 1. **Prototype checkpoint (no merge requirement):** parser + printer for the fixtures; print one real exported graph in both profiles; record readability feedback in the PR; adjust keywords; then freeze `egdl 1.0`.
-2. **Prerequisites on `main`:** #16 Phase A (format, schemas, canonical serialization, `validateArtifact`) for parse/print/validate; #16 Phase C (reviewed import) for import; **#6 implementation (PR #14)** merged — if #14's final interface differs from the merged #6 design (e.g. `PatchOp` payload shape), the DSL follows whatever #16 mapped, since it only targets #16 objects. If #14 has not merged, #17 implementation does not start beyond the prototype.
+2. **Prerequisites on `main`:** #16 Phase A (format, schemas, canonical serialization, `validateArtifact`) for parse/print/validate; #16 Phase C (reviewed import) for import; **#6 implementation merged** (PR #14, `main` @ `15e073e`) and the **#16 design merged** (PR #22, `af837cd`); the DSL only targets #16 objects, so it follows whatever #16 maps from #6. Patch documents with a known `base` need #16 Phase C's explicit-base addition to #6 (#16 §11 item 1c); until it lands, importing them returns #16's `501 EXPLICIT_BASE_UNSUPPORTED` (the DSL never falls back to head), and the stale-base acceptance case below waits for it.
 3. **#17 library + CLI** (`src/interchange/dsl`, `egf fmt|dsl|validate|import`).
 4. **API content type + export encoding.**
 5. **UI "Edit as text"** — its acceptance (AC4) requires the #7 per-input review capabilities on `main` (canvas encodings + op Accept/Reject), same gate as #16 AC5.
