@@ -85,6 +85,7 @@ import {
 } from "../domain/types";
 import { sanitizeClaimAttribution } from "../import/extraction";
 import { extractionToPatch, hashSourceContent } from "../import/extractionToPatch";
+import { sameClaim } from "../conversation/equivalence";
 import { LOCK_TIMEOUT_MARGIN_MS, PRODUCER_TIMEOUT_MS } from "../conversation/types";
 import type { SqlDatabase, SqlStatement, SqlValue } from "./sql";
 import { SqlConversationRepository } from "./sqlConversationRepository";
@@ -1401,7 +1402,9 @@ export class SqlGraphRepository implements GraphRepository {
         backfillStmts.push({ sql: `UPDATE sources SET content_hash = ? WHERE id = ?`, params: [h, s.id] });
       }
       sourceHashesById.set(s.id, h);
-      if (!matchedId && h === contentHash) matchedId = s.id;
+      // Reuse needs the same bytes *and* the same origin and kind, so an origin is never inherited (#9 §3.3). The name is
+      // not part of the key: #6's re-import contract reuses a source across file names.
+      if (!matchedId && h === contentHash && s.origin === normalizeSourceOrigin(sourceInput.origin) && s.kind === sourceInput.kind) matchedId = s.id;
     }
 
     if (backfillStmts.length > 0) {
@@ -2126,6 +2129,50 @@ export class SqlGraphRepository implements GraphRepository {
     });
   }
 
+  /**
+   * #9 §7.3: a conversation draft that went stale may not add a claim the map now holds. Equivalence is the strict
+   * #6 §4.1 comparison; paraphrases are left to human review. Returns one conflict per affected `add_node` op.
+   */
+  private duplicateOfAccepted(proposal: Proposal, ops: readonly PatchOperation[], context: ReviewContext, headSeq: number): ConflictInfo[] {
+    const base = proposal.reviewBaseRevisionSeq ?? proposal.baseRevisionSeq ?? headSeq;
+    if (!proposal.turnId) return [];
+    const stale = headSeq > base;
+    const found: ConflictInfo[] = [];
+    for (const op of ops) {
+      if (op.op.kind !== "add_node" || !isActive(op)) continue;
+      // After a refresh the draft is no longer stale, but a flagged duplicate stays one until a human rejects or edits it.
+      if (!stale && op.conflict?.reason !== "duplicate_of_accepted") continue;
+      const draft = context.draftNodes.get(op.op.nodeId);
+      if (!draft) continue;
+      const twin = context.graph.nodes.find((n) => n.id !== draft.id && sameClaim(draft, n));
+      if (twin) {
+        found.push({
+          opId: op.id,
+          entityType: "node",
+          entityId: draft.id,
+          changedInSeq: null,
+          reason: "duplicate_of_accepted",
+          before: { nodeId: twin.id, title: twin.title },
+          after: { nodeId: draft.id, title: draft.title },
+        });
+      }
+    }
+    return found;
+  }
+
+  /** The `commit` marker of #9 §7.4, written in the same batch as the revision it reports. */
+  private commitMarkerStmt(proposal: Proposal, ts: string, payload: Record<string, unknown>, revisionId: string): SqlStatement[] {
+    if (!proposal.turnId) return [];
+    return [
+      {
+        sql: `INSERT INTO conversation_messages (id, workspace_id, thread_id, turn_id, ord, role, kind, source_id, proposal_id, revision_id, body, payload, created_at)
+              SELECT ?, workspace_id, thread_id, id, (SELECT COALESCE(MAX(ord), -1) + 1 FROM conversation_messages WHERE turn_id = ?), 'system', 'commit', NULL, ?, ?, '', ?, ?
+              FROM conversation_turns WHERE id = ? AND workspace_id = ?`,
+        params: [this.newId(), proposal.turnId, proposal.id, revisionId, JSON.stringify(payload), ts, proposal.turnId, this.ws],
+      },
+    ];
+  }
+
   private async loadReviewContext(proposal: Proposal, head: GraphRevision): Promise<ReviewContext> {
     const since = proposal.reviewBaseRevisionSeq ?? proposal.baseRevisionSeq ?? head.seq;
     const [graph, drafts, sources, anchors, changes] = await Promise.all([
@@ -2555,6 +2602,7 @@ export class SqlGraphRepository implements GraphRepository {
     const context = await this.loadReviewContext(proposal, head);
     const { conflicts, invalid } = detectConflicts({ ...context, selected, allOps: asDecided, reviewBaseSeq: reviewBase, headSeq: head.seq });
     if (invalid.length > 0) throw new UnprocessableError(invalid[0]!.message, invalid[0]!.code, { errors: invalid });
+    conflicts.push(...this.duplicateOfAccepted(proposal, selected, context, head.seq));
     if (conflicts.length > 0) {
       throw new ConflictError("proposal conflicts with newer revisions", "STALE_CONFLICT", { head: head.seq, reviewBase, conflicts });
     }
@@ -2706,6 +2754,8 @@ export class SqlGraphRepository implements GraphRepository {
     }
 
     statements.push(...acceptStatements(revId), ...rejectStatements);
+    const acceptedSoFar = allOps.filter((o) => o.status === "accepted").length + selected.length;
+    statements.push(...this.commitMarkerStmt(proposal, ts, { revisionSeq: nextSeq, summary, accepted: acceptedSoFar, total: allOps.length }, revId));
     const { next, update, event } = resolve(applied.promotedNodeIds, revId);
     statements.push(update);
     for (const ev of applied.events) {
@@ -2910,7 +2960,10 @@ export class SqlGraphRepository implements GraphRepository {
     this.assertOpen(proposal);
     const context = await this.loadReviewContext(proposal, head);
     const previous = proposal.reviewBaseRevisionSeq ?? proposal.baseRevisionSeq ?? 0;
-    const found = detectConflicts({ ...context, selected: allOps.filter(isActive), allOps, reviewBaseSeq: previous, headSeq: head.seq }).conflicts;
+    const found = [
+      ...detectConflicts({ ...context, selected: allOps.filter(isActive), allOps, reviewBaseSeq: previous, headSeq: head.seq }).conflicts,
+      ...this.duplicateOfAccepted(proposal, allOps, context, head.seq),
+    ];
 
     const statements: SqlStatement[] = [];
     const conflicts: ConflictInfo[] = [];

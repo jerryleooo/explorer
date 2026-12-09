@@ -86,7 +86,7 @@ export function sanitizeExtraction(raw: Extraction, content: string, existingIds
   return { ...raw, domain: raw.domain.trim(), nodes, edges, mergeCandidates };
 }
 
-function resolveAnchor(anchor: SourceAnchor, lines: string[]): SourceAnchor | null {
+export function resolveAnchor(anchor: SourceAnchor, lines: string[]): SourceAnchor | null {
   let start = Math.trunc(anchor.lineStart);
   let end = Math.trunc(anchor.lineEnd);
   if (!(start >= 1 && start <= lines.length)) {

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
-import { app } from "../worker/index";
+import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
 import { LARGE_SUMMARY, buildLargeGraph } from "./fixtures/largeGraph";
 import { buildTimeline } from "./fixtures/timeline";
+
+/** These suites exercise the API itself; identity is covered by tests/access*.test.ts. */
+const app = createApp(async (_c, next) => next());
 
 function makeApiHarness() {
   const shim = new D1Shim();

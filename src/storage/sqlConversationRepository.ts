@@ -573,6 +573,11 @@ export class SqlConversationRepository implements ConversationRepository {
     };
   }
 
+  async readTurnSnapshot(turnId: string): Promise<RefinementSnapshot | null> {
+    const row = await this.requireRow(turnId);
+    return parse<RefinementSnapshot | null>(row.refinement_snapshot, null);
+  }
+
   async readConvertibleTurn(turnId: string): Promise<ConvertibleTurn> {
     const turn = await this.getTurn(turnId);
     if (!turn.convertible || turn.intent !== "organize") {

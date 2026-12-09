@@ -1,4 +1,4 @@
-import type { Authorship, EdgeType, GenerationType, Level, NodeStatus, NodeType, SourceKind } from "../src/domain/types";
+import type { Authorship, EdgeType, GenerationType, Level, NodeStatus, NodeType } from "../src/domain/types";
 export { CLAIM_ORIGIN_LABEL, SOURCE_ORIGIN_LABEL, formatClaimAttribution } from "../src/domain/attribution";
 
 export const NODE_TYPE_LABEL: Record<NodeType, string> = {
@@ -64,8 +64,4 @@ export function authorshipMark(authorship: Authorship): string {
   return authorship === "ai" ? "✦" : authorship === "mixed" ? "✦·" : "";
 }
 
-export function guessSourceKind(name: string, content: string): SourceKind {
-  if (/\.(md|markdown)$/i.test(name)) return "markdown";
-  if (/^(user|assistant|you|chatgpt|claude|human|ai)\s*(said)?\s*[:：]/im.test(content)) return "conversation";
-  return /^#{1,6}\s/m.test(content) ? "markdown" : "text";
-}
+export { guessSourceKind } from "../src/domain/guessSourceKind";

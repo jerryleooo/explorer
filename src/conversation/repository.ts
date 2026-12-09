@@ -101,6 +101,8 @@ export interface ConversationRepository {
   /** Reads P1 as the user saw it; throws 404 / NOT_REFINABLE. */
   readRefinementTarget(proposalId: string): Promise<RefinementTarget>;
   readConvertibleTurn(turnId: string): Promise<ConvertibleTurn>;
+  /** The review state a refinement turn pinned at admission (with its source map), or null for any other turn. */
+  readTurnSnapshot(turnId: string): Promise<RefinementSnapshot | null>;
   listTurnSources(turnId: string): Promise<TurnSource[]>;
   readAcceptedBase(seq?: number): Promise<AcceptedBase>;
 
