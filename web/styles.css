@@ -411,6 +411,19 @@ ol.plain {
 .paste {
   margin-top: 12px;
 }
+.staged {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.staged-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
 .switch {
   display: inline-flex;
   align-items: center;
@@ -614,6 +627,16 @@ ol.plain {
 .sidebar-doc:hover {
   border-color: var(--accent);
   text-decoration: none;
+}
+.doc-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.perspective-legend {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
 }
 .doc-badge {
   font: 600 10px var(--mono);
