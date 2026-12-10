@@ -3,7 +3,7 @@
  * through the codec registry, serialized as canonical JSONL, hashed, and sealed by a manifest. Nothing here reads the
  * database twice: a second read could pair rows of two different states.
  */
-import { ConflictError, UnprocessableError, type GraphRepository } from "../../domain/repository";
+import { ConflictError, UnprocessableError, ValidationError, type GraphRepository } from "../../domain/repository";
 import type { SqlDatabase, SqlStatement } from "../../storage/sql";
 import { canonicalize, contentHashOf } from "../canonical";
 import { boundDiagnostics, pureLimitFailure, type Diagnostic } from "../diagnostics";
@@ -40,6 +40,18 @@ export interface ArchiveExportDeps {
 
 export interface ArchiveExportParams {
   deterministic?: boolean;
+  /**
+   * Only these optional features (default: every one this database has tables for). An archive restored from an older
+   * schema re-exports to its own digest with the feature set recorded in `restored_from.features`; the default export of
+   * a newer schema also carries the (empty) sets its tables allow, which is a different archive of the same data.
+   */
+  features?: readonly string[];
+  /**
+   * Read-only re-export of a restore's staged copy (spec §6.5): writes nothing (no baseline, no namespace), carries only
+   * the given features, and skips the self-validation (the archive being restored was validated; the digest comparison is
+   * the check on the copy).
+   */
+  staged?: { namespace: string; features: readonly string[] };
 }
 
 const encoder = new TextEncoder();
@@ -62,12 +74,21 @@ const TOO_LARGE = /too (large|big)|exceed|timed? ?out|result.*size|limit/i;
 export async function exportArchiveFiles(deps: ArchiveExportDeps, params: ArchiveExportParams = {}): Promise<{ files: ArchiveFiles; manifest: ArchiveManifest }> {
   const limits = deps.limits ?? API_LIMITS;
   // The first export of a workspace writes what a read cannot find: the #6 baseline revision and the lineage namespace.
-  await deps.repo.getHead();
-  await deps.namespaces.getOrCreateNamespace();
+  if (!params.staged) {
+    await deps.repo.getHead();
+    await deps.namespaces.getOrCreateNamespace();
+  }
 
   const tableRows = await deps.db.all<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table'`);
   const tables = new Set(tableRows.map((r) => r.name));
-  const { features, unavailable } = detectFeatures(tables);
+  const detected = detectFeatures(tables);
+  const wanted = params.features ?? params.staged?.features;
+  if (params.features) {
+    const missing = params.features.filter((f) => !(detected.features as readonly string[]).includes(f));
+    if (missing.length > 0) throw new ValidationError(`feature ${missing.join(", ")} is not available in this database`);
+  }
+  const features = wanted ? detected.features.filter((f) => wanted.includes(f)) : detected.features;
+  const unavailable = detected.unavailable;
   const active = RECORD_SPECS.filter((s) => s.feature === "core" || features.includes(s.feature as (typeof ARCHIVE_FEATURES)[number]));
   const featureSet = new Set<ArchiveFeature>(["core", ...features]);
 
@@ -84,6 +105,23 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
     statements.push({ sql: `SELECT ${columns.join(", ")} FROM ${spec.table} WHERE ${spec.scope ?? "workspace_id = ?"}`, params: [deps.workspaceId] });
   }
 
+  // A feature left out of the archive must be empty in this very snapshot, including the feature-gated columns of core
+  // tables: an archive that leaves data out must never be sealed as lossless.
+  const omittedChecks: Array<{ what: string; index: number }> = [];
+  const omitted = detected.features.filter((f) => !features.includes(f));
+  for (const spec of RECORD_SPECS) {
+    if (spec.feature !== "core" && omitted.includes(spec.feature as (typeof ARCHIVE_FEATURES)[number])) {
+      omittedChecks.push({ what: `${spec.feature} (${spec.table})`, index: statements.length });
+      statements.push({ sql: `SELECT 1 AS present FROM ${spec.table} WHERE ${spec.scope ?? "workspace_id = ?"} LIMIT 1`, params: [deps.workspaceId] });
+    } else if (spec.feature === "core") {
+      for (const col of spec.columns) {
+        if (!col.feature || !omitted.includes(col.feature as (typeof ARCHIVE_FEATURES)[number])) continue;
+        omittedChecks.push({ what: `${col.feature} (${spec.table}.${col.column})`, index: statements.length });
+        statements.push({ sql: `SELECT 1 AS present FROM ${spec.table} WHERE workspace_id = ? AND ${col.column} IS NOT NULL LIMIT 1`, params: [deps.workspaceId] });
+      }
+    }
+  }
+
   let results: Array<Array<Record<string, unknown>>>;
   try {
     results = await deps.db.readSnapshot(statements);
@@ -96,7 +134,11 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   if (mark.locks >= 0 && results[mark.locks]!.length > 0) {
     throw new ConflictError("a conversation turn is still processing; an export now could not be restored. Retry when it has finished.", "TURN_IN_PROGRESS");
   }
-  const namespace = results[mark.namespace]![0]?.namespace;
+  const lost = omittedChecks.filter((c) => results[c.index]!.length > 0).map((c) => c.what);
+  if (lost.length > 0) {
+    throw new UnprocessableError(`the requested feature selection would leave data out of the archive (${lost.join(", ")}); nothing was exported`, "FEATURE_NOT_EMPTY", { omitted: lost });
+  }
+  const namespace = params.staged ? params.staged.namespace : results[mark.namespace]![0]?.namespace;
   if (typeof namespace !== "string") throw new Error("workspace namespace is missing");
 
   const records = new Map<string, ArchiveRecord[]>();
@@ -189,7 +231,7 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   files.set(MANIFEST_PATH, manifestBytes);
 
   // Held to the same validation a reader applies: an archive that Explorer itself would reject is never produced.
-  const check = await validateArchiveFiles(files, { limits });
+  const check = params.staged ? { valid: true, diagnostics: [] as Diagnostic[] } : await validateArchiveFiles(files, { limits });
   if (!check.valid) {
     const limit = pureLimitFailure(check.diagnostics);
     if (limit) throw new LimitExceededError(limit.limit?.name ?? "archive", limit.limit?.max ?? limits.archiveUncompressedBytes, `${limit.message}; use the CLI for larger exports`);

@@ -34,7 +34,7 @@ describe("interchange HTTP API", () => {
     const body = (await (await call("/interchange/capabilities")).json()) as any;
     expect(body.formats[0]).toMatchObject({ format: "explorer-graph", versions: ["1.0"] });
     expect(body.formats[0].kinds).toEqual(["snapshot", "patch", "archive-manifest"]);
-    expect(body.archive).toEqual({ encodings: ["zip"], export: true, validation: "full", restore: false });
+    expect(body.archive).toEqual({ encodings: ["zip"], export: true, validation: "full", restore: true, restoreConfirmation: "restore-into-empty-workspace" });
     expect(body.legacy).toEqual([{ version: 1 }]);
     expect(body.limits.documentBytes).toBe(API_LIMITS.documentBytes);
   });
@@ -204,5 +204,91 @@ describe("interchange HTTP API: workspace archive", () => {
     const res = await call("/interchange/archive?acknowledgeSensitive=1");
     expect(res.status).toBe(409);
     expect(((await res.json()) as any).code).toBe("TURN_IN_PROGRESS");
+  });
+});
+
+describe("interchange HTTP API: restore", () => {
+  const zipOf = async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    return new Uint8Array(await (await source.call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
+  };
+  const post = (call: ReturnType<typeof harness>["call"], zip: Uint8Array, query = "?confirm=restore-into-empty-workspace", headers: Record<string, string> = { "idempotency-key": "api-1" }) =>
+    call(`/interchange/restores${query}`, { method: "POST", headers: { "content-type": "application/zip", ...headers }, body: zip });
+
+  it("restores into the empty workspace of a separate database, replays the same key, and reports the job", async () => {
+    const zip = await zipOf();
+    const { call, shim } = harness();
+    const res = await post(call, zip);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({ status: "published", workspaceId: "default", replayed: false });
+    expect(body.counts.node).toBeGreaterThan(5);
+    const exported = new Uint8Array(await (await call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
+    const manifest = JSON.parse(new TextDecoder().decode(readZip(exported, API_LIMITS).files!.get("manifest.json")!));
+    expect(manifest.contentDigest).toBe(body.contentDigest);
+    expect(shim.sqlite.prepare(`SELECT origin FROM workspaces WHERE workspace_id = 'default'`).get()).toEqual({ origin: "restored" });
+
+    expect(((await (await call("/interchange/workspace")).json()) as any)).toMatchObject({ workspaceId: "default", namespace: manifest.namespace, origin: "restored", restoredFrom: { jobId: body.jobId, contentDigest: body.contentDigest } });
+    // Revision responses label the restored history; a revision made afterwards in this workspace is not labelled.
+    const labelled = (await (await call("/revisions")).json()) as any[];
+    expect(labelled.length).toBeGreaterThan(1);
+    expect(labelled.every((r) => r.restored === true)).toBe(true);
+    const detail = (await (await call(`/revisions/${labelled[0].seq}`)).json()) as any;
+    expect(detail).toMatchObject({ restored: true, restoredFrom: { archiveDigest: body.contentDigest, archiveHeadSeq: body.head.seq } });
+    expect(detail.restoredFrom.notice).toMatch(/^History restored from archive sha256:.* on \d{4}-\d{2}-\d{2}; not independently verified$/);
+    const created = await call("/nodes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "question", title: "after the restore", domain: "x" }) });
+    expect(created.status).toBeLessThan(300);
+    const after = (await (await call("/revisions?limit=1")).json()) as any[];
+    expect(after[0]).toMatchObject({ seq: body.head.seq + 1, restored: false });
+    const fresh = (await (await call(`/revisions/${body.head.seq + 1}`)).json()) as any;
+    expect(fresh.restored).toBe(false);
+    expect(fresh).not.toHaveProperty("restoredFrom");
+    const replay = await post(call, zip);
+    expect(replay.status).toBe(200);
+    expect(((await replay.json()) as any).replayed).toBe(true);
+    const job = (await (await call(`/interchange/restores/${body.jobId}`)).json()) as any;
+    expect(job).toMatchObject({ jobId: body.jobId, status: "published", verifiedDigest: body.contentDigest });
+    expect((await call("/interchange/restores/nope")).status).toBe(404);
+  });
+
+  it("reports a workspace that was never restored as native, without minting anything", async () => {
+    const { call, shim } = harness();
+    expect(((await (await call("/interchange/workspace")).json()) as any)).toEqual({ workspaceId: "default", namespace: null, origin: "native", restoredFrom: null });
+    const plain = (await (await call("/revisions")).json()) as any[];
+    expect(plain.every((r) => !("restored" in r))).toBe(true);
+    expect(shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM workspaces`).get()).toEqual({ n: 0 });
+  });
+
+  it("asks for the confirmation, the key and a ZIP body, and refuses a workspace that has data", async () => {
+    const zip = await zipOf();
+    const { call, repo } = harness();
+    expect((await post(call, zip, "")).status).toBe(400);
+    expect((await post(call, zip, "?confirm=restore-into-empty-workspace", {})).status).toBe(400);
+    expect((await call("/interchange/restores?confirm=restore-into-empty-workspace", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "k" }, body: "{}" })).status).toBe(400);
+    await seedGraphF(repo);
+    const full = await post(call, zip);
+    expect(full.status).toBe(409);
+    expect(((await full.json()) as any).code).toBe("WORKSPACE_NOT_EMPTY");
+  });
+
+  it("answers an archive that fails validation with 422 and its diagnostics, and writes nothing", async () => {
+    const { call, shim } = harness();
+    const before = dump(shim);
+    const bad = await post(call, buildZip([{ name: "../evil", data: new TextEncoder().encode("x") }]));
+    expect(bad.status).toBe(422);
+    expect(((await bad.json()) as any)).toMatchObject({ code: "UNSAFE_PATH", errors: [{ code: "UNSAFE_PATH" }] });
+    const empty = await post(call, writeZip(new Map([["manifest.json", new TextEncoder().encode("{}")]])));
+    expect(empty.status).toBe(422);
+    expect(dump(shim)).toBe(before);
+    expect(shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM interchange_jobs`).get()).toEqual({ n: 0 });
+  });
+
+  it("refuses to restore an archive into the workspace it came from", async () => {
+    const { call, repo } = harness();
+    await seedGraphF(repo);
+    const zip = new Uint8Array(await (await call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
+    // (The ID collision of a second workspace in the same database is covered by the restore engine's own tests.)
+    expect(((await (await post(call, zip)).json()) as any).code).toBe("WORKSPACE_NOT_EMPTY");
   });
 });

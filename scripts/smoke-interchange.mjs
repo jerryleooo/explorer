@@ -97,6 +97,15 @@ damaged[Math.floor(damaged.length / 2)] ^= 0xff;
 const dv = await fetch(`${api}/interchange/validate`, { method: "POST", headers: { "content-type": "application/zip" }, body: damaged });
 check("a damaged archive is reported invalid, not accepted", (await dv.json()).valid === false);
 
+// Restore: the local database already holds this archive's rows, so the request must be refused, and refused cleanly.
+const noConfirm = await fetch(`${api}/interchange/restores`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-restore" }, body: z1.bytes });
+check("restore needs the confirmation (400)", noConfirm.status === 400, String(noConfirm.status));
+const restoreHere = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-restore" }, body: z1.bytes });
+const restoreBody = await restoreHere.json();
+check("restore into a workspace that has data is refused (409 WORKSPACE_NOT_EMPTY)", restoreHere.status === 409 && restoreBody.code === "WORKSPACE_NOT_EMPTY", `${restoreHere.status} ${restoreBody.code}`);
+const restoreDamaged = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-damaged" }, body: damaged });
+check("restore of a damaged archive is refused with diagnostics (422) and writes nothing", restoreDamaged.status === 422 && Array.isArray((await restoreDamaged.json()).errors));
+
 const after = {
   graph: JSON.stringify((await req("GET", "/graph")).body),
   head: JSON.stringify((await req("GET", "/revisions/head")).body),
