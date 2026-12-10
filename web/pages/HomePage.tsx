@@ -4,6 +4,7 @@ import { countDescendants, indexGraph } from "../../src/domain/graph";
 import { frontiersOf, groupByDomain, sortFrontiers, type FrontierNode, type FrontierSort } from "../../src/domain/frontier";
 import { NODE_TYPES, type NodeType } from "../../src/domain/types";
 import { api } from "../api";
+import { EmptyState, FirstRunChecklist } from "../components/FirstRun";
 import { ImportPanel } from "../components/ImportPanel";
 import { ArrivalBanner } from "../diff/ArrivalBanner";
 import { WhatsChangedCard } from "../diff/WhatsChanged";
@@ -37,6 +38,8 @@ export function HomePage() {
   return (
     <main className="page home">
       <ArrivalBanner />
+      {graph.nodes.length === 0 && proposals.length === 0 && <EmptyState />}
+      <FirstRunChecklist />
       <ImportPanel domains={domains} />
 
       {proposals.length > 0 && (

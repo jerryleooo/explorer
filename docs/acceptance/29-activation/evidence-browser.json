@@ -1,0 +1,106 @@
+{
+  "spec": "activation.browser.spec.ts",
+  "steps": [
+    {
+      "step": "A0",
+      "status": "pass",
+      "nodes": 0
+    },
+    {
+      "step": "A1",
+      "status": "pass",
+      "revisionSeq": 1,
+      "nodes": 5
+    },
+    {
+      "step": "A2-structural-rows",
+      "status": "pass",
+      "changeTypes": [
+        "node-added",
+        "node-added",
+        "edge-added",
+        "edge-added",
+        "source-added",
+        "source-added"
+      ]
+    },
+    {
+      "step": "A2-structural",
+      "status": "pass",
+      "existingNodeId": "79c8671f-2b49-4c6c-9069-b1e1a9d648a6",
+      "typesOnExisting": [
+        "edge-added",
+        "edge-added",
+        "source-added"
+      ]
+    },
+    {
+      "step": "A4",
+      "status": "pass",
+      "manualRevisions": [
+        {
+          "seq": 4,
+          "kind": "manual",
+          "actorType": "human"
+        },
+        {
+          "seq": 3,
+          "kind": "manual",
+          "actorType": "human"
+        }
+      ],
+      "supportsEdge": true,
+      "notePersisted": true
+    },
+    {
+      "step": "A5",
+      "status": "pass",
+      "frontierNodeId": "01f6142f-5428-4665-8d0f-6590c5c9811a"
+    },
+    {
+      "step": "A6a",
+      "status": "pass",
+      "cursorAtLeave": 5
+    },
+    {
+      "step": "A3",
+      "status": "pass",
+      "proposalId": "db4d394d-fe9e-4bff-9384-07aacaa56416",
+      "rejected": "☐ + New relation Context windows fill with stale tool output — led to → Truncating tool output to 2,000 characters cut failures from 31 to 12 (40 runs) Draft",
+      "statuses": [
+        "accepted",
+        "accepted",
+        "accepted",
+        "rejected"
+      ]
+    },
+    {
+      "step": "A6b",
+      "status": "pass",
+      "cursorAtLeave": 5,
+      "head": 6,
+      "clock": "browser +21 days",
+      "reviewRows": 3
+    },
+    {
+      "step": "A7-export",
+      "status": "pass",
+      "bytes": 35742,
+      "level": "full",
+      "counts": {
+        "nodes": 9,
+        "draftNodes": 0,
+        "edges": 7,
+        "draftEdges": 1,
+        "revisions": 7,
+        "proposals": 3,
+        "sources": 3
+      }
+    },
+    {
+      "step": "A7-restore",
+      "status": "pending",
+      "pendingOn": "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)"
+    }
+  ]
+}

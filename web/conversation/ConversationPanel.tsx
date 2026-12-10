@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import type { ConversationTurn } from "../../src/conversation/types";
 import { SOURCE_ORIGINS, type SourceOrigin } from "../../src/domain/types";
 import { ApiError, api, type SubmitTurnRequest } from "../api";
+import { AddRelatedHint } from "../components/FirstRun";
 import { useStore } from "../store";
 import { emptyDraft, loadDraft, saveDraft, type ComposerDraft } from "./composerStore";
 import { STRINGS, timeAgo, useLang, type Lang } from "./i18n";
@@ -350,6 +351,7 @@ export function ConversationPanel({
         )}
       </section>
 
+      <AddRelatedHint />
       <div className="convo-thread" ref={scroller} data-testid="thread">
         {loadError && <p className="small danger-text">{loadError}</p>}
         {thread && thread.turns.length === 0 && <p className="muted convo-empty" data-testid="thread-empty">{t.empty}</p>}
