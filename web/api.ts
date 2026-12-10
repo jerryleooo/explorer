@@ -24,6 +24,7 @@ import type {
 } from "../src/domain/types";
 import type { ConversationThreadView, ConversationTurn } from "../src/conversation/types";
 import type { ComparisonView } from "../src/domain/comparisonView";
+import type { ProjectionResponse } from "../src/projection/contract";
 import type {
   CursorStatus,
   DecideOperationsInput,
@@ -63,8 +64,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`/api${path}`, {
+    signal,
     method,
     headers: body === undefined ? extraHeaders : { "content-type": "application/json", ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -99,13 +101,19 @@ export const api = {
   mergeNode: (id: string, intoId: string) => request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId }),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean }>("GET", "/capabilities"),
+  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; workspaceId: string }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),
   submitTurn: (body: SubmitTurnRequest) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", "/conversation/turns", body),
   retryTurn: (id: string, attempt: number) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", `/conversation/turns/${id}/retry`, { attempt }),
   cancelTurn: (id: string) => request<{ turn: ConversationTurn }>("POST", `/conversation/turns/${id}/cancel`),
+  /** The renderer-neutral read model (§8.4); the map and the Compact List both read it. */
+  projection: (workspaceId: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+    return request<ProjectionResponse>("GET", `/workspaces/${encodeURIComponent(workspaceId)}/projection?${params}`, undefined, undefined, signal);
+  },
   importSource: (
     input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" },
     idempotencyKey?: string,

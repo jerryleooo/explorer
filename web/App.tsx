@@ -2,6 +2,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from "react-r
 import { SearchBox } from "./components/SearchBox";
 import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
+import { ListPage } from "./list/ListPage";
 import { HomePage } from "./pages/HomePage";
 import { SourcePage } from "./pages/SourcePage";
 import { StoreProvider, useStore } from "./store";
@@ -18,6 +19,9 @@ export function App() {
             <Link to="/map" className="btn ghost small">
               Map
             </Link>
+            <Link to="/list" className="btn ghost small">
+              List
+            </Link>
             <SearchBox />
             <div className="topbar-right">
               <SessionControl />
@@ -29,6 +33,7 @@ export function App() {
           <Notice />
           <Routes>
             <Route path="/" element={<HomePage />} />
+            <Route path="/list" element={<ListPage />} />
             <Route path="/map" element={<GraphPage />} />
             <Route path="/map/:domain" element={<GraphPage />} />
             <Route path="/graph/:nodeId" element={<GraphPage />} />

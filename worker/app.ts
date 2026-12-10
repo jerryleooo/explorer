@@ -20,6 +20,7 @@ import { importSource } from "../src/import/importSource";
 import { RetrievalError } from "../src/retrieval/errors";
 import { GraphQueryService } from "../src/retrieval/service";
 import type { QueryContext } from "../src/retrieval/types";
+import { ProjectionService } from "../src/projection";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
@@ -46,6 +47,7 @@ import {
   parseNodePatch,
   parseSourcePatch,
   parsePlacementQuery,
+  parseProjectionQuery,
   parseNonNegativeInt,
   parsePatchProposal,
   parseRefresh,
@@ -174,7 +176,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
   return new AgentaabGraphExtractor(agentaab);
 }
 
-app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiConversation: options.ai !== undefined }));
+app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiConversation: options.ai !== undefined, workspaceId: c.var.access.workspaceId }));
 
 app.get("/interchange/capabilities", (c) =>
   c.json({
@@ -294,6 +296,13 @@ app.get("/comparisons/view", async (c) => {
     part: part === "original" ? "original" : undefined,
     segment: segmentRaw === undefined ? undefined : parseNonNegativeInt(segmentRaw, "segment"),
   }));
+});
+/** The renderer-neutral read model both the map and the Compact List use (#8 §8.4). A foreign workspace is simply not found. */
+app.get("/workspaces/:workspaceId/projection", async (c) => {
+  const { workspaceId } = c.var.access;
+  if (c.req.param("workspaceId") !== workspaceId) throw new NotFoundError("workspace not found");
+  const query = parseProjectionQuery(workspaceId, c.req.query());
+  return c.json(await new ProjectionService(c.var.repo, workspaceId).read(query));
 });
 app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
 app.post("/cursors/last_seen/ack", async (c) => {

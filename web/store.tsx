@@ -7,6 +7,8 @@ interface Store {
   proposals: Proposal[];
   sources: Source[];
   aiExtraction: boolean;
+  /** The workspace the server resolved for this session; null until capabilities load. */
+  workspaceId: string | null;
   refresh: () => Promise<void>;
   session: ExplorationSession | null;
   sessionChanges: number;
@@ -26,6 +28,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [aiExtraction, setAiExtraction] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [session, setSession] = useState<ExplorationSession | null>(null);
   const [sessionChanges, setSessionChanges] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -42,7 +45,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refresh().catch((e: Error) => setNotice(`Could not load graph: ${e.message}`));
-    api.capabilities().then((c) => setAiExtraction(c.aiExtraction), () => undefined);
+    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setWorkspaceId(c.workspaceId); }, () => undefined);
   }, [refresh]);
 
   const mutate = useCallback(
@@ -60,8 +63,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
-    [graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, arrival, mutate],
+    () => ({ graph, proposals, sources, aiExtraction, workspaceId, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
+    [graph, proposals, sources, aiExtraction, workspaceId, refresh, session, sessionChanges, notice, arrival, mutate],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
