@@ -176,7 +176,7 @@ export async function deepValidate(records: Records, add: Add, limits: Pick<Inte
   }
   await checkProposals(records, opsByProposal, opIndex, reviewById, reviewLog, revisionById, add);
   checkRevisionLinks(revisions, proposals, reviewById, reviewLog, add);
-  checkReferences(records, opsByProposal, opIndex, revisionById, stream.changes, add);
+  checkReferences(records, proposals, opsByProposal, opIndex, revisionById, stream.changes, add);
   checkCycles(list("turn"), add);
   return { unrun };
 }
@@ -515,8 +515,8 @@ async function checkProposals(
       if (recomputed !== proposal.inputPatchHash) {
         add(diag("HASH_MISMATCH", `${path}/inputPatchHash`, "inputPatchHash is not the digest of the proposal's original operations", { entity }));
       }
-    } else if (original.length > 0) {
-      // Only a proposal from before operations existed has no hash, and then it has no operations either.
+    } else if (ops.length > 0) {
+      // Only a proposal from before operations existed has no hash, and then it has no operations at all.
       add(diag("HASH_MISMATCH", `${path}/inputPatchHash`, "a proposal with operations must record the hash of its original input", { entity }));
     }
     // Decisions: an accepted operation has a decision, and commit and review-log entry agree with each other.
@@ -533,14 +533,22 @@ async function checkProposals(
         add(diag("PROPOSAL_INCONSISTENT", `${opPath}/committedRevisionId`, `a ${status} operation cannot be committed in a revision`, { entity }));
       }
       if ((status === "rejected" || status === "accepted") && decision === null) add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision`, `a ${status} operation has no decision`, { entity }));
+      if (status === "accepted" && !(decision && typeof decision.reviewLogId === "string")) {
+        // `legacy` marks a decision on an operation synthesized for a pre-#6 proposal; it was still taken by a recorded decide.
+        add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision/reviewLogId`, "an accepted operation must name the decide entry that accepted it", { entity }));
+      }
       if (decision && typeof decision.reviewLogId === "string") {
         const entry = reviewById.get(decision.reviewLogId);
         if (!entry) add(diag("UNKNOWN_REFERENCE", `${opPath}/decision/reviewLogId`, "the decision names a review-log entry that is not in the archive", { entity }));
         else if (entry.proposalId !== proposal.id) add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision/reviewLogId`, "the decision names a review-log entry of another proposal", { entity }));
-        else if (status === "accepted" && decision.legacy !== true) {
-          // An accepted operation's decision is the review-log entry that wrote its revision; one with no effect has an entry with none.
+        else if (status === "accepted") {
+          // An accepted operation's decision is the decide that wrote its revision; one with no effect has a decide with none.
+          if (entry.action !== "decide") add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision/reviewLogId`, "an accepted operation's decision must be a decide entry", { entity }));
           if (typeof committed === "string" ? entry.revisionId !== committed : entry.revisionId !== null) {
             add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision/reviewLogId`, "the decision's review-log entry and the operation's committed revision disagree", { entity }));
+          }
+          if (typeof committed === "string" && revision && (revision.kind !== "proposal" || revision.reviewLogId !== entry.id)) {
+            add(diag("PROPOSAL_INCONSISTENT", `${opPath}/committedRevisionId`, "an accepted operation is committed in a revision that is not the product of its decision", { entity }));
           }
         }
       }
@@ -576,6 +584,7 @@ function checkRevisionLinks(revisions: ArchiveRecord[], proposals: Map<string, A
       if (!entry) add(diag("UNKNOWN_REFERENCE", `${path}/reviewLogId`, "the revision names a review-log entry that is not in the archive", { entity }));
       else {
         if (entry.proposalId !== revision.proposalId) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "the revision's review-log entry belongs to another proposal", { entity }));
+        if (revision.kind === "proposal" && entry.action !== "decide") add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "a proposal revision is the product of a decide entry", { entity }));
         if (entry.revisionId !== revision.id) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "the revision's review-log entry does not name the revision back", { entity }));
         const other = claimed.get(String(entry.id));
         if (other) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, `two revisions (${excerpt(other)}) claim the same decision`, { entity }));
@@ -610,33 +619,50 @@ function lifetimes(stream: ChangeRef[], entityType: "node" | "edge"): Map<string
 }
 const aliveAt = (intervals: Interval[] | undefined, seq: number): boolean => (intervals ?? []).some(([from, to]) => from <= seq && seq < to);
 
-/** The entity references an operation carries in its payload, by what they must resolve to. */
-function targetsOf(op: ArchiveRecord): { nodes: string[]; edges: string[]; sources: string[]; introduces: { node?: string; edge?: string } } {
-  const payload = jsonField(op, "payload");
-  const p = isObject(payload) ? payload : {};
+interface Targets {
+  nodes: string[];
+  edges: string[];
+  sources: string[];
+  anchors: string[];
+  introduces: { node?: string; edge?: string };
+}
+
+/**
+ * The entity references an operation payload carries, by what they must resolve to. `payload` is either the current
+ * payload or the immutable original (which also embeds the draft `node` / `edge` content, so an `add_edge` names its endpoints).
+ */
+function targetsOfPayload(kind: string, p: Record<string, unknown>): Targets {
   const str = (v: unknown): string[] => (typeof v === "string" ? [v] : []);
-  switch (op.kind) {
+  const none: Targets = { nodes: [], edges: [], sources: [], anchors: [], introduces: {} };
+  switch (kind) {
     case "update_node":
     case "remove_node":
     case "set_frontier":
     case "clear_frontier":
     case "set_status":
-      return { nodes: str(p.nodeId), edges: [], sources: [], introduces: {} };
+      return { ...none, nodes: str(p.nodeId) };
     case "update_edge":
     case "remove_edge":
-      return { nodes: [], edges: str(p.edgeId), sources: [], introduces: {} };
+      return { ...none, edges: str(p.edgeId) };
     case "merge_nodes":
-      return { nodes: [...str(p.fromId), ...str(p.intoId)], edges: [], sources: [], introduces: {} };
+      return { ...none, nodes: [...str(p.fromId), ...str(p.intoId)] };
     case "attach_source":
-      return { nodes: str(p.nodeId), edges: [], sources: str(p.sourceId), introduces: {} };
+      return { ...none, nodes: str(p.nodeId), sources: str(p.sourceId), anchors: str(p.anchorId) };
     case "add_node":
-      return { nodes: isObject(p.possibleDuplicateOf) ? str(p.possibleDuplicateOf.nodeId) : [], edges: [], sources: [], introduces: { node: typeof p.nodeId === "string" ? p.nodeId : undefined } };
-    case "add_edge":
-      return { nodes: [], edges: [], sources: [], introduces: { edge: typeof p.edgeId === "string" ? p.edgeId : undefined } };
+      return { ...none, nodes: isObject(p.possibleDuplicateOf) ? str(p.possibleDuplicateOf.nodeId) : [], introduces: { node: typeof p.nodeId === "string" ? p.nodeId : undefined } };
+    case "add_edge": {
+      const edge = isObject(p.edge) ? p.edge : {};
+      return { ...none, nodes: [...str(edge.sourceId), ...str(edge.targetId)], introduces: { edge: typeof p.edgeId === "string" ? p.edgeId : undefined } };
+    }
     default:
-      return { nodes: [], edges: [], sources: [], introduces: {} };
+      return none;
   }
 }
+const targetsOf = (op: ArchiveRecord): Targets => targetsOfPayload(String(op.kind), isObject(jsonField(op, "payload")) ? (jsonField(op, "payload") as Record<string, unknown>) : {});
+const originalTargetsOf = (op: ArchiveRecord): Targets | null => {
+  const original = jsonField(op, "originalPayload");
+  return op.originalKind === "hand" || !isObject(original) ? null : targetsOfPayload(String(op.originalKind), original);
+};
 
 /**
  * Historical references: snapshots and operations resolve against the history. An accepted operation's targets existed
@@ -645,6 +671,7 @@ function targetsOf(op: ArchiveRecord): { nodes: string[]; edges: string[]; sourc
  */
 function checkReferences(
   records: Records,
+  proposals: Map<string, ArchiveRecord>,
   opsByProposal: Map<string, ArchiveRecord[]>,
   opIndex: Map<ArchiveRecord, number>,
   revisionById: Map<string, ArchiveRecord>,
@@ -670,6 +697,20 @@ function checkReferences(
 
   const nodeLife = lifetimes(stream, "node");
   const edgeLife = lifetimes(stream, "edge");
+  // An edge or an evidence anchor in a snapshot hangs on nodes that are part of the graph at that revision.
+  const anchorsBySeq = new Map<string, Record<string, unknown>>();
+  for (const { change, index } of stream) {
+    const state = change.after as Record<string, unknown> | null;
+    if (!state || change.changeKind === "deleted" || change.changeKind === "merged" || typeof state !== "object") continue;
+    const seq = change.revisionSeq ?? 0;
+    const path = `${pathOf("revision-change", index)}/after`;
+    const ends = change.entityType === "edge" ? [state.sourceId, state.targetId] : change.entityType === "anchor" ? [state.nodeId] : [];
+    for (const end of ends) {
+      if (typeof end !== "string" || !aliveAt(nodeLife.get(end), seq)) add(diag("UNKNOWN_REFERENCE", path, `${change.entityType} ${excerpt(change.entityId)} hangs on node ${excerpt(end)}, which is not part of the graph at revision ${seq}`, { entity: { type: change.entityType as "edge", id: change.entityId } }));
+    }
+    if (change.entityType === "anchor") anchorsBySeq.set(`${seq}:${change.entityId}`, state);
+  }
+  const draftAnchorIds = new Set((records.get("anchor") ?? []).filter((a) => a.proposalId !== null).map((a) => `${String(a.proposalId)}:${String(a.id)}`));
   const draftNodes = new Map<string, ArchiveRecord[]>();
   for (const node of records.get("node") ?? []) {
     if (node.proposalId === null) continue;
@@ -715,6 +756,32 @@ function checkReferences(
       for (const source of targets.sources) if (!sourceIds.has(source)) add(diag("UNKNOWN_REFERENCE", `${path}/payload/sourceId`, "the operation names a source that is not in the archive", { entity }));
       const revision = typeof op.committedRevisionId === "string" ? revisionById.get(op.committedRevisionId) : undefined;
       const seq = revision ? Number(revision.seq) : null;
+      // The evidence anchor an attach_source declares: written in its revision once accepted, a draft row until then.
+      if (op.kind === "attach_source" && op.status !== "rejected") {
+        const payload = jsonField(op, "payload") as Record<string, unknown>;
+        for (const anchorId of targets.anchors) {
+          const written = seq === null ? undefined : anchorsBySeq.get(`${seq}:${anchorId}`);
+          const found =
+            op.status === "accepted"
+              ? seq === null || (written !== undefined && written.nodeId !== undefined && (written.sourceId === payload.sourceId))
+              : draftAnchorIds.has(`${proposalId}:${anchorId}`);
+          if (!found) add(diag("UNKNOWN_REFERENCE", `${path}/payload/anchorId`, `the operation's anchor ${excerpt(anchorId)} is ${op.status === "accepted" ? "not written in the revision that committed it" : "not a draft anchor of its proposal"}`, { entity }));
+        }
+      }
+      // The immutable original resolves against the input base the proposal was made on (or its own additions).
+      const original = originalTargetsOf(op);
+      const base = proposals.get(proposalId)?.inputBaseRevisionSeq;
+      if (original && typeof base === "number") {
+        for (const source of original.sources) if (!sourceIds.has(source)) add(diag("UNKNOWN_REFERENCE", `${path}/originalPayload/sourceId`, "the original operation names a source that is not in the archive", { entity }));
+        for (const [targetsOfKind, life, introduced, label] of [
+          [original.nodes, nodeLife, introducedNodes, "node"],
+          [original.edges, edgeLife, introducedEdges, "edge"],
+        ] as const) {
+          for (const target of targetsOfKind) {
+            if (!introduced.has(target) && !aliveAt(life.get(target), base)) add(diag("UNKNOWN_REFERENCE", `${path}/originalPayload`, `the original operation targets ${label} ${excerpt(target)}, which was not part of the input base (revision ${base})`, { entity }));
+          }
+        }
+      }
       for (const [targetsOfKind, life, introduced, drafts, label] of [
         [targets.nodes, nodeLife, introducedNodes, draftNodeIds, "node"],
         [targets.edges, edgeLife, introducedEdges, draftEdgeIds, "edge"],

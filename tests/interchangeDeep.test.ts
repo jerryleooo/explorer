@@ -343,4 +343,68 @@ describe("deep archive validation (spec §6.2)", () => {
     await repo.updateNode(node.id, { body: "edited after the upgrade" });
     expect((await validateArchiveFiles((await exportArchiveFiles(deps, { deterministic: true })).files)).diagnostics).toEqual([]);
   });
+
+  it("requires the decide that accepted an operation, keeps `legacy` as audit only, and accepts a real legacy acceptance", async () => {
+    const { files, mixed } = await setup();
+    const nameless = await edited(files, "proposals/operations.jsonl", (l) =>
+      l.map((r) => (r.proposalId === mixed.proposal.id && r.status === "accepted" ? setJson(r, "decision", { at: r.decision.at, legacy: true }) : r)),
+    );
+    expect(codes(await validateArchiveFiles(nameless))).toContain("PROPOSAL_INCONSISTENT");
+    const notDecide = await edited(files, "proposals/review-log.jsonl", (l) => {
+      const entry = jsonl(files, "history/revisions.jsonl").find((r) => r.kind === "proposal" && r.proposalId === mixed.proposal.id)!.reviewLogId;
+      return l.map((e) => (e.id === entry ? { ...e, action: "edit" } : e));
+    });
+    expect(codes(await validateArchiveFiles(notDecide))).toContain("PROPOSAL_INCONSISTENT");
+
+    // A pre-0004 open proposal (no operations, no base) accepted through the legacy endpoint: operations are synthesized
+    // as pending with `legacy: true`, and accepting them still records this decide.
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    await seedGraphF(repo);
+    const created = await repo.createPatchProposal({
+      source: { kind: "text", origin: "personal", name: "legacy.txt", content: "legacy proposal" },
+      domain: "chips",
+      inputKind: "patch",
+      operations: [{ opId: "l-1", kind: "add_node", node: { id: "l-node-1", type: "question", title: "Legacy draft", domain: "chips", generationType: "human" } }],
+    });
+    db.db.prepare(`DELETE FROM proposal_operations WHERE proposal_id = ?`).run(created.proposal.id);
+    db.db.prepare(`DELETE FROM proposal_review_log WHERE proposal_id = ?`).run(created.proposal.id);
+    db.db.prepare(`UPDATE proposals SET base_revision_seq = NULL, input_base_revision_seq = NULL, review_base_revision_seq = NULL, input_patch_hash = NULL WHERE id = ?`).run(created.proposal.id);
+    await repo.acceptProposal(created.proposal.id, ["l-node-1"]);
+    const legacy = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+    expect(jsonl(legacy.files, "proposals/operations.jsonl").some((o) => o.proposalId === created.proposal.id && o.decision?.legacy === true && o.status === "accepted")).toBe(true);
+    expect((await validateArchiveFiles(legacy.files)).diagnostics).toEqual([]);
+  });
+
+  it("a proposal with only hand-made operations still has a hash to check", async () => {
+    const { files, handmade } = await setup();
+    const handOnly = await edited(files, "proposals/operations.jsonl", (l) => l.map((r) => (r.proposalId === handmade.proposal.id ? { ...r, originalKind: "hand" } : r)));
+    const unhashed = await edited(handOnly, "proposals/proposals.jsonl", (l) => l.map((r) => (r.id === handmade.proposal.id ? { ...r, inputPatchHash: null } : r)));
+    expect(codes(await validateArchiveFiles(unhashed))).toContain("HASH_MISMATCH");
+  });
+
+  it("resolves original payloads against the input base, edge endpoints and evidence anchors against the history", async () => {
+    const { files } = await setup();
+    const ops = jsonl(files, "proposals/operations.jsonl");
+    // The immutable original names a node that only exists after the input base.
+    const open = ops.find((o) => o.id === "o-2")!;
+    const future = await edited(files, "proposals/operations.jsonl", (l) => l.map((r) => (r.id === open.id ? setJson(r, "originalPayload", { ...r.originalPayload, nodeId: "m-node-1" }) : r)));
+    expect(result(await validateArchiveFiles(future))).toContain("UNKNOWN_REFERENCE");
+    // An original add_edge whose endpoint was never part of the base.
+    const addEdge = ops.find((o) => o.id === "f-e1-edge")!;
+    const ghostEnd = await edited(files, "proposals/operations.jsonl", (l) => l.map((r) => (r.id === addEdge.id ? setJson(r, "originalPayload", { ...r.originalPayload, edge: { ...r.originalPayload.edge, targetId: "zzz-ghost" } }) : r)));
+    expect(result(await validateArchiveFiles(ghostEnd))).toContain("UNKNOWN_REFERENCE");
+    // A snapshot edge hanging on a node that does not exist at its revision (the node of a later revision).
+    const changes = jsonl(files, "history/revision-changes.jsonl");
+    const late = changes.find((c) => c.entityType === "node" && c.changeKind === "created" && c.seq > 10)!;
+    const edgeChange = changes.find((c) => c.entityType === "edge" && c.changeKind === "created")!;
+    const dangling = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r) => (r === l.find((x) => x.id === edgeChange.id) ? setJson(r, "after", { ...r.after, targetId: late.entityId }) : r)));
+    expect(result(await validateArchiveFiles(dangling))).toContain("UNKNOWN_REFERENCE");
+    // An accepted attach_source naming an anchor that its revision never wrote.
+    const attach = ops.find((o) => o.id === "s-attach")!;
+    const noAnchor = await edited(files, "proposals/operations.jsonl", (l) => l.map((r) => (r.id === attach.id ? setJson(r, "payload", { ...r.payload, anchorId: "zzz-no-anchor" }) : r)));
+    expect(result(await validateArchiveFiles(noAnchor))).toContain("UNKNOWN_REFERENCE");
+  });
 });
+
+const result = (r: { diagnostics: Array<{ code: string }> }) => r.diagnostics.map((d) => d.code);

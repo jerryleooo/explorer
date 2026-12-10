@@ -170,9 +170,10 @@ inside the archive, and the dense revision chain with its head. Only an archive 
   node change several operations wrote.
 - **Proposal consistency** (`PROPOSAL_INCONSISTENT`, `HASH_MISMATCH`). `inputPatchHash` is recomputed from the operations
   the proposal was created with, in order (operations added by hand later, `originalKind: "hand"`, are not part of the
-  input); a missing hash is only valid without operations. An accepted operation has a decision and, when it wrote a
-  revision, that revision names the same review-log entry and the entry names the revision back (an operation with no
-  effect has an entry with no revision); nothing else is committed; every proposal revision is the product of exactly
+  input); a missing hash is only valid when the proposal has no operations at all. An accepted operation names the `decide`
+  entry that accepted it (a `legacy` decision, from an operation synthesized for a pre-#6 proposal, still does) and, when it
+  wrote a revision, that revision is of kind `proposal`, names the same entry, and the entry names the revision back (an
+  operation with no effect has a decide with no revision); nothing else is committed; every proposal revision is the product of exactly
   one decision; review-log slots run 1..n without gaps; a proposal that is not open waits for no operation; every draft
   node and edge is introduced by an undecided or rejected `add_*` operation of its proposal (rejected ones keep their
   drafts), and every undecided `add_*` operation has its draft.
