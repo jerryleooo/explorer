@@ -67,7 +67,7 @@ function expectFixture(name: string, value: unknown) {
 
 interface Req { method: string; path: string; headers?: Record<string, string>; body?: unknown; raw?: string }
 type Sender = (req: Req) => Promise<Response>;
-const appSender = (app: { request: Harness["app"]["request"] }, env: Env): Sender => (r) =>
+const appSender = (app: { request: Harness["app"]["request"] }, env: Env): Sender => async (r) =>
   app.request(`http://localhost${r.path}`, { method: r.method, headers: { ...(r.body !== undefined || r.raw !== undefined ? { "content-type": "application/json" } : {}), ...r.headers }, body: r.raw ?? (r.body === undefined ? undefined : JSON.stringify(r.body)) }, env);
 const sender = (hx: Harness): Sender => appSender(hx.app, hx.env);
 const wire = (r: Req) => ({
