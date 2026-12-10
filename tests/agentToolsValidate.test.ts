@@ -59,7 +59,7 @@ describe("AC3 graph_validate_patch", () => {
   it("oversized input: 201 operations is LIMIT_EXCEEDED, a body over 256 KB is 413", async () => {
     const many = await h.rest(token, "graph_validate_patch", { operations: Array.from({ length: 201 }, () => ({ kind: "set_status", nodeId: "hub", status: "open" })) });
     expect([many.status, (await json(many)).code]).toEqual([422, "LIMIT_EXCEEDED"]);
-    const big = await h.request("POST", "/api/v1/tools/graph_validate_patch", { headers: { authorization: `Bearer ${token}` }, raw: JSON.stringify({ operations: [], pad: "x".repeat(260_000) }) });
+    const big = await h.request("POST", "/api/v1/tools/graph_validate_patch", { headers: { authorization: `Bearer ${token}` }, raw: JSON.stringify({ operations: [], pad: "x".repeat(270_000) }) });
     expect([big.status, (await json(big)).code]).toEqual([413, "INPUT_TOO_LARGE"]);
   });
 
