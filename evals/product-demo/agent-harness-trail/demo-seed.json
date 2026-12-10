@@ -1,0 +1,19 @@
+{
+  "label": "demo-seed",
+  "note": "Hand-authored starting map for the sample workspace (pnpm demo): what a careful reader would have after accepting input-1-notes.md. Written as ordinary manual edits inside one exploration session titled 'demo-seed'; no AI proposal is accepted on anyone's behalf. Synthetic text, CC0.",
+  "domain": "",
+  "attribution": { "origin": "personal" },
+  "nodes": [
+    { "key": "q1", "type": "question", "title": "Why do long agent runs fail more often than short ones?" },
+    { "key": "h1", "type": "hypothesis", "title": "Tool errors compound because the harness retries without fresh context" },
+    { "key": "e1", "type": "evidence", "title": "In 40 logged runs, 31 of the failures followed a retried tool call" },
+    { "key": "h2", "type": "hypothesis", "title": "Context windows fill with stale tool output" },
+    { "key": "f1", "type": "question", "title": "Compare failure rates with and without truncating tool output", "frontier": { "potential": "high" } }
+  ],
+  "edges": [
+    { "from": "q1", "to": "h1", "type": "led_to" },
+    { "from": "h1", "to": "e1", "type": "supports" },
+    { "from": "q1", "to": "h2", "type": "led_to" },
+    { "from": "h2", "to": "f1", "type": "led_to" }
+  ]
+}

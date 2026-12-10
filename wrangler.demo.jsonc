@@ -1,0 +1,22 @@
+{
+  // LOCAL SAMPLE WORKSPACE ONLY (`pnpm demo`, #29 §3.3). Like wrangler.dev.jsonc, but the entry also marks the instance as
+  // a demo so the UI shows a persistent "Sample workspace — not your data" banner. Never deploy with this file.
+  // Its database_id differs from wrangler.dev.jsonc on purpose: local state is keyed by it, so the plain dev entry opening the
+  // same persist directory sees a different, empty database and can never read or write the sample.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "explorer-demo",
+  "main": "worker/demo.ts",
+  "compatibility_date": "2026-10-20",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "explorer-demo",
+      "database_id": "d3a0d3a0-0029-4029-8029-d3a0d3a00029",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
