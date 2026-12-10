@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { AnswerReport, ConflictGroup, DraftQuote, ServedSegment, VerifiedQuote } from "../../src/conversation/answerTypes";
+import { answerAsTranscript as buildTranscript } from "../../src/conversation/answerMaterial";
 import type { T } from "./i18n";
 
 export interface AnswerPayload {
@@ -34,7 +35,7 @@ function Quote({ quote, t, tone, at }: { quote: VerifiedQuote; t: T; tone: "retr
       <blockquote>{quote.text}</blockquote>
       <figcaption className="small muted">
         <Attribution quote={quote} t={t} />{" "}
-        <Link to={`/graph/${quote.nodeId}${at === null ? "" : `?at=${at}`}`} title={at === null ? t.openClaim : `${t.openClaim} · ${t.answerAsOf(at)}`}>
+        <Link to={at === null ? `/graph/${quote.nodeId}` : `/claims/${quote.nodeId}/at/${at}`} title={at === null ? t.openClaim : `${t.openClaim} · ${t.answerAsOf(at)}`}>
           {quote.nodeTitle}
         </Link>
         {quote.where === "evidence" && quote.source && (
@@ -119,21 +120,12 @@ export function AnswerView({ payload, t, noAiLabel, at = null }: { payload: Answ
       <details className="small muted answer-report">
         <summary>{t.howChecked}</summary>
         <p>{t.checkedSummary(kept, dropped)}</p>
+        {(payload.report.draftOmitted || payload.report.draftUnread) ? <p data-testid="draft-limits">{t.draftLimits(payload.report.draftOmitted ?? 0, payload.report.draftUnread ?? 0)}</p> : null}
       </details>
     </div>
   );
 }
 
-/**
- * An answer as material for an organize turn: a two-voice transcript, so the question is the user's and everything the answer
- * said is the assistant's (§4.4). Only text the answer actually served is included; nothing is added.
- */
 export function answerAsTranscript(question: string, payload: AnswerPayload): string {
-  const lines: string[] = [];
-  for (const seg of payload.segments) {
-    if (seg.kind === "retrieved" || seg.kind === "related") lines.push(seg.quote.text);
-    else if (seg.kind === "draft") lines.push(seg.quote.text);
-    else if (seg.kind === "inference") lines.push(seg.text);
-  }
-  return [`User: ${question.replace(/\n+/g, " ")}`, "", "Assistant:", "", ...lines.flatMap((l) => [l, ""])].join("\n").trimEnd();
+  return buildTranscript(question, payload.segments);
 }

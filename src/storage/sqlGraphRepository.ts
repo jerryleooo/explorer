@@ -2683,6 +2683,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     };
   }
 
+  /**
+   * A proposal's pending operations as they are stored, for a read that must not write (an Ask with drafts). Unlike
+   * `getProposal` it never creates the baseline revision and never backfills a legacy proposal; a legacy open proposal whose
+   * operations have not been created yet is reported as `legacy` and left untouched.
+   */
+  async peekProposal(id: string): Promise<{ proposal: Proposal; operations: PatchOperation[]; targets: Map<string, ExplorationNode>; draftNodes: Map<string, ExplorationNode>; edges: Map<string, ExplorationEdge> } | "legacy" | null> {
+    const proposal = await this.requireProposal(id);
+    if (proposal.status !== "open" || !(await this.hasRevisionSchema())) return null;
+    const operations = await this.loadOperations(id);
+    if (operations.length === 0 && proposal.baseRevisionSeq === null) return "legacy";
+    const { draftNodes, draftEdges } = await this.loadDraftMaps(id);
+    const targetIds = [...new Set(operations.flatMap((o) => (o.op.kind === "update_node" || o.op.kind === "attach_source" ? [o.op.nodeId] : [])))].filter((nid) => !draftNodes.has(nid));
+    const targets = new Map((await this.nodesByIds(targetIds)).map((n) => [n.id, n]));
+    return { proposal, operations, targets, draftNodes, edges: draftEdges };
+  }
+
   async listProposals(): Promise<Proposal[]> {
     const rows = await this.db.all<ProposalRow>(`${PROPOSAL_SELECT} WHERE p.workspace_id = ? AND p.status = 'open' ORDER BY p.created_at DESC`, [this.ws]);
     return rows.map(toProposal);

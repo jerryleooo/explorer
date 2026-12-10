@@ -80,6 +80,7 @@ async function request<T>(method: string, path: string, body?: unknown, extraHea
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
+  graphAt: (revision: number) => request<Graph>("GET", `/graph?revision=${revision}`),
   comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
   proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
   decide: (id: string, input: DecideOperationsInput & ReviewPrecondition) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),

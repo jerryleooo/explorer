@@ -67,6 +67,25 @@ function normalize(text: string): string {
 /** Abbreviations after which a full stop does not end a sentence. */
 const ABBREVIATIONS = new Set(["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "inc", "ltd", "co", "no", "fig", "approx", "est", "u.s", "u.k", "a.m", "p.m", "st", "jr", "sr", "cf", "al"]);
 
+const BLOCK_START = /^\s*(?:[-*+•]\s|\d+[.)]\s|#{1,6}\s|>|\||(?:user|assistant|human|ai|me|you|用户|助手|我|你)\s*[:：])/i;
+const TERMINATOR_END = /[.!?。！？]["'’”)\]]*\s*$/;
+
+/**
+ * Whether the line break at `index` ends a block. A single break inside a wrapped sentence does not: the lines before and after
+ * it are one sentence, so a qualifier ("It is false that", "According to Bob,") cannot be separated from what it qualifies.
+ * A break ends a block after a blank line, after a line that ends a sentence, or before a list item, heading, quote, table row
+ * or speaker label.
+ */
+function isHardBreak(text: string, index: number): boolean {
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+  const before = text.slice(lineStart, index);
+  if (!before.trim() || TERMINATOR_END.test(before)) return true;
+  const nextEnd = text.indexOf("\n", index + 1);
+  const next = text.slice(index + 1, nextEnd === -1 ? text.length : nextEnd);
+  if (!next.trim() || BLOCK_START.test(next) || BLOCK_START.test(before)) return true;
+  return false;
+}
+
 /**
  * The complete sentences of a text, as the exact spans of the stored text (never reformatted). A full stop ends a sentence only
  * when whitespace follows it and what follows does not continue the sentence (a lowercase letter), and never inside a number
@@ -84,7 +103,7 @@ export function sentenceSpans(text: string): string[] {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (ch === "\n") {
-      push(i);
+      if (isHardBreak(text, i)) push(i);
       continue;
     }
     if ("!?。！？".includes(ch) || ch === ".") {
@@ -210,6 +229,27 @@ export function isRelevant(question: string, passage: string, nodeTitle: string)
   const yearOk = years.length === 0 || found.some((y) => years.includes(y));
   const quantityOk = !QUANTITY_RE.test(question) || HAS_QUANTITY.test(passage);
   return { ok: yearOk && quantityOk && matched.length >= Math.min(2, q.size), matched };
+}
+
+const NEGATION_RE = /\b(?:not|no|never|none|nothing|without|cannot|lack(?:s|ed|ing)?|unknown|unmeasured|unavailable|unreported|n't)\b|n't\b|没有|未(?!来)|无法|不是|不能|不会|不曾|并非|从未|尚未|没能|没/i;
+const CAUSAL_RE = /\b(?:because|due to|owing to|since|as a result|caused?|causes|reasons?|therefore|thus|leads? to|led to|result(?:s|ed)? in|so that)\b|因为|由于|导致|原因|所以|因此|造成|引起/i;
+const WHY_RE = /\bwhy\b|\bhow come\b|为什么|为何|怎么会|原因/i;
+const WHEN_RE = /\bwhen\b|什么时候|何时|哪一年|哪天/i;
+
+/**
+ * Whether a relevant passage actually supplies what the question asks for. Words in common are enough to *show* a passage
+ * (as related context) but not to say it answers: a passage that denies, or says something was not measured, never answers an
+ * affirmative question; a "why" needs a stated reason; a quantity needs a number that is not just the year the question named.
+ */
+export function supplies(question: string, passage: string, nodeTitle: string): boolean {
+  if (!isRelevant(question, passage, nodeTitle).ok) return false;
+  if (NEGATION_RE.test(passage) && !NEGATION_RE.test(question)) return false;
+  if (WHY_RE.test(question) && !CAUSAL_RE.test(passage)) return false;
+  const years: string[] = question.match(YEAR_RE) ?? [];
+  const withoutYears = years.reduce((acc, y) => acc.split(y).join(" "), passage);
+  if (QUANTITY_RE.test(question) && !HAS_QUANTITY.test(withoutYears)) return false;
+  if (WHEN_RE.test(question) && !HAS_QUANTITY.test(passage)) return false;
+  return true;
 }
 
 /** The question's separately answerable parts: the question itself, or each sentence of a multi-part one. */
@@ -400,7 +440,7 @@ export function validateAnswer(input: ValidateInput): ValidatedAnswer {
     const distinctive = partTerms.length > 1 ? [...partTerms[i]!].filter((t) => partTerms.some((other, j) => j !== i && !other.has(t))) : [];
     const hit = keptAccepted.find((q) => {
       if (used.has(q) || (q.where === "title" && set.nodes.get(q.nodeId)?.type === "question")) return false;
-      if (!isRelevant(part, q.text, q.nodeTitle).ok) return false;
+      if (!supplies(part, q.text, q.nodeTitle)) return false;
       if (distinctive.length === 0) return true;
       const own = termSet(q.text);
       return distinctive.some((t) => own.has(t));
@@ -409,7 +449,7 @@ export function validateAnswer(input: ValidateInput): ValidatedAnswer {
     return { part, covered: hit !== undefined };
   });
   const uncovered = parts.filter((p) => !p.covered);
-  const coverage: ValidatedAnswer["coverage"] = keptAccepted.length === 0 ? "none" : uncovered.length === 0 ? "answered" : "partial";
+  const coverage: ValidatedAnswer["coverage"] = uncovered.length === parts.length ? "none" : uncovered.length === 0 ? "answered" : "partial";
   for (const p of uncovered) {
     segments.push({
       kind: "unknown",

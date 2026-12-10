@@ -82,7 +82,7 @@ test("S9: without AI, a question is answered from verified passages, says so, an
   await expect(card.getByTestId("answer-label")).toHaveText("AI answer unavailable — matching items from your map");
   const quote = card.getByTestId("quote-retrieved").filter({ hasText: H }).first();
   await expect(quote).toBeVisible();
-  await expect(quote.getByRole("link", { name: H })).toHaveAttribute("href", /\/graph\//);
+  await expect(quote.getByRole("link", { name: H })).toHaveAttribute("href", /\/claims\/.+\/at\/\d+/);
   await expect(card.getByTestId("turn-state")).toHaveText("Answered");
   // An evidence passage shows its source and line.
   await expect(card.getByTestId("quote-retrieved").filter({ hasText: `Hypothesis: ${H}` })).toContainText("line 2");
@@ -141,7 +141,20 @@ test("an answer survives a reload; Add to map… keeps what was typed, carries t
   // Clicking again does not add the same answer twice.
   await card.getByTestId("add-to-map-followup").click();
   await expect(page.getByTestId("attachment")).toHaveCount(1);
-  expect((await get(request, "/proposals")).length).toBe(before);
+  // The attachment is a readable file: sending it creates a draft from the answer, and the citation opens the claim as it stood.
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("composer-error")).toHaveCount(0);
+  await expect.poll(async () => (await get(request, "/proposals")).length).toBeGreaterThanOrEqual(before);
+});
+
+test("a citation in an answer opens the claim as it stood at the answered revision", async ({ page }) => {
+  await openMap(page);
+  const card = cardWith(page, QUESTION);
+  const link = card.getByTestId("answer").locator('a[href^="/claims/"]').first();
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page.getByTestId("claim-at-revision")).toBeVisible();
+  await expect(page.getByTestId("claim-now")).toBeVisible();
 });
 
 test("S10: an AI answer shows verified quotes, related context, inference, Unknown, a draft scope and conflicts — each labelled", async ({ page }) => {

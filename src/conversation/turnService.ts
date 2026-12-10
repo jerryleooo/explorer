@@ -521,9 +521,9 @@ export class TurnService {
       ? emptyTurnContext(head.seq)
       : await preflight(() => readTurnContext(this.repo, { purpose: "qa", query: question, ...(turn.focus.nodeIds?.length || turn.focus.domain ? { focus: turn.focus } : {}), revision: head.seq }));
     const set = buildEvidenceSet(context.nodes, context.edges, context.packText);
-    const snapshot = turn.includeDrafts ? await preflight(() => this.draftSnapshot(question, new Set(context.manifest.nodeIds ?? []))) : { items: [] as DraftEvidenceItem[], omitted: 0 };
+    const snapshot = turn.includeDrafts ? await preflight(() => this.draftSnapshot(question, new Set(context.manifest.nodeIds ?? []))) : { items: [] as DraftEvidenceItem[], omitted: 0, unread: 0 };
     const drafts = snapshot.items;
-    const manifest = { ...context.manifest, ...(snapshot.omitted ? { draftOmitted: snapshot.omitted } : {}), ...(drafts.length ? { draftEvidence: drafts.map((d) => ({ proposalId: d.proposalId, reviewSeq: d.reviewSeq, opId: d.opId, draftId: d.draftId, digest: d.digest })) } : {}) };
+    const manifest = { ...context.manifest, ...(snapshot.omitted ? { draftOmitted: snapshot.omitted } : {}), ...(snapshot.unread ? { draftUnread: snapshot.unread } : {}), ...(drafts.length ? { draftEvidence: drafts.map((d) => ({ proposalId: d.proposalId, reviewSeq: d.reviewSeq, opId: d.opId, draftId: d.draftId, digest: d.digest })) } : {}) };
 
     let producer: Partial<ExtractorInfo> = ai ? {} : STRUCTURAL_ASK_INFO;
     let output;
@@ -569,7 +569,7 @@ export class TurnService {
           coverage: answer.coverage,
           segments: answer.segments,
           conflicts: answer.conflicts,
-          report: { ...answer.report, ...(snapshot.omitted ? { draftOmitted: snapshot.omitted } : {}) },
+          report: { ...answer.report, ...(snapshot.omitted ? { draftOmitted: snapshot.omitted } : {}), ...(snapshot.unread ? { draftUnread: snapshot.unread } : {}) },
           capability: producer.capabilityId ?? "unknown",
           aiCalled,
           contextTruncated: manifest.truncated === true,
@@ -585,21 +585,24 @@ export class TurnService {
    * with the review sequence its content was read at. The sequence is read before and after the content: a proposal edited in
    * between is skipped, never half-read. Ranking and the budget are applied to the whole set (§5.2); what does not fit is counted.
    */
-  private async draftSnapshot(question: string, acceptedIds: ReadonlySet<string>): Promise<{ items: DraftEvidenceItem[]; omitted: number }> {
-    const open = (await this.repo.listProposals()).slice(0, MAX_DRAFT_PROPOSALS);
+  private async draftSnapshot(question: string, acceptedIds: ReadonlySet<string>): Promise<{ items: DraftEvidenceItem[]; omitted: number; unread: number }> {
+    const all = await this.repo.listProposals();
+    const open = all.slice(0, MAX_DRAFT_PROPOSALS);
+    // Proposals past the scan cap, and legacy ones that have no stored operations yet (reading them would write), are not read; they are counted.
+    let unread = all.length - open.length;
     const candidates: DraftCandidate[] = [];
     const related = new Set<string>();
     for (const proposal of open) {
       const before = await this.repo.lastReviewSeq(proposal.id);
-      const view = await this.repo.getProposal(proposal.id).catch(() => null);
-      if (!view || view.proposal.status !== "open") continue;
-      const rows = await this.repo.draftRows(proposal.id);
-      if ((await this.repo.lastReviewSeq(proposal.id)) !== before) continue;
-      const known = new Map([...view.graph.nodes, ...view.mergeTargets].map((n) => [n.id, n]));
-      for (const edge of rows.edges.values()) {
-        if (acceptedIds.has(edge.sourceId) && rows.nodes.has(edge.targetId)) related.add(edge.targetId);
-        if (acceptedIds.has(edge.targetId) && rows.nodes.has(edge.sourceId)) related.add(edge.sourceId);
+      const view = await this.repo.peekProposal(proposal.id).catch(() => null);
+      if (view === "legacy") {
+        unread++;
+        continue;
       }
+      if (!view) continue;
+      const rows = { nodes: view.draftNodes, edges: view.edges };
+      if ((await this.repo.lastReviewSeq(proposal.id)) !== before) continue;
+      const known = view.targets;
       const base = { proposalId: proposal.id, reviewSeq: before };
       for (const op of view.operations) {
         if (op.status !== "pending" && op.status !== "conflict") continue;
@@ -642,6 +645,6 @@ export class TurnService {
         }
       }
     }
-    return selectDraftSnapshot(question, candidates, acceptedIds, related);
+    return { ...(await selectDraftSnapshot(question, candidates, acceptedIds, related)), unread };
   }
 }

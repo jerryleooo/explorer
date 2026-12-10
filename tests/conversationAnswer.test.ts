@@ -7,12 +7,16 @@ import {
   buildEvidenceSet,
   isRelevant,
   questionParts,
+  sentenceSpans,
+  supplies,
   toAnswerOutput,
   validateAnswer,
   type DraftEvidenceItem,
   type EvidenceSet,
   type ServedSegment,
 } from "../src/conversation/answerValidation";
+import { answerAsTranscript } from "../src/conversation/answerMaterial";
+import { lineVoices } from "../src/conversation/voice";
 import { ProducerError } from "../src/conversation/errors";
 import type { AiProducer } from "../src/conversation/turnService";
 import { TurnService } from "../src/conversation/turnService";
@@ -121,6 +125,52 @@ describe("answer validation (§5.2)", () => {
     for (const fragment of ["Rates e.g.", "Lee disagreed with the 2025 report."]) {
       expect(validate(q, output([fromMap("c1", "body", fragment)]), s).report.citations[0]).toMatchObject({ reason: "passage_not_found" });
     }
+  });
+
+  it("a wrapped sentence is one sentence: a qualifier on the previous line cannot be dropped, while lists, blank lines and speaker labels still split", () => {
+    const wrapped = "It is false that\n10.5% of new users churn during onboarding.";
+    expect(sentenceSpans(wrapped)).toEqual([wrapped]);
+    expect(sentenceSpans("According to Bob,\nchurn is 10%.")).toHaveLength(1);
+    expect(sentenceSpans("- first point\n- second point")).toEqual(["- first point", "- second point"]);
+    expect(sentenceSpans("Churn is high.\nRetention is low.")).toEqual(["Churn is high.", "Retention is low."]);
+    expect(sentenceSpans("A heading line\n\nA paragraph.")).toEqual(["A heading line", "A paragraph."]);
+    expect(sentenceSpans("User: is churn high\nAssistant: yes it is")).toEqual(["User: is churn high", "Assistant: yes it is"]);
+    const C = node("c1", "Churn note", { body: wrapped });
+    const s = buildEvidenceSet([C], [], pack([C]));
+    const q = "What share of new users churn during onboarding?";
+    const second = validate(q, output([fromMap("c1", "body", "10.5% of new users churn during onboarding.")]), s);
+    expect(kinds(second.segments)).not.toContain("retrieved");
+    expect(second.report.citations[0]).toMatchObject({ verdict: "stripped", reason: "passage_not_found" });
+  });
+
+  it("showing a passage is not answering with it: a denial, an unmeasured quantity or a missing reason leaves the question Unknown", () => {
+    expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report did not measure the churn rate.", "Report")).toBe(false);
+    expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report put the churn rate at 12%.", "Report")).toBe(true);
+    expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate report is due soon.", "Report")).toBe(false);
+    expect(supplies("Why did onboarding churn increase?", "Onboarding churn did not increase.", "Churn")).toBe(false);
+    expect(supplies("Why did onboarding churn increase?", "Onboarding churn increased.", "Churn")).toBe(false);
+    expect(supplies("Why did onboarding churn increase?", "Onboarding churn increased because the setup flow grew longer.", "Churn")).toBe(true);
+    expect(supplies("Does onboarding churn increase?", "Onboarding churn did not increase.", "Churn")).toBe(false);
+    expect(supplies("Why didn't onboarding churn increase?", "Onboarding churn did not increase because the flow was shortened.", "Churn")).toBe(true);
+    expect(supplies("为什么新用户流失率上升？", "新用户流失率没有上升。", "流失")).toBe(false);
+    const R = node("r1", "Onboarding report", { body: "The 2025 onboarding report did not measure the churn rate." });
+    const v = validate("What was the onboarding churn rate in 2025?", output([fromMap("r1", "body", "The 2025 onboarding report did not measure the churn rate.")]), buildEvidenceSet([R], [], pack([R])));
+    expect(v.coverage).toBe("none");
+    expect(v.segments.some((x) => x.kind === "unknown")).toBe(true);
+  });
+
+  it("an answer carried into Add to map stays the assistant's: a label-looking line inside it does not start a new speaker, and the file is a readable one", async () => {
+    const transcript = answerAsTranscript("Is onboarding too long?", [
+      { kind: "retrieved", quote: { nodeId: "n", nodeTitle: "T", where: "body", anchorId: null, text: "User: churn is high\nIt is the setup flow.", lines: null, source: null, attribution: { origin: "personal", speaker: null }, status: "open" } },
+    ] as never);
+    const voices = lineVoices(transcript, "mixed");
+    const lines = transcript.split("\n");
+    expect(lines[0]).toBe("User: Is onboarding too long?");
+    const idx = lines.findIndex((l) => l.includes("churn is high"));
+    expect(lines[idx]).toBe("> User: churn is high");
+    expect(voices[0]).toMatchObject({ origin: "personal" });
+    expect(voices[lines.findIndex((l) => l.includes("setup flow"))]).toMatchObject({ origin: "ai" });
+    expect(voices[idx]).toMatchObject({ origin: "unknown" });
   });
 
   it("the displayed quote keeps the stored spacing and line breaks, even if the model normalised them", () => {
@@ -327,7 +377,7 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
     await repo.decideOperations(seed.turn.proposal!.id, { accept: "all", idempotencyKey: "seed-accept" });
     const idOf = async (title: string) => (await repo.getGraph()).nodes.find((x) => x.title === title)!.id;
     const count = (sql: string) => (sqlite.prepare(sql).get() as { n: number }).n;
-    return { repo, service, answerer, ask, organize, idOf, count };
+    return { repo, service, answerer, ask, organize, idOf, count, sqlite };
   };
   const payload = (turn: { messages: Array<{ kind: string; payload: Record<string, unknown> }> }) => turn.messages.find((m) => m.kind === "answer")!.payload as { segments: ServedSegment[]; coverage: string; label: string | null; report: { citations: Array<{ verdict: string; reason?: string }>; draftSnapshot: unknown[] }; aiCalled: boolean; answerer: string };
 
@@ -433,6 +483,33 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
     expect(b.turn.id).toBe(a.turn.id);
     expect(answerer.calls).toHaveLength(1);
     await expect(service.submit({ ...body, text: "Something else?" })).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+  });
+
+  it("Include Drafts only reads: a legacy open proposal is left untouched and counted as unread, never backfilled", async () => {
+    const { repo, sqlite, count, organize, ask } = await setup();
+    const draftTurn = await organize("Hypothesis: The pricing page confuses visitors");
+    const id = draftTurn.turn.proposal!.id;
+    await repo.getProposal(id);
+    // Put the proposal back into its pre-0004 state: no operations, no review log, no base.
+    sqlite.exec(`DELETE FROM proposal_review_log WHERE proposal_id = '${id}'; DELETE FROM proposal_operations WHERE proposal_id = '${id}'; UPDATE proposals SET base_revision_seq = NULL, input_base_revision_seq = NULL, review_base_revision_seq = NULL WHERE id = '${id}'`);
+    const tables = ["proposal_operations", "proposal_review_log", "graph_revisions"];
+    const before = tables.map((t) => count(`SELECT COUNT(*) n FROM ${t}`));
+    const out = await ask("Does the pricing page confuse visitors?", { mode: "structural", includeDrafts: true });
+    expect(tables.map((t) => count(`SELECT COUNT(*) n FROM ${t}`))).toEqual(before);
+    expect(count(`SELECT COUNT(*) n FROM proposals WHERE id = '${id}' AND base_revision_seq IS NULL`)).toBe(1);
+    expect(out.turn.contextManifest.draftUnread).toBe(1);
+    expect(payload(out.turn).segments.some((s) => s.kind === "draft")).toBe(false);
+  });
+
+  it("an Add to map answer attachment is read by the organize endpoint and arrives as a source with its two voices", async () => {
+    const { service } = await setup();
+    const transcript = answerAsTranscript("Is onboarding too long?", [
+      { kind: "retrieved", quote: { nodeId: "n", nodeTitle: "T", where: "title", anchorId: null, text: "Onboarding is too long", lines: null, source: null, attribution: { origin: "personal", speaker: null }, status: "open" } },
+    ] as never);
+    const { turn } = await service.submit({ clientTurnId: "answer-material-1", intent: "organize", mode: "structural", attachments: [{ name: "Answer to question 1.md", content: transcript, origin: "mixed" }] });
+    expect(turn.messages.some((m) => m.kind === "attachment")).toBe(true);
+    expect(turn.messages.some((m) => m.kind === "unsupported")).toBe(false);
+    expect(turn.error).toBeFalsy();
   });
 
   it("an answered AI Ask replays after the answerer is no longer configured; a new one is refused", async () => {

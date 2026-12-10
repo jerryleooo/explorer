@@ -58,6 +58,8 @@ export interface ContextManifest {
   draftEvidence?: Array<{ proposalId: string; reviewSeq: number; opId: string; draftId: string; digest: string }>;
   /** Pending draft operations that matched the question but did not fit the snapshot budget. */
   draftOmitted?: number;
+  /** Open proposals that were not read at all: past the scan cap, or legacy ones that have no stored operations yet. */
+  draftUnread?: number;
 }
 
 export interface SourceMeta {
