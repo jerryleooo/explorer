@@ -41,9 +41,9 @@ The recorder interface accepts **only enums and counts**; there is no parameter 
 
 | Hook | Called from | Writes (when open window) |
 | --- | --- | --- |
-| `visit()` | request middleware on `GET /api/graph` and `GET /api/cursors/last_seen` (the first thing the app loads) | visit-state update; `activity_days(kind=visit)` on a new visit |
+| `visit()` | request middleware on `GET /api/graph` and `GET /api/cursors/last_seen` (the first thing the app loads), **only for requests from the web app**: `web/api.ts` adds a fixed `X-Explorer-Client: web` header to every call, and the middleware ignores requests without it (D-5) | visit-state update; `activity_days(kind=visit)` on a new visit |
 | `input()` | after a conversation turn or import creates a proposal | `activity_days(kind=input)` |
-| `review()` | after accept/reject/edit decisions are committed | `activity_days(kind=review)` (count of operations decided) |
+| `review()` | after accept/reject/edit decisions are committed | `activity_days(kind=review)` (count of operations decided); and, the first time in the window that a commit yields a `proposal` revision with ≥ 1 accepted node, the one `ttfv` bucket (D-4) |
 | `manualEdit()` | after a manual node/edge/layout-free edit revision | `activity_days(kind=manual_edit)` |
 | `frontierAction()` | after a frontier set/clear/touch | `activity_days(kind=frontier_action)`; resume bucket (below) |
 | `lastSeenAck()` | after `POST /cursors/last_seen/ack` | `activity_days(kind=last_seen_ack)`; resume bucket |
@@ -51,7 +51,11 @@ The recorder interface accepts **only enums and counts**; there is no parameter 
 
 Hooks run **after** the knowledge write has committed and swallow their own errors: a failing or slow recorder can never fail, delay or roll back a user action, and a missing table (migration not applied) logs nothing and writes nothing.
 
-**Visits and durations** follow §3.6: a request after ≥ 30 min without activity starts a visit; the first frontier action or since-last-visit review in a visit stores one `resume` bucket for that visit (visit start → event); `ttfv` is stored once, when the first `proposal` revision with ≥ 1 accepted node is committed in the window. Only the bucket is persisted; the visit start and last activity live in the single-row `pilot_visit_state`, overwritten, deleted by `withdraw`.
+**Visits and durations** follow §3.6: a request after ≥ 30 min without activity starts a visit; the first frontier action or since-last-visit review in a visit stores one `resume` bucket for that visit (visit start → event); `ttfv` is stored once, by `review()` after the accept that commits the window's first `proposal` revision with ≥ 1 accepted node; its start is the window's `started_at` (D-4). Only the bucket is persisted; the visit start and last activity live in the single-row `pilot_visit_state`, overwritten, deleted by `withdraw`.
+
+**TTFV start (clarification D-4).** Spec §3.6 says "window start (first visit after consent)". `pilot_visit_state` keeps only the *current* visit start and is overwritten, so the first visit's start is lost if the first accept happens in a later visit. The design therefore measures TTFV from `pilot_windows.started_at` (the consent moment, set by `pilot:consent`, which a tester runs right before using the app), with no extra column. This is a clarification of §3.6 to be confirmed in review; the alternative is a write-once `first_visit_at` column in `pilot_visit_state`, which would change the §9.2 DDL.
+
+**Which requests count as a visit (clarification D-5).** Only the web app's own calls count: `visit()` fires only for requests carrying `X-Explorer-Client: web`, which `web/api.ts` sets. Scripts, `curl`, #21 agent tools and Playwright `request` contexts do not send it and are not visits; a browser e2e that drives the web app does count, which is intended. The header is a measurement filter, not a security control: anyone with local access can send it, and the only effect is on their own local counts.
 
 **Resume trigger rule (clarification D-3).** §3.6 says "first frontier action or since-last-visit review". The implementation maps that to `frontierAction()` and to the *Review* link / `lastSeenAck()` of the What's-changed card (the same two things the activation e2e exercises). Anything else in the app is not a resume action.
 
@@ -90,7 +94,7 @@ No recruiting or contact with any tester, no real measurement, no hosted pilot (
 
 ## 9. Open points for review
 
-1. **D-1** instance-wide tables, **D-2** recorder only in local entries, **D-3** the two resume triggers — accept or amend.
+1. **D-1** instance-wide tables, **D-2** recorder only in local entries, **D-3** the two resume triggers, **D-4** TTFV measured from consent, **D-5** only web-app requests are visits — accept or amend.
 2. Visit threshold: §3.6 fixes 30 min; V5 (b) needs a gap larger than the 20-min activity cadence, which 30 min satisfies.
-3. Whether `visit()` should also fire on the SPA's first route load rather than API calls (the design uses API calls so a stale tab polling nothing does not count as a visit).
+3. Visits are detected on the web app's API calls (D-5), not on route loads, so a stale tab that polls nothing does not count as a visit and non-browser API clients never do.
 4. Retention of received reports (proposed 90 days after pilot end) is a P-2 text decision and is not encoded anywhere.
