@@ -61,7 +61,13 @@ with S2/S4 also in dark and S2/S4/S8 also in Chinese). The 3b spec runs against 
 4. Refine from Diff: v1 becomes "Superseded", v2 is the reviewed draft, and v1 can no longer be accepted (S6).
 5. A draft whose target was deleted is "Stale"; **Accept all** applies only what still holds, the dependent
    operations are listed as blocked with the reason, and **Refresh & re-review** works (S7).
-6. After reload the thread card text is identical (S8).
+6. After reload the thread card text is identical (S8) and the input's Diff (same change list and review bar) reopens.
+7. Review links in the card and tray switch the Diff's own input, so inside a focus-route Diff (`/graph/:id?view=diff`) the
+   route and Back to Context are kept. Every tray draft, including the 3a transcript/attachment drafts, opens in Diff.
+8. An older thread read arriving after a review-bar decision cannot revert the displayed state (delayed-response test;
+   fails without the sequence guard in `useConversation`).
+9. Layout: the Diff canvas keeps ≥ 400 px with the full panel from 1240 px; below that the panel is a 44 px rail
+   (1100/900/800 px checked, canvas ≥ 280 px; S2-narrow-900).
 
 ## Not verified here (blocked or out of scope)
 

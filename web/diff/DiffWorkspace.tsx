@@ -42,7 +42,7 @@ import { parseSelection, type UpdateViewState } from "./useViewState";
 
 export interface DiffWorkspaceProps {
   /** The conversation panel (#9), kept beside the comparison so a turn can be reviewed without leaving the map. */
-  conversation?: ReactNode;
+  conversation?: (openInput: (proposalId: string) => void) => ReactNode;
   conversationWidth?: number;
   nodeId?: string;
   mapDomain: string | null;
@@ -485,7 +485,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     <>
       <Workspace
         className="diff-workspace"
-        conversation={props.conversation}
+        conversation={props.conversation?.(openInput)}
         conversationWidth={props.conversationWidth}
         graph={liveGraph}
         selection={selection}

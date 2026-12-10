@@ -9,17 +9,20 @@ export function useConversation() {
   const [thread, setThread] = useState<ConversationThreadView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const alive = useRef(true);
+  // Only the newest read may update the view: an older response must not undo a decision already shown.
+  const latest = useRef(0);
 
   const reload = useCallback(async () => {
+    const mine = ++latest.current;
     try {
       const next = await api.conversation();
-      if (alive.current) {
+      if (alive.current && mine === latest.current) {
         setThread(next);
         setLoadError(null);
       }
       return next;
     } catch (e) {
-      if (alive.current) setLoadError((e as Error).message);
+      if (alive.current && mine === latest.current) setLoadError((e as Error).message);
       return null;
     }
   }, []);

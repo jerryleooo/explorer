@@ -26,6 +26,8 @@ export interface TurnActions {
   sendStructural: (turn: ConversationTurn) => void;
   refine: (turn: ConversationTurn) => void;
   discard: (turn: ConversationTurn) => void;
+  /** Inside the Diff workspace: switch its input instead of navigating away (keeps Back to Context). */
+  review?: (proposalId: string) => void;
 }
 
 export function originChip(origin: SourceOrigin, t: T) {
@@ -218,7 +220,15 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
           )}
           {proposal && open && (
             <div className="row wrap">
-              <Link className="btn primary small" to={`/proposals/${proposal.id}`}>
+              <Link
+                className="btn primary small"
+                to={`/proposals/${proposal.id}`}
+                onClick={(e) => {
+                  if (!actions.review) return;
+                  e.preventDefault();
+                  actions.review(proposal.id);
+                }}
+              >
                 {tui.review}
               </Link>
               <button className="btn ghost small" disabled={busy} onClick={() => actions.refine(turn)}>

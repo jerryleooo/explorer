@@ -39,20 +39,21 @@ async function openMap(page: Page, lang: "en" | "zh" = "en") {
   await page.addInitScript((l) => {
     if (!localStorage.getItem("explorer.lang")) localStorage.setItem("explorer.lang", l);
   }, lang);
+  // The thread has loaded once the panel's first GET /api/conversation has been answered.
+  const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/conversation" && r.request().method() === "GET");
   await page.goto("/map");
   await page.getByTestId("conversation-panel").waitFor();
+  await loaded;
 }
 
+/** The card for a turn is found by its own (unique) text, never by position or count. */
+const cardWith = (page: Page, text: string) => cards(page).filter({ hasText: text.split("\n").at(-1)!.replace(/^[^:：]+[:：]\s*/, "") }).first();
+
 async function sendTurn(page: Page, text: string) {
-  // Let the thread finish loading first, so the baseline is the real number of cards.
-  await page.getByTestId("tray-count").waitFor();
-  await page.waitForTimeout(400);
-  const before = await cards(page).count();
   await textbox(page).fill(text);
   await page.getByTestId("send").click();
-  await expect(cards(page)).toHaveCount(before + 1);
-  const card = cards(page).last();
-  await expect(card).toHaveAttribute("data-status", "completed");
+  const card = cardWith(page, text);
+  await expect(card).toHaveAttribute("data-status", "completed", { timeout: 15_000 });
   return card;
 }
 
@@ -64,6 +65,14 @@ async function inDiff(page: Page) {
   await page.waitForTimeout(600);
 }
 
+/** The proposal of the turn whose input contains `needle` (unique per spec run). */
+async function proposalOf(request: APIRequestContext, needle: string): Promise<string> {
+  const thread = await get(request, "/conversation");
+  const turn = thread.turns.find((t: any) => t.messages.some((m: any) => m.source?.preview?.includes(needle)));
+  expect(turn?.proposal, `a proposal for "${needle}"`).toBeTruthy();
+  return turn.proposal.id as string;
+}
+
 const rowFor = (page: Page, text: string) => rows(page).filter({ hasText: text });
 
 test("A: Review opens the draft in Diff beside the panel; nothing is accepted by looking", async ({ page, request }) => {
@@ -72,7 +81,7 @@ test("A: Review opens the draft in Diff beside the panel; nothing is accepted by
   base.cursor = (await get(request, "/cursors/last_seen")).revisionSeq;
   await openMap(page);
   const card = await sendTurn(page, A);
-  state.a = (await get(request, "/conversation")).pendingDrafts.at(-1).proposalId;
+  state.a = await proposalOf(request, F);
 
   await card.getByRole("link", { name: "Review" }).click();
   await inDiff(page);
@@ -116,8 +125,7 @@ test("B: a second import onto the old branch — repeated hypothesis is recognis
   const card = await sendTurn(page, B);
   // The repeated hypothesis is reported as already on the map rather than proposed again.
   await expect(card).toContainText(H);
-  const pending = (await get(request, "/conversation")).pendingDrafts;
-  state.b = pending.at(-1).proposalId;
+  state.b = await proposalOf(request, U);
   await page.screenshot({ path: `${out}/S4-thread-second-import.png` });
 
   await card.getByRole("link", { name: "Review" }).click();
@@ -141,7 +149,7 @@ test("B: a second import onto the old branch — repeated hypothesis is recognis
 
   // Accept what remains.
   await reviewBar(page).getByRole("button", { name: "Accept all" }).click();
-  await expect(cards(page).last().getByTestId("commit-marker")).toBeVisible({ timeout: 15_000 });
+  await expect(cardWith(page, B).getByTestId("commit-marker")).toBeVisible({ timeout: 15_000 });
   await page.screenshot({ path: `${out}/S4c-b-committed.png` });
 });
 
@@ -181,25 +189,27 @@ test("refine from Diff: v1 is superseded, v2 carries the added claim and is the 
   const R2 = `Evidence: pilot cohort activated 12% faster [${tag}]`;
   await openMap(page);
   const first = await sendTurn(page, R1);
-  const v1 = (await get(request, "/conversation")).pendingDrafts.at(-1).proposalId as string;
+  const v1 = await proposalOf(request, R1);
   await first.getByRole("link", { name: "Review" }).click();
   await inDiff(page);
   // Refine from the panel while the draft is open in Diff.
-  await page.getByTestId("tray-item").filter({ hasText: /#\d+/ }).last().getByRole("button", { name: /Refine/ }).click();
+  await first.getByRole("button", { name: /Refine/ }).click();
   await expect(page.getByTestId("refine-chip")).toBeVisible();
   await textbox(page).fill(R2);
   await page.getByTestId("send").click();
-  await expect(cards(page).last().getByTestId("turn-state")).toContainText(/Draft/, { timeout: 15_000 });
+  const second = cardWith(page, R2);
+  await expect(second.getByTestId("turn-state")).toContainText(/Draft/, { timeout: 15_000 });
   const thread = await get(request, "/conversation");
-  const v2 = thread.turns.at(-1).proposal.id as string;
-  expect(thread.turns.at(-1).proposal.supersedes).toBe(v1);
-  await expect(cards(page).filter({ hasText: "Does a checklist help activation" }).first().getByTestId("turn-state")).toContainText(/Superseded/);
+  const v2Turn = thread.turns.find((t: any) => t.proposal?.supersedes === v1);
+  expect(v2Turn, "the refinement turn").toBeTruthy();
+  const v2 = v2Turn.proposal.id as string;
+  await expect(cardWith(page, R1)).toContainText(/Superseded/);
   await page.screenshot({ path: `${out}/S6-refinement-v1-superseded.png` });
 
   // The refined draft is the reviewable one and holds the new claim.
-  await cards(page).last().getByRole("link", { name: "Review" }).click();
+  await second.getByRole("link", { name: "Review" }).click();
   await inDiff(page);
-  await expect(page).toHaveURL(new RegExp(`input:${v2}|input%3A${v2}`));
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${v2}`);
   await expect(rowFor(page, R2.replace("Evidence: ", "")).first()).toBeVisible();
   // The superseded draft cannot be accepted any more: the API refuses it and the map is unchanged.
   const before = (await get(request, "/graph")).nodes.length;
@@ -210,7 +220,7 @@ test("refine from Diff: v1 is superseded, v2 carries the added claim and is the 
   await reviewBar(page).getByRole("button", { name: "Discard input" }).click();
   await expect.poll(async () => (await get(request, `/proposals/${v2}`)).proposal.status, { timeout: 10_000 }).toBe("discarded");
   // The thread reflects the discard without a reload.
-  await expect(cards(page).last().getByTestId("turn-state")).toContainText(/Discarded/);
+  await expect(cardWith(page, R2).getByTestId("turn-state")).toContainText(/Discarded/);
 });
 
 test("S7: a draft whose target was deleted under it is Stale; Accept all applies only what still holds, blocks the rest with the reason, and offers Refresh & re-review", async ({ page, request }) => {
@@ -219,12 +229,12 @@ test("S7: a draft whose target was deleted under it is Stale; Accept all applies
   const Es = `Search logs show 'setup' queries with no click [${tag}s]`;
   await openMap(page);
   await sendTurn(page, `Question: ${Qs}\nHypothesis: ${Hs}`);
-  const first = (await get(request, "/conversation")).pendingDrafts.at(-1).proposalId as string;
+  const first = await proposalOf(request, Qs);
   const accepted = await request.post(`/api/proposals/${first}/decisions`, { data: { accept: "all", idempotencyKey: `e2e-s7-${tag}` } });
   expect(accepted.ok()).toBeTruthy();
   await openMap(page);
   const card = await sendTurn(page, `Hypothesis: ${Hs}\nEvidence: ${Es}`);
-  const draft = (await get(request, "/conversation")).pendingDrafts.at(-1).proposalId as string;
+  const draft = await proposalOf(request, Es);
   // The hypothesis is rewritten on the live map after the draft was made.
   const hyp = (await get(request, "/graph")).nodes.find((n: any) => n.title === Hs);
   const del = await request.delete(`/api/nodes/${hyp.id}`);
@@ -253,6 +263,87 @@ test("S7: a draft whose target was deleted under it is Stale; Accept all applies
   await expect(page.getByText(/Refreshed on rev/)).toBeVisible({ timeout: 15_000 });
   await page.screenshot({ path: `${out}/S7b-after-refresh.png` });
   void card;
+});
+
+test("an older thread read cannot undo a decision made in the review bar", async ({ page, request }) => {
+  const Qd = `Does the pricing page explain trials? [${tag}d]`;
+  await openMap(page);
+  await sendTurn(page, `Question: ${Qd}`);
+  const id = await proposalOf(request, Qd);
+  // Hold back the first thread read the panel makes on the Diff route, then decide, then let it through.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let held = false;
+  await page.route(/\/api\/conversation(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET" || held) return route.continue();
+    held = true;
+    const response = await route.fetch(); // the answer as of now: the draft is still open
+    await gate;
+    await route.fulfill({ response });
+  });
+  await page.goto(`/map?view=diff&compare=input:${id}&layer=all&mode=diff`);
+  await expect(reviewBar(page)).toBeVisible();
+  await expect.poll(() => held).toBe(true);
+  await reviewBar(page).getByRole("button", { name: "Accept all" }).click();
+  await expect(cardWith(page, Qd).getByTestId("turn-state")).toContainText(/Accepted rev/, { timeout: 15_000 });
+  release();
+  await page.waitForTimeout(800);
+  await expect(cardWith(page, Qd).getByTestId("turn-state")).toContainText(/Accepted rev/);
+  await expect(cardWith(page, Qd).getByTestId("commit-marker")).toBeVisible();
+});
+
+test("the Diff canvas keeps a usable width: full panel on a wide window, a rail on a narrow one", async ({ page, browser }) => {
+  const canvasWidth = async (p: Page) => (await p.locator(".diff-workspace .canvas").first().boundingBox())!.width;
+  await openMap(page);
+  const id = (await get(page.request, "/conversation")).pendingDrafts.at(-1)?.proposalId as string;
+  expect(id, "a pending draft to open").toBeTruthy();
+  const url = `/map?view=diff&compare=input:${id}&layer=all&mode=diff`;
+  for (const [width, panel] of [[1440, "full"], [1280, "full"], [1100, "rail"], [900, "rail"], [800, "rail"]] as const) {
+    const ctx = await browser.newContext({ viewport: { width, height: 900 }, baseURL: test.info().project.use.baseURL });
+    const p = await ctx.newPage();
+    await p.goto(url);
+    await expect(p.getByRole("region", { name: "Review" })).toBeVisible();
+    await p.waitForTimeout(400);
+    expect(await canvasWidth(p), `canvas at ${width}px`).toBeGreaterThanOrEqual(panel === "full" ? 400 : 280);
+    if (panel === "rail") await expect(p.getByTestId("convo-expand")).toBeVisible();
+    else await expect(p.getByTestId("convo-collapse")).toBeVisible();
+    if (width === 900) await p.screenshot({ path: `${out}/S2-narrow-900.png` });
+    await ctx.close();
+  }
+  void browser;
+});
+
+test("Review from the panel inside a focus-route Diff switches the input and keeps the route; after reload the Diff is the same", async ({ page, request }) => {
+  const Qf = `Is the empty state helpful? [${tag}f]`;
+  await openMap(page);
+  await sendTurn(page, `Question: ${Qf}`);
+  const id = await proposalOf(request, Qf);
+  const hyp = (await get(request, "/graph")).nodes.find((n: any) => n.title === H);
+  await page.goto(`/graph/${hyp.id}?view=diff&compare=input:${state.a}&layer=all&mode=diff`);
+  await page.getByTestId("conversation-panel").waitFor();
+  await cardWith(page, Qf).getByRole("link", { name: "Review" }).click();
+  await expect(page).toHaveURL(new RegExp(`/graph/${hyp.id}\\?`));
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${id}`);
+  await expect(page.getByTestId("review-count")).toBeVisible();
+  // Reload: the same input is open with the same change list and review bar.
+  const listed = await rows(page).count();
+  await page.reload();
+  await inDiff(page);
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${id}`);
+  expect(await rows(page).count()).toBe(listed);
+  await expect(rowFor(page, Qf).first()).toBeVisible();
+});
+
+test("every draft in the tray opens in Diff (the 3a drafts included)", async ({ page, request }) => {
+  const drafts = (await get(request, "/conversation")).pendingDrafts as Array<{ proposalId: string }>;
+  expect(drafts.length).toBeGreaterThan(1);
+  for (const d of drafts.slice(0, 4)) {
+    await page.goto(`/proposals/${d.proposalId}`);
+    await expect(page).toHaveURL(/view=diff/);
+    expect(decodeURIComponent(page.url())).toContain(`compare=input:${d.proposalId}`);
+    await expect(reviewBar(page)).toBeVisible();
+    await expect(page.getByTestId("conversation-panel")).toBeVisible();
+  }
 });
 
 /** A then B (repeated hypothesis + evidence) in one locale/theme: S2 on A's draft, S4 on B's diff with the existing hypothesis selected. */
