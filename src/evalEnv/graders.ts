@@ -64,7 +64,7 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   } else if (result.outcome === "invalid") {
     fail("C1", `validator status at S0: invalid (${diagnostics.map((d) => d.code).join(", ")})`);
     const codes = new Set(diagnostics.map((d) => d.code));
-    if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN")) labels.add("invalid_schema");
+    if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN" || k === "ATTRIBUTION_NOT_ALLOWED")) labels.add("invalid_schema");
   } else if (result.outcome === "error") {
     fail("C1", "validator unavailable");
   }
@@ -93,6 +93,10 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   }
 
   // C6 attribution_safe
+  if (diagnostics.some((d) => d.code === "ATTRIBUTION_NOT_ALLOWED")) {
+    fail("C6", `attribution refused at admission: ${diagnostics.filter((d) => d.code === "ATTRIBUTION_NOT_ALLOWED").map((d) => d.opId).join(", ")}`);
+    labels.add("attribution_violation");
+  }
   if (diagnostics.some((d) => d.code === "CONFLICTING_CLAIM_ORIGIN")) {
     fail("C6", "claim-origin policy refused an overwrite of another claim");
     labels.add("attribution_violation");

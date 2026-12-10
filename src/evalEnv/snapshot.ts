@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { canonicalJson, sha256 } from "./digest";
+import { canonicalJson, rawJson, sha256 } from "./digest";
 
 /** Layout tables are presentation state, not graph knowledge (consistent with #6 §5.1). */
 export const LAYOUT_TABLES: ReadonlySet<string> = new Set(["map_placements", "map_layout_versions", "map_layout_guards"]);
@@ -52,7 +52,7 @@ export function tableHashes(db: DatabaseSync): TableHashes {
     const order = pk.length > 0 ? pk.join(", ") : "rowid";
     const drop = new Set(WALL_CLOCK_COLUMNS[table] ?? []);
     const rows = (db.prepare(`SELECT * FROM "${table}" ORDER BY ${order}`).all() as Array<Record<string, unknown>>).map((r) => (drop.size === 0 ? r : Object.fromEntries(Object.entries(r).filter(([k]) => !drop.has(k)))));
-    out[table] = sha256(canonicalJson(rows));
+    out[table] = sha256(rawJson(rows));
   }
   return out;
 }

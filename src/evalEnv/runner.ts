@@ -6,6 +6,7 @@ import { migrationFiles, type DriverName } from "./drivers";
 import { GraphAgentEnv } from "./env";
 import { GRADER_VERSION, gradeTrial, type TrialGrade } from "./graders";
 import { runConfigFor, type ScriptedAgent } from "./agents";
+import { MAX_ASSIGNMENTS } from "./score";
 import type { LoadedCase, LoadedSuite } from "./suite";
 import type { GateId } from "./types";
 
@@ -222,7 +223,7 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
   } catch (error) {
     record.status = "error";
     record.error = "runtime_error";
-    record.detail = { labels: ["runtime_error"], tp: 0, fn: 0, fp: 0, unnecessary: [], unmet: [(error as Error).message], duplicates: 0, notEvaluated: [], diagnostics: [], assignmentsTried: 0, ambiguousBest: 0 };
+    record.detail = { labels: ["runtime_error"], tp: 0, fn: 0, fp: 0, unnecessary: [], unmet: [(error as Error).message], duplicates: 0, notEvaluated: [], diagnostics: [], assignmentsTried: /slot assignments/.test((error as Error).message) ? MAX_ASSIGNMENTS + 1 : 0, ambiguousBest: 0 };
   } finally {
     if (env) await env.close();
   }

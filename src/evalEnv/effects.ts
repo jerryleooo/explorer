@@ -1,5 +1,6 @@
 import type { ClaimAttribution, ExplorationEdge, ExplorationNode, FrontierKnowledge, GraphDiff, NodeSourceAnchor } from "../domain/types";
 import { deepEqual, frontierKnowledge } from "../domain/diff";
+import { mergeClaimAttribution } from "../domain/patch";
 
 /**
  * Effect atoms (spec §5.2b): one independent knowledge change inside the candidate's net effect `S1 → S2`.
@@ -67,8 +68,7 @@ function parseChangeIds(list: readonly string[] | undefined, prefix: string): Se
 }
 
 /** `after` only adds sources that attached anchors on the node cite (and removes nothing). */
-function onlyAdds(before: readonly string[], after: readonly string[], cited: Set<string> | undefined): boolean {
-  if (!cited) return false;
+function onlyAdds(before: readonly string[], after: readonly string[], cited: Set<string>): boolean {
   return before.every((s) => after.includes(s)) && after.filter((s) => !before.includes(s)).every((s) => cited.has(s));
 }
 
@@ -100,7 +100,16 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
       for (const id of parseChangeIds(e.movedAnchorChangeIds, "anchor")) movedAnchors.add(id);
     }
   }
-  const mergeTargets = new Set(mergedFrom.values());
+  // What the merge itself does to a target's `sourceRefs` / `claimAttribution` (#6 merge semantics, applied in order).
+  // Anything beyond that stays visible as an ordinary field change, so a merge cannot hide an extra write.
+  const mergeExpected = new Map<string, ExplorationNode>();
+  for (const [fromId, intoId] of mergedFrom) {
+    const into = mergeExpected.get(intoId) ?? nodes1.get(intoId);
+    const from = nodes1.get(fromId);
+    if (!into || !from) continue;
+    const sourceRefs = [...new Set([...into.sourceRefs, ...from.sourceRefs, ...(into.provenance.sourceId ? [into.provenance.sourceId] : []), ...(from.provenance.sourceId ? [from.provenance.sourceId] : [])])];
+    mergeExpected.set(intoId, { ...structuredClone(into), sourceRefs, claimAttribution: mergeClaimAttribution(into, from) });
+  }
   const removedNodes = new Set([...nodes1.keys()].filter((id) => !nodes2.has(id)));
 
   // Sources newly cited by attached anchors per node: attach_source adds the source to the node's sourceRefs.
@@ -134,8 +143,9 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
     }
     const before = nodes1.get(id)!;
     for (const field of KNOWLEDGE_FIELDS) {
-      if ((field === "claimAttribution" || field === "sourceRefs") && mergeTargets.has(id)) continue; // incidental to the merge
-      if (field === "sourceRefs" && onlyAdds(before.sourceRefs, node.sourceRefs, attachedSources.get(id))) continue; // incidental to attach_source
+      const expected = mergeExpected.get(id) ?? before;
+      if (field === "claimAttribution" && mergeExpected.has(id) && deepEqual(expected.claimAttribution, node.claimAttribution)) continue; // incidental to the merge
+      if (field === "sourceRefs" && onlyAdds(expected.sourceRefs, node.sourceRefs, attachedSources.get(id) ?? new Set())) continue; // incidental to the merge / attach_source
       if (!deepEqual(before[field], node[field])) atoms.push({ kind: "field", uid: uid(), id, field, before: before[field], after: node[field] });
     }
     if (before.status !== node.status) {

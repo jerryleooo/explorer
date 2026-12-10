@@ -122,7 +122,7 @@ export class GraphAgentEnv {
       const created = await repo.createPatchProposal({ source: { kind: s.kind, origin: s.origin, name: s.name, content: s.content }, operations: [] });
       this.refs[s.ref] = created.proposal.sourceId;
       this.sourceIds.all.set(s.ref, created.proposal.sourceId);
-      if (s.role === "task") this.sourceIds.task.push(created.proposal.sourceId);
+      if (loaded.case.task.inputSourceRefs.includes(s.ref)) this.sourceIds.task.push(created.proposal.sourceId);
     }
     const primaryRef = loaded.case.task.inputSourceRefs[0]!;
     this.sourceIds.primary = this.refs[primaryRef]!;

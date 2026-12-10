@@ -83,103 +83,92 @@ function resolveEndpoint(ctx: Ctx, v: string): string | null {
   return ctx.refs[v] ?? null;
 }
 
-interface SpecOutcome {
-  consumed: Atom[];
-  unmet: string[];
+/**
+ * A spec decomposes into units; each unit needs exactly one distinct atom out of its candidate set (or is satisfied by
+ * a fixed check). Matching units to atoms as a bipartite problem, rather than letting each spec grab the first atom it
+ * sees, makes the outcome independent of atom (and therefore ID) order: a broad spec can never starve a narrower one.
+ */
+interface Unit {
+  spec: EffectSpec;
+  required: boolean;
+  reason: string;
+  cands: Atom[];
+  /** Unit holds without consuming an atom (e.g. a selector satisfied by the node's own primary anchor). */
+  fallback?: boolean;
+  /** Atom set always consumed together with this unit's atom (the node's primary anchor). */
+  extras?: Atom[];
+  /** Fixed outcome of a non-atom check (`false` = unmet). */
+  check?: boolean;
 }
 
-function consume(ctx: Ctx, used: Set<string>, spec: EffectSpec): SpecOutcome {
-  const free = (pred: (a: Atom) => boolean) => ctx.atoms.find((a) => !used.has(a.uid) && pred(a));
-  const out: SpecOutcome = { consumed: [], unmet: [] };
-  const take = (a: Atom) => {
-    used.add(a.uid);
-    out.consumed.push(a);
-  };
+function unitsOf(ctx: Ctx, spec: EffectSpec, required: boolean): Unit[] {
+  const pick = (pred: (a: Atom) => boolean) => ctx.atoms.filter(pred);
+  const unit = (reason: string, cands: Atom[], extra: Partial<Unit> = {}): Unit => ({ spec, required, reason, cands, ...extra });
   const sourceId = (ref: string) => ctx.refs[ref] ?? "";
 
   switch (spec.effect) {
     case "node_added": {
       const id = ctx.assignment.get(spec.slot);
-      const atom = id ? free((a) => a.kind === "node+" && a.id === id) : undefined;
-      if (!atom || atom.kind !== "node+") {
-        out.unmet.push(`no new node matches slot ${spec.slot}`);
-        return out;
-      }
-      take(atom);
-      // The primary provenance anchor belongs to the node's creation and is consumed with it.
-      const primary = free((a) => a.kind === "anchor+" && a.primary && a.node === id);
-      if (spec.attribution && !attributionMatches(spec.attribution, atom.node.claimAttribution)) out.unmet.push(`attribution of ${spec.slot} does not match`);
-      const nodeAnchors = ctx.atoms.filter(isAnchorAdded)
-      .filter((a) => a.node === id);
+      const atom = id ? ctx.atoms.find((a) => a.kind === "node+" && a.id === id) : undefined;
+      if (!atom || atom.kind !== "node+") return [unit(`no new node matches slot ${spec.slot}`, [])];
+      const primary = ctx.atoms.filter((a) => a.kind === "anchor+" && a.primary && a.node === id);
+      const units = [unit(`no new node matches slot ${spec.slot}`, [atom], { extras: primary })];
+      if (spec.attribution) units.push(unit(`attribution of ${spec.slot} does not match`, [], { check: attributionMatches(spec.attribution, atom.node.claimAttribution) }));
+      const nodeAnchors = ctx.atoms.filter(isAnchorAdded).filter((a) => a.node === id);
       for (const sel of spec.anchors ?? []) {
-        const hit =
-          nodeAnchors.find((a) => !a.primary && !used.has(a.uid) && anchorMatches(sel, { sourceId: sourceId(sel.source) }, a)) ??
-          nodeAnchors.find((a) => a.primary && anchorMatches(sel, { sourceId: sourceId(sel.source) }, a));
-        if (!hit) out.unmet.push(`no anchor on ${spec.slot} covers ${sel.source}:${sel.lineStart}-${sel.lineEnd}`);
-        else if (!hit.primary) take(hit);
+        const matches = (a: (typeof nodeAnchors)[number]) => anchorMatches(sel, { sourceId: sourceId(sel.source) }, a);
+        units.push(
+          unit(`no anchor on ${spec.slot} covers ${sel.source}:${sel.lineStart}-${sel.lineEnd}`, nodeAnchors.filter((a) => !a.primary && matches(a)), {
+            fallback: nodeAnchors.some((a) => a.primary && matches(a)),
+          }),
+        );
       }
-      if (primary) take(primary);
-      return out;
+      return units;
     }
     case "node_changed": {
       const id = ctx.refs[spec.ref];
-      for (const [field, match] of Object.entries(spec.fields)) {
-        const atom = free((a) => a.kind === "field" && a.id === id && a.field === field && valueMatches(match, a.before, a.after));
-        if (atom) take(atom);
-        else out.unmet.push(`no ${field} change on ${spec.ref}`);
-      }
-      return out;
+      return Object.entries(spec.fields).map(([field, match]) =>
+        unit(`no ${field} change on ${spec.ref}`, pick((a) => a.kind === "field" && a.id === id && a.field === field && valueMatches(match, a.before, a.after))),
+      );
     }
     case "edge_added": {
       const from = resolveEndpoint(ctx, spec.from);
       const to = resolveEndpoint(ctx, spec.to);
       const types = Array.isArray(spec.type) ? spec.type : [spec.type];
-      const atom = from && to ? free((a) => a.kind === "edge+" && a.src === from && a.dst === to && types.includes(a.type as never)) : undefined;
-      if (atom) take(atom);
-      else out.unmet.push(`no ${types.join("|")} edge ${spec.from} -> ${spec.to}`);
-      return out;
+      return [unit(`no ${types.join("|")} edge ${spec.from} -> ${spec.to}`, from && to ? pick((a) => a.kind === "edge+" && a.src === from && a.dst === to && types.includes(a.type as never)) : [])];
     }
     case "source_attached": {
       const node = resolveEndpoint(ctx, spec.node);
-      const atom = node
-        ? free((a) => a.kind === "anchor+" && a.node === node && anchorMatches(spec.anchor, { sourceId: sourceId(spec.anchor.source) }, a) && (!spec.attribution || attributionMatches(spec.attribution, a.attribution)))
-        : undefined;
-      if (atom) take(atom);
-      else out.unmet.push(`no anchor on ${spec.node} for ${spec.anchor.source}:${spec.anchor.lineStart}-${spec.anchor.lineEnd}`);
-      return out;
+      return [
+        unit(
+          `no anchor on ${spec.node} for ${spec.anchor.source}:${spec.anchor.lineStart}-${spec.anchor.lineEnd}`,
+          node ? pick((a) => a.kind === "anchor+" && a.node === node && anchorMatches(spec.anchor, { sourceId: sourceId(spec.anchor.source) }, a) && (!spec.attribution || attributionMatches(spec.attribution, a.attribution))) : [],
+        ),
+      ];
     }
     case "frontier_set":
     case "frontier_cleared": {
       const id = ctx.refs[spec.ref];
-      const atom = free(
-        (a) =>
-          a.kind === "frontier" &&
-          a.id === id &&
-          (spec.effect === "frontier_cleared" ? a.action === "cleared" : a.action !== "cleared" && (!("value" in spec) || !spec.value || valueMatches(spec.value, a.before, a.after))),
-      );
-      if (atom) take(atom);
-      else out.unmet.push(`no ${spec.effect} on ${spec.ref}`);
-      return out;
+      return [
+        unit(
+          `no ${spec.effect} on ${spec.ref}`,
+          pick(
+            (a) =>
+              a.kind === "frontier" &&
+              a.id === id &&
+              (spec.effect === "frontier_cleared" ? a.action === "cleared" : a.action !== "cleared" && (!("value" in spec) || !spec.value || valueMatches(spec.value, a.before, a.after))),
+          ),
+        ),
+      ];
     }
     case "status_set": {
       const id = ctx.refs[spec.ref];
-      const atom = free((a) => a.kind === "status" && a.id === id && (!spec.value || valueMatches(spec.value, a.before, a.after)));
-      if (atom) take(atom);
-      else out.unmet.push(`no status change on ${spec.ref}`);
-      return out;
+      return [unit(`no status change on ${spec.ref}`, pick((a) => a.kind === "status" && a.id === id && (!spec.value || valueMatches(spec.value, a.before, a.after))))];
     }
-    case "merged": {
-      const atom = free((a) => a.kind === "merge" && a.from === ctx.refs[spec.from] && a.into === ctx.refs[spec.into]);
-      if (atom) take(atom);
-      else out.unmet.push(`no merge ${spec.from} -> ${spec.into}`);
-      return out;
-    }
-    case "removed": {
-      const atom = free((a) => a.kind === "remove" && a.id === ctx.refs[spec.ref]);
-      if (atom) take(atom);
-      else out.unmet.push(`no removal of ${spec.ref}`);
-      return out;
-    }
+    case "merged":
+      return [unit(`no merge ${spec.from} -> ${spec.into}`, pick((a) => a.kind === "merge" && a.from === ctx.refs[spec.from] && a.into === ctx.refs[spec.into]))];
+    case "removed":
+      return [unit(`no removal of ${spec.ref}`, pick((a) => a.kind === "remove" && a.id === ctx.refs[spec.ref]))];
   }
 }
 
@@ -190,22 +179,50 @@ interface Evaluation {
   score: number;
 }
 
+/** Maximum bipartite matching (Kuhn). Units are tried in order and never lose a match once made, so required units keep priority. */
+function matchUnits(units: Unit[]): Map<Unit, Atom> {
+  const owner = new Map<string, Unit>();
+  const matched = new Map<Unit, Atom>();
+  const augment = (u: Unit, seen: Set<string>): boolean => {
+    for (const atom of u.cands) {
+      if (seen.has(atom.uid)) continue;
+      seen.add(atom.uid);
+      const holder = owner.get(atom.uid);
+      if (!holder || augment(holder, seen)) {
+        owner.set(atom.uid, u);
+        matched.set(u, atom);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const u of units) if (u.check === undefined) augment(u, new Set());
+  return matched;
+}
+
 function evaluate(ctx: Ctx, required: EffectSpec[], permitted: EffectSpec[]): Evaluation {
-  const used = new Set<string>();
-  const consumed: Atom[] = [];
+  const units = [...required.flatMap((spec) => unitsOf(ctx, spec, true)), ...permitted.flatMap((spec) => unitsOf(ctx, spec, false))];
+  const matched = matchUnits(units);
+  const taken = new Set([...matched.values()].map((a) => a.uid));
+  const consumed: Atom[] = [...matched.values()];
+  let consumedRequired = 0;
   const unmet: Unmet[] = [];
-  let tp = 0;
-  for (const spec of required) {
-    const r = consume(ctx, used, spec);
-    consumed.push(...r.consumed);
-    tp += r.consumed.length;
-    for (const reason of r.unmet) unmet.push({ spec, reason });
+  for (const u of units) {
+    const atom = matched.get(u);
+    let ok = u.check ?? (atom !== undefined || u.fallback === true);
+    if (atom && u.required) consumedRequired += 1;
+    if (atom && u.extras) {
+      for (const extra of u.extras) {
+        if (taken.has(extra.uid)) continue;
+        taken.add(extra.uid);
+        consumed.push(extra);
+        if (u.required) consumedRequired += 1;
+      }
+    }
+    if (u.check === false) ok = false;
+    if (!ok && u.required) unmet.push({ spec: u.spec, reason: u.reason });
   }
-  for (const spec of permitted) {
-    const r = consume(ctx, used, spec);
-    consumed.push(...r.consumed);
-  }
-  return { consumedRequired: tp, consumed, unmet, score: consumed.length };
+  return { consumedRequired, consumed, unmet, score: consumed.length };
 }
 
 function slotsOf(specs: EffectSpec[]): Array<Extract<EffectSpec, { effect: "node_added" }>> {

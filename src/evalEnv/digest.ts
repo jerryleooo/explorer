@@ -17,6 +17,25 @@ function canonicalize(value: unknown): unknown {
   return out;
 }
 
+/**
+ * Like `canonicalJson` but without NFC normalization: persisted table contents must hash by their exact stored bytes, so a
+ * write that only changes the Unicode normal form of a string is still a change.
+ */
+export function rawJson(value: unknown): string {
+  return JSON.stringify(sortKeys(value));
+}
+
+function sortKeys(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => (v === undefined ? null : sortKeys(v)));
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    const v = (value as Record<string, unknown>)[key];
+    if (v !== undefined) out[key] = sortKeys(v);
+  }
+  return out;
+}
+
 export function sha256(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }

@@ -102,6 +102,11 @@ export async function lintSuite(root?: string): Promise<LintResult> {
     const sourceRefs = new Set(c.case.sources.map((s) => s.ref));
     for (const r of c.case.task.inputSourceRefs) if (!sourceRefs.has(r)) errors.push(`${id}: task source ${r} is not a declared source`);
     if (c.case.sources.find((s) => s.ref === c.case.task.inputSourceRefs[0])?.role === "existing") errors.push(`${id}: the primary task source cannot be an existing source`);
+    const inputRefs = new Set(c.case.task.inputSourceRefs);
+    for (const src of c.case.sources) {
+      const role = src.role ?? "task";
+      if ((role === "task") !== inputRefs.has(src.ref)) errors.push(`${id}: source ${src.ref} has role ${role} but ${inputRefs.has(src.ref) ? "is" : "is not"} in task.inputSourceRefs`);
+    }
     if (!c.golden) warnings.push(`${id}: no golden candidate (scripted oracle unavailable)`);
     // Fresh reset: every fixture ref used anywhere must resolve
     const env = await GraphAgentEnv.reset({ loaded: c, seed: 1, driver: "node" });
@@ -115,6 +120,10 @@ export async function lintSuite(root?: string): Promise<LintResult> {
     const reason = pendingReason(c);
     if (reason) warnings.push(`${id}: pending (${reason})`);
     else if (c.golden) {
+      for (const name of c.golden.oracleAlt ? ["scripted:oracle", "scripted:oracle-alt"] : ["scripted:oracle"]) {
+        const r = await runTrial({ loaded: c, agent: findAgent(name)!, seed: 1, trialIndex: 0, driver: "node" });
+        if (r.status === "failed" || r.status === "error") errors.push(`${id}: ${name} does not pass its own case (${r.status}: ${r.graders[0]?.rationale ?? r.error ?? "?"}; ${(r.detail?.unmet ?? []).join("; ")})`);
+      }
       const record = await runTrial({ loaded: c, agent: findAgent("scripted:oracle")!, seed: 1, trialIndex: 0, driver: "node" });
       if (record.detail && record.detail.ambiguousBest > 1) errors.push(`${id}: slot assignment is ambiguous (${record.detail.ambiguousBest} content-distinct assignments tie); add distinguishing constraints`);
       if (record.detail && record.detail.assignmentsTried > MAX_ASSIGNMENTS) errors.push(`${id}: more than ${MAX_ASSIGNMENTS} slot assignments`);

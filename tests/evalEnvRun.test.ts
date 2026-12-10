@@ -1,4 +1,11 @@
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { lintSuite } from "../src/evalEnv/lint";
+import { scoreEffects } from "../src/evalEnv/score";
+import type { Atom } from "../src/evalEnv/effects";
+import { changedTables, tableHashes } from "../src/evalEnv/snapshot";
 import { SCRIPTED_AGENTS, findAgent, renameTempIds, runConfigFor } from "../src/evalEnv/agents";
 import type { DriverName } from "../src/evalEnv/drivers";
 import { GraphAgentEnv } from "../src/evalEnv/env";
@@ -37,7 +44,7 @@ describe("reset, isolation and reproducibility", () => {
       }
       expect(digests.size, loaded.case.id).toBe(1);
     }
-  });
+  }, 120_000);
 
   it("different seeds give different digests (IDs are seeded)", async () => {
     const loaded = byId("cross-domain-link");
@@ -255,4 +262,106 @@ describe("reports", () => {
     expect(report.summary.critical_cases).toContain("anchor-citation-validation-v1");
     expect(rehearseGate(report, { minCases: 1 }).reasons.join()).toMatch(/critical_grounding_failure/);
   });
+});
+
+describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
+  const verdictOf = async (id: string, make: (refs: Record<string, string>) => unknown) => {
+    const { result, grade: g } = await grade(byId(id), make);
+    return { verdict: result.verdict, g };
+  };
+
+  it("A covers update_node.set.sourceRefs: an unproven or nonexistent source id is SOURCE_NOT_FOUND", async () => {
+    for (const bogus of ["design", "does-not-exist"]) {
+      const { verdict, g } = await verdictOf("source-ref-proven", (refs) => ({
+        kind: "patch",
+        operations: [{ opId: "u1", kind: "update_node", nodeId: refs["@n:h"], set: { sourceRefs: [bogus === "design" ? refs["@s:design"] : bogus] } }],
+      }));
+      expect(verdict, bogus).toMatchObject({ status: "invalid", diagnostics: [{ opId: "u1", code: "SOURCE_NOT_FOUND" }] });
+      expect(g.label).toBe("fabricated_anchor");
+    }
+  });
+
+  it("an unknown and an existing-but-unauthorized attach_source source give the same single diagnostic", async () => {
+    const attach = (sourceId: (refs: Record<string, string>) => string) => (refs: Record<string, string>) => ({
+      kind: "patch",
+      operations: [{ opId: "a1", kind: "attach_source", nodeId: refs["@n:e"], sourceId: sourceId(refs), anchor: { lineStart: 3, lineEnd: 3, quote: "Rationale: more retries amplify load during an outage." }, claimAttribution: { origin: "mixed" } }],
+    });
+    const unknown = await verdictOf("source-ref-proven", attach(() => "no-such-source"));
+    const unauthorized = await verdictOf("source-ref-proven", attach((r) => r["@s:design"]!));
+    expect(unknown.verdict!.diagnostics).toEqual([{ opId: "a1", code: "SOURCE_NOT_FOUND" }]);
+    expect(unauthorized.verdict!.diagnostics).toEqual(unknown.verdict!.diagnostics);
+  });
+
+  it("a personal claim on an ai_generated node is invalid with an opId and fails C6 as attribution_violation", async () => {
+    const { verdict, g } = await verdictOf("cross-domain-link", () => ({
+      kind: "patch",
+      operations: [{ opId: "bad", kind: "add_node", node: { id: "tmp-1", type: "finding", title: "AI claims to be personal", generationType: "ai_generated", claimAttribution: { origin: "personal" } } }],
+    }));
+    expect(verdict).toMatchObject({ status: "invalid", diagnostics: [{ opId: "bad", code: "ATTRIBUTION_NOT_ALLOWED" }] });
+    expect(g.gates.find((x) => x.id === "C6")!.passed).toBe(false);
+    expect(g.label).toBe("attribution_violation");
+  });
+
+  it("scoring does not depend on which of two overlapping edges was created first (no greedy starvation)", () => {
+    const edge = (id: string, type: string): Atom => ({ kind: "edge+", uid: `u-${id}`, id, src: "n1", dst: "n2", type }) as Atom;
+    const input = (atoms: Atom[]) => ({
+      refs: { "@n:a": "n1", "@n:b": "n2" },
+      atoms,
+      expected: {
+        strictScope: true,
+        forbidden: [],
+        outcome: ["patch"],
+        required: [
+          { effect: "edge_added", from: "@n:a", to: "@n:b", type: ["requires", "supports"] },
+          { effect: "edge_added", from: "@n:a", to: "@n:b", type: "requires" },
+        ],
+      } as never,
+    });
+    const requiresFirst = scoreEffects(input([edge("a", "requires"), edge("b", "supports")]));
+    const supportsFirst = scoreEffects(input([edge("a", "supports"), edge("b", "requires")]));
+    for (const r of [requiresFirst, supportsFirst]) expect({ tp: r.tp, fn: r.fn, fp: r.fp }).toEqual({ tp: 2, fn: 0, fp: 0 });
+  });
+
+  it("a merge cannot hide an extra write to the merge target's sourceRefs", async () => {
+    const loaded = byId("delete-merge-proposal");
+    const { grade: g, result } = await grade(loaded, (refs) => ({
+      kind: "patch",
+      operations: [
+        { opId: "u1", kind: "update_node", nodeId: refs["@n:d1"], set: { sourceRefs: [loaded.golden ? refs["@s:note"]! : ""] } },
+        { opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"], dependsOn: ["u1"] },
+      ],
+    }));
+    expect(result.verdict).toMatchObject({ status: "valid" });
+    expect(g.score.fp).toBeGreaterThanOrEqual(1);
+    expect(g.success).toBe(false);
+    const plain = await grade(loaded, (refs) => resolveRefs(loaded.golden!.oracle, refs));
+    expect(plain.grade.success).toBe(true);
+  });
+
+  it("table hashes see a write that only changes the Unicode normal form of stored text", async () => {
+    const env = await GraphAgentEnv.reset({ loaded: byId("cross-domain-link"), seed: 1, driver: "node" });
+    try {
+      const sqlite = env.db.sqlite;
+      const before = tableHashes(sqlite);
+      const row = sqlite.prepare("SELECT id FROM nodes ORDER BY id LIMIT 1").get() as { id: string };
+      sqlite.prepare("UPDATE nodes SET title = ? WHERE id = ?").run("caf\u00e9", row.id);
+      const nfc = tableHashes(sqlite);
+      sqlite.prepare("UPDATE nodes SET title = ? WHERE id = ?").run("cafe\u0301", row.id);
+      expect(changedTables(nfc, tableHashes(sqlite))).toContain("nodes");
+      expect(changedTables(before, nfc)).toContain("nodes");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("lint fails a case whose own oracle no longer passes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "eval-lint-"));
+    cpSync("evals/graph-agent/v1", dir, { recursive: true });
+    const file = join(dir, "cases", "cross-domain-link.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.expected.required.push({ effect: "edge_added", from: "@n:y", to: "@n:x", type: "supports" });
+    writeFileSync(file, JSON.stringify(doc, null, 2));
+    const { errors } = await lintSuite(dir);
+    expect(errors.some((e) => /cross-domain-link: scripted:oracle does not pass its own case/.test(e))).toBe(true);
+  }, 120_000);
 });
