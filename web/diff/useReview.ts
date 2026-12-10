@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { api, ApiError } from "../api";
+import type { AttributionConflictPair, MergeConflictConfirmation } from "../../src/domain/types";
 import type { ReviewOp } from "./format";
 
 export interface ReviewConflict {
@@ -9,12 +10,32 @@ export interface ReviewConflict {
   changed: boolean;
 }
 
+/** A merge or attach across perspectives the server held back until the reviewer confirms exactly what they see. */
+export interface PerspectiveConfirmation {
+  pairs: AttributionConflictPair[];
+}
+
+/** Later confirmations replace earlier ones for the same op; the rest carry over. */
+export function mergeConfirmations(earlier: MergeConflictConfirmation[], later: MergeConflictConfirmation[]): MergeConflictConfirmation[] {
+  const byOp = new Map<string, MergeConflictConfirmation>();
+  for (const c of [...earlier, ...later]) byOp.set(c.opId ?? `${c.fromId}>${c.intoId}`, c);
+  return [...byOp.values()];
+}
+
+export function confirmationOf(pair: AttributionConflictPair): MergeConflictConfirmation {
+  return { fromId: pair.fromId, intoId: pair.intoId, ...(pair.opId ? { opId: pair.opId } : {}), from: pair.from, into: pair.into };
+}
+
 export interface Review {
   /** True while a decision is in flight or the displayed version is still being read. */
   busy: boolean;
   /** Operations the server says must be accepted too, with the selection that asked. */
   dependencies: { accept: string[]; missing: string[] } | null;
   conflict: ReviewConflict | null;
+  /** Set when something would blend different perspectives; nothing was applied. */
+  perspective: PerspectiveConfirmation | null;
+  /** Sends the held decision again with confirmations for exactly the pairs shown. */
+  confirmPerspective: () => void;
   error: string | null;
   retry: (() => void) | null;
   accept: (opIds: string[], includeDependencies?: boolean) => void;
@@ -22,7 +43,7 @@ export interface Review {
   discard: () => void;
   refreshReview: () => void;
   edit: (opId: string, input: Parameters<typeof api.editOperation>[2]) => void;
-  resolveMerge: (proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep") => void;
+  resolveMerge: (proposedNodeId: string, existingNodeId: string, decision: "merge" | "keep", confirm?: MergeConflictConfirmation) => void;
   dismiss: () => void;
 }
 
@@ -38,11 +59,12 @@ interface Outcome {
   busy: boolean;
   dependencies: { accept: string[]; missing: string[]; version: number } | null;
   conflict: ReviewConflict | null;
+  perspective: (PerspectiveConfirmation & { proceed: (confirmations: MergeConflictConfirmation[]) => void }) | null;
   error: string | null;
   retry: (() => void) | null;
 }
 
-const idle = (owner: string | null): Outcome => ({ owner, busy: false, dependencies: null, conflict: null, error: null, retry: null });
+const idle = (owner: string | null): Outcome => ({ owner, busy: false, dependencies: null, conflict: null, perspective: null, error: null, retry: null });
 
 /** Every write here follows an explicit click; nothing is applied optimistically. */
 export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[], onDone: (message: string) => Promise<void> | void): Review {
@@ -51,7 +73,12 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
   shown.current = proposalId;
 
   const run = useCallback(
-    async (owner: string, action: () => Promise<string>, asked?: { accept: string[]; version: number }) => {
+    async (
+      owner: string,
+      action: () => Promise<string>,
+      asked?: { accept: string[]; version: number },
+      proceed?: (confirmations: MergeConflictConfirmation[]) => void,
+    ) => {
       // A reply that arrives after another input started its own request is dropped.
       const settle = (patch: Partial<Outcome>) => setOutcome((now) => (now.owner === owner ? { ...now, busy: false, ...patch } : now));
       const reload = async (message: string) => {
@@ -70,6 +97,9 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
         if (e instanceof ApiError && e.code === "DEPENDENCY_REQUIRED" && asked) {
           const missing = (e.details.missing as Array<{ opId: string }> | undefined) ?? [];
           settle({ dependencies: { ...asked, missing: [...new Set(missing.map((m) => m.opId))] } });
+        } else if (e instanceof ApiError && e.code === "ATTRIBUTION_CONFLICT" && proceed) {
+          // Nothing was written; the reviewer decides whether to blend the perspectives.
+          settle({ perspective: { pairs: (e.details.pairs as AttributionConflictPair[] | undefined) ?? [], proceed } });
         } else if (e instanceof ApiError && e.status === 409) {
           // The graph or the review moved: reload and let the reviewer look again.
           const changed = e.code === "REVIEW_CHANGED" || e.code === "REVIEW_CONFLICT" || e.code === "ALREADY_DECIDED";
@@ -88,28 +118,45 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
 
   /** Starts a write against exactly the version on screen; does nothing while that is unknown. */
   const submit = useCallback(
-    (write: (id: string, precondition: { expectedReviewSeq: number }, idempotencyKey: string) => Promise<string>, accepting?: string[]) => {
+    (
+      write: (id: string, precondition: { expectedReviewSeq: number }, idempotencyKey: string) => Promise<string>,
+      accepting?: string[],
+      proceed?: (confirmations: MergeConflictConfirmation[]) => void,
+    ) => {
       if (!proposalId || version === null) return;
       const idempotencyKey = crypto.randomUUID();
       void run(
         proposalId,
         () => write(proposalId, { expectedReviewSeq: version }, idempotencyKey),
         accepting ? { accept: accepting, version } : undefined,
+        proceed,
       );
     },
     [proposalId, version, run],
   );
 
-  const accept = useCallback(
-    (opIds: string[], includeDependencies = false) => {
+  const acceptWith = useCallback(
+    (opIds: string[], includeDependencies: boolean, confirmations?: MergeConflictConfirmation[]) => {
       if (opIds.length === 0) return;
-      submit(async (id, precondition, idempotencyKey) => {
-        const result = await api.decide(id, { ...precondition, accept: opIds, includeDependencies, idempotencyKey });
-        return result.revision ? `Committed as rev ${result.revision.seq}.` : "Decision recorded.";
-      }, opIds);
+      submit(
+        async (id, precondition, idempotencyKey) => {
+          const result = await api.decide(id, {
+            ...precondition,
+            accept: opIds,
+            includeDependencies,
+            idempotencyKey,
+            ...(confirmations && confirmations.length > 0 ? { confirmMergeConflicts: confirmations } : {}),
+          });
+          return result.revision ? `Committed as rev ${result.revision.seq}.` : "Decision recorded.";
+        },
+        opIds,
+        // The same selection keeps what was already confirmed, so a chain reaches the end one confirmation at a time.
+        (confirm) => acceptWith(opIds, includeDependencies, mergeConfirmations(confirmations ?? [], confirm)),
+      );
     },
     [submit],
   );
+  const accept = useCallback((opIds: string[], includeDependencies = false) => acceptWith(opIds, includeDependencies), [acceptWith]);
 
   const reject = useCallback(
     (opIds: string[]) => {
@@ -151,11 +198,15 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
   );
 
   const resolveMerge = useCallback<Review["resolveMerge"]>(
-    (proposedNodeId, existingNodeId, decision) => {
-      submit(async (id, precondition, idempotencyKey) => {
-        await api.resolveMerge(id, { ...precondition, proposedNodeId, existingNodeId, decision }, idempotencyKey);
-        return "";
-      });
+    (proposedNodeId, existingNodeId, decision, confirm) => {
+      submit(
+        async (id, precondition, idempotencyKey) => {
+          await api.resolveMerge(id, { ...precondition, proposedNodeId, existingNodeId, decision, ...(confirm ? { confirm } : {}) }, idempotencyKey);
+          return "";
+        },
+        undefined,
+        (confirmations) => resolveMerge(proposedNodeId, existingNodeId, decision, confirmations[0]),
+      );
     },
     [submit],
   );
@@ -169,6 +220,13 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
     busy: mine.busy || version === null,
     dependencies,
     conflict: mine.conflict,
+    perspective: mine.perspective ? { pairs: mine.perspective.pairs } : null,
+    confirmPerspective: () => {
+      const held = mine.perspective;
+      if (!held) return;
+      setOutcome(idle(shown.current));
+      held.proceed(held.pairs.map(confirmationOf));
+    },
     error: mine.error,
     retry: mine.retry,
     accept,

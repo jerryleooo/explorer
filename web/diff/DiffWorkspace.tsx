@@ -16,6 +16,7 @@ import {
   visibilityTotals,
   type ViewportRect,
 } from "../../src/domain/diffVisibility";
+import { perspectiveOf } from "../../src/domain/attribution";
 import { focusView, indexGraph } from "../../src/domain/graph";
 import { fitBounds } from "../../src/domain/mapCamera";
 import type { Graph } from "../../src/domain/types";
@@ -514,7 +515,12 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               nameOf={(id) => data.proposal?.mergeTargets.find((n) => n.id === id)?.title ?? data.proposal?.graph.nodes.find((n) => n.id === id)?.title ?? nameOf(id)}
               onSelect={(id) => select({ kind: "node", id })}
               disabled={review.busy}
-              onResolve={(candidate, decision) => review.resolveMerge(candidate.proposedNodeId, candidate.existingNodeId, decision)}
+              perspectivesOf={(candidate) => {
+                const draft = data.proposal?.graph.nodes.find((n) => n.id === candidate.proposedNodeId);
+                const existing = data.proposal?.mergeTargets.find((n) => n.id === candidate.existingNodeId) ?? data.proposal?.graph.nodes.find((n) => n.id === candidate.existingNodeId);
+                return draft && existing ? { proposed: perspectiveOf(draft.claimAttribution), existing: perspectiveOf(existing.claimAttribution) } : null;
+              }}
+              onResolve={(candidate, decision, confirm) => review.resolveMerge(candidate.proposedNodeId, candidate.existingNodeId, decision, confirm)}
             />
           )}
           </>

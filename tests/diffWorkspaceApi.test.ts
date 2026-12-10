@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createPatch, seedSmall, seedSmallBase, smallB1 } from "../scripts/seed-diff-fixture.mjs";
 import { apiHarness, stable } from "./fixtures/apiHarness";
+import { postDecisionConfirmed } from "./fixtures/confirmMerge";
 
 describe("AC2: review sequences the workspace sends", () => {
   it("AC2: dependency prompt, idempotent retry, then both layers match #6", async () => {
@@ -58,7 +59,11 @@ describe("AC2: review sequences the workspace sends", () => {
 
     const reread = (await view(`input:${id}`)).inputReview!;
     expect(reread.seq).toBeGreaterThan(shown.seq);
-    const fresh = await api("POST", `/proposals/${id}/decisions`, { accept: "all", idempotencyKey: "v-new", expectedReviewSeq: reread.seq });
+    const fresh = await postDecisionConfirmed((body) => api("POST", `/proposals/${id}/decisions`, body), {
+      accept: "all",
+      idempotencyKey: "v-new",
+      expectedReviewSeq: reread.seq,
+    });
     expect(fresh.status).toBe(200);
   });
 });

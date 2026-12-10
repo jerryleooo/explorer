@@ -1,3 +1,4 @@
+import { formatPerspective } from "../../src/domain/attribution";
 import type { ReviewOp } from "./format";
 import type { Review } from "./useReview";
 
@@ -10,7 +11,7 @@ export function ReviewBar(props: {
   nameOf: (entityId: string) => string;
 }) {
   const { review, ops, selected } = props;
-  const { busy, dependencies, conflict, error, retry } = review;
+  const { busy, dependencies, conflict, perspective, error, retry } = review;
   const approvable = ops.filter((o) => !o.blocked).map((o) => o.op.id);
   const blocked = ops.filter((o) => o.blocked);
   const chosen = approvable.filter((id) => selected.has(id));
@@ -26,6 +27,34 @@ export function ReviewBar(props: {
             Accept with dependencies
           </button>
           <button type="button" className="btn small ghost" onClick={review.dismiss}>Cancel</button>
+        </div>
+      )}
+      {perspective && perspective.pairs.length > 0 && (
+        <div className="review-alert conflict" role="alertdialog" aria-label="Different perspectives" data-testid="perspective-confirmation">
+          <div className="stack">
+            <strong>Different perspectives. Nothing was applied.</strong>
+            {perspective.pairs.map((pair) => {
+              const attaches = pair.opId !== undefined && ops.find((o) => o.op.id === pair.opId)?.op.op.kind === "attach_source";
+              const candidate = pair.opId === undefined;
+              return (
+                <div key={`${pair.opId ?? ""}-${pair.fromId}-${pair.intoId}`} className="small">
+                  {props.nameOf(pair.fromId)} ({formatPerspective(pair.from)}) with {props.nameOf(pair.intoId)} ({formatPerspective(pair.into)}).{" "}
+                  {attaches || candidate
+                    ? "It will be attached as evidence with a different perspective; the existing node's perspective is unchanged."
+                    : "Merging blends them into Mixed; both originals stay in history."}
+                  {pair.reason !== "unconfirmed" && (
+                    <span className="muted"> {pair.reason === "chained" ? "An earlier step in this selection changed it." : "It changed since you looked."}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <button type="button" className="btn small primary" disabled={busy} onClick={review.confirmPerspective}>
+            {perspective.pairs.every((pair) => pair.opId === undefined || ops.find((o) => o.op.id === pair.opId)?.op.op.kind === "attach_source")
+              ? "Attach anyway"
+              : "Merge anyway (result: Mixed)"}
+          </button>
+          <button type="button" className="btn small ghost" onClick={review.dismiss}>Keep separate</button>
         </div>
       )}
       {conflict?.changed && (

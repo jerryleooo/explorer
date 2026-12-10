@@ -10,6 +10,7 @@ import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { D1Shim } from "./d1Shim";
 import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
 import { NodeSqliteDatabase } from "./nodeSqlite";
+import { acceptConfirmed, decideConfirmed, mergeConfirmed } from "./fixtures/confirmMerge";
 
 interface DriverFactory {
   name: string;
@@ -181,7 +182,7 @@ for (const driver of DRIVERS) {
         ).rejects.toSatisfy((err: unknown) => err instanceof UnprocessableError && err.code === "DEPENDENCY_REQUIRED");
 
         // Accept {E2->H (with includeDependencies -> pulls in E2), H update} and reject {Q->E1}
-        const decision = await repo.decideOperations(created.proposal.id, {
+        const decision = await decideConfirmed(repo, created.proposal.id, {
           accept: ["op-edge-e2-h", "op-update-h", "op-attach-e1"],
           reject: ["op-edge-q-e1"],
           includeDependencies: true,
@@ -352,7 +353,7 @@ for (const driver of DRIVERS) {
             { opId: "op-merge", kind: "merge_nodes", fromId: seed.e1.id, intoId: seed.h.id },
           ],
         });
-        await repo.decideOperations(mutPatch.proposal.id, { accept: "all", idempotencyKey: "k-ac4-mut" });
+        await decideConfirmed(repo, mutPatch.proposal.id, { accept: "all", idempotencyKey: "k-ac4-mut" });
         await repo.deleteNode(seed.r.id);
 
         const diff = await repo.diffRevisions(seqBeforeMutations, "head");
@@ -388,11 +389,11 @@ for (const driver of DRIVERS) {
         const repo = new SqlGraphRepository(ctx.db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
         const seed = await seedGraphA(repo);
         const created = await repo.createPatchProposal(buildInputBPatch(seed));
-        await repo.decideOperations(created.proposal.id, { accept: ["op-attach-e1"], idempotencyKey: "attach" });
+        await decideConfirmed(repo, created.proposal.id, { accept: ["op-attach-e1"], idempotencyKey: "attach" });
         const attached = (await repo.getHead()).seq;
         const [extra] = (await repo.getGraphAt(attached)).anchors;
 
-        await repo.mergeNodes(seed.e1.id, seed.h.id);
+        await mergeConfirmed(repo, seed.e1.id, seed.h.id);
         const merged = (await repo.getHead()).seq;
         await repo.deleteNode(seed.h.id);
         const deleted = (await repo.getHead()).seq;
@@ -823,10 +824,10 @@ for (const driver of DRIVERS) {
         const run = await setup();
         const created = await run.repo.createPatchProposal(buildInputBPatch(run.seed));
         const input = action === "accept" ? { accept: "all" as const, idempotencyKey: "k" } : { reject: ["op-edge-q-e1"], idempotencyKey: "k" };
-        const statements = await failEveryStatement(run, () => run.repo.decideOperations(created.proposal.id, input));
+        const statements = await failEveryStatement(run, () => decideConfirmed(run.repo, created.proposal.id, input));
         expect(statements).toBeGreaterThan(1);
         const after = await run.fingerprint();
-        expect((await run.repo.decideOperations(created.proposal.id, input)).replayed).toBe(true);
+        expect((await decideConfirmed(run.repo, created.proposal.id, input)).replayed).toBe(true);
         expect(await run.fingerprint()).toEqual(after);
         await expect(run.repo.decideOperations(created.proposal.id, { reject: ["op-update-h"], idempotencyKey: "k" })).rejects.toMatchObject({
           code: "IDEMPOTENCY_KEY_REUSED",
@@ -840,7 +841,7 @@ for (const driver of DRIVERS) {
         const send = () =>
           mode === "discard"
             ? run.repo.discardProposal(created.proposal.id)
-            : run.repo.acceptProposal(created.proposal.id, mode === "one node" ? ["node-e2-stable"] : undefined);
+            : acceptConfirmed(run.repo, created.proposal.id, mode === "one node" ? ["node-e2-stable"] : undefined);
         const { replayed: first, ...original } = await send();
         expect(first).toBeFalsy();
         const after = await run.fingerprint();
@@ -873,7 +874,7 @@ for (const driver of DRIVERS) {
         const request = mode === "changes" ? { ...buildInputBPatch(run.seed), idempotencyKey: "create" } : { operations: [], idempotencyKey: "create" };
         const { replayed: first, ...original } = await run.repo.createPatchProposal(structuredClone(request));
         expect(first).toBeFalsy();
-        if (mode === "changes") await run.repo.acceptProposal(original.proposal.id);
+        if (mode === "changes") await acceptConfirmed(run.repo, original.proposal.id);
         await run.repo.createNode({ type: "question", title: "head moves" });
         const before = await run.fingerprint();
         const { replayed, ...again } = await run.ctx.reopen().createPatchProposal(structuredClone(request));

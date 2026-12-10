@@ -487,6 +487,34 @@ export interface ConflictInfo {
   after: unknown;
 }
 
+/** What the user saw for one side of a cross-perspective merge or attach. */
+export interface PerspectiveView {
+  origin: ClaimOrigin;
+  speaker: string | null;
+}
+
+/** A user's explicit confirmation of a merge or attach across perspectives, bound to the pair and the attributions seen. */
+export interface MergeConflictConfirmation {
+  fromId: string;
+  intoId: string;
+  /** Required on decision requests and stored confirmations (the op it authorizes). */
+  opId?: string;
+  from: PerspectiveView;
+  into: PerspectiveView;
+}
+
+export type AttributionConflictReason = "unconfirmed" | "stale" | "chained";
+
+/** `from`/`into` are the attributions at the moment the op would apply (after every earlier op of the same request). */
+export interface AttributionConflictPair {
+  fromId: string;
+  intoId: string;
+  opId?: string;
+  from: PerspectiveView;
+  into: PerspectiveView;
+  reason: AttributionConflictReason;
+}
+
 export interface OpDecision {
   at: string;
   reviewLogId?: string;
@@ -495,6 +523,10 @@ export interface OpDecision {
   editedFrom?: unknown;
   reason?: string;
   legacy?: boolean;
+  /** The cross-perspective confirmation that authorizes this op (rewritten merge candidates). */
+  attributionConfirmation?: MergeConflictConfirmation;
+  /** Confirmations a refresh cleared because an attribution they were given for has since changed. */
+  attributionConfirmationHistory?: Array<MergeConflictConfirmation & { clearedAt: string }>;
 }
 
 export type PatchOp =
