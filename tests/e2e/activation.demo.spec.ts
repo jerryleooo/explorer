@@ -6,7 +6,7 @@
  * Part of `pnpm e2e:activation` (project "demo"); the server is started by playwright.activation.config.ts.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -182,6 +182,52 @@ test("V1 a symlink on the state path never lets a start or reset create or delet
     expect(readFileSync(`${outside}/keep.txt`, "utf8")).toBe("outside the repo");
   } finally {
     rmSync(link, { force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("V1 a plain dev workspace nested inside a marked demo directory is refused for reset and start; its database survives", async () => {
+  const dir = "node_modules/.tmp/e2e-demo-guard-nested";
+  const nested = `${dir}/plain-workspace`;
+  rmSync(dir, { recursive: true, force: true });
+  try {
+    const { prepareDemoDir, recordDemoDatabase } = await import("../../scripts/demoState.mjs");
+    prepareDemoDir(dir, { reset: false });
+    const migrated = spawnSync("pnpm", ["exec", "wrangler", "d1", "migrations", "apply", "DB", "--local", "-c", "wrangler.demo.jsonc", "--persist-to", dir], { encoding: "utf8", timeout: 90_000 });
+    expect(migrated.status, migrated.stderr).toBe(0);
+    recordDemoDatabase(dir);
+    const made = wranglerD1("wrangler.dev.jsonc", nested, "CREATE TABLE plain_keep (x TEXT); INSERT INTO plain_keep VALUES ('keep')");
+    expect(made.status, made.stderr).toBe(0);
+    for (const args of [["--reset"], []]) {
+      const res = spawnSync("node", ["scripts/demo.mjs", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, DEMO_STATE_DIR: dir, DEMO_PORT: "5390" } });
+      expect(res.status, `${args.join(" ")}: ${res.stdout}${res.stderr}`).toBe(2);
+      expect(res.stderr).toMatch(/unrecognised content/);
+    }
+    const kept = wranglerD1("wrangler.dev.jsonc", nested, "SELECT x FROM plain_keep");
+    expect(kept.status, kept.stderr).toBe(0);
+    expect(JSON.parse(kept.stdout)[0].results[0].x, "the nested plain database is intact").toBe("keep");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("V1 the trusted root is anchored to the repository: a node_modules/.tmp that is itself a symlink is refused", () => {
+  // Runs the guard in a throwaway copy of the scripts, so the real node_modules/.tmp is never moved.
+  const sandbox = mkdtempSync(join(tmpdir(), "explorer-demo-root-"));
+  const outside = mkdtempSync(join(tmpdir(), "explorer-demo-outside-"));
+  try {
+    mkdirSync(`${sandbox}/scripts`);
+    mkdirSync(`${sandbox}/node_modules`);
+    for (const f of ["demo.mjs", "demoState.mjs", "demoSeed.mjs"]) writeFileSync(`${sandbox}/scripts/${f}`, readFileSync(`scripts/${f}`));
+    symlinkSync(outside, `${sandbox}/node_modules/.tmp`);
+    for (const args of [[], ["--reset"]]) {
+      const res = spawnSync("node", ["scripts/demo.mjs", ...args], { cwd: sandbox, encoding: "utf8", timeout: 30_000, env: { ...process.env, DEMO_STATE_DIR: "node_modules/.tmp/state", DEMO_PORT: "5390" } });
+      expect(res.status, `${args.join(" ")}: ${res.stdout}${res.stderr}`).toBe(2);
+      expect(res.stderr).toMatch(/resolves to/);
+    }
+    expect(readdirSync(outside), "nothing was created through the symlinked root").toEqual([]);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   }
 });
