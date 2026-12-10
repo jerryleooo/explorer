@@ -69,11 +69,11 @@ The A2-semantic rows of the `api` table above are unchanged: still the labelled 
 - **The screen recording as a committed file.** `RECORD=1 pnpm e2e:activation --project browser` produces one locally under `test-results/`; it is not committed (binary, no publication decision; spec §3.5 gates publication on P-5).
 - **#29 items still to come:** slice 2 (competitor matrix), slice 3 (pilot measurement, self-host checklist). Gated: P-1…P-5.
 
-## Observations from the runs (product, not test, findings)
+## Observations from the runs (product, not test, findings; 1–2 as corrected in #52)
 
-1. **Map split by heading.** With input-1's `# Agent harness reliability` heading, the sidebar puts 1 node under "Agent harness reliability" and 8 under "General" (`A6-return.png`). A first-time user would expect one map. Not changed here: it belongs to #8 and is recorded as a gap.
-2. **Attribution decides de-duplication.** A repeated line becomes `attach_source` only when its attribution matches. When input-2 was a `mixed` conversation without a speaker on the question line, the question was proposed again as a new node (attribution `unknown`). The trail marks the user's lines with `Me:`; real transcripts often won't.
-3. **Shared ports and caches.** Dev servers running side by side must not share a Vite cache or a port (an observed race served the wrong entry); the activation projects now use their own cache directories (`EXPLORER_VITE_CACHE`) and ports.
+1. **No map split.** An earlier reading of `A6-return.png` (1 node under "Agent harness reliability", 8 under "General") was a misreading: the 1 node was the manual node A4 created with that domain. Structural-turn nodes all land in one map (domain `""`, shown as General); the conversation path derives no domain from a Markdown heading. The sample workspace therefore seeds its nodes with no domain, so everything stays in one map. Not blocking AC1.
+2. **Repeated line with different attribution → new node, flagged.** A repeated line from a source with a different attribution becomes a new `add_node` with `possibleDuplicateOf` and a merge candidate that the Diff Workspace offers. That is #9's designed rule (§4.5), not silent duplication. The browser run does not exercise the merge suggestion (optional per #52); the trail marks the user's lines with `Me:` so input-2 takes the `attach_source` path.
+3. **Shared ports and caches.** Dev servers running side by side must not share a Vite cache or a port (an observed race served the wrong entry); the activation projects now use their own cache directories (`EXPLORER_VITE_CACHE`) and ports (`E2E_ACTIVATION_PORT`, +1, +2).
 
 ## Verdict
 

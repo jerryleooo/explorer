@@ -1,4 +1,5 @@
 import type { GraphRepository } from "../../src/domain/repository";
+import { decideConfirmed } from "./confirmMerge";
 
 export interface TimelineSeqs {
   r1: number;
@@ -41,7 +42,7 @@ type Patch = Parameters<GraphRepository["createPatchProposal"]>[0];
 
 async function commit(repo: GraphRepository, key: string, operations: Patch["operations"], source?: Patch["source"]): Promise<number> {
   const created = await repo.createPatchProposal({ operations, source, idempotencyKey: key });
-  const decision = await repo.decideOperations(created.proposal.id, { accept: "all", includeDependencies: true, idempotencyKey: `${key}-accept` });
+  const decision = await decideConfirmed(repo, created.proposal.id, { accept: "all", includeDependencies: true, idempotencyKey: `${key}-accept` });
   if (!decision.revision) throw new Error(`${key} did not create a revision`);
   return decision.revision.seq;
 }

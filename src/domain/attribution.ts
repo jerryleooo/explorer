@@ -1,4 +1,4 @@
-import type { ClaimAttribution, ClaimBasis, ClaimOrigin, ExplorationNode, GenerationType, GraphEvent, SourceOrigin } from "./types";
+import type { ClaimAttribution, ClaimBasis, ClaimOrigin, ExplorationNode, GenerationType, GraphEvent, MergeConflictConfirmation, PerspectiveView, SourceOrigin } from "./types";
 
 export const SOURCE_ORIGIN_LABEL: Record<SourceOrigin, string> = {
   personal: "My thinking",
@@ -18,6 +18,12 @@ export const CLAIM_ORIGIN_LABEL: Record<ClaimOrigin, string> = {
 export function formatClaimAttribution(attr: ClaimAttribution): string {
   const base = CLAIM_ORIGIN_LABEL[attr.origin];
   return attr.speaker ? `${base} · ${attr.speaker}` : base;
+}
+
+/** How a perspective reads in a confirmation: "External · Analyst (SemiAnalysis)" or "My thinking". */
+export function formatPerspective(view: PerspectiveView): string {
+  const base = CLAIM_ORIGIN_LABEL[view.origin];
+  return view.speaker ? `${base} · ${view.speaker}` : base;
 }
 
 export const PERSPECTIVE_BUCKETS = ["personal", "external", "ai", "other"] as const; // other = mixed | unknown
@@ -166,4 +172,30 @@ export function originallyExtractedAs(events: readonly GraphEvent[]): ClaimAttri
     if (before && after?.basis === "human" && before.basis !== "human") return before;
   }
   return null;
+}
+
+/**
+ * True when merging (or attaching) these two claims would blend different perspectives: both origins are known and
+ * either differ (`mixed` against anything but `mixed` included) or both are `external` with distinct named speakers.
+ */
+export function attributionConflict(a: PerspectiveView, b: PerspectiveView): boolean {
+  if (a.origin === "unknown" || b.origin === "unknown") return false;
+  if (a.origin !== b.origin) return true;
+  return a.origin === "external" && a.speaker != null && b.speaker != null && a.speaker !== b.speaker;
+}
+
+export function perspectiveOf(attribution: { origin: ClaimOrigin; speaker?: string | null }): PerspectiveView {
+  return { origin: attribution.origin, speaker: attribution.speaker ?? null };
+}
+
+/** A confirmation authorizes exactly the pair, the op and the attributions the user was shown. */
+export function confirmationMatches(
+  confirmation: MergeConflictConfirmation | undefined,
+  pair: { fromId: string; intoId: string; opId?: string; from: PerspectiveView; into: PerspectiveView },
+): boolean {
+  if (!confirmation) return false;
+  if (confirmation.fromId !== pair.fromId || confirmation.intoId !== pair.intoId) return false;
+  if ((confirmation.opId ?? null) !== (pair.opId ?? null)) return false;
+  const same = (x: PerspectiveView, y: PerspectiveView) => x.origin === y.origin && (x.speaker ?? null) === (y.speaker ?? null);
+  return same(confirmation.from, pair.from) && same(confirmation.into, pair.into);
 }

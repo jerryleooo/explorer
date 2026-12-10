@@ -1,7 +1,7 @@
 {
   "label": "demo-seed",
   "note": "Hand-authored starting map for the sample workspace (pnpm demo): what a careful reader would have after accepting input-1-notes.md. Written as ordinary manual edits inside one exploration session titled 'demo-seed'; no AI proposal is accepted on anyone's behalf. Synthetic text, CC0.",
-  "domain": "Agent harness reliability",
+  "domain": "",
   "attribution": { "origin": "personal" },
   "nodes": [
     { "key": "q1", "type": "question", "title": "Why do long agent runs fail more often than short ones?" },
