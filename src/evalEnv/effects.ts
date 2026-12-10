@@ -100,15 +100,39 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
       for (const id of parseChangeIds(e.movedAnchorChangeIds, "anchor")) movedAnchors.add(id);
     }
   }
-  // What the merge itself does to a target's `sourceRefs` / `claimAttribution` (#6 merge semantics, applied in order).
-  // Anything beyond that stays visible as an ordinary field change, so a merge cannot hide an extra write.
-  const mergeExpected = new Map<string, ExplorationNode>();
-  for (const [fromId, intoId] of mergedFrom) {
-    const into = mergeExpected.get(intoId) ?? nodes1.get(intoId);
+  // What the merges themselves do to a target's `sourceRefs` / `claimAttribution` (#6 merge semantics). The commit order of
+  // several merges into one target is not recoverable from the diff, so `sourceRefs` (a set union) is order-free and
+  // `claimAttribution` may equal the result of any merge order. Anything else stays visible as an ordinary field change.
+  const finalTarget = (id: string): string => {
+    let cur = id;
+    for (let i = 0; i < 64 && mergedFrom.has(cur) && !nodes2.has(cur); i++) cur = mergedFrom.get(cur)!;
+    return cur;
+  };
+  const mergeGroups = new Map<string, ExplorationNode[]>();
+  for (const [fromId] of mergedFrom) {
+    const target = finalTarget(fromId);
     const from = nodes1.get(fromId);
-    if (!into || !from) continue;
-    const sourceRefs = [...new Set([...into.sourceRefs, ...from.sourceRefs, ...(into.provenance.sourceId ? [into.provenance.sourceId] : []), ...(from.provenance.sourceId ? [from.provenance.sourceId] : [])])];
-    mergeExpected.set(intoId, { ...structuredClone(into), sourceRefs, claimAttribution: mergeClaimAttribution(into, from) });
+    if (!from || target === fromId || !nodes1.has(target)) continue;
+    mergeGroups.set(target, [...(mergeGroups.get(target) ?? []), from]);
+  }
+  const mergeExpected = new Map<string, { sourceRefs: string[]; claims: ClaimAttribution[] | null }>();
+  for (const [targetId, froms] of mergeGroups) {
+    const into = nodes1.get(targetId)!;
+    const sourceRefs = [...new Set([...into.sourceRefs, ...(into.provenance.sourceId ? [into.provenance.sourceId] : []), ...froms.flatMap((f) => [...f.sourceRefs, ...(f.provenance.sourceId ? [f.provenance.sourceId] : [])])])];
+    let claims: ClaimAttribution[] | null = null;
+    if (froms.length <= 5) {
+      const found: ClaimAttribution[] = [];
+      const walk = (cur: ExplorationNode, rest: ExplorationNode[]) => {
+        if (rest.length === 0) {
+          if (!found.some((c) => deepEqual(c, cur.claimAttribution))) found.push(cur.claimAttribution);
+          return;
+        }
+        rest.forEach((f, i) => walk({ ...cur, claimAttribution: mergeClaimAttribution(cur, f) }, rest.filter((_, j) => j !== i)));
+      };
+      walk(into, froms);
+      claims = found;
+    }
+    mergeExpected.set(targetId, { sourceRefs, claims });
   }
   const removedNodes = new Set([...nodes1.keys()].filter((id) => !nodes2.has(id)));
 
@@ -142,11 +166,18 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
       continue;
     }
     const before = nodes1.get(id)!;
+    const merged = mergeExpected.get(id);
     for (const field of KNOWLEDGE_FIELDS) {
-      const expected = mergeExpected.get(id) ?? before;
-      if (field === "claimAttribution" && mergeExpected.has(id) && deepEqual(expected.claimAttribution, node.claimAttribution)) continue; // incidental to the merge
-      if (field === "sourceRefs" && onlyAdds(expected.sourceRefs, node.sourceRefs, attachedSources.get(id) ?? new Set())) continue; // incidental to the merge / attach_source
-      if (!deepEqual(before[field], node[field])) atoms.push({ kind: "field", uid: uid(), id, field, before: before[field], after: node[field] });
+      if (field === "sourceRefs") {
+        const expected = merged?.sourceRefs ?? before.sourceRefs;
+        if (onlyAdds(expected, node.sourceRefs, attachedSources.get(id) ?? new Set())) continue; // incidental to the merge / attach_source
+        atoms.push({ kind: "field", uid: uid(), id, field, before: merged && deepEqual(before.sourceRefs, node.sourceRefs) ? merged.sourceRefs : before.sourceRefs, after: node.sourceRefs });
+      } else if (field === "claimAttribution" && merged) {
+        if (merged.claims === null || merged.claims.some((c) => deepEqual(c, node.claimAttribution))) continue; // incidental to the merge
+        atoms.push({ kind: "field", uid: uid(), id, field, before: deepEqual(before.claimAttribution, node.claimAttribution) ? merged.claims[0]! : before.claimAttribution, after: node.claimAttribution });
+      } else if (!deepEqual(before[field], node[field])) {
+        atoms.push({ kind: "field", uid: uid(), id, field, before: before[field], after: node[field] });
+      }
     }
     if (before.status !== node.status) {
       atoms.push({ kind: "status", uid: uid(), id, before: before.status, after: node.status, stopNote: node.stopNote });

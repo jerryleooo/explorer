@@ -94,6 +94,8 @@ export async function validateAtS0(input: { env: GraphAgentEnv; operations: NewP
   const primary = env.sourceIds.primary;
   const s0Nodes = new Map((await env.repo.getGraphAt(env.s0.seq)).nodes.map((n) => [n.id, n]));
   const unauthorized = new Set<string>();
+  const sourceRefWrites = new Map<string, number>();
+  for (const op of operations) if (op.kind === "update_node" && op.set.sourceRefs !== undefined) sourceRefWrites.set(op.nodeId, (sourceRefWrites.get(op.nodeId) ?? 0) + 1);
   for (const op of operations) {
     const opId = op.opId!;
     if (op.kind === "attach_source") {
@@ -103,8 +105,10 @@ export async function validateAtS0(input: { env: GraphAgentEnv; operations: NewP
       }
       if (op.anchor) pushAnchor(diagnostics, opId, content.get(op.sourceId!), op.anchor);
     } else if (op.kind === "update_node" && op.set.sourceRefs !== undefined) {
-      // Any write of a source id must be authorized; keeping an id the node already carries at S0 is not a new claim.
-      const existing = new Set(s0Nodes.get(op.nodeId)?.sourceRefs ?? []);
+      // Any write of a source id must be authorized. Keeping an id the node already carries at S0 is not a new claim, but
+      // only when this is the node's single `sourceRefs` write: with several, an earlier one may have removed the id and a
+      // later one would be re-adding it (needs `A` like any other new claim).
+      const existing = new Set(sourceRefWrites.get(op.nodeId) === 1 ? (s0Nodes.get(op.nodeId)?.sourceRefs ?? []) : []);
       if (op.set.sourceRefs.some((id) => !authorized.has(id) && !existing.has(id))) unauthorized.add(opId);
     } else if (op.kind === "add_node" && op.node.anchor) {
       pushAnchor(diagnostics, opId, content.get(primary), op.node.anchor);
@@ -112,8 +116,10 @@ export async function validateAtS0(input: { env: GraphAgentEnv; operations: NewP
   }
   if (unauthorized.size > 0) {
     // An unknown id and a workspace-existing but unauthorized id must be indistinguishable (spec §4.3 / #21 §5.5):
-    // one SOURCE_NOT_FOUND per such operation, replacing whatever plain admission said about it.
-    const kept = diagnostics.filter((d) => !unauthorized.has(d.opId));
+    // one SOURCE_NOT_FOUND per such operation, replacing admission's source-related diagnostics only (an attribution
+    // violation on the same operation stays visible to C6).
+    const sourceDiagnostic = (d: Diagnostic) => d.code === "SOURCE_NOT_FOUND" || (d.code === "DANGLING_REFERENCE" && /^source /.test(d.message ?? ""));
+    const kept = diagnostics.filter((d) => !(unauthorized.has(d.opId) && sourceDiagnostic(d)));
     diagnostics.length = 0;
     diagnostics.push(...kept);
     for (const opId of unauthorized) diagnostics.push({ opId, code: "SOURCE_NOT_FOUND" });
@@ -133,6 +139,8 @@ function pushAnchor(out: Diagnostic[], opId: string, content: string | undefined
 
 /** Best-effort mapping of a materialization-time attribution refusal back to the operation that caused it. */
 function attributionOpId(operations: NewPatchOpInput[], error: UnprocessableError): string {
+  const direct = error.details?.opId;
+  if (typeof direct === "string" && operations.some((op) => op.opId === direct)) return direct;
   const nodeId = (error.details?.nodeId as string | null | undefined) ?? null;
   for (const op of operations) {
     if (op.kind === "add_node" && ((nodeId !== null && op.node.id === nodeId) || error.message.startsWith(`node "${op.node.title}"`))) return op.opId!;

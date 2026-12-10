@@ -95,8 +95,8 @@ interface Unit {
   cands: Atom[];
   /** Unit holds without consuming an atom (e.g. a selector satisfied by the node's own primary anchor). */
   fallback?: boolean;
-  /** Atom set always consumed together with this unit's atom (the node's primary anchor). */
-  extras?: Atom[];
+  /** The node's own primary anchor atoms: consumed with a matched node unit if nothing else claimed them (last, lowest priority). */
+  implicit?: Atom[];
   /** Fixed outcome of a non-atom check (`false` = unmet). */
   check?: boolean;
 }
@@ -112,15 +112,13 @@ function unitsOf(ctx: Ctx, spec: EffectSpec, required: boolean): Unit[] {
       const atom = id ? ctx.atoms.find((a) => a.kind === "node+" && a.id === id) : undefined;
       if (!atom || atom.kind !== "node+") return [unit(`no new node matches slot ${spec.slot}`, [])];
       const primary = ctx.atoms.filter((a) => a.kind === "anchor+" && a.primary && a.node === id);
-      const units = [unit(`no new node matches slot ${spec.slot}`, [atom], { extras: primary })];
+      const units = [unit(`no new node matches slot ${spec.slot}`, [atom], { implicit: primary })];
       if (spec.attribution) units.push(unit(`attribution of ${spec.slot} does not match`, [], { check: attributionMatches(spec.attribution, atom.node.claimAttribution) }));
       const nodeAnchors = ctx.atoms.filter(isAnchorAdded).filter((a) => a.node === id);
       for (const sel of spec.anchors ?? []) {
         const matches = (a: (typeof nodeAnchors)[number]) => anchorMatches(sel, { sourceId: sourceId(sel.source) }, a);
         units.push(
-          unit(`no anchor on ${spec.slot} covers ${sel.source}:${sel.lineStart}-${sel.lineEnd}`, nodeAnchors.filter((a) => !a.primary && matches(a)), {
-            fallback: nodeAnchors.some((a) => a.primary && matches(a)),
-          }),
+          unit(`no anchor on ${spec.slot} covers ${sel.source}:${sel.lineStart}-${sel.lineEnd}`, nodeAnchors.filter(matches), { fallback: nodeAnchors.some((a) => a.primary && matches(a)) }),
         );
       }
       return units;
@@ -179,47 +177,49 @@ interface Evaluation {
   score: number;
 }
 
-/** Maximum bipartite matching (Kuhn). Units are tried in order and never lose a match once made, so required units keep priority. */
-function matchUnits(units: Unit[]): Map<Unit, Atom> {
-  const owner = new Map<string, Unit>();
-  const matched = new Map<Unit, Atom>();
-  const augment = (u: Unit, seen: Set<string>): boolean => {
+/** Maximum bipartite matching (Kuhn). Units are tried in order and never lose a match once made, so earlier units keep priority. */
+class Matching {
+  private readonly owner = new Map<string, Unit>();
+  readonly matched = new Map<Unit, Atom>();
+
+  private augment(u: Unit, seen: Set<string>): boolean {
     for (const atom of u.cands) {
       if (seen.has(atom.uid)) continue;
       seen.add(atom.uid);
-      const holder = owner.get(atom.uid);
-      if (!holder || augment(holder, seen)) {
-        owner.set(atom.uid, u);
-        matched.set(u, atom);
+      const holder = this.owner.get(atom.uid);
+      if (!holder || this.augment(holder, seen)) {
+        this.owner.set(atom.uid, u);
+        this.matched.set(u, atom);
         return true;
       }
     }
     return false;
-  };
-  for (const u of units) if (u.check === undefined) augment(u, new Set());
-  return matched;
+  }
+
+  add(units: Unit[]): void {
+    for (const u of units) if (u.check === undefined) this.augment(u, new Set());
+  }
 }
 
 function evaluate(ctx: Ctx, required: EffectSpec[], permitted: EffectSpec[]): Evaluation {
   const units = [...required.flatMap((spec) => unitsOf(ctx, spec, true)), ...permitted.flatMap((spec) => unitsOf(ctx, spec, false))];
-  const matched = matchUnits(units);
-  const taken = new Set([...matched.values()].map((a) => a.uid));
-  const consumed: Atom[] = [...matched.values()];
+  const m = new Matching();
+  m.add(units);
+  // Primary anchors are claimed last: a selector or `source_attached` that needs one wins, otherwise a matched node takes it.
+  const implicit: Unit[] = [];
+  for (const u of units) {
+    if (!u.implicit || !m.matched.has(u)) continue;
+    for (const atom of u.implicit) implicit.push({ spec: u.spec, required: u.required, reason: "", cands: [atom] });
+  }
+  m.add(implicit);
+  const consumed: Atom[] = [...m.matched.values()];
   let consumedRequired = 0;
   const unmet: Unmet[] = [];
-  for (const u of units) {
-    const atom = matched.get(u);
-    let ok = u.check ?? (atom !== undefined || u.fallback === true);
+  for (const u of [...units, ...implicit]) {
+    const atom = m.matched.get(u);
     if (atom && u.required) consumedRequired += 1;
-    if (atom && u.extras) {
-      for (const extra of u.extras) {
-        if (taken.has(extra.uid)) continue;
-        taken.add(extra.uid);
-        consumed.push(extra);
-        if (u.required) consumedRequired += 1;
-      }
-    }
-    if (u.check === false) ok = false;
+    if (u.reason === "") continue; // implicit units are never unmet
+    const ok = u.check ?? (atom !== undefined || u.fallback === true);
     if (!ok && u.required) unmet.push({ spec: u.spec, reason: u.reason });
   }
   return { consumedRequired, consumed, unmet, score: consumed.length };

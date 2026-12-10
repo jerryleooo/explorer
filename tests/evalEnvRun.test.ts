@@ -6,6 +6,9 @@ import { lintSuite } from "../src/evalEnv/lint";
 import { scoreEffects } from "../src/evalEnv/score";
 import type { Atom } from "../src/evalEnv/effects";
 import { changedTables, tableHashes } from "../src/evalEnv/snapshot";
+import { extractAtoms } from "../src/evalEnv/effects";
+import { mergeClaimAttribution } from "../src/domain/patch";
+import type { ExplorationNode, GraphDiff } from "../src/domain/types";
 import { SCRIPTED_AGENTS, findAgent, renameTempIds, runConfigFor } from "../src/evalEnv/agents";
 import type { DriverName } from "../src/evalEnv/drivers";
 import { GraphAgentEnv } from "../src/evalEnv/env";
@@ -364,4 +367,91 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
     const { errors } = await lintSuite(dir);
     expect(errors.some((e) => /cross-domain-link: scripted:oracle does not pass its own case/.test(e))).toBe(true);
   }, 120_000);
+
+  it("round 2: removing an S0 source id and adding it back in a later write needs A", async () => {
+    const { verdict } = await verdictOf("source-ref-proven", (refs) => ({
+      kind: "patch",
+      operations: [
+        { opId: "u1", kind: "update_node", nodeId: refs["@n:e"], set: { sourceRefs: [] } },
+        { opId: "u2", kind: "update_node", nodeId: refs["@n:e"], set: { sourceRefs: [refs["@s:design"]] }, dependsOn: ["u1"] },
+      ],
+    }));
+    expect(verdict).toMatchObject({ status: "invalid", diagnostics: [{ opId: "u2", code: "SOURCE_NOT_FOUND" }] });
+  });
+
+  it("round 2: the attribution diagnostic names the offending op even when an earlier node has the same title", async () => {
+    const { verdict } = await verdictOf("cross-domain-link", () => ({
+      kind: "patch",
+      operations: [
+        { opId: "good", kind: "add_node", node: { id: "tmp-1", type: "finding", title: "Same title", generationType: "ai_generated", claimAttribution: { origin: "ai" } } },
+        { opId: "bad", kind: "add_node", node: { id: "tmp-2", type: "finding", title: "Same title", generationType: "ai_generated", claimAttribution: { origin: "personal" } } },
+      ],
+    }));
+    expect(verdict).toMatchObject({ status: "invalid", diagnostics: [{ opId: "bad", code: "ATTRIBUTION_NOT_ALLOWED" }] });
+  });
+
+  it("round 2: an unknown source on the same op does not hide its attribution violation from C6", async () => {
+    const { verdict, g } = await verdictOf("cross-domain-link", (refs) => ({
+      kind: "patch",
+      operations: [{ opId: "u1", kind: "attach_source", nodeId: refs["@n:x"], sourceId: "no-such-source", anchor: { lineStart: 1, lineEnd: 1, quote: "x" }, claimAttribution: { origin: "personal" } }],
+    }));
+    expect(verdict!.diagnostics.map((d) => d.code).sort()).toEqual(["ATTRIBUTION_NOT_ALLOWED", "SOURCE_NOT_FOUND"]);
+    expect(g.gates.find((x) => x.id === "C6")!.passed).toBe(false);
+  });
+
+  it("round 2: a primary anchor and an explicit anchor are assigned jointly, whatever the atom order", () => {
+    const node = { kind: "node+", uid: "n", id: "t1", node: { type: "finding", title: "T", domain: "" } } as unknown as Atom;
+    const anchor = (uid: string, primary: boolean, line: number): Atom =>
+      ({ kind: "anchor+", uid, id: uid, node: "t1", source: "S", lineStart: line, lineEnd: line, attribution: { origin: "personal" }, primary }) as Atom;
+    const expectedWith = (bucket: "required" | "permitted") =>
+      ({
+        strictScope: true,
+        forbidden: [],
+        outcome: ["patch"],
+        required: bucket === "required"
+          ? [{ effect: "node_added", slot: "s", match: { type: "finding" }, anchors: [{ source: "@s", lineStart: 1, lineEnd: 2 }] }, { effect: "source_attached", node: "$s", anchor: { source: "@s", lineStart: 2, lineEnd: 2, match: "exact" } }]
+          : [{ effect: "node_added", slot: "s", match: { type: "finding" } }],
+        permitted: bucket === "permitted" ? [{ effect: "source_attached", node: "$s", anchor: { source: "@s", lineStart: 1, lineEnd: 2 } }] : [],
+      }) as never;
+    for (const bucket of ["required", "permitted"] as const) {
+      const results = [
+        scoreEffects({ refs: { "@s": "S" }, atoms: [node, anchor("p", true, 1), anchor("e", false, 2)], expected: expectedWith(bucket) }),
+        scoreEffects({ refs: { "@s": "S" }, atoms: [node, anchor("e", false, 2), anchor("p", true, 1)], expected: expectedWith(bucket) }),
+      ].map((r) => ({ fn: r.fn, fp: r.fp, tp: r.tp }));
+      expect(results[0], bucket).toEqual(results[1]);
+      expect(results[0]!.fn, bucket).toBe(0);
+      expect(results[0]!.fp, bucket).toBe(0);
+    }
+  });
+
+  describe("merge-implied field changes", () => {
+    const mk = (id: string, speaker: string, sourceRefs: string[] = []): ExplorationNode =>
+      ({ id, type: "claim", title: id, body: "", domain: "", status: "open", stopNote: null, confidence: null, sourceRefs, frontier: null, provenance: { generationType: "human", sourceId: null, anchor: null }, claimAttribution: { origin: "personal", speaker, evidence: null } }) as unknown as ExplorationNode;
+    const state = (nodes: ExplorationNode[]) => ({ nodes, edges: [], anchors: [] });
+    const merged = (from: string, into: string) => ({ entityType: "node", kind: "merged", entityId: from, mergedInto: into, repointedEdgeChangeIds: [], movedAnchorChangeIds: [] });
+    const diffOf = (...entries: unknown[]) => ({ entries }) as unknown as GraphDiff;
+    const fieldAtoms = (atoms: Atom[]) => atoms.filter((a) => a.kind === "field").map((a) => (a as { field: string }).field);
+
+    it("writing a merge's implied sourceRefs increment back to the S1 value is still an atom", () => {
+      const s1 = state([mk("d1", "T"), mk("d2", "D", ["srcB"])]);
+      const s2 = state([mk("d1", "T")]); // sourceRefs rolled back to []; claim differs from a plain merge too
+      const atoms = extractAtoms(s1 as never, s2 as never, diffOf(merged("d2", "d1")));
+      expect(fieldAtoms(atoms)).toContain("sourceRefs");
+    });
+
+    it("a chained merge into one target is accepted in either merge order", () => {
+      const d1 = mk("d1", "Target");
+      const d2 = mk("d2", "D2");
+      const x = mk("x", "X");
+      const viaXFirst = mergeClaimAttribution({ ...d1, claimAttribution: mergeClaimAttribution(d1, x) }, d2);
+      const viaD2First = mergeClaimAttribution({ ...d1, claimAttribution: mergeClaimAttribution(d1, d2) }, x);
+      for (const claim of [viaXFirst, viaD2First]) {
+        const s2 = state([{ ...d1, claimAttribution: claim }]);
+        const atoms = extractAtoms(state([d1, d2, x]) as never, s2 as never, diffOf(merged("d2", "d1"), merged("x", "d1")));
+        expect(fieldAtoms(atoms)).toEqual([]);
+      }
+      const other = state([{ ...d1, claimAttribution: { origin: "personal", speaker: "Somebody else", evidence: null } }]);
+      expect(fieldAtoms(extractAtoms(state([d1, d2, x]) as never, other as never, diffOf(merged("d2", "d1"), merged("x", "d1"))))).toContain("claimAttribution");
+    });
+  });
 });
