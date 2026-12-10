@@ -1,0 +1,149 @@
+{
+  "spec": "activation.app.spec.ts",
+  "steps": [
+    {
+      "step": "A0",
+      "status": "pass",
+      "evidence": {
+        "nodes": 0,
+        "headSeq": 0
+      }
+    },
+    {
+      "step": "A1",
+      "status": "pass",
+      "evidence": {
+        "proposalId": "3855f3c5-e5e2-49d6-9b6e-32ded2f51a2e",
+        "revisionSeq": 1,
+        "acceptedNodes": 5,
+        "addNodeOps": 5
+      }
+    },
+    {
+      "step": "A2-structural",
+      "status": "pass",
+      "evidence": {
+        "proposalId": "9e61ced6-0edc-4bc7-b2b7-0c7fd7c3cecd",
+        "revisionSeq": 2,
+        "existingNodeId": "40218f01-172d-4e28-89e7-805c5c6cc81e",
+        "attachSourceOps": 1,
+        "edgesToExistingNode": 2,
+        "draftEntriesOnExistingNode": [
+          "anchor:added",
+          "edge:added",
+          "edge:added"
+        ],
+        "committedEntriesOnExistingNode": [
+          "anchor:added",
+          "edge:added",
+          "edge:added"
+        ]
+      }
+    },
+    {
+      "step": "A2-semantic",
+      "status": "pass",
+      "evidence": {
+        "label": "contract fixture — not a model run",
+        "path": "#6 typed patch (POST /patches)",
+        "proposalId": "c3f9c109-b538-4bd3-9451-daedf26ebac1",
+        "revisionSeq": 3,
+        "nodeId": "40218f01-172d-4e28-89e7-805c5c6cc81e",
+        "set": {
+          "status": "validated",
+          "confidence": 0.75
+        }
+      }
+    },
+    {
+      "step": "A2-semantic via #9 AI producer",
+      "status": "pending",
+      "evidence": {
+        "reason": "#9 producer output (src/conversation/patchFromOutput.ts) has no semantic update op on main; provider smoke also needs P-1"
+      },
+      "pendingOn": "#9 (https://github.com/jerryleooo/explorer/issues/9), gate P-1"
+    },
+    {
+      "step": "A3",
+      "status": "pass",
+      "evidence": {
+        "proposalId": "c0e37bb3-0812-4b7d-8574-f7ddcf2418af",
+        "revisionSeq": 4,
+        "edited": "9c2812a6-66c0-4c4d-acec-a1289f148ef6",
+        "rejected": {
+          "opId": "d719fe3f-8d2e-4a41-8bb5-4b19c737ad96",
+          "kind": "attach_source"
+        },
+        "statuses": [
+          "rejected",
+          "accepted",
+          "accepted",
+          "accepted"
+        ]
+      }
+    },
+    {
+      "step": "A4",
+      "status": "pass",
+      "evidence": {
+        "manualRevisions": [
+          {
+            "seq": 6,
+            "kind": "manual",
+            "actorType": "human"
+          },
+          {
+            "seq": 5,
+            "kind": "manual",
+            "actorType": "human"
+          }
+        ]
+      }
+    },
+    {
+      "step": "A5",
+      "status": "pass",
+      "evidence": {
+        "frontierNodeId": "f06e6b18-885f-4509-850d-70e7b5510038",
+        "nextAction": "Run the 40 logged runs with tool output truncated at 2,000 characters",
+        "revisionSeq": 7
+      }
+    },
+    {
+      "step": "A6",
+      "status": "pass",
+      "evidence": {
+        "cursorBefore": 7,
+        "head": 8,
+        "sinceLastVisitEntries": 1,
+        "cursorAfterAck": 8
+      }
+    },
+    {
+      "step": "A7-export",
+      "status": "pass",
+      "evidence": {
+        "bytes": 37454,
+        "valid": true,
+        "level": "structural",
+        "counts": {
+          "nodes": 9,
+          "draftNodes": 0,
+          "edges": 8,
+          "draftEdges": 0,
+          "revisions": 9,
+          "proposals": 4,
+          "sources": 4
+        }
+      }
+    },
+    {
+      "step": "A7-restore",
+      "status": "pending",
+      "evidence": {
+        "reason": "restore/import of an archive is #16 Phase B, not on main"
+      },
+      "pendingOn": "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)"
+    }
+  ]
+}

@@ -7,7 +7,8 @@
 import { defineConfig } from "@playwright/test";
 
 const state = "node_modules/.tmp/e2e-app-d1";
-const port = 5198;
+/** Fixed by default; E2E_APP_PORT moves it when another checkout is already serving app specs on 5198. */
+const port = Number(process.env.E2E_APP_PORT ?? 5198);
 
 export default defineConfig({
   testDir: "tests/e2e",
