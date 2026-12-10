@@ -1839,3 +1839,67 @@ ol.plain {
   z-index: 40;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
 }
+
+/* Ask turns: verified quotes, labelled scopes (#9 §5.2). Colour is never the only signal; every scope has a text label. */
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.answer-label {
+  align-self: flex-start;
+  margin: 0;
+}
+.quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--t-evidence);
+  background: var(--surface);
+  border-radius: 0 6px 6px 0;
+}
+.quote blockquote {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.quote figcaption {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.quote-related {
+  border-left-style: dotted;
+  border-left-color: var(--muted);
+}
+.quote-conflict {
+  border-left-color: var(--e-contradicts);
+}
+.quote-draft {
+  border-left-style: dashed;
+  border-left-color: var(--t-experiment);
+}
+.answer-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+}
+.answer-inference p,
+.answer-unknown {
+  margin: 4px 0;
+  font-style: italic;
+}
+.answer-related {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.answer-report summary {
+  cursor: pointer;
+}
+.origin-ai {
+  border-color: var(--t-hypothesis);
+}

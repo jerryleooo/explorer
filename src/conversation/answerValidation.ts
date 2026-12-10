@@ -1,9 +1,12 @@
-import type { ClaimAttribution, NodeStatus } from "../domain/types";
+import type { ClaimAttribution } from "../domain/types";
 import { termFrequencies } from "../retrieval/tokenize";
 import type { RetrievedEdge, RetrievedNode } from "../retrieval/types";
 import type { AnswerCitationOutput, AnswerOutput } from "./answerContract";
 import { RuntimeAnswerOutputSchema } from "./answerContract";
+import type { AnswerReport, CitedPlace, CitationVerdict, ConflictGroup, DraftQuote, ReportedCitation, ServedSegment, ValidatedAnswer, VerifiedQuote } from "./answerTypes";
 import { ProducerError } from "./errors";
+
+export type { AnswerReport, ConflictGroup, DraftQuote, ReportedCitation, ServedSegment, ValidatedAnswer, VerifiedQuote } from "./answerTypes";
 
 /**
  * Answer validation (#9 §5.2). A segment is shown as "from your map" only when its cited passage is found, verbatim and
@@ -21,29 +24,6 @@ const DRAFT_MAX_ITEMS = 20;
 const DRAFT_MAX_CHARS = 8000;
 
 // ------------------------------------------------------------------ evidence set
-
-export type CitedPlace = "title" | "body" | "evidence";
-
-export interface VerifiedQuote {
-  nodeId: string;
-  nodeTitle: string;
-  where: CitedPlace;
-  anchorId: string | null;
-  /** The stored passage, verbatim. */
-  text: string;
-  lines: { start: number; end: number } | null;
-  source: { id: string; name: string } | null;
-  attribution: { origin: ClaimAttribution["origin"]; speaker: string | null };
-  status: NodeStatus;
-}
-
-export interface DraftQuote extends Omit<VerifiedQuote, "status" | "where" | "anchorId" | "lines" | "source"> {
-  where: "title" | "body";
-  proposalId: string;
-  reviewSeq: number;
-  opId: string;
-  draftId: string;
-}
 
 /** One stored field the model could see: the passages (whole text, then complete sentences) it may be quoted as. */
 interface Unit {
@@ -178,51 +158,6 @@ export function questionParts(question: string): string[] {
 }
 
 // ------------------------------------------------------------------ the validated answer
-
-export type CitationVerdict = "kept" | "stripped" | "downgraded";
-
-export interface ReportedCitation {
-  segment: number;
-  nodeId: string;
-  where: string;
-  verdict: CitationVerdict;
-  /** Why a citation was not kept as retrieved. */
-  reason?: "unknown_node" | "not_shown" | "not_in_evidence_set" | "passage_not_found" | "text_not_verbatim" | "not_relevant" | "draft_changed";
-  relevance?: { ok: boolean; matched: string[] };
-}
-
-export type ServedSegment =
-  | { kind: "retrieved"; quote: VerifiedQuote }
-  | { kind: "related"; quote: VerifiedQuote; reason: string }
-  | { kind: "draft"; quote: DraftQuote }
-  | { kind: "inference"; text: string; quotes: VerifiedQuote[] }
-  | { kind: "unknown"; text: string; origin: "coverage" | "model" | "none" };
-
-export interface ConflictGroup {
-  /** The cited claim the disagreement is about. */
-  about: string;
-  edgeId: string;
-  quote: VerifiedQuote;
-}
-
-export interface AnswerReport {
-  citations: ReportedCitation[];
-  modelCoverage: string | null;
-  coverage: "answered" | "partial" | "none";
-  parts: Array<{ part: string; covered: boolean }>;
-  stripped: Array<{ segment: number; reason: string }>;
-  conflictsAdded: number;
-  draftSnapshot: Array<{ proposalId: string; reviewSeq: number; opId: string; draftId: string; digest: string }>;
-}
-
-export interface ValidatedAnswer {
-  answerer: "ai" | "retrieval";
-  label: string | null;
-  coverage: "answered" | "partial" | "none";
-  segments: ServedSegment[];
-  conflicts: ConflictGroup[];
-  report: AnswerReport;
-}
 
 interface Resolved {
   quote: VerifiedQuote;
