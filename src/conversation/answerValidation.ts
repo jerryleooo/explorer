@@ -278,6 +278,26 @@ const CLAUSE_CUT = /[,;，；]/;
 const PHRASE_BREAK = new Set(["found", "reported", "report", "reports", "showed", "shows", "said", "says", "noted", "that", "put", "puts", "covered", "reached", "with", "and", "but", "while", "because", "although", "which", "where", "stated", "states", "estimated", "measured", "saw", "had", "has", "have", "finds", "finding", "study", "survey", "analysis", "found"]);
 /** A number that is a change, not a level: "12% lower", "fell by 4%", "up from". */
 const RELATIVE_AFTER = new Set(["lower", "higher", "less", "more", "fewer", "greater", "smaller", "larger", "points", "point", "pp", "increase", "decrease", "drop", "rise", "growth", "change", "improvement", "reduction", "reduced", "increased", "decreased", "better", "worse", "below", "above"]);
+/**
+ * What may stand before a figure that states a level: the measure itself, a copula or preposition, an attribution ("the report
+ * found"), a date. Anything else ("we want", "assuming", "ideally", "unless", "rumor has it", "估计", "希望") is a mood or a
+ * qualifier the validator does not understand, so the figure is not taken as the measured level.
+ */
+const LEVEL_WORDS = new Set(["the", "a", "an", "in", "for", "during", "of", "at", "by", "from", "to", "on", "as", "that", "this", "was", "were", "is", "are", "be", "been", "report", "reports", "reported", "put", "puts", "found", "finds", "showed", "shows", "show", "measured", "recorded", "noted", "stated", "according", "study", "survey", "data", "analysis", "average", "overall", "annual", "yearly", "monthly", "total", "current", "final", "stood", "fell", "rose", "hit", "remained", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "q1", "q2", "q3", "q4"]);
+const CJK_LEVEL_TEXT = /报告|数据|显示|表明|统计|全年|平均|整体|当前|目前|达到|约为|大约|仅为|根据|据|为|是|达|占|约|的|在|中|该|此|年|月|日|度|季/g;
+
+function isLevelLead(before: string, askedWords: ReadonlySet<string>): boolean {
+  if (/\p{Script=Han}/u.test(before)) {
+    const keep = new Set(askedWords);
+    const rest = before.replace(YEAR_RE, " ").replace(/[\d\s.,，。；;:：%（）()\-]/g, "").replace(CJK_LEVEL_TEXT, "");
+    return [...rest].every((ch) => keep.has(ch));
+  }
+  return (before.match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => {
+    const word = w.toLowerCase();
+    return /^\d/.test(word) || LEVEL_WORDS.has(word) || LINKING.has(word) || askedWords.has(word) || [...termSet(word)].some((t) => askedWords.has(t));
+  });
+}
+
 /** Before a figure: bounds, changes, targets and hypotheticals, which are not the measured level. */
 const CJK_NOT_A_LEVEL = /超过|超出|低于|高于|不到|不足|至少|最高|最低|最多|最少|下降|上升|增长|减少|提高|降低|同比|环比|目标|预计|预期|预测|计划|假设|如果|不超过|大于|小于/;
 const ENGLISH_NOT_A_LEVEL = /\b(?:target(?:s|ed|ing)?|goal|aims?|aimed|forecast|projected|expected|predicted|planned|budget(?:ed)?|would|could|should|might|if|whether|hope[sd]?|wish(?:es|ed)?)\b/i;
@@ -301,6 +321,7 @@ function statesRate(question: string, passage: string): boolean {
   // measure the number belongs to, so a conversion rate in a churn report is not a churn rate.
   const headWord = /([\p{L}\p{N}-]+)\s+(?:rate|percentage|proportion)\b/iu.exec(question.replace(YEAR_RE, " "))?.[1]?.toLowerCase() ?? null;
   const head = headWord && !/^(?:the|a|an|of|what|was|were|is|are|did|does|do|this|that|its|their|our)$/.test(headWord) ? termSet(headWord) : new Set<string>();
+  const askedWords = new Set<string>([...(question.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []), ...[...question].filter((ch) => /\p{Script=Han}/u.test(ch))]);
   const holdsAll = (text: string) => {
     const have = termSet(text);
     return distinct.every((t) => have.has(t));
@@ -327,10 +348,10 @@ function statesRate(question: string, passage: string): boolean {
       // A level is stated with "为/是/达到/占" right before it; bounds, changes, targets and hypotheticals are not the rate.
       const lead = beforeText.trimEnd().split(/[，。；,;]/).pop() ?? "";
       const tail = (afterText.split(/[，。；,;]/)[0] ?? "").replace(YEAR_RE, " ").replace(/[年月日（）()\s的时中]/g, "");
-      if (/(?:为|是|达到|达|占)$/.test(lead) && !CJK_NOT_A_LEVEL.test(beforeText) && !/^(?:以上|以下|以内)/.test(afterText) && tail === "" && holdsAll(lead)) return true;
+      if (/(?:为|是|达到|达|占)$/.test(lead) && !CJK_NOT_A_LEVEL.test(beforeText) && isLevelLead(beforeText, askedWords) && !/^(?:以上|以下|以内)/.test(afterText) && tail === "" && holdsAll(lead)) return true;
       continue;
     }
-    if (/\bas\s+(?:high|low|much|many|great|large|small)\s+as\s*$/i.test(beforeText) || ENGLISH_NOT_A_LEVEL.test(beforeText) || /\bmay\b/.test(beforeText)) continue;
+    if (/\bas\s+(?:high|low|much|many|great|large|small)\s+as\s*$/i.test(beforeText) || ENGLISH_NOT_A_LEVEL.test(beforeText) || /\bmay\b/.test(beforeText) || !isLevelLead(beforeText, askedWords)) continue;
     const raw = beforeText.split(/\s+/).filter(Boolean);
     if (raw.length && RELATIVE_BEFORE.has(clean(raw[raw.length - 1]!))) continue;
     if (raw.length > 1 && clean(raw[raw.length - 1]!) === "to" && clean(raw[raw.length - 2]!) === "up") continue;

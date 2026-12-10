@@ -130,7 +130,9 @@ describe("answer validation (§5.2)", () => {
     }
     const q = "What was the onboarding churn rate in 2025?";
     expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts; publication of the churn rate is pending.", "Report")).toBe(false);
-    expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts and put the churn rate at 12%.", "Report")).toBe(true);
+    // An unrelated clause before the figure ("covered 90% of cohorts and") is not understood, so the figure is not taken as the level: Unknown, shown as related context.
+    expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts and put the churn rate at 12%.", "Report")).toBe(false);
+    expect(supplies(q, "The report put the onboarding churn rate at 12% in 2025.", "Report")).toBe(true);
     expect(supplies("What share of new users skip the tour?", "40% of new users skip the tour.", "Tour")).toBe(true);
   });
 
@@ -205,6 +207,15 @@ describe("answer validation (§5.2)", () => {
     expect(supplies(e, "In May the 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
     const q = "2025 年新用户流失率是多少？";
     for (const bad of ["2025 年新用户流失率的目标是在年底前达到 12%。", "如果 2025 年新用户流失率为 12%。", "假设 2025 年新用户流失率为 12%。"]) expect(supplies(q, bad, "流失"), bad).toBe(false);
+  });
+
+  it("a level needs a plain lead: only the measure, a copula or preposition, an attribution or a date may stand before the figure", () => {
+    const e = "What was the onboarding churn rate in 2025?";
+    for (const bad of ["We want the 2025 onboarding churn rate to be 12%.", "Assuming the 2025 onboarding churn rate was 12%.", "Suppose the 2025 onboarding churn rate was 12%.", "Ideally the 2025 onboarding churn rate is 12%.", "Unless the 2025 onboarding churn rate is 12%.", "Rumor has it the 2025 onboarding churn rate is 12%.", "The 2025 onboarding churn rate is rumored to be 12%.", "Analysts expect the 2025 onboarding churn rate at 12%."]) expect(supplies(e, bad, "Report"), bad).toBe(false);
+    for (const good of ["The 2025 onboarding churn rate was 12%.", "According to the report, the 2025 onboarding churn rate was 12%.", "In March 2025 the onboarding churn rate was 12%."]) expect(supplies(e, good, "Report"), good).toBe(true);
+    const q = "2025 年新用户流失率是多少？";
+    for (const bad of ["我们希望 2025 年新用户流失率为 12%。", "力争 2025 年新用户流失率为 12%。", "假如 2025 年新用户流失率为 12%。", "若 2025 年新用户流失率为 12%。", "2025 年新用户流失率将为 12%。", "2025 年新用户流失率应为 12%。", "2025 年新用户流失率需要达到 12%。", "2025 年新用户流失率估计为 12%。"]) expect(supplies(q, bad, "流失"), bad).toBe(false);
+    expect(supplies(q, "报告显示，2025 年新用户流失率为 12%。", "流失")).toBe(true);
   });
 
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
