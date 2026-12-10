@@ -27,13 +27,45 @@
     {
       "step": "A2-structural",
       "status": "pass",
-      "existingNodeId": "11c1cdbf-bb85-44b6-91f7-51c5222f06d3",
-      "rowsOnExistingNode": 3
+      "existingNodeId": "79c8671f-2b49-4c6c-9069-b1e1a9d648a6",
+      "typesOnExisting": [
+        "edge-added",
+        "edge-added",
+        "source-added"
+      ]
+    },
+    {
+      "step": "A4",
+      "status": "pass",
+      "manualRevisions": [
+        {
+          "seq": 4,
+          "kind": "manual",
+          "actorType": "human"
+        },
+        {
+          "seq": 3,
+          "kind": "manual",
+          "actorType": "human"
+        }
+      ],
+      "supportsEdge": true,
+      "notePersisted": true
+    },
+    {
+      "step": "A5",
+      "status": "pass",
+      "frontierNodeId": "01f6142f-5428-4665-8d0f-6590c5c9811a"
+    },
+    {
+      "step": "A6a",
+      "status": "pass",
+      "cursorAtLeave": 5
     },
     {
       "step": "A3",
       "status": "pass",
-      "proposalId": "6b38fb68-41fb-42c8-abf3-a9cad1ce0ab2",
+      "proposalId": "db4d394d-fe9e-4bff-9384-07aacaa56416",
       "rejected": "☐ + New relation Context windows fill with stale tool output — led to → Truncating tool output to 2,000 characters cut failures from 31 to 12 (40 runs) Draft",
       "statuses": [
         "accepted",
@@ -43,45 +75,24 @@
       ]
     },
     {
-      "step": "A4",
+      "step": "A6b",
       "status": "pass",
-      "manualRevisions": [
-        {
-          "seq": 5,
-          "kind": "manual",
-          "actorType": "human"
-        },
-        {
-          "seq": 4,
-          "kind": "manual",
-          "actorType": "human"
-        }
-      ]
-    },
-    {
-      "step": "A5",
-      "status": "pass",
-      "frontierNodeId": "8583aa94-1cec-405a-afe6-582423d09fc4"
-    },
-    {
-      "step": "A6",
-      "status": "pass",
-      "cursorAtLeave": 6,
-      "head": 7,
+      "cursorAtLeave": 5,
+      "head": 6,
       "clock": "browser +21 days",
-      "summaryItems": 1
+      "reviewRows": 3
     },
     {
       "step": "A7-export",
       "status": "pass",
-      "bytes": 36350,
-      "level": "structural",
+      "bytes": 35742,
+      "level": "full",
       "counts": {
         "nodes": 9,
         "draftNodes": 0,
         "edges": 7,
         "draftEdges": 1,
-        "revisions": 8,
+        "revisions": 7,
         "proposals": 3,
         "sources": 3
       }

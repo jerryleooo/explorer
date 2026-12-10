@@ -4,9 +4,11 @@
  * mode only — no AI, no provider, no network. Inputs: the synthetic trail in evals/product-demo/agent-harness-trail/.
  * The API spec (activation.app.spec.ts) checks the same steps through HTTP; this one proves a person can do them.
  *
- * Revisit: the browser clock is advanced three weeks (Playwright clock) so every relative time on the page reads
- * "3 weeks later". Server timestamps are real, so "what changed since your last visit" is driven by the cursor, which is
- * how the product defines it. A7 restore stays pending #16 Phase B. ARTIFACTS_DIR=<dir> keeps screenshots and evidence.
+ * Order follows V3: the reader leaves (Mark as seen), the browser clock is advanced three weeks (Playwright clock), and
+ * input-3 arrives and is reviewed (A3, selective) only after that cursor; the revisit then shows just that interval.
+ * Server timestamps are real, so "what changed since your last visit" is driven by the cursor, which is how the product
+ * defines it. A7 here is the API export only (an APIRequestContext download); restore stays pending #16 Phase B.
+ * ARTIFACTS_DIR=<dir> keeps screenshots and evidence.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -101,6 +103,8 @@ test("A2-structural: input-2 shows what changed on the existing hypothesis (evid
   const g0 = await graph(request);
   const h1 = g0.nodes.find((n) => n.title === H1);
   expect(h1).toBeTruthy();
+  ids.h1 = h1.id;
+  ids.frontier = g0.nodes.find((n) => n.frontier)!.id;
   const headBefore = await head(request);
   const card = await sendFile(page, request, "input-2-ai-conversation.md", "mixed");
   expect(await head(request), "nothing committed before accept").toBe(headBefore);
@@ -108,7 +112,9 @@ test("A2-structural: input-2 shows what changed on the existing hypothesis (evid
   await expect(page.getByTestId("comparison-label")).toBeVisible();
   // The per-input diff lists changes ON the pre-existing node: its new evidence anchor and its new link(s).
   const onExisting = rows(page).filter({ hasText: H1 });
-  await expect.poll(() => onExisting.count()).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => onExisting.count()).toBeGreaterThanOrEqual(2);
+  const typesOnExisting = await onExisting.evaluateAll((els) => els.map((el) => el.getAttribute("data-change-type")));
+  expect(typesOnExisting, "both the new evidence anchor and the new link are pending rows on the existing node").toEqual(expect.arrayContaining(["source-added", "edge-added"]));
   const types = await rows(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-change-type")));
   record("A2-structural-rows", { changeTypes: types });
   await page.screenshot({ path: `${out}/B-A2-review.png` });
@@ -118,7 +124,7 @@ test("A2-structural: input-2 shows what changed on the existing hypothesis (evid
   const after = await graph(request);
   expect(after.nodes.find((n) => n.id === h1.id).sourceRefs.length, "the same node now cites input-2").toBeGreaterThan(h1.sourceRefs.length);
   expect(after.edges.filter((e) => e.sourceId === h1.id || e.targetId === h1.id).length).toBeGreaterThan(g0.edges.filter((e) => e.sourceId === h1.id || e.targetId === h1.id).length);
-  record("A2-structural", { existingNodeId: h1.id, rowsOnExistingNode: await onExisting.count().catch(() => null) });
+  record("A2-structural", { existingNodeId: h1.id, typesOnExisting });
   await page.goto("/");
   await expect(page.getByTestId("first-run"), "the first-run steps disappear after the second source").toHaveCount(0);
 });
@@ -126,11 +132,79 @@ test("A2-structural: input-2 shows what changed on the existing hypothesis (evid
 const ids: Record<string, string> = {};
 const FINDING_EDIT = "Truncating tool output to 2,000 characters cut failures from 31 to 12 (40 runs)";
 
-test("A3 selective review in the browser: edit one change, reject another, accept the rest; the edited title is what lands", async ({ page, request }) => {
-  const g0 = await graph(request);
-  ids.h1 = g0.nodes.find((n) => n.title === H1)!.id;
-  ids.frontier = g0.nodes.find((n) => n.frontier)!.id;
+
+test("A4 manual editing in the browser (no AI): add a branch and edit its notes; both are manual revisions by a human", async ({ page, request }) => {
+  const before = await head(request);
+  const BRANCH = "Measure retry latency with and without fresh context";
+  const NOTE = "Manual note: check this on the next 40 runs.";
+  await page.goto(`/graph/${ids.h1}`);
+  await expect(page.getByLabel("Title")).toHaveValue(H1);
+  await page.getByLabel("Relation", { exact: true }).selectOption("supports");
+  await page.getByLabel("New node type").selectOption("experiment");
+  await page.locator("#quick-add-title").fill(BRANCH);
+  await page.locator("#quick-add-title").press("Enter");
+  // Wait for the page to finish refreshing after the new branch (field cleared, node drawn), not only for the revision.
+  await expect(page.locator("#quick-add-title")).toHaveValue("");
+  await expect(page.locator(".react-flow__node").filter({ hasText: BRANCH })).toBeVisible();
+  await expect.poll(() => head(request)).toBeGreaterThan(before);
+  // Adding a branch selects it: the inspector now shows the new node, whose notes we write.
+  await expect(page.getByLabel("Title")).toHaveValue(BRANCH);
+  const notes = page.getByLabel("Notes", { exact: true });
+  await notes.fill(NOTE);
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(save, "the form is clean again once the edit is saved").toBeDisabled();
+  await expect.poll(() => head(request)).toBeGreaterThan(before + 1);
+  const revs: any[] = await get(request, "/revisions?limit=10");
+  const manual = revs.filter((r) => r.seq > before);
+  expect(manual.length).toBeGreaterThanOrEqual(2);
+  expect(manual.every((r) => r.kind === "manual" && r.actorType !== "ai")).toBeTruthy();
+  const g = await graph(request);
+  const branch = g.nodes.find((n) => n.title === BRANCH);
+  expect(branch, "the new branch node").toBeTruthy();
+  expect(g.edges.some((e) => e.sourceId === ids.h1 && e.targetId === branch!.id && e.type === "supports"), "a supports link from the hypothesis to the branch").toBeTruthy();
+  expect(branch!.body, "the note persisted on the new branch").toBe(NOTE);
+  record("A4", { manualRevisions: manual.map((r) => ({ seq: r.seq, kind: r.kind, actorType: r.actorType })), supportsEdge: true, notePersisted: true });
+});
+
+test("A5 frontier: set the next action on the unresolved question in the browser; it shows as 'Next step' on Home", async ({ page, request }) => {
+  const before = await head(request);
+  await page.goto(`/graph/${ids.frontier}`);
+  await page.getByPlaceholder("Next action if resumed").fill("Run the 40 logged runs with tool output truncated at 2,000 characters");
+  await page.getByRole("button", { name: "Save frontier" }).click();
+  await expect.poll(() => head(request)).toBeGreaterThan(before);
+  await page.goto("/");
+  const hero = page.locator("article.hero").filter({ hasText: "Next step" });
+  await expect(hero).toContainText("Run the 40 logged runs");
+  await page.screenshot({ path: `${out}/B-A5-frontier.png` });
+  record("A5", { frontierNodeId: ids.frontier });
+});
+
+const cursorOf = async (request: APIRequestContext) => (await get(request, "/cursors/last_seen")).revisionSeq as number;
+const cursorState: { atLeave: number } = { atLeave: 0 };
+
+test("A6a leave: acknowledge everything so far with Mark as seen; the cursor moves only on that click", async ({ page, request }) => {
+  await page.goto("/");
+  const changed = page.getByTestId("whats-changed");
+  await expect(changed).toBeVisible();
+  const headNow = await head(request);
+  expect(await cursorOf(request), "the earlier work did not move the cursor").toBeLessThan(headNow);
+  await page.reload();
+  await expect(changed).toBeVisible();
+  expect(await cursorOf(request), "opening and reloading the app does not move the cursor").toBeLessThan(headNow);
+  await changed.getByRole("button", { name: "Mark as seen" }).click();
+  await expect(changed).toHaveCount(0);
+  cursorState.atLeave = await head(request);
+  expect(await cursorOf(request)).toBe(cursorState.atLeave);
+  record("A6a", { cursorAtLeave: cursorState.atLeave });
+});
+
+test("A3 (after the cursor, +21 days) selective review of input-3 in the browser: edit one change, reject another, accept the rest; the edited title is what lands", async ({ page, request }) => {
+  // Three weeks later: the browser clock reads +21 days while input-3 arrives; server timestamps stay real.
+  await page.clock.setFixedTime(new Date(Date.now() + 21 * 24 * 3600 * 1000));
   const headBefore = await head(request);
+  expect(headBefore, "no revision since the reader left").toBe(cursorState.atLeave);
   const card = await sendFile(page, request, "input-3-followup.md", "personal");
   const proposalId = (await get(request, "/conversation")).turns.at(-1).proposal.id as string;
   await card.getByRole("link", { name: /Review/ }).first().click();
@@ -169,82 +243,37 @@ test("A3 selective review in the browser: edit one change, reject another, accep
   record("A3", { proposalId, rejected: rejectedText, statuses });
 });
 
-test("A4 manual editing in the browser (no AI): add a branch and edit notes; both are manual revisions by a human", async ({ page, request }) => {
-  const before = await head(request);
-  await page.goto(`/graph/${ids.h1}`);
-  await expect(page.getByLabel("Title")).toHaveValue(H1);
-  await page.getByLabel("Relation", { exact: true }).selectOption("supports");
-  await page.getByLabel("New node type").selectOption("experiment");
-  await page.locator("#quick-add-title").fill("Measure retry latency with and without fresh context");
-  await page.locator("#quick-add-title").press("Enter");
-  await expect.poll(() => head(request)).toBeGreaterThan(before);
-  await page.getByLabel("Notes", { exact: true }).fill("Manual note: check this on the next 40 runs.");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => head(request)).toBeGreaterThan(before + 1);
-  const revs: any[] = await get(request, "/revisions?limit=10");
-  const manual = revs.filter((r) => r.seq > before);
-  expect(manual.length).toBeGreaterThanOrEqual(2);
-  expect(manual.every((r) => r.kind === "manual" && r.actorType !== "ai")).toBeTruthy();
-  const g = await graph(request);
-  expect(g.nodes.find((n) => n.title.startsWith("Measure retry latency"))).toBeTruthy();
-  record("A4", { manualRevisions: manual.map((r) => ({ seq: r.seq, kind: r.kind, actorType: r.actorType })) });
-});
 
-test("A5 frontier: set the next action on the unresolved question in the browser; it shows as 'Next step' on Home", async ({ page, request }) => {
-  const before = await head(request);
-  await page.goto(`/graph/${ids.frontier}`);
-  await page.getByPlaceholder("Next action if resumed").fill("Run the 40 logged runs with tool output truncated at 2,000 characters");
-  await page.getByRole("button", { name: "Save frontier" }).click();
-  await expect.poll(() => head(request)).toBeGreaterThan(before);
-  await page.goto("/");
-  const hero = page.locator("article.hero").filter({ hasText: "Next step" });
-  await expect(hero).toContainText("Run the 40 logged runs");
-  await page.screenshot({ path: `${out}/B-A5-frontier.png` });
-  record("A5", { frontierNodeId: ids.frontier });
-});
-
-test("A6 return after three weeks: 'What's changed' shows only what happened after Mark as seen; the cursor moves only on that click", async ({ page, request }) => {
-  const cursor = async () => (await get(request, "/cursors/last_seen")).revisionSeq as number;
-  // Leave: acknowledge everything so far with the button a returning reader would use.
-  await page.goto("/");
-  await expect(page.getByTestId("whats-changed")).toBeVisible();
-  await page.getByTestId("whats-changed").getByRole("button", { name: "Mark as seen" }).click();
-  await expect(page.getByTestId("whats-changed")).toHaveCount(0);
-  const atLeave = await head(request);
-  expect(await cursor()).toBe(atLeave);
-
-  // One change lands later (a manual edit of the hypothesis' notes).
-  await page.goto(`/graph/${ids.h1}`);
-  await page.getByLabel("Notes", { exact: true }).fill("Week 4: fresh-context retries recovered 9 of 12 replayed failures.");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => head(request)).toBeGreaterThan(atLeave);
-  const latest = await head(request);
-
-  // Revisit: the browser clock reads three weeks later (server timestamps are real; "since last visit" is cursor-based).
+test("A6b return: 'What's changed' shows only what input-3 changed after the cursor; Review and reload do not acknowledge", async ({ page, request }) => {
   await page.clock.setFixedTime(new Date(Date.now() + 21 * 24 * 3600 * 1000));
+  const latest = await head(request);
+  expect(latest).toBeGreaterThan(cursorState.atLeave);
   await page.goto("/");
   const changed = page.getByTestId("whats-changed");
-  await expect(changed).toContainText(`rev ${atLeave} → ${latest}`);
-  await expect(changed.locator(".change-summary li")).toHaveCount(1);
+  await expect(changed).toContainText(`rev ${cursorState.atLeave} → ${latest}`);
+  await expect(changed.locator(".change-summary li").first()).toBeVisible();
+  await expect(changed, "nothing from before the cursor is summarised").not.toContainText(H1);
   await expect(page.locator("article.hero").filter({ hasText: "Next step" })).toContainText("21 days ago");
   await page.screenshot({ path: `${out}/B-A6-return.png` });
   await page.reload();
   await expect(changed).toBeVisible();
-  expect(await cursor(), "opening and reloading the app does not move the cursor").toBe(atLeave);
+  expect(await cursorOf(request), "opening and reloading the app does not move the cursor").toBe(cursorState.atLeave);
 
-  // Review shows the same interval; leaving it does not acknowledge either.
+  // Review shows the same interval: only the changes input-3 made (the finding is among them), and leaving does not acknowledge.
   await changed.getByRole("link", { name: "Review" }).click();
   await expect(page.getByTestId("comparison-label")).toBeVisible();
-  await expect(rows(page)).toHaveCount(1);
-  expect(await cursor()).toBe(atLeave);
+  await expect(rows(page).filter({ hasText: FINDING_EDIT }).first()).toBeVisible();
+  const reviewed = await rows(page).count();
+  expect(reviewed).toBeGreaterThanOrEqual(1);
+  expect(await cursorOf(request)).toBe(cursorState.atLeave);
   await page.goto("/");
   await page.getByTestId("whats-changed").getByRole("button", { name: "Mark as seen" }).click();
   await expect(page.getByTestId("whats-changed")).toHaveCount(0);
-  expect(await cursor(), "the explicit click moves the cursor to the head").toBe(latest);
-  record("A6", { cursorAtLeave: atLeave, head: latest, clock: "browser +21 days", summaryItems: 1 });
+  expect(await cursorOf(request), "the explicit click moves the cursor to the head").toBe(latest);
+  record("A6b", { cursorAtLeave: cursorState.atLeave, head: latest, clock: "browser +21 days", reviewRows: reviewed });
 });
 
-test("A7 export: the archive validates and is byte-stable; restore into a clean instance is pending #16 Phase B", async ({ request }) => {
+test("A7 export (API download): the archive validates and is byte-stable; restore into a clean instance is pending #16 Phase B", async ({ request }) => {
   const res = await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1");
   expect(res.ok()).toBeTruthy();
   const zip = await res.body();

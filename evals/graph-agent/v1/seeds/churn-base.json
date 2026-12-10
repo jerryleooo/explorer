@@ -1,0 +1,16 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "A guided first session reduces early churn",
+      "domain": "Retention",
+      "confidence": 0.5,
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

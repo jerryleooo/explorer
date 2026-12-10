@@ -27,6 +27,10 @@ export interface InterchangeLimits {
   compressionRatio: number;
   /** One JSONL line, bytes. */
   jsonlLineBytes: number;
+  /** History replay work in nodes and edges visited (revisions × live graph size), checked before the summaries are recomputed. */
+  replayWork: number;
+  /** Guarded write batches one restore may need (each is a subrequest to the database); larger archives restore through the CLI. */
+  restoreBatches: number;
 }
 
 const MiB = 1024 * 1024;
@@ -54,6 +58,8 @@ export const API_LIMITS: InterchangeLimits = {
   archiveEntryBytes: 25 * MiB,
   compressionRatio: 50,
   jsonlLineBytes: 2 * MiB,
+  replayWork: 50_000_000,
+  restoreBatches: 400,
 };
 
 export const CLI_LIMITS: InterchangeLimits = {
@@ -70,4 +76,6 @@ export const CLI_LIMITS: InterchangeLimits = {
   archiveEntryBytes: 1024 * MiB,
   compressionRatio: 200,
   jsonlLineBytes: 64 * MiB,
+  replayWork: 5_000_000_000,
+  restoreBatches: 100_000_000,
 };

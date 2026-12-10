@@ -44,7 +44,7 @@ export default defineConfig({
     {
       // The demo script resets its own database, migrates, serves the sample-workspace entry and seeds it; it prints
       // DEMO_READY only when the seed is in place.
-      command: `EXPLORER_VITE_CACHE=${dir}/e2e-activation-demo-d1-vite DEMO_PORT=${demoPort} DEMO_STATE_DIR=${dir}/e2e-activation-demo-d1 node scripts/demo.mjs --reset`,
+      command: `EXPLORER_VITE_CACHE=${dir}/e2e-activation-demo-vite DEMO_PORT=${demoPort} DEMO_STATE_DIR=${dir}/e2e-activation-demo-state node scripts/demo.mjs --reset`,
       wait: { stdout: /DEMO_READY/ },
       reuseExistingServer: false,
       timeout: 180_000,

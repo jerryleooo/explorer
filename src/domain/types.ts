@@ -222,6 +222,8 @@ export interface SourcePatchResult {
 export interface ExtractorInfo {
   capabilityId: string;
   capabilityVersion: string;
+  /** The input/output schema version the capability was invoked with, recorded before the first invocation. */
+  schemaVersion?: string;
   model?: string;
   traceId?: string;
   /** Set to "unavailable" when the search index could not serve merge-candidate search (#20 §10.3). */

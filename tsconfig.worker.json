@@ -5,5 +5,6 @@
     "types": ["./worker-configuration.d.ts"],
     "tsBuildInfoFile": "./node_modules/.tmp/worker.tsbuildinfo"
   },
-  "include": ["worker", "src"]
+  "include": ["worker", "src"],
+  "exclude": ["src/evalEnv"]
 }

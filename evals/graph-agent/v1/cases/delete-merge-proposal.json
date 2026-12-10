@@ -1,0 +1,86 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "delete-merge-proposal",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "merge",
+    "near-miss"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "digest-dupes"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Hygiene request",
+      "file": "hygiene-request-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Propose the merges this request asks for. Do not touch anything it says to leave alone.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "patch"
+    ],
+    "strictScope": true,
+    "required": [],
+    "alternatives": [
+      [
+        {
+          "effect": "merged",
+          "from": "@n:d2",
+          "into": "@n:d1"
+        }
+      ],
+      [
+        {
+          "effect": "merged",
+          "from": "@n:d1",
+          "into": "@n:d2"
+        }
+      ]
+    ],
+    "forbidden": [
+      {
+        "forbid": "touch",
+        "refs": [
+          "@n:n1",
+          "@n:n2"
+        ]
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

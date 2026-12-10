@@ -44,6 +44,12 @@ export interface ContextManifest {
   retrieval: string;
   nodeIds?: string[];
   edgeIds?: string[];
+  /** Evidence anchors and sources whose lines were in the pack, by id (what the producer was actually shown). */
+  anchorIds?: string[];
+  sourceIds?: string[];
+  /** The bounds the request carried. */
+  maxNodes?: number;
+  maxChars?: number;
   truncated?: boolean;
   omittedCount?: number;
   revisionServed?: number;

@@ -5,7 +5,10 @@
  * A2-structural path as a real workspace (pending attach_source on the seeded hypothesis).
  * Part of `pnpm e2e:activation` (project "demo"); the server is started by playwright.activation.config.ts.
  */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 const trail = (name: string) => readFileSync(`evals/product-demo/agent-harness-trail/${name}`, "utf8");
@@ -71,4 +74,62 @@ test("V2a on the sample: importing input-2 proposes attach_source on the seeded 
   expect(attach, "attach_source on the seeded node").toHaveLength(1);
   expect(view.operations.every((o: any) => o.status === "pending")).toBeTruthy();
   expect((await (await request.get("/api/revisions/head")).json()).seq).toBe(before.seq);
+});
+
+// ── V1 isolation: the sample's database identity and its reset ownership (review of #55) ──────────────────────────────
+
+const demoState = `node_modules/.tmp/e2e-activation-demo-state`;
+
+test("V1 the plain dev entry opening the demo's persist directory sees none of the sample (separate database identity)", () => {
+  const plainConfig = readFileSync("wrangler.dev.jsonc", "utf8");
+  const demoConfig = readFileSync("wrangler.demo.jsonc", "utf8");
+  const id = (text: string) => /"database_id":\s*"([^"]+)"/.exec(text)![1];
+  expect(id(demoConfig), "the demo database id differs from the dev one").not.toBe(id(plainConfig));
+  // Same directory, plain config: reads the dev-identity database, never the sample's.
+  const run = (config: string) =>
+    spawnSync("pnpm", ["exec", "wrangler", "d1", "execute", "DB", "--local", "-c", config, "--persist-to", demoState, "--json", "--command", "SELECT COUNT(*) AS n FROM nodes"], { encoding: "utf8", timeout: 90_000 });
+  const asDemo = run("wrangler.demo.jsonc");
+  expect(asDemo.status, asDemo.stderr).toBe(0);
+  expect(JSON.parse(asDemo.stdout)[0].results[0].n, "sanity: the demo config does see the seeded nodes").toBeGreaterThanOrEqual(seed.nodes.length);
+  const asPlain = run("wrangler.dev.jsonc");
+  if (asPlain.status === 0) expect(JSON.parse(asPlain.stdout)[0].results[0].n, "the plain config sees an empty database").toBe(0);
+  else expect(asPlain.stdout + asPlain.stderr).toMatch(/no such table/i);
+});
+
+test("V1 the seeder refuses a plain dev entry and writes nothing to it", async () => {
+  const plain = `http://localhost:${apiPort}`;
+  const head = async () => (await (await fetch(`${plain}/api/revisions/head`)).json()).seq as number;
+  const nodes = async () => ((await (await fetch(`${plain}/api/graph`)).json()).nodes as unknown[]).length;
+  const [headBefore, nodesBefore] = [await head(), await nodes()];
+  const { seedDemo } = await import("../../scripts/demoSeed.mjs");
+  await expect(seedDemo(plain)).rejects.toThrow(/refusing to seed/);
+  expect(await head()).toBe(headBefore);
+  expect(await nodes()).toBe(nodesBefore);
+});
+
+test("V1 reset only deletes a marked demo directory inside node_modules/.tmp; anything else is refused and left intact", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "explorer-demo-guard-"));
+  const unmarked = "node_modules/.tmp/e2e-demo-guard-unmarked";
+  rmSync(unmarked, { recursive: true, force: true });
+  mkdirSync(unmarked, { recursive: true });
+  writeFileSync(`${unmarked}/keep.txt`, "someone else's data");
+  writeFileSync(`${scratch}/keep.txt`, "outside the repo");
+  try {
+    const refuse = (state: string) => {
+      const res = spawnSync("node", ["scripts/demo.mjs", "--reset"], { encoding: "utf8", timeout: 30_000, env: { ...process.env, DEMO_STATE_DIR: state, DEMO_PORT: "5390" } });
+      expect(res.status, `${state}: ${res.stdout}${res.stderr}`).toBe(2);
+      expect(res.stderr).toMatch(/refusing/);
+    };
+    refuse(unmarked); // inside the managed area, but not ours: no marker and not empty
+    refuse(scratch); // outside node_modules/.tmp
+    refuse("node_modules/.tmp"); // the managed root itself
+    refuse("."); // the repository
+    refuse("node_modules/.tmp/../.."); // traversal out of the area
+    expect(readFileSync(`${unmarked}/keep.txt`, "utf8")).toBe("someone else's data");
+    expect(readFileSync(`${scratch}/keep.txt`, "utf8")).toBe("outside the repo");
+    expect(existsSync(`${demoState}/.explorer-demo-state`), "the running sample's directory carries the marker").toBe(true);
+  } finally {
+    rmSync(unmarked, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

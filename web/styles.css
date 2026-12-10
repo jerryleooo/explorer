@@ -1856,3 +1856,40 @@ ol.plain {
 .convo-hint {
   margin: 6px 12px 0;
 }
+
+/* conversation panel beside the Diff comparison (#9 slice 3b).
+   The canvas keeps at least 420px: the panel shrinks first, and below 1240px it is only a rail (see GraphPage). */
+.workspace.diff-workspace.with-conversation {
+  grid-template-columns: 260px minmax(420px, 1fr) min(var(--convo-w, 340px), max(300px, calc(100vw - 1020px))) 340px;
+}
+@media (max-width: 1500px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 220px minmax(420px, 1fr) min(var(--convo-w, 340px), max(300px, calc(100vw - 920px))) 280px;
+  }
+}
+@media (max-width: 1239px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 220px minmax(0, 1fr) 44px 280px;
+  }
+}
+@media (max-width: 980px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 200px minmax(0, 1fr) 44px 280px;
+  }
+}
+@media (max-width: 880px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 180px minmax(0, 1fr) 44px 240px;
+  }
+}
+
+/* narrow Diff: the expanded conversation is a drawer over the inspector column, never over the canvas centre */
+.convo.convo-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(360px, 100vw);
+  z-index: 40;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+}

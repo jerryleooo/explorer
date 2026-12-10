@@ -2,16 +2,22 @@
 // `pnpm demo` (#29 §3.3): a sample workspace on its own local database, with a persistent "not your data" banner.
 //   pnpm demo            start (and seed on first run); data persists between runs
 //   pnpm demo --reset    throw the sample database away and start again
-// Env: DEMO_PORT (default 5199), DEMO_STATE_DIR (default node_modules/.tmp/demo-d1). Local only: no network, no AI, no account.
+// Env: DEMO_PORT (default 5199), DEMO_STATE_DIR (default node_modules/.tmp/demo-d1; must be inside node_modules/.tmp, and a marked demo directory or empty). Local only: no network, no AI, no account.
 import { spawn, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { prepareDemoDir } from "./demoState.mjs";
 import { seedDemo, waitForDemo } from "./demoSeed.mjs";
 
 const port = Number(process.env.DEMO_PORT ?? 5199);
-const state = process.env.DEMO_STATE_DIR ?? "node_modules/.tmp/demo-d1";
 const base = `http://localhost:${port}`;
 
-if (process.argv.includes("--reset") || process.env.DEMO_RESET === "1") rmSync(state, { recursive: true, force: true });
+// The state directory must be a marked, demo-owned subdirectory of node_modules/.tmp; --reset never deletes anything else.
+let state;
+try {
+  state = prepareDemoDir(process.env.DEMO_STATE_DIR ?? "node_modules/.tmp/demo-d1", { reset: process.argv.includes("--reset") || process.env.DEMO_RESET === "1" });
+} catch (e) {
+  console.error(String(e instanceof Error ? e.message : e));
+  process.exit(2);
+}
 
 const migrate = spawnSync("pnpm", ["exec", "wrangler", "d1", "migrations", "apply", "DB", "--local", "-c", "wrangler.demo.jsonc", "--persist-to", state], { stdio: "inherit" });
 if (migrate.status !== 0) process.exit(migrate.status ?? 1);

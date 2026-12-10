@@ -1,0 +1,26 @@
+{
+  "schema": "explorer-validator-entry/v1",
+  "id": "closure-limit-exceeded",
+  "case": "source-ref-proven",
+  "description": "Removing a hub with more than 500 incident edges in the #20 fixture is refused with unavailable/LIMIT_EXCEEDED by #21's closure limits.",
+  "candidate": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "remove_node",
+        "nodeId": "@n:h"
+      }
+    ]
+  },
+  "expect": {
+    "parse": "ok",
+    "status": "unavailable",
+    "diagnostics": [
+      {
+        "opId": "op-1",
+        "code": "LIMIT_EXCEEDED"
+      }
+    ]
+  },
+  "pending": "slice 3: closure limits belong to #21's pure validation core"
+}

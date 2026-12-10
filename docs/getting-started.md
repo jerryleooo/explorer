@@ -22,7 +22,7 @@ pnpm demo --reset    # throw the sample away and start again
 ```
 
 You get a small, made-up research trail ("Why do long agent runs fail more often than short ones?") on **its own local
-database** (`node_modules/.tmp/demo-d1`). A banner on every page says **Sample workspace — not your data**, and there is no
+database** (`node_modules/.tmp/demo-d1`, under its own database identity, so `pnpm dev` can never open it by mistake; `DEMO_STATE_DIR` must stay inside `node_modules/.tmp`, and `--reset` deletes only a directory this script created). A banner on every page says **Sample workspace — not your data**, and there is no
 way to merge it into another workspace. The map was written by hand: nothing in it came from an AI, and nothing was
 accepted on your behalf.
 

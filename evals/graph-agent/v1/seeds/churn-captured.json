@@ -1,0 +1,39 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "A guided first session reduces early churn",
+      "domain": "Retention",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    },
+    {
+      "ref": "@n:e",
+      "type": "evidence",
+      "title": "Guided pilot cohort retained 62% at day 30 versus 41% control",
+      "domain": "Retention",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    },
+    {
+      "ref": "@n:q",
+      "type": "question",
+      "title": "Does the guided-session effect hold for team accounts?",
+      "domain": "Retention",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "@n:e",
+      "to": "@n:h",
+      "type": "supports"
+    }
+  ]
+}

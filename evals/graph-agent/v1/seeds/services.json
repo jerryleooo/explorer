@@ -1,0 +1,24 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:payments",
+      "type": "question",
+      "title": "Payments service",
+      "domain": "Platform",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:notifications",
+      "type": "question",
+      "title": "Notification service",
+      "domain": "Platform",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}
