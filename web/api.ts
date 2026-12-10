@@ -92,15 +92,26 @@ export const api = {
     request<GraphRevision[]>("GET", `/revisions?limit=50${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
-  deleteNode: (id: string, expectedUpdatedAt?: string) =>
-    request<void>("DELETE", `/nodes/${id}${expectedUpdatedAt === undefined ? "" : `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`}`),
+  deleteNode: (id: string, expect: { updatedAt?: string; relations?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (expect.updatedAt !== undefined) params.set("expectedUpdatedAt", expect.updatedAt);
+    if (expect.relations !== undefined) params.set("expectedRelations", expect.relations);
+    const query = params.toString();
+    return request<void>("DELETE", `/nodes/${id}${query ? `?${query}` : ""}`);
+  },
   setFrontier: (id: string, input: FrontierInput) => request<ExplorationNode>("PUT", `/nodes/${id}/frontier`, input),
   clearFrontier: (id: string) => request<ExplorationNode>("DELETE", `/nodes/${id}/frontier`),
   createEdge: (input: NewEdge) => request<ExplorationEdge>("POST", "/edges", input),
   updateEdge: (id: string, type: EdgeType, expectedType?: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type, ...(expectedType === undefined ? {} : { expectedType }) }),
   deleteEdge: (id: string) => request<void>("DELETE", `/edges/${id}`),
-  mergeNode: (id: string, intoId: string, expectedUpdatedAt?: string) =>
-    request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId, ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }) }),
+  mergeNode: (id: string, intoId: string, expect: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = {}) =>
+    request<ExplorationNode>("POST", `/nodes/${id}/merge`, {
+      intoId,
+      ...(expect.updatedAt === undefined ? {} : { expectedUpdatedAt: expect.updatedAt }),
+      ...(expect.relations === undefined ? {} : { expectedRelations: expect.relations }),
+      ...(expect.intoUpdatedAt === undefined ? {} : { intoExpectedUpdatedAt: expect.intoUpdatedAt }),
+      ...(expect.intoRelations === undefined ? {} : { intoExpectedRelations: expect.intoRelations }),
+    }),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
   capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; workspaceId: string }>("GET", "/capabilities"),

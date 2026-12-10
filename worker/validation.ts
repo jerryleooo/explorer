@@ -285,9 +285,19 @@ export function parseMergeDecision(body: unknown): { proposedNodeId: string; exi
   };
 }
 
-export function parseMergeInto(body: unknown): { intoId: string; expectedUpdatedAt?: string } {
+export function parseMergeInto(body: unknown): { intoId: string; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } {
   const o = object(body);
-  return { intoId: str(o.intoId, "intoId"), ...(o.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: str(o.expectedUpdatedAt, "expectedUpdatedAt") }) };
+  const opt = (key: string) => (o[key] === undefined ? undefined : str(o[key], key));
+  const out: { intoId: string; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = { intoId: str(o.intoId, "intoId") };
+  const updatedAt = opt("expectedUpdatedAt");
+  const relations = opt("expectedRelations");
+  const intoUpdatedAt = opt("intoExpectedUpdatedAt");
+  const intoRelations = opt("intoExpectedRelations");
+  if (updatedAt !== undefined) out.updatedAt = updatedAt;
+  if (relations !== undefined) out.relations = relations;
+  if (intoUpdatedAt !== undefined) out.intoUpdatedAt = intoUpdatedAt;
+  if (intoRelations !== undefined) out.intoRelations = intoRelations;
+  return out;
 }
 
 export function parseAcceptProposal(body: unknown): string[] | undefined {

@@ -2,6 +2,7 @@
  * Pure assembly of the bounded read model from one resolved read point. No IO, no renderer concepts.
  */
 import type { ComparisonView } from "../domain/comparisonView";
+import { relationsDigest } from "../domain/relationsDigest";
 import { summarizeEntries } from "../domain/canonicalDiff";
 import { buildDiffView, modeGraph, type DiffViewModel, type EntityState as DiffEntityState } from "../domain/diffView";
 import type { DiffEntry, DiffSummary, ExplorationEdge, ExplorationNode, Graph, Locator, NodeSourceAnchor } from "../domain/types";
@@ -310,6 +311,13 @@ function pageWithEdges(
 ): { entities: ProjectionEntity[]; edges: ProjectionEdge[]; stubs: ProjectionStub[]; next: { offset: number; edgeSkip: number } | null } {
   const nodes = new Map(data.graph.nodes.map((n) => [n.id, n]));
   const edgesById = new Map(data.graph.edges.map((e) => [e.id, e]));
+  // An edge is delivered once over a whole walk: with the entity that comes first in the order (or the only one in it).
+  const position = new Map(ordered.map((n, i) => [n.id, i]));
+  const owned = (node: ExplorationNode, index: number) =>
+    (deg.incident.get(node.id) ?? []).filter((e) => {
+      const other = position.get(e.sourceId === node.id ? e.targetId : e.sourceId);
+      return other === undefined || other >= index;
+    });
   const chosen: ExplorationNode[] = [];
   const edgeIds = new Set<string>();
   let next = offset;
@@ -317,7 +325,7 @@ function pageWithEdges(
   for (; next < ordered.length && chosen.length < limit; next++) {
     const node = ordered[next]!;
     const resumed = next === offset && edgeSkip > 0;
-    const incident = (deg.incident.get(node.id) ?? []).slice(resumed ? edgeSkip : 0);
+    const incident = owned(node, next).slice(resumed ? edgeSkip : 0);
     const fresh = incident.filter((e) => !edgeIds.has(e.id));
     const room = PROJECTION_CAPS.edges - edgeIds.size;
     if (fresh.length > room) {
@@ -383,6 +391,7 @@ function impactOf(data: ReadData, node: ExplorationNode, deg: Degrees, evidenceC
     frontier: node.frontier !== null,
     evidence: evidenceCount,
     children: incident.filter((e) => e.direction === "out").length,
+    relationsDigest: relationsDigest(deg.incident.get(node.id) ?? []),
   };
 }
 

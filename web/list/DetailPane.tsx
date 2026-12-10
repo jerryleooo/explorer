@@ -20,7 +20,10 @@ export interface DetailPaneProps {
   mapHref: (id: string) => string;
 }
 
-type Confirm = { kind: "delete" } | { kind: "merge"; intoId: string; intoTitle: string };
+type Confirm =
+  | { kind: "delete" }
+  /** `into` is the survivor's version and relations as read when the merge was picked; undefined while loading. */
+  | { kind: "merge"; intoId: string; intoTitle: string; into?: { updatedAt: string; relations: string } };
 
 const percent = (value: number | null) => (value === null ? "" : String(Math.round(value * 100)));
 
@@ -145,6 +148,19 @@ export function DetailPane(props: DetailPaneProps) {
         setEdgeCursor(page.page.sections?.edges ?? null);
       }
     } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const pickMerge = async (intoId: string, intoTitle: string) => {
+    setConfirm({ kind: "merge", intoId, intoTitle });
+    try {
+      const page: ProjectionResponse = await api.projection(workspaceId, { scope: "detail", focus: intoId, ...cmp });
+      const survivor = page.detail;
+      if (!survivor) throw new Error("the merge target is no longer in this view");
+      setConfirm((now) => (now?.kind === "merge" && now.intoId === intoId ? { ...now, into: { updatedAt: survivor.updatedAt, relations: survivor.impact.relationsDigest } } : now));
+    } catch (e) {
+      setConfirm(null);
       setError((e as Error).message);
     }
   };
@@ -292,12 +308,12 @@ export function DetailPane(props: DetailPaneProps) {
 
           <section aria-label="Merge or delete" className="clist-danger">
             <h3>Merge or delete</h3>
-            <MergePicker self={entity} known={known} busy={busy} onPick={(intoId, intoTitle) => setConfirm({ kind: "merge", intoId, intoTitle })} />
+            <MergePicker self={entity} known={known} busy={busy} onPick={pickMerge} />
             <button type="button" className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "delete" })}>Delete…</button>
           </section>
 
           {confirm && (
-            <div role="alertdialog" aria-label="Confirm impact" className="clist-confirm" data-testid="impact-dialog" onKeyDown={(e) => e.key === "Escape" && setConfirm(null)}>
+            <div role="alertdialog" aria-label="Confirm impact" className="clist-confirm" tabIndex={-1} data-testid="impact-dialog" onKeyDown={(e) => e.key === "Escape" && setConfirm(null)}>
               <strong>{confirm.kind === "delete" ? `Delete “${entity.title}”?` : `Merge “${entity.title}” into “${confirm.intoTitle}”?`}</strong>
               <ul className="small" data-testid="impact-list">
                 <li>{detail.impact.edges} {detail.impact.edges === 1 ? "connection" : "connections"} affected</li>
@@ -311,11 +327,21 @@ export function DetailPane(props: DetailPaneProps) {
                 <button
                   type="button"
                   className="btn danger small"
-                  disabled={busy}
+                  // Remounts once the survivor's version has loaded, so the focus lands on the enabled button.
+                  key={confirm.kind === "merge" && !confirm.into ? "loading" : "ready"}
+                  disabled={busy || (confirm.kind === "merge" && !confirm.into)}
                   autoFocus
                   onClick={() =>
                     void run(
-                      () => (confirm.kind === "delete" ? commands.deleteNode(entity.id, detail.updatedAt) : commands.mergeNode(entity.id, confirm.intoId, detail.updatedAt)),
+                      () =>
+                        confirm.kind === "delete"
+                          ? commands.deleteNode(entity.id, { updatedAt: detail.updatedAt, relations: detail.impact.relationsDigest })
+                          : commands.mergeNode(entity.id, confirm.intoId, {
+                              updatedAt: detail.updatedAt,
+                              relations: detail.impact.relationsDigest,
+                              intoUpdatedAt: confirm.into!.updatedAt,
+                              intoRelations: confirm.into!.relations,
+                            }),
                       () => {
                         setConfirm(null);
                         onSelect(confirm.kind === "merge" ? confirm.intoId : null);
@@ -449,7 +475,7 @@ function RelationForm({ self, known, busy, run }: { self: ProjectionEntity; know
   );
 }
 
-function MergePicker({ self, known, busy, onPick }: { self: ProjectionEntity; known: ProjectionEntity[]; busy: boolean; onPick: (id: string, title: string) => void }) {
+function MergePicker({ self, known, busy, onPick }: { self: ProjectionEntity; known: ProjectionEntity[]; busy: boolean; onPick: (id: string, title: string) => void | Promise<void> }) {
   const [target, setTarget] = useState("");
   return (
     <div className="stack">

@@ -137,7 +137,9 @@ export class ProjectionService {
       pins.to = to;
       derived = to;
     }
-    if (q.revision !== undefined && (q.revision === "head" ? head : q.revision) !== derived) {
+    // `head` is an alias: on a continuation it means the head of the first page (the pin), however far head moved since.
+    const requested = q.revision === "head" ? (token ? derived : head) : q.revision;
+    if (q.revision !== undefined && requested !== derived) {
       throw new UnprocessableError(`revision ${q.revision} is not the one this comparison ends on (${derived})`, "REVISION_MISMATCH", { revision: q.revision, comparisonRevision: derived });
     }
     // NotFoundError for an unknown or foreign proposal ID passes through as 404.

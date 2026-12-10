@@ -342,12 +342,12 @@ app.get("/layout", async (c) => c.json(await c.var.repo.getPlacements(parsePlace
 app.patch("/layout", async (c) => c.json(await c.var.repo.applyLayout(parseLayoutBatch(await c.req.json()))));
 app.patch("/nodes/:id/layout", async (c) => c.json(await c.var.repo.setNodeLayout(c.req.param("id"), parseNodeLayout(await c.req.json()))));
 app.delete("/nodes/:id", async (c) => {
-  await c.var.repo.deleteNode(c.req.param("id"), { updatedAt: c.req.query("expectedUpdatedAt") });
+  await c.var.repo.deleteNode(c.req.param("id"), { updatedAt: c.req.query("expectedUpdatedAt"), relations: c.req.query("expectedRelations") });
   return c.body(null, 204);
 });
 app.post("/nodes/:id/merge", async (c) => {
-  const { intoId, expectedUpdatedAt } = parseMergeInto(await c.req.json());
-  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, { updatedAt: expectedUpdatedAt }));
+  const { intoId, ...expect } = parseMergeInto(await c.req.json());
+  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, expect));
 });
 app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await optionalBody(c));

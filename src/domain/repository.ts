@@ -258,9 +258,9 @@ export interface GraphRepository {
   createNode(input: NewNode): Promise<{ node: ExplorationNode; edge: ExplorationEdge | null }>;
   updateNode(id: string, patch: NodePatch): Promise<ExplorationNode>;
   /** `expect.updatedAt` is the node version the caller confirmed; a different one is 409 STALE_ENTITY and nothing is written. */
-  deleteNode(id: string, expect?: { updatedAt?: string }): Promise<void>;
+  deleteNode(id: string, expect?: { updatedAt?: string; relations?: string }): Promise<void>;
   /** Folds `fromId` into `intoId`: edges are re-pointed, the source reference kept, `fromId` removed. */
-  mergeNodes(fromId: string, intoId: string, expect?: { updatedAt?: string }): Promise<ExplorationNode>;
+  mergeNodes(fromId: string, intoId: string, expect?: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string }): Promise<ExplorationNode>;
   listRevisions(nodeId: string): Promise<NodeRevision[]>;
 
   createEdge(input: NewEdge): Promise<ExplorationEdge>;

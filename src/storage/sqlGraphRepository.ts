@@ -1,3 +1,4 @@
+import { relationsDigest } from "../domain/relationsDigest";
 import { assembleInputComparison, assembleRevisionComparison, parseCompare } from "../domain/comparisonView";
 import type { CompareSpec, ComparisonQuery, ComparisonView } from "../domain/comparisonView";
 import { snapshotHistory, type DiffProjection, type SnapshotHistory, type TimeResolution } from "../domain/canonicalDiff";
@@ -936,12 +937,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     }
   }
 
-  async deleteNode(id: string, expect: { updatedAt?: string } = {}): Promise<void> {
+  /** The confirmation showed these relations; if the accepted set around the node differs now, nothing is written. */
+  private assertRelations(node: ExplorationNode, edges: ExplorationEdge[], expected: string | undefined): void {
+    if (expected === undefined) return;
+    const current = relationsDigest(edges.filter((e) => e.proposalId === null && (e.sourceId === node.id || e.targetId === node.id)));
+    if (current !== expected) {
+      throw new ConflictError("the relationships of this node changed since you opened it; reload it and try again", "STALE_ENTITY", { id: node.id, expectedRelations: expected, currentRelations: current });
+    }
+  }
+
+  async deleteNode(id: string, expect: { updatedAt?: string; relations?: string } = {}): Promise<void> {
     await this.withManualRetry(async () => {
       const pinned = await this.pinHead();
       const before = await this.requireNode(id);
       this.assertNodeVersion(before, expect.updatedAt);
       const edges = await this.edgesTouching([id]);
+      this.assertRelations(before, edges, expect.relations);
       const acceptedEdges = edges.filter((e) => e.proposalId === null);
       const anchorRows = await this.db.all<NodeSourceAnchorRow>(
         `SELECT * FROM node_source_anchors WHERE workspace_id = ? AND node_id = ? AND proposal_id IS NULL`,
@@ -1045,13 +1056,18 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     });
   }
 
-  async mergeNodes(fromId: string, intoId: string, expect: { updatedAt?: string } = {}): Promise<ExplorationNode> {
+  async mergeNodes(
+    fromId: string,
+    intoId: string,
+    expect: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = {},
+  ): Promise<ExplorationNode> {
     if (fromId === intoId) throw new ValidationError("cannot merge a node into itself");
 
     return this.withManualRetry(async () => {
       const pinned = await this.pinHead();
       const [from, into] = await Promise.all([this.requireNode(fromId), this.requireNode(intoId)]);
       this.assertNodeVersion(from, expect.updatedAt);
+      this.assertNodeVersion(into, expect.intoUpdatedAt);
       if (into.proposalId !== null && into.proposalId !== from.proposalId) {
         throw new ValidationError("a draft node can only absorb drafts from the same proposal");
       }
@@ -1062,6 +1078,8 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       const session = await this.getActiveSession();
 
       const edges = await this.edgesTouching([fromId, intoId]);
+      this.assertRelations(from, edges, expect.relations);
+      this.assertRelations(into, edges, expect.intoRelations);
       const kept = new Set(edges.filter((e) => e.sourceId !== fromId && e.targetId !== fromId).map(edgeKey));
 
       const entityStmts: SqlStatement[] = [];

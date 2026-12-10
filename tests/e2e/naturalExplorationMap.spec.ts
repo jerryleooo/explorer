@@ -366,4 +366,32 @@ test.describe("AC14 long content and stale edits in Compact List", () => {
     expect((await app.get("/graph")).nodes.find((n: any) => n.id === hub).title).toBe("Hub (other tab)");
     await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Hub (other tab)");
   });
+
+  test("AC14 a delete confirmed before another tab added a relation is refused and removes nothing", async ({ page }) => {
+    const mk = async (title: string) => (await app.api("POST", "/nodes", { type: "question", title, domain: "Confirm" })).body.node.id as string;
+    const victim = await mk("Victim node");
+    const other = await mk("Other node");
+    await page.goto(`${app.url}/list`);
+    await expandAll(page);
+    await row(page, "Victim node").click();
+    const detail = page.getByTestId("detail");
+    await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Victim node");
+    await detail.getByRole("button", { name: "Delete…" }).click();
+    const dialog = page.getByTestId("impact-dialog");
+    await expect(dialog).toContainText("0 connections affected");
+    // The other tab relates the node while the confirmation is open; the node's own version does not change.
+    await app.api("POST", "/edges", { sourceId: other, targetId: victim, type: "supports" });
+    const [revisionsBefore, edgesBefore] = [(await app.get("/revisions?limit=500")).length, (await app.get("/graph")).edges.length];
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(detail.getByTestId("command-error")).toContainText(/relationships of this node changed/i);
+    expect((await app.get("/revisions?limit=500")).length).toBe(revisionsBefore);
+    const graph = await app.get("/graph");
+    expect(graph.edges.length).toBe(edgesBefore);
+    expect(graph.nodes.some((n: any) => n.id === victim)).toBe(true);
+    // Reloaded: the dialog shows the new relation, and confirming it now deletes both together.
+    await detail.getByRole("button", { name: "Delete…" }).click();
+    await expect(page.getByTestId("impact-dialog")).toContainText("1 connection affected");
+    await page.getByTestId("impact-dialog").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect.poll(async () => (await app.get("/graph")).nodes.some((n: any) => n.id === victim)).toBe(false);
+  });
 });

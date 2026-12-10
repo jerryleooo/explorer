@@ -203,6 +203,8 @@ export interface ProjectionImpact {
   frontier: boolean;
   evidence: number;
   children: number;
+  /** Fingerprint of every incident relation (not just the first 50 listed): the precondition of delete and merge. */
+  relationsDigest: string;
 }
 
 export interface ProjectionDetail {

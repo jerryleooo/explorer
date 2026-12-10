@@ -314,6 +314,7 @@ describe("AC10: shared projection contract", () => {
       }
       const edgeIds = pages.flatMap((p) => p.edges.map((e) => e.id));
       expect(new Set(edgeIds).size).toBe(total);
+      expect(edgeIds.length, "an edge is delivered exactly once over a walk").toBe(total);
       const entityIds = pages.flatMap((p) => p.entities.map((e) => e.id));
       expect(entityIds.sort()).toEqual([hub, ...leaves].sort());
       expect(new Set(entityIds).size, "each entity is delivered exactly once").toBe(total + 1);
@@ -321,6 +322,42 @@ describe("AC10: shared projection contract", () => {
       expect((await walk(query)).map((p) => [p.entities.map((e) => e.id), p.edges.map((e) => e.id)])).toEqual(pages.map((p) => [p.entities.map((e) => e.id), p.edges.map((e) => e.id)]));
     }
   }, 120_000);
+
+  it("AC10: an edge between two entities of one group is delivered once, whatever the page size", async () => {
+    const h = apiHarness();
+    const a = (await h.api("POST", "/nodes", { type: "question", title: "A", domain: "Pair" })).body.node.id as string;
+    const b = (await h.api("POST", "/nodes", { type: "evidence", title: "B", domain: "Pair", parent: { nodeId: a, edgeType: "led_to" } })).body.node.id as string;
+    const c = (await h.api("POST", "/nodes", { type: "evidence", title: "C", domain: "Pair", parent: { nodeId: b, edgeType: "led_to" } })).body.node.id as string;
+    expect([a, b, c].length).toBe(3);
+    const { walk } = reader(h);
+    for (const query of [
+      { scope: "overview" as const, group: "d:Pair", limit: 1 },
+      { scope: "neighborhood" as const, focus: a, depth: 2, limit: 1 },
+    ]) {
+      const pages = await walk(query);
+      expect(pages.length).toBe(3);
+      const edgeIds = pages.flatMap((p) => p.edges.map((e) => e.id));
+      expect(edgeIds.length).toBe(2);
+      expect(new Set(edgeIds).size).toBe(2);
+    }
+  });
+
+  it("AC10: a last_seen continuation with revision=head keeps following its pin after head moved", async () => {
+    const h = apiHarness();
+    await seedSmallBase(h.api, "ls");
+    await h.api("POST", "/nodes", { type: "question", title: "N1", domain: "Manual" });
+    await h.api("POST", "/nodes", { type: "question", title: "N2", domain: "Manual" });
+    const { read, ok } = reader(h);
+    const query = { scope: "changes", compare: "last_seen", revision: "head", limit: 1 };
+    const first = await ok(query);
+    expect(first.page.nextCursor).toBeTruthy();
+    await h.api("POST", "/nodes", { type: "question", title: "N3 after the first page", domain: "Manual" });
+    const second = await read({ ...query, cursor: first.page.nextCursor! });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body.identity.revisionSeq).toBe(first.identity.revisionSeq);
+    // An explicit number that contradicts the pin is still refused.
+    expect(await read({ ...query, revision: first.identity.revisionSeq + 1, cursor: first.page.nextCursor! })).toMatchObject({ status: 422, body: { code: "CURSOR_MISMATCH" } });
+  });
 
   it("AC10: the first read of a workspace without history writes nothing, and a legacy draft is not backfilled by reading", async () => {
     const h = apiHarness();
@@ -565,6 +602,51 @@ describe("AC14: manual editing without AI", () => {
     expect((await h.api("PATCH", `/nodes/${a.id}`, { body: "plain", expectedUpdatedAt: now })).status).toBe(200);
     expect((await h.api("PATCH", `/nodes/${a.id}`, { body: "plain 2" })).status).toBe(200);
     expect((await h.api("DELETE", `/nodes/${b.id}?expectedUpdatedAt=${encodeURIComponent(await detailVersion(b.id))}`)).status).toBe(204);
+  });
+
+  it("AC14: a delete or merge confirmed before another request changed the relations is a 409 and writes nothing", async () => {
+    const h = apiHarness();
+    await seedSmallBase(h.api, "rel");
+    const make = async (title: string) => (await h.api("POST", "/nodes", { type: "question", title, domain: "Manual" })).body.node.id as string;
+    const [a, b, c, d] = [await make("A"), await make("B"), await make("C"), await make("D")];
+    await h.api("POST", "/edges", { sourceId: a, targetId: b, type: "supports" });
+    const read = async (id: string) => (await reader(h).ok({ scope: "detail", focus: id })).detail!;
+    const count = async () => (await h.get<unknown[]>("/revisions?limit=200")).length;
+    const edges = async () => (await h.get<any>("/graph")).edges.length;
+    const deleteUrl = (id: string, v: { updatedAt: string; impact: { relationsDigest: string } }) =>
+      `/nodes/${id}?expectedUpdatedAt=${encodeURIComponent(v.updatedAt)}&expectedRelations=${encodeURIComponent(v.impact.relationsDigest)}`;
+
+    // Delete: the dialog was built from this read; then another tab relates C to A. The node itself is unchanged.
+    const seenA = await read(a);
+    await h.api("POST", "/edges", { sourceId: c, targetId: a, type: "supports" });
+    expect((await read(a)).updatedAt).toBe(seenA.updatedAt);
+    const [n, e] = [await count(), await edges()];
+    expect(await h.api("DELETE", deleteUrl(a, seenA))).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect([await count(), await edges()]).toEqual([n, e]);
+    expect((await h.api("DELETE", deleteUrl(a, await read(a)))).status).toBe(204);
+
+    // Merge: the survivor gains a relation after the confirmation was built.
+    const [from, into] = [await make("From"), await make("Into")];
+    await h.api("POST", "/edges", { sourceId: from, targetId: d, type: "supports" });
+    const [seenFrom, seenInto] = [await read(from), await read(into)];
+    const body = (f: typeof seenFrom, i: typeof seenInto) => ({
+      intoId: into,
+      expectedUpdatedAt: f.updatedAt,
+      expectedRelations: f.impact.relationsDigest,
+      intoExpectedUpdatedAt: i.updatedAt,
+      intoExpectedRelations: i.impact.relationsDigest,
+    });
+    await h.api("POST", "/edges", { sourceId: into, targetId: d, type: "supports" });
+    const [n2, e2] = [await count(), await edges()];
+    expect(await h.api("POST", `/nodes/${from}/merge`, body(seenFrom, seenInto))).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect([await count(), await edges()]).toEqual([n2, e2]);
+    // The source side changing is refused the same way, and the current reads go through.
+    const sourceSide = body(await read(from), await read(into));
+    await h.api("POST", "/edges", { sourceId: from, targetId: c, type: "supports" });
+    expect(await h.api("POST", `/nodes/${from}/merge`, sourceSide)).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect(await h.api("POST", `/nodes/${from}/merge`, body(await read(from), await read(into)))).toMatchObject({ status: 200 });
+    // The version of a relation set is not required: callers that send nothing keep working.
+    expect((await h.api("DELETE", `/nodes/${d}`)).status).toBe(204);
   });
 
   it("AC14: a comparison of past revisions is a read; reading it creates no revision", async () => {
