@@ -524,4 +524,43 @@ describe("deep validation accepts every state the real write paths reach (spec Â
     db.db.prepare(`DELETE FROM edges WHERE id = 'edge-q-e1-stable' AND proposal_id = ?`).run(proposal.id);
     expect(await refused()).toContain("PROPOSAL_INCONSISTENT");
   });
+
+  it("a hand-made draft edge removed by deleting its accepted endpoint is explained by that endpoint, edited or not", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphA(repo);
+    await repo.createPatchProposal({
+      source: { kind: "text", origin: "personal", name: "hand-edge.txt", content: "draft with a hand-made edge" },
+      domain: "chips",
+      inputKind: "patch",
+      operations: [{ opId: "he-1", kind: "add_node", node: { id: "he-node-1", type: "question", title: "Draft end", domain: "chips", generationType: "human" } }],
+    });
+    await repo.createEdge({ sourceId: "he-node-1", targetId: seed.e1.id, type: "supports" } as any);
+    const run = async () => {
+      try {
+        const { files } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+        const checked = await validateArchiveFiles(files);
+        return { diagnostics: checked.diagnostics, deferred: checked.deferred };
+      } catch (e) {
+        return { diagnostics: (e as { details?: { diagnostics?: unknown[] } }).details?.diagnostics ?? [String(e)], deferred: [] as string[] };
+      }
+    };
+    expect((await run()).diagnostics).toEqual([]);
+    await repo.deleteNode(seed.e1.id); // takes the draft edge away, keeps its pending operation
+    const after = await run();
+    expect(after.diagnostics).toEqual([]);
+    expect(after.deferred).toEqual([]);
+  });
+
+  it("malformed fields are diagnosed, never thrown on", async () => {
+    const { files } = await setup();
+    const change = jsonl(files, "history/revision-changes.jsonl").find((c) => c.entityType === "anchor" && c.opId === "s-attach")!;
+    const hostile = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r) => (r.id === change.id ? setJson(r, "cause", { opIds: 5, statusOpIds: { a: 1 } }) : r)));
+    expect(result(await validateArchiveFiles(hostile))).toContain("HISTORY_MISMATCH");
+    const deps = await edited(files, "proposals/operations.jsonl", (l) => l.map((r, i) => (i % 2 === 0 ? setJson(setJson(r, "dependsOn", "not-a-list"), "decision", 7) : setJson(r, "payload", null))));
+    const depsResult = await validateArchiveFiles(deps);
+    expect(depsResult.valid).toBe(false);
+    const states = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r, i) => (i % 3 === 0 ? setJson(setJson(r, "before", "text"), "after", [1]) : r)));
+    expect((await validateArchiveFiles(states)).valid).toBe(false);
+  });
 });

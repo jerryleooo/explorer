@@ -176,9 +176,10 @@ inside the archive, and the dense revision chain with its head. Only an archive 
   operation with no effect has a decide with no revision); nothing else is committed; every proposal revision is the product of exactly
   one decision; review-log slots run 1..n without gaps; a proposal that is not open waits for no operation; every draft
   node and edge is introduced by an undecided or rejected `add_*` operation of its proposal (rejected ones keep their
-  drafts), and every undecided `add_node` operation has its draft (a draft edge may be missing only when an endpoint the operation was created with or depends on is gone: deleting a node
-  removes the draft edges on it. An edited operation's current endpoints are recorded nowhere but in that draft row, so
-  for those the check cannot ask for evidence).
+  drafts), and every undecided `add_node` operation has its draft (a draft edge may be missing only when an endpoint of the operation is gone: its current payload keeps the edge
+  content for hand-made and edited operations, the original payload and the drafts it depends on add to the evidence;
+  deleting a node removes the draft edges on it. With no endpoint recorded anywhere the loss cannot be explained or
+  refuted, and the result lists `draft-edge-endpoints` in `deferred` instead of claiming `full`).
 - **Summaries** (`SUMMARY_MISMATCH`). Each revision summary is recomputed with the diff engine from the state before the
   revision (kept running, so a step costs the revision's own changes plus the size of that state) and compared field by
   field; a summary must be an object of the defined counts, a field it does not carry counts as 0. The work is counted

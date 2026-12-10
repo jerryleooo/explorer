@@ -176,12 +176,15 @@ export async function deepValidate(records: Records, add: Add, limits: Pick<Inte
   }
   await checkProposals(records, opsByProposal, opIndex, reviewById, reviewLog, revisionById, add);
   checkRevisionLinks(revisions, proposals, reviewById, reviewLog, add);
-  checkReferences(records, proposals, opsByProposal, opIndex, revisionById, stream.changes, add);
+  checkReferences(records, unrun, proposals, opsByProposal, opIndex, revisionById, stream.changes, add);
   checkCycles(list("turn"), add);
   return { unrun };
 }
 
 // ---------------------------------------------------------------- history: the change stream
+
+/** The strings of a list, or nothing when the value is not one: malformed fields are reported elsewhere and never trusted here. */
+const idList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -671,6 +674,7 @@ const originalTargetsOf = (op: ArchiveRecord): Targets | null => {
  */
 function checkReferences(
   records: Records,
+  unverified: string[],
   proposals: Map<string, ArchiveRecord>,
   opsByProposal: Map<string, ArchiveRecord[]>,
   opIndex: Map<ArchiveRecord, number>,
@@ -762,20 +766,20 @@ function checkReferences(
       const targets = targetsOf(op);
       if ((op.status === "pending" || op.status === "conflict") && targets.introduces.node && !draftNodeIds.has(targets.introduces.node)) add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_node operation has no draft node row", { entity }));
       // A pending add_edge may have lost its draft row only because deleting a node took the draft edges on it away (the
-      // operation waits to be refreshed into a conflict). That needs evidence: an endpoint it was created with or depends
-      // on is no longer in the archive. An edited operation's current endpoints are not recorded anywhere but the lost draft
-      // row, so for those the check has no evidence to ask for (documented boundary).
+      // operation waits to be refreshed into a conflict). That needs evidence that an endpoint is gone: the endpoints in the
+      // operation's current payload (hand-made and edited operations keep the edge content there), the ones it was created
+      // with, and the drafts it depends on. With no endpoint recorded anywhere the loss cannot be explained or refuted, and
+      // the result says so (`draft-edge-endpoints`) instead of claiming a full validation.
       if ((op.status === "pending" || op.status === "conflict") && targets.introduces.edge && !draftEdgeIds.has(targets.introduces.edge)) {
-        const original = originalTargetsOf(op);
-        const dependencies = (jsonField(op, "dependsOn") as unknown[] | null) ?? [];
-        const endpoints = new Set<string>(original?.nodes ?? []);
-        for (const dependency of dependencies) {
-          const dependent = typeof dependency === "string" ? ops.find((o) => o.id === dependency) : undefined;
+        const endpoints = new Set<string>([...targets.nodes, ...(originalTargetsOf(op)?.nodes ?? [])]);
+        for (const dependency of idList(jsonField(op, "dependsOn"))) {
+          const dependent = ops.find((o) => o.id === dependency);
           const introduced = dependent ? targetsOf(dependent).introduces.node : undefined;
           if (introduced) endpoints.add(introduced);
         }
-        const edited = isObject(jsonField(op, "decision")) && (jsonField(op, "decision") as Record<string, unknown>).editedFrom !== undefined;
-        if (!edited && ![...endpoints].some((id) => !currentNodeIds.has(id))) {
+        if (endpoints.size === 0) {
+          if (!unverified.includes("draft-edge-endpoints")) unverified.push("draft-edge-endpoints");
+        } else if (![...endpoints].some((id) => !currentNodeIds.has(id))) {
           add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_edge operation has no draft edge row, and none of its endpoints is gone", { entity }));
         }
       }
@@ -786,7 +790,7 @@ function checkReferences(
       // is undecided. A batch may accept it together with the removal of its target (no effect, no anchor); a target that
       // is gone also takes the draft anchor away, which leaves the operation a conflict.
       if (op.kind === "attach_source" && op.status !== "rejected") {
-        const payload = jsonField(op, "payload") as Record<string, unknown>;
+        const payload = isObject(jsonField(op, "payload")) ? (jsonField(op, "payload") as Record<string, unknown>) : {};
         for (const anchorId of targets.anchors) {
           let found = true;
           if (op.status === "accepted") {
@@ -794,7 +798,7 @@ function checkReferences(
             const tookEffect = seq !== null && aliveAt(nodeLife.get(nodeId), seq);
             const written = seq === null ? undefined : anchorsBySeq.get(`${seq}:${anchorId}`);
             const after = written?.after as { sourceId?: unknown; nodeId?: unknown } | null | undefined;
-            const attributed = written !== undefined && (written.opId === op.id || ((written.cause as { opIds?: unknown } | undefined)?.opIds as unknown[] | undefined)?.includes(op.id) === true);
+            const attributed = written !== undefined && (written.opId === op.id || (isObject(written.cause) && idList(written.cause.opIds).includes(String(op.id))));
             // The anchor sits on the node the operation named, or on the node that absorbed it in the same revision.
             const onNode = after !== null && after !== undefined && (after.nodeId === nodeId || (seq !== null && mergedAt.get(`${seq}:${nodeId}`) === after.nodeId));
             found = !tookEffect || (written !== undefined && written.changeKind === "created" && attributed && after?.sourceId === payload.sourceId && onNode);
