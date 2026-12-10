@@ -32,7 +32,6 @@ async function forward(line) {
     return;
   }
   const id = message && typeof message === "object" && "id" in message ? message.id : undefined;
-  if (message?.method === "initialize" && typeof message.params?.protocolVersion === "string") protocol = message.params.protocolVersion;
   let res;
   try {
     res = await fetch(url, {
@@ -54,6 +53,15 @@ async function forward(line) {
   if (res.status === 202) return;
   const text = await res.text();
   if (res.ok) {
+    // The version the server negotiated is the one every later request names, which may not be the one the client asked for.
+    if (message?.method === "initialize") {
+      try {
+        const negotiated = JSON.parse(text)?.result?.protocolVersion;
+        if (typeof negotiated === "string") protocol = negotiated;
+      } catch {
+        // an unreadable reply: later requests send no version header
+      }
+    }
     if (text) process.stdout.write(`${text.replace(/\r?\n/g, " ")}\n`);
     return;
   }

@@ -41,7 +41,7 @@ export function assertRevision(grant: ToolGrant, asserted: { seq: number; revisi
 }
 
 export function queryContext(grant: ToolGrant): QueryContext {
-  return { workspaceId: grant.workspaceId, principal: { kind: "agent_grant", id: grant.principalId }, pinnedRevision: { seq: grant.revision.seq, revisionId: grant.revision.revisionId } };
+  return { workspaceId: grant.workspaceId, principal: { kind: "agent_grant", id: grant.principalId }, pinnedRevision: { seq: grant.revision.seq, revisionId: grant.revision.revisionId }, cursorScope: `grant:${grant.id}:${grant.workspaceId}` };
 }
 
 /** The two-key transport projection of #20's `QueryResult` (§5.2). #20's extra revision metadata moves to `retrieval`. */
@@ -95,7 +95,7 @@ export async function runReadTool(db: SqlDatabase, name: ReadToolName, grant: To
   }
 }
 
-type NodeLike = { id: string; evidence?: Array<{ ref: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart: number; lineEnd: number }> };
+type NodeLike = { id: string; evidence?: Array<{ ref: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart: number; lineEnd: number; deliveredLineEnd?: number }> };
 
 /** The IDs and exact evidence line ranges a response actually contains (§8). Never text. */
 export function returnedRefs(output: unknown): ReturnedRefs {
@@ -103,12 +103,15 @@ export function returnedRefs(output: unknown): ReturnedRefs {
   if (!data) return {};
   const nodes = ((data.items ?? data.nodes ?? []) as NodeLike[]).filter((n) => n && typeof n.id === "string");
   const evidence = new Map<string, { nodeId: string; anchorId: string | null; sourceId: string; lineStart: number; lineEnd: number }>();
-  const add = (e: { ref: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart: number; lineEnd: number }) =>
-    evidence.set(JSON.stringify([e.ref.nodeId, e.ref.anchorId, e.ref.sourceId, e.lineStart, e.lineEnd]), { nodeId: e.ref.nodeId, anchorId: e.ref.anchorId, sourceId: e.ref.sourceId, lineStart: e.lineStart, lineEnd: e.lineEnd });
+  // A truncated excerpt audits only the lines it delivered, never the stored anchor's full span.
+  const add = (e: { ref: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart: number; lineEnd: number; deliveredLineEnd?: number }) => {
+    const lineEnd = e.deliveredLineEnd ?? e.lineEnd;
+    evidence.set(JSON.stringify([e.ref.nodeId, e.ref.anchorId, e.ref.sourceId, e.lineStart, lineEnd]), { nodeId: e.ref.nodeId, anchorId: e.ref.anchorId, sourceId: e.ref.sourceId, lineStart: e.lineStart, lineEnd });
+  };
   for (const n of nodes) for (const e of n.evidence ?? []) add(e);
   // getEvidence returns evidence items directly in `items`.
-  for (const it of (data.items ?? []) as Array<{ ref?: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart?: number; lineEnd?: number }>) {
-    if (it.ref && typeof it.lineStart === "number" && typeof it.lineEnd === "number") add({ ref: it.ref, lineStart: it.lineStart, lineEnd: it.lineEnd });
+  for (const it of (data.items ?? []) as Array<{ ref?: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart?: number; lineEnd?: number; deliveredLineEnd?: number }>) {
+    if (it.ref && typeof it.lineStart === "number" && typeof it.lineEnd === "number") add({ ref: it.ref, lineStart: it.lineStart, lineEnd: it.lineEnd, deliveredLineEnd: it.deliveredLineEnd });
   }
   const nodeIds = nodes.map((n) => n.id);
   const edges = ((data.edges ?? []) as Array<{ id: string }>).map((e) => e.id);

@@ -29,6 +29,8 @@ interface Excerpt {
   text: string;
   truncated: boolean;
   verified: boolean;
+  /** Lines whose text is (at least partly) in `text`. */
+  deliveredLines?: number;
 }
 
 const decoder = () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -140,7 +142,15 @@ export async function readExcerpts(
       }
       const rebuilt = quoteOfLines(lines);
       const verified = lines.length > 0 && rebuilt === a.storedQuote && (!clamped || rebuilt.length >= MAX_QUOTE);
-      excerpts.set(a, { text: out, truncated, verified });
+      // How many of the lines actually reached the caller: the last one counts if any of it is in `out`.
+      let delivered = 0;
+      let at = 0;
+      for (const line of lines) {
+        if (delivered > 0 && at >= out.length) break;
+        delivered++;
+        at += line.length + 1;
+      }
+      excerpts.set(a, { text: out, truncated, verified, deliveredLines: Math.max(1, delivered) });
     });
   }
   if (roundB.size) await roundB.run(session);
@@ -167,7 +177,7 @@ export function toItems(
       lineStart: a.lineStart,
       lineEnd: a.lineEnd,
       quote: ex?.text ?? a.storedQuote,
-      ...(ex?.truncated ? { quoteTruncated: true } : {}),
+      ...(ex?.truncated ? { quoteTruncated: true, deliveredLineEnd: Math.min(a.lineEnd, Math.max(a.lineStart, 1) + (ex.deliveredLines ?? 1) - 1) } : {}),
       quoteVerified: ex?.verified ?? false,
       extractedClaim: a.extractedClaim,
       nodeClaim: a.nodeClaim,

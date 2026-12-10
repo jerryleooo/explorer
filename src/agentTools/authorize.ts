@@ -30,13 +30,38 @@ const TOOL_CALL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 /** Bearer token from `Authorization` only. A token anywhere else is `TOKEN_LOCATION_INVALID`, never accepted (§4.4). */
 export function extractBearer(facts: RequestFacts): string {
-  const located = TOKEN_ANYWHERE.test(decodeSafe(facts.query)) || TOKEN_ANYWHERE.test(facts.header("cookie") ?? "") || (facts.bodyText !== undefined && TOKEN_ANYWHERE.test(facts.bodyText));
+  const located = TOKEN_ANYWHERE.test(decodeSafe(facts.query)) || TOKEN_ANYWHERE.test(facts.header("cookie") ?? "") || (facts.bodyText !== undefined && bodyHasToken(facts.bodyText));
   const auth = facts.header("authorization");
   if (auth === undefined) throw new ToolError(located ? "TOKEN_LOCATION_INVALID" : "TOKEN_MISSING");
   if (located) throw new ToolError("TOKEN_LOCATION_INVALID");
   const m = /^Bearer (\S+)$/.exec(auth.trim());
   if (!m || !TOKEN_SHAPE.test(m[1]!)) throw new ToolError("TOKEN_INVALID");
   return m[1]!;
+}
+
+/** The raw text and every decoded JSON key and string value, so `\u0065gt_…` is found the same as `egt_…`. */
+function bodyHasToken(text: string): boolean {
+  if (TOKEN_ANYWHERE.test(text)) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  const stack: unknown[] = [parsed];
+  while (stack.length) {
+    const v = stack.pop();
+    if (typeof v === "string") {
+      if (TOKEN_ANYWHERE.test(v)) return true;
+    } else if (Array.isArray(v)) stack.push(...v);
+    else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) {
+        if (TOKEN_ANYWHERE.test(k)) return true;
+        stack.push(x);
+      }
+    }
+  }
+  return false;
 }
 
 function decodeSafe(s: string): string {

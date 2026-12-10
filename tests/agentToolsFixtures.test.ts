@@ -279,7 +279,7 @@ describe("§10.5 error fixtures: every §7.1 code in its §6.2 place", () => {
     expectFixture("mcp.error.INVALID_ARGS.jsonrpc.json", { code: "INVALID_ARGS", place: "jsonrpc_error", request: wire(bad), response: r });
     const unknown: Req = { ...bad, body: { jsonrpc: "2.0", id: 2, method: "resources/list" } };
     const u = await capture(await sender(h)(unknown));
-    expect(u.body.error.code).toBe(-32601);
+    expect(u.body.error).toMatchObject({ code: -32601, data: { code: "INVALID_ARGS" } });
     expectFixture("mcp.error.method_not_found.jsonrpc.json", { place: "jsonrpc_error", request: wire(unknown), response: u });
   });
 });

@@ -246,3 +246,62 @@ describe("budgets, slots and settlement (§7.2)", () => {
     expect(cur.usage.calls).toBe(1);
   });
 });
+
+describe("review of #56: scoped cursors, escaped bearers, internal failures, delivered lines", () => {
+  it("a search cursor from one grant is CURSOR_INVALID for another grant at the same revision", async () => {
+    const a = await h.mintLocal();
+    const b = await h.mintLocal();
+    const first = await json(await h.rest(a.token, "graph_search", { query: "withdrawal delay arbitrage spread", limit: 1 }));
+    const next = first.page?.nextCursor;
+    expect(typeof next).toBe("string");
+    expect((await h.rest(a.token, "graph_search", { query: "withdrawal delay arbitrage spread", limit: 1, cursor: next })).status).toBe(200);
+    const cross = await h.rest(b.token, "graph_search", { query: "withdrawal delay arbitrage spread", limit: 1, cursor: next });
+    expect([cross.status, (await json(cross)).code]).toEqual([400, "CURSOR_INVALID"]);
+  });
+
+  it("a bearer written with a JSON Unicode escape is TOKEN_LOCATION_INVALID, with or without an Authorization header", async () => {
+    const { token } = await h.mintLocal();
+    const escaped = "\\u0065" + token.slice(1);
+    const raw = `{"ids":["${escaped}"]}`;
+    const res = await h.request("POST", "/api/v1/tools/graph_get_nodes", { headers: { authorization: `Bearer ${token}` }, raw });
+    expect([res.status, (await json(res)).code]).toEqual([401, "TOKEN_LOCATION_INVALID"]);
+    const noHeader = await h.request("POST", "/api/v1/tools/graph_get_nodes", { raw });
+    expect([noHeader.status, (await json(noHeader)).code]).toEqual([401, "TOKEN_LOCATION_INVALID"]);
+  });
+
+  it("an unexpected failure frees the slot with a sanitized status; the next call is not blocked", async () => {
+    let boom = true;
+    const g = await toolsHarness({ service: { betweenAdmitAndSettle: async () => { if (boom) { boom = false; throw new Error("kaboom secret"); } } } });
+    const { token, grant } = await g.mintLocal(undefined, { limits: { maxParallelCalls: 1 } });
+    const failed = await g.rest(token, "graph_get_nodes", { ids: ["hub"] });
+    expect(failed.status).toBe(500);
+    const row = g.db.db.prepare("SELECT status, finished_at FROM agent_tool_audit WHERE grant_id = ?").get(grant.id) as any;
+    expect(row.status).toBe("INTERNAL_ERROR");
+    expect(row.finished_at).not.toBeNull();
+    expect((await g.rest(token, "graph_get_nodes", { ids: ["hub"] })).status).toBe(200);
+  });
+});
+
+describe("review of #56: the audit records delivered lines only", () => {
+  it("returnedRefs uses deliveredLineEnd for a truncated excerpt and the stored range otherwise", async () => {
+    const { returnedRefs } = await import("../src/agentTools/readTools");
+    const ref = { nodeId: "n", anchorId: "a", sourceId: "s" };
+    const out = { data: { nodes: [{ id: "n", evidence: [{ ref, lineStart: 10, lineEnd: 20, deliveredLineEnd: 10 }, { ref: { ...ref, anchorId: "b" }, lineStart: 30, lineEnd: 32 }] }] } };
+    expect(returnedRefs(out).evidence).toEqual([
+      { nodeId: "n", anchorId: "a", sourceId: "s", lineStart: 10, lineEnd: 10 },
+      { nodeId: "n", anchorId: "b", sourceId: "s", lineStart: 30, lineEnd: 32 },
+    ]);
+  });
+
+  it("a char-truncated excerpt reports the last delivered line", async () => {
+    const { token } = await h.mintLocal();
+    const nodes = await json(await h.rest(token, "graph_get_nodes", { ids: ["exact-bytes-node"], evidencePerNode: 1 }));
+    const refs = [nodes.data.nodes[0].evidence[0].ref];
+    const full = await json(await h.rest(token, "graph_get_evidence", { refs, maxChars: 4000 }));
+    const item = full.data.items[0];
+    expect(item.deliveredLineEnd).toBeUndefined();
+    const cut = await json(await h.rest(token, "graph_get_evidence", { refs, maxChars: 5 }));
+    expect(cut.data.items[0].quoteTruncated).toBe(true);
+    expect(cut.data.items[0].deliveredLineEnd).toBe(item.lineStart);
+  });
+});

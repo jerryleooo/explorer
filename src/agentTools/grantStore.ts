@@ -381,7 +381,7 @@ export class GrantStore {
   }
 
   /** A tool error, schema error or timeout finalizes the slot with its code, bytes uncharged (§7.2 "Other finalization"). */
-  async finalizeError(call: CallIdentity, code: ToolErrorCode, latencyMs: number): Promise<void> {
+  async finalizeError(call: CallIdentity, code: ToolErrorCode | "INTERNAL_ERROR", latencyMs: number): Promise<void> {
     await this.db.batch([
       {
         sql: `UPDATE agent_tool_audit SET status = ?, response_bytes = 0, returned_refs = '{}', latency_ms = ?, finished_at = ? WHERE id = ? AND status = 'running'`,

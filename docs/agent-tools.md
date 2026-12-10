@@ -72,7 +72,7 @@ Every read returns `{ revision: { seq, revisionId }, retrieval, data, completene
 
 Over MCP a successful call returns `structuredContent` = the result and one `content` text block holding the same JSON. **The payload therefore travels twice**, and the byte budget charges the whole response: MCP responses are about 2.2× the REST bytes (table below). Size grants accordingly.
 
-`graph_validate_patch` returns `status`: `valid`, `invalid`, `stale` (valid at the pinned revision but something it touches changed since: `head.drift` lists the entities) or `unavailable` (a closure limit or the pinned history could not be served; never reported as valid), with `diagnostics` (`code`, `opId`, `path`, `message`, `repairable`) and a `candidateDigest`. It is a structural check only. `notice` says so on every result. It writes nothing to graph, proposal or review state (tested by table hashes).
+`graph_validate_patch` returns `status`: `valid`, `invalid`, `stale` (valid at the pinned revision but something it touches changed since: `head.drift` lists the entities) or `unavailable` (a closure limit or the pinned history could not be served; never reported as valid), with `diagnostics` (`code`, `opId`, `path`, `message`, `repairable`) and a `candidateDigest`. It is a structural check only. `notice` says so on every result. It writes nothing to graph, proposal or review state (tested by table hashes). Every citation is checked: an `add_node` or `attach_source` source must be authorized (proven by a `sourceRefs` entry or a turn source) and each supplied anchor is compared with the source bytes line by line; `update_node.set.sourceRefs` may only add authorized sources. A source whose bytes or line index cannot be read is `unavailable` (`SOURCE_UNAVAILABLE`). An explicit new node or edge ID that already exists at the pinned revision is `INVALID_PATCH`, as in admission, and one created after the pin shows up as `stale` drift. `candidateDigest` covers every submitted operation, defaults filled and malformed operations as received.
 
 ## Errors
 
@@ -81,12 +81,14 @@ One §7.1 `code` in exactly one of three places:
 | Where | What |
 | --- | --- |
 | HTTP non-2xx `{ error, code }` | Everything decided before a JSON-RPC message is dispatched (auth, grant, run binding, body size) and, for methods other than `tools/call`, everything |
-| JSON-RPC `error` (HTTP 200) | Malformed JSON-RPC, unknown method (`-32601`), wrong protocol header, bad `tools/call` params (`-32602`, `data.code = "INVALID_ARGS"`) |
+| JSON-RPC `error` (HTTP 200) | Malformed JSON-RPC, unknown method (`-32601`), wrong protocol header, bad `tools/call` params (`-32602`); `error.data.code` is `"INVALID_ARGS"` in every case |
 | `tools/call` result with `isError: true` | Everything detected after the tool is identified. `structuredContent` and `content[0].text` hold the identical object `{ code, error, retryAfterSeconds? }` |
 
 `outputSchema` of every tool accepts either the result or that error object, because MCP clients validate `structuredContent` of error results too. The shared fixtures show each code in its place.
 
 ## Latency and size (local, `pnpm bench:tools --runs 30`)
+
+**Spec §11.4 stays open.** This table is a smoke measurement on the shim: no warm-up, no SDK or stdio leg, no local-D1 run, no authorization-overhead comparison. The acceptance measurements are left to the live-gate slice.
 
 `node:sqlite` behind the D1 shim on the #20 fixture (about 1,000+ nodes). A report, not a target; D1 round trips will dominate in production.
 

@@ -48,30 +48,33 @@ async function handle(c: Context<AppEnv>, options: ToolsOptions): Promise<Respon
   const ctx = toolContext(c.env, options);
   const text = await readBodyCapped(c.req.raw, BODY_LIMIT_VALIDATE);
   const facts = factsOf(c, text);
-  // Everything §4.4 decides before a JSON-RPC message is dispatched is an HTTP non-2xx, for every method.
-  const grant = await authenticateGrant(ctx.store, ctx.rt, caller, facts, "call", { now: ctx.now() });
-
+  // The method decides how strict run binding is: only `tools/call` needs `X-Agentaab-Tool-Call-Id` (§10.1); the rest
+  // of the handshake (initialize, notifications, ping, tools/list) shares the grant, run and principal checks.
   let message: unknown;
+  let parseFailed = false;
   try {
     message = JSON.parse(text);
   } catch {
-    return json(c, rpcError(null, -32700, "parse error"));
+    parseFailed = true;
   }
-  if (typeof message !== "object" || message === null || Array.isArray(message)) return json(c, rpcError(null, -32600, "invalid request"));
+  const peeked = !parseFailed && typeof message === "object" && message !== null && !Array.isArray(message) ? (message as { method?: unknown }).method : undefined;
+  // Everything §4.4 decides before a JSON-RPC message is dispatched is an HTTP non-2xx, for every method.
+  const grant = await authenticateGrant(ctx.store, ctx.rt, caller, facts, peeked === "tools/call" ? "call" : "discovery", { now: ctx.now() });
+  if (parseFailed) return json(c, rpcError(null, -32700, "parse error", { code: "INVALID_ARGS" }));
+  if (typeof message !== "object" || message === null || Array.isArray(message)) return json(c, rpcError(null, -32600, "invalid request", { code: "INVALID_ARGS" }));
   const req = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
   const hasId = req.id !== undefined;
   const id: Id = typeof req.id === "string" || typeof req.id === "number" ? req.id : null;
-  if (req.jsonrpc !== "2.0" || typeof req.method !== "string" || (hasId && id === null)) return json(c, rpcError(id, -32600, "invalid request"));
+  if (req.jsonrpc !== "2.0" || typeof req.method !== "string" || (hasId && id === null)) return json(c, rpcError(id, -32600, "invalid request", { code: "INVALID_ARGS" }));
   const header = c.req.header("mcp-protocol-version");
   if (header !== undefined && !(MCP_PROTOCOLS as readonly string[]).includes(header)) return json(c, rpcError(id, -32602, "unsupported protocol version", { code: "INVALID_ARGS" }));
 
   const method = req.method;
+  // §6.2 live checks come before anything is acknowledged, notifications included. (`tools/call` runs them in the service.)
+  if (method !== "tools/call") await liveChecks(ctx.store, ctx.rt, grant);
   if (!hasId) {
     // A notification or a stray response: no result is owed.
     return c.body(null, 202);
-  }
-  if (method !== "tools/call") {
-    if (method === "initialize" || method === "ping" || method === "tools/list") await liveChecks(ctx.store, ctx.rt, grant);
   }
   switch (method) {
     case "initialize": {
@@ -116,6 +119,6 @@ async function handle(c: Context<AppEnv>, options: ToolsOptions): Promise<Respon
       }
     }
     default:
-      return json(c, rpcError(id, -32601, "method not found"));
+      return json(c, rpcError(id, -32601, "method not found", { code: "INVALID_ARGS" }));
   }
 }

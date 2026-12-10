@@ -84,20 +84,20 @@ export class ToolService {
       this.opts.log?.({ op: "tool_call", tool: name, status: "ok", bytes, ms: latency() });
       return { body, output };
     } catch (err) {
-      const te = this.classify(err);
+      let te: ToolError;
+      try {
+        te = toToolError(err);
+      } catch (unexpected) {
+        // A genuine failure (not a tool outcome): free the slot with a sanitized internal status before the 500 propagates,
+        // so a live Worker never leaves a single-slot grant blocked until its lease runs out.
+        this.opts.log?.({ op: "tool_call", tool: name, status: "INTERNAL_ERROR" });
+        await this.store.finalizeError(call, "INTERNAL_ERROR", latency()).catch(() => undefined);
+        throw unexpected;
+      }
       // A slot already finalized by settlement is left alone (the UPDATE only touches `running` rows).
       await this.store.finalizeError(call, te.code, latency());
       this.opts.log?.({ op: "tool_call", tool: name, status: te.code, ms: latency() });
       throw te;
-    }
-  }
-
-  private classify(err: unknown): ToolError {
-    try {
-      return toToolError(err);
-    } catch (unexpected) {
-      this.opts.log?.({ op: "tool_call", error: "INTERNAL" });
-      throw unexpected;
     }
   }
 

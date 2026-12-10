@@ -183,3 +183,43 @@ describe("§6.2 error placement and REST equivalence", () => {
     expect(second.code).toBe("GRANT_BUDGET_EXHAUSTED");
   });
 });
+
+describe("review of #56: handshake with a bound dispatcher and no tool-call ID", () => {
+  it("initialize, notifications/initialized and tools/list succeed; tools/call without the ID is INVALID_ARGS", async () => {
+    const g = await h.mintAgentaab("prebound");
+    const headers = { ...g.headers, authorization: `Bearer ${g.minted.token}`, accept: "application/json, text/event-stream" };
+    const post = (body: unknown) => h.request("POST", "/mcp", { headers, body });
+    const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    expect(init.status).toBe(200);
+    const ack = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+    expect(ack.status).toBe(202);
+    const list = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect(list.status).toBe(200);
+    expect((await json(list)).result.tools.length).toBeGreaterThan(0);
+    const noId = await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "graph_get_nodes", arguments: { ids: ["hub"] } } });
+    expect([noId.status, (await json(noId)).code]).toEqual([400, "INVALID_ARGS"]);
+    const withId = await h.request("POST", "/mcp", { headers: { ...headers, "x-agentaab-tool-call-id": "tc_1" }, body: { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "graph_get_nodes", arguments: { ids: ["hub"] } } } });
+    expect(withId.status).toBe(200);
+  });
+
+  it("notifications/initialized is not acknowledged once the principal lost access or the grant is revoked", async () => {
+    const g = await h.mintLocal();
+    const key = Object.keys(h.authorizer.members)[0]!;
+    const saved = h.authorizer.members[key]!;
+    h.authorizer.members[key] = [];
+    const lost = await h.request("POST", "/mcp", { headers: { authorization: `Bearer ${g.token}` }, body: { jsonrpc: "2.0", method: "notifications/initialized" } });
+    h.authorizer.members[key] = saved;
+    expect([lost.status, (await json(lost)).code]).toEqual([403, "WORKSPACE_FORBIDDEN"]);
+    await h.store.revoke(g.grant.id);
+    const revoked = await h.request("POST", "/mcp", { headers: { authorization: `Bearer ${g.token}` }, body: { jsonrpc: "2.0", method: "notifications/initialized" } });
+    expect([revoked.status, (await json(revoked)).code]).toEqual([401, "GRANT_REVOKED"]);
+  });
+
+  it("place-2 JSON-RPC errors carry a §7.1 code", async () => {
+    const g = await h.mintLocal();
+    const unknown = await json(await rpc(g.token, "resources/list"));
+    expect(unknown.error).toMatchObject({ code: -32601, data: { code: "INVALID_ARGS" } });
+    const bad = await json(await h.request("POST", "/mcp", { headers: { authorization: `Bearer ${g.token}` }, raw: "{nope" }));
+    expect(bad.error).toMatchObject({ code: -32700, data: { code: "INVALID_ARGS" } });
+  });
+});

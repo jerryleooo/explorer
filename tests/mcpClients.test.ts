@@ -83,6 +83,35 @@ describe("AC1 real MCP clients", () => {
     await client.close();
   }, 60_000);
 
+  it("the stdio bridge sends the version the server negotiated, so a fallback is followed by working calls", async () => {
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, [join(import.meta.dirname, "..", "scripts", "explorer-mcp-stdio.mjs")], { env: { PATH: process.env.PATH ?? "", EXPLORER_MCP_URL: url, EXPLORER_TOOL_TOKEN: token } });
+    const lines: any[] = [];
+    let buf = "";
+    child.stdout.on("data", (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        lines.push(JSON.parse(buf.slice(0, i)));
+        buf = buf.slice(i + 1);
+      }
+    });
+    const rpc = async (id: number, method: string, params?: unknown) => {
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n");
+      for (let n = 0; n < 200 && !lines.some((l) => l.id === id); n++) await new Promise((r) => setTimeout(r, 25));
+      return lines.find((l) => l.id === id);
+    };
+    try {
+      const init = await rpc(1, "initialize", { protocolVersion: "1999-01-01", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+      expect(init.result.protocolVersion).toBe("2025-11-25");
+      const list = await rpc(2, "tools/list");
+      expect(list.error).toBeUndefined();
+      expect(list.result.tools.length).toBeGreaterThan(0);
+    } finally {
+      child.kill();
+    }
+  }, 30_000);
+
   it("the stdio bridge refuses plain http to a non-local host and a missing token, and never prints the token", async () => {
     const { spawnSync } = await import("node:child_process");
     const script = join(import.meta.dirname, "..", "scripts", "explorer-mcp-stdio.mjs");
