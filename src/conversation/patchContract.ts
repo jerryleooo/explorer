@@ -8,6 +8,8 @@ import { CLAIM_ORIGINS, EDGE_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES } from "..
  * The capability proposes *operations* against the user's accepted map. It never decides anything: every operation is
  * normalized by `patchFromOutput` and reviewed by the user (#6) before it touches the map.
  */
+/** The input/output schema version of this contract; recorded on every turn and checked against what the runtime reports. */
+export const PATCH_SCHEMA_VERSION = "1";
 export const PATCH_CAPABILITY_ID = "propose-graph-patch";
 
 export const PATCH_OPS = ["add_node", "add_edge", "attach_source", "update_node", "set_status", "set_frontier", "clear_frontier"] as const;
@@ -136,7 +138,7 @@ export const PATCH_LIMITS = { timeout_ms: 180000, max_output_tokens: 32000, max_
 export function patchCapabilityDefinition() {
   return {
     kind: "single_agent",
-    version: 1,
+    version: Number(PATCH_SCHEMA_VERSION),
     interaction_mode: "completion",
     instructions: { system: PATCH_INSTRUCTIONS, user_template: PATCH_USER_TEMPLATE },
     tools: [],

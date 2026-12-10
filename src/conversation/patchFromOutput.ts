@@ -20,7 +20,7 @@ import { resolveAnchor, sanitizeClaimAttribution, sourceLines } from "../import/
 import { normalizeClaimText } from "../import/extractionToPatch";
 import { lexicalMergeCandidates } from "../import/similarity";
 import { claimKey, sameClaim } from "./equivalence";
-import { passageVoice } from "./voice";
+import { isIdentified, passageVoice } from "./voice";
 import type { AcceptedBase } from "./repository";
 import type { ValidationNote } from "./types";
 
@@ -324,7 +324,8 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
       operations.push({ opId: ctx.newId(), kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: producing });
       return;
     }
-    const sameVoice = sameAttribution(node.claimAttribution, producing);
+    // An unresolved voice (a quote, mixed speakers, an unnamed source) never establishes that two claims share an author.
+    const sameVoice = isIdentified(producing) && sameAttribution(node.claimAttribution, producing);
     if (op.kind === "update_node") {
       const set: Partial<Pick<ExplorationNode, "title" | "body" | "type" | "confidence">> = {};
       const expect: Partial<Pick<ExplorationNode, "title" | "body" | "type" | "confidence">> = {};

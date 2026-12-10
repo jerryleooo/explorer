@@ -62,12 +62,14 @@ export interface AiProducerRequest {
   signal: AbortSignal;
   /** On a retry, the capability release the turn's first attempt was started on; the retry must run on exactly it (§6.1). */
   expectedRelease?: string;
+  /** Likewise the schema version it was started on. */
+  expectedSchemaVersion?: string;
 }
 
 /** Port: the agentaab-backed patcher plugs in here once #20/#21 exist. Without one, `mode: "ai"` is refused. */
 export interface AiProducer {
   /** The capability and release this producer will invoke, when it has one; recorded on the turn before the first call. */
-  readonly capability?: { id: string; release: string | null };
+  readonly capability?: { id: string; release: string | null; schemaVersion?: string };
   produce(request: AiProducerRequest): Promise<AiProduction>;
 }
 
@@ -393,7 +395,7 @@ export class TurnService {
   private intendedProducer(turn: ConversationTurn): Partial<ExtractorInfo> {
     if (turn.producer.capabilityVersion) return turn.producer;
     const cap = this.ai?.capability;
-    return cap?.release ? { capabilityId: cap.id, capabilityVersion: cap.release } : {};
+    return cap?.release ? { capabilityId: cap.id, capabilityVersion: cap.release, ...(cap.schemaVersion ? { schemaVersion: cap.schemaVersion } : {}) } : {};
   }
 
   private async runAi(turn: ConversationTurn, sources: TurnSource[], baseRevisionSeq: number): Promise<AiProduction> {
@@ -407,7 +409,7 @@ export class TurnService {
     });
     try {
       return await Promise.race([
-        this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal: controller.signal, ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}) }),
+        this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal: controller.signal, ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}), ...(turn.producer.schemaVersion ? { expectedSchemaVersion: turn.producer.schemaVersion } : {}) }),
         timeout,
       ]);
     } catch (err) {

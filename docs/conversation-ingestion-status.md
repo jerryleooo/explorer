@@ -34,8 +34,11 @@ blocked, and how to verify it. It is not a design document.
   user / assistant / named-speaker labels, quoted lines, and the source's declared origin; the model's label is ignored. Every
   existing-node operation must cite lines (missing fields are a contract mismatch, not a partial success), and a revision cannot be
   accepted without the evidence attachment it depends on.
+- **Identified voices only (round 3).** Markdown emphasis/bullets, Chinese labels and nested quotes are read like plain ones, a structural
+  heading keeps the speaker of its turn, and an explicit user turn is the user in a mixed or unknown transcript (not in one declared
+  someone else's). An in-place edit or transition needs a positively identified voice equal to the claim's; an unresolved one keeps the revision separate.
 - **Release identity on retry.** The intended capability and release are written on the turn before the first invocation; a retry
-  runs on exactly that release or fails uncharged with `CAPABILITY_RELEASE_MISMATCH`.
+  runs on exactly that release and schema version (the runtime-reported ones are checked on discovery and completion) or fails uncharged with `CAPABILITY_RELEASE_MISMATCH`.
 - Not verified: the hosted capability itself (not published from this repository).
 
 ## Reverse script (documentation only — there is no down migration)

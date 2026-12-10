@@ -101,6 +101,25 @@ describe("passage voice", () => {
       ["personal", null], ["external", "Analyst"], ["external", "Analyst"], ["personal", null], ["personal", null], ["unknown", null], ["ai", null], ["personal", null],
     ]);
   });
+  it("a structural heading keeps the speaker of its turn; Markdown, list, quote and Chinese conventions are read like plain ones", () => {
+    const origins = (t: string, o: "personal" | "mixed" | "unknown" | "external" = "personal") => lineVoices(t, o).map((v) => [v.origin, v.speaker]);
+    expect(origins("Assistant: Replace the tour\nHypothesis: Replace the tour")).toEqual([["ai", null], ["ai", null]]);
+    expect(origins("助手：建议替换导览")).toEqual([["ai", null]]);
+    expect(origins("助手:建议替换导览")).toEqual([["ai", null]]);
+    expect(origins("**Assistant:** Replace the tour")).toEqual([["ai", null]]);
+    expect(origins("- **Assistant**: Replace the tour")).toEqual([["ai", null]]);
+    expect(origins("- > Replace the tour")).toEqual([["unknown", null]]);
+    expect(origins("1. > Replace the tour")).toEqual([["unknown", null]]);
+    expect(origins("## Analyst: report\nFinding: flat")).toEqual([["external", "Analyst"], ["external", "Analyst"]]);
+  });
+
+  it("an explicit user turn in a mixed or unknown transcript is the user; it is not when the source is declared someone else's", () => {
+    expect(lineVoices("User: I agree\nAssistant: ok", "mixed").map((v) => v.origin)).toEqual(["personal", "ai"]);
+    expect(lineVoices("用户：我同意\n我: 同意", "unknown").map((v) => v.origin)).toEqual(["personal", "personal"]);
+    expect(lineVoices("User: I agree", "external").map((v) => v.origin)).toEqual(["unknown"]);
+    expect(lineVoices("plain line", "mixed").map((v) => v.origin)).toEqual(["unknown"]);
+  });
+
   it("never yields the user's voice from a source that is not theirs, and disagreeing lines are unverifiable", () => {
     expect(lineVoices("User: yes\nplain", "external").map((x) => x.origin)).toEqual(["unknown", "unknown"]);
     expect(passageVoice(text, "personal", { lineStart: 1, lineEnd: 2, quote: "" })).toEqual({ origin: "unknown", speaker: null });
@@ -521,6 +540,95 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
     const nodes = (await repo.getProposalDiff(turn.proposal!.id)) as { available: boolean };
     expect(nodes.available).toBe(true);
     expect((await repo.getGraph()).nodes.find((n) => n.title === "Onboarding is too long")?.body).toBe("");
+  });
+
+  it("passages that only look like the user (an assistant's heading, a Chinese or Markdown assistant turn, a bullet quote) never become a personal edit", async () => {
+    const lines = ["Assistant: replace the tour", "Hypothesis: onboarding is fine", "助手：建议替换导览", "**Assistant:** Replace the tour", "- > Replace the tour"];
+    const runtime = fakeRuntime((inputs) => {
+      const target = idsIn(inputs.graph_context ?? "")("Onboarding is too long");
+      return {
+        domain: "Retention",
+        operations: lines.map((_, i) =>
+          op({ op: "update_node", nodeId: target, body: `Forged ${i}`, claimOrigin: "personal", reason: "claims to be you", sourceKey: "S1", lineStart: i + 1, generationType: "ai_extracted" }),
+        ),
+        mergeCandidates: [],
+        notes: [],
+      };
+    });
+    const { repo, submit } = setup(runtime);
+    await structuralA(repo);
+    const { turn } = await submit(lines.join("\n\n").replace(/\n\n/g, "\n"), { textOrigin: "personal" });
+    const kinds = (await repo.getProposal(turn.proposal!.id)).operations.map((o) => o.op.kind);
+    expect(kinds).not.toContain("update_node");
+    expect(kinds.filter((k) => k === "add_node")).toHaveLength(lines.length);
+    expect((await repo.getGraph()).nodes.find((n) => n.title === "Onboarding is too long")?.body).toBe("");
+  });
+
+  it("an unresolved voice cannot edit or transition an unknown-origin claim: the revision stays a separate claim", async () => {
+    const runtime = fakeRuntime((inputs) => {
+      const target = idsIn(inputs.graph_context ?? "")("Onboarding is too long");
+      return {
+        domain: "Retention",
+        operations: [
+          // lines 1-2 span a user line and an assistant line, so nobody is identified
+          op({ op: "update_node", nodeId: target, body: "Mixed.", reason: "r", sourceKey: "S1", lineStart: 1, lineEnd: 2, generationType: "ai_extracted" }),
+          op({ op: "set_status", nodeId: target, status: "parked", reason: "r", sourceKey: "S1", lineStart: 1, lineEnd: 2 }),
+        ],
+        mergeCandidates: [],
+        notes: [],
+      };
+    });
+    const { repo, submit } = setup(runtime);
+    // The claim exists with an unknown origin.
+    const seed = await new TurnService(repo).submit({ clientTurnId: "u1", intent: "organize", mode: "structural", text: A, textOrigin: "unknown" });
+    await repo.decideOperations(seed.turn.proposal!.id, { accept: "all", idempotencyKey: "accept-u" });
+    expect((await repo.getGraph()).nodes.every((n) => n.claimAttribution.origin === "unknown")).toBe(true);
+    const { turn } = await submit("User: onboarding is too long\nAssistant: agreed", { textOrigin: "mixed" });
+    const kinds = (await repo.getProposal(turn.proposal!.id)).operations.map((o) => o.op.kind);
+    expect(kinds).not.toContain("update_node");
+    expect(kinds).not.toContain("set_status");
+    const codes = (turn.messages.find((m) => m.kind === "summary")?.payload as { notes: Array<{ code: string }> }).notes.map((n) => n.code);
+    expect(codes).toEqual(expect.arrayContaining(["UPDATE_REWRITTEN", "TRANSITION_NOT_ALLOWED"]));
+  });
+
+  it("an update that sets nothing, or an attachment with no reason, is a malformed artifact even next to valid additions", async () => {
+    for (const bad of [
+      (t: string) => op({ op: "update_node", nodeId: t, reason: "nothing to change", sourceKey: "S1", lineStart: 1 }),
+      (t: string) => op({ op: "attach_source", nodeId: t, sourceKey: "S1", lineStart: 1 }),
+    ]) {
+      const runtime = fakeRuntime((inputs) => ({
+        domain: "Retention",
+        operations: [op({ op: "add_node", key: "e", type: "evidence", title: "A fine claim", sourceKey: "S1", lineStart: 1, claimOrigin: "personal" }), bad(idsIn(inputs.graph_context ?? "")("Onboarding is too long"))],
+        mergeCandidates: [],
+        notes: [],
+      }));
+      const { repo, submit } = setup(runtime);
+      await structuralA(repo);
+      const { turn } = await submit("Hypothesis: Onboarding is too long");
+      expect(turn.error).toMatchObject({ code: "report_contract_mismatch", retryable: true });
+    }
+  });
+
+  it("a reported schema version that differs from the one the turn started on is refused, before and after the POST", async () => {
+    const make = (where: "discovery" | "completion") => {
+      const inner = fakeRuntime(() => ({ domain: "", operations: [], mergeCandidates: [], notes: [] }));
+      const fetchImpl = (async (url: URL, init?: RequestInit) => {
+        const res = await inner.fetchImpl(url, init);
+        const body = (await res.json()) as Record<string, unknown>;
+        if (String(url).endsWith("/runtime-config")) return Response.json(where === "discovery" ? { ...body, schema_version: "2" } : { ...body, schema_version: "1" });
+        return Response.json({ ...body, metadata: { ...(body.metadata as object), ...(where === "completion" ? { schema_version: "2" } : {}) } });
+      }) as typeof fetch;
+      return { fetchImpl, inner };
+    };
+    for (const [where, charged] of [["discovery", false], ["completion", true]] as const) {
+      const { fetchImpl } = make(where);
+      const { db } = factory();
+      const { repo } = makeRepo(db);
+      const service = new TurnService(repo, { ai: new AgentaabPatchProducer(repo, CONFIG, fetchImpl) });
+      const { turn } = await service.submit({ clientTurnId: `sv-${where}`, intent: "organize", mode: "ai", text: A, textOrigin: "personal" });
+      expect(turn.error, where).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", chargedPossibly: charged });
+      expect(turn.producer).toMatchObject({ capabilityVersion: "rel-1", schemaVersion: "1" });
+    }
   });
 
   it("a retry runs on the capability release the first attempt started on, even if the deployment's pin changed", async () => {

@@ -6,7 +6,7 @@ import { AgentaabError, AgentaabRuntimeClient, type AgentaabConfig } from "../im
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { readTurnContext } from "./context";
 import { ProducerError } from "./errors";
-import { PATCH_CAPABILITY_ID, PATCH_OPERATION_KEYS, PATCH_OPS, PatchInputSchema, PatchOperationSchema, RuntimePatchOutputSchema, type PatchOperationOutput } from "./patchContract";
+import { PATCH_CAPABILITY_ID, PATCH_SCHEMA_VERSION, PATCH_OPERATION_KEYS, PATCH_OPS, PatchInputSchema, PatchOperationSchema, RuntimePatchOutputSchema, type PatchOperationOutput } from "./patchContract";
 import type { ProducerEdge, ProducerNode, ProducerNodeOp, ProducerOutput } from "./patchFromOutput";
 import type { AiProducer, AiProducerRequest, AiProduction } from "./turnService";
 import type { TurnSource } from "./repository";
@@ -132,11 +132,14 @@ export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string,
     if (invalid) return notes.push({ code: "ANCHOR_UNRESOLVED", op: index, nodeId, message: `A proposed ${kind.replace("_", " ")} was dropped: the lines it cites are not in the document.` });
     const grounding = { ...(sourceId ? { sourceId } : {}), anchor };
     if (kind === "attach_source") {
+      required(reason);
       if (!sourceId) return drop(index, "evidence attachment", "it cites a document that is not part of this turn");
       nodeOps.push({ kind, nodeId, sourceId, anchor, claimAttribution: attribution, reason });
       return;
     }
     if (kind === "update_node") {
+      // An update that changes nothing it names is malformed; a value that already matches is judged later against the map.
+      required(str(op.title) || typeof op.body === "string" || op.type || op.confidence !== null);
       const set: Extract<ProducerNodeOp, { kind: "update_node" }>["set"] = {};
       if (str(op.title)) set.title = str(op.title)!;
       if (typeof op.body === "string") set.body = op.body;
@@ -189,8 +192,8 @@ async function draftUnderRevision(repo: SqlGraphRepository, proposalId: string):
  */
 export class AgentaabPatchProducer implements AiProducer {
   /** The identity this deployment will invoke, recorded on the turn before the first invocation. */
-  get capability(): { id: string; release: string | null } {
-    return { id: PATCH_CAPABILITY_ID, release: this.config.release ?? null };
+  get capability(): { id: string; release: string | null; schemaVersion: string } {
+    return { id: PATCH_CAPABILITY_ID, release: this.config.release ?? null, schemaVersion: PATCH_SCHEMA_VERSION };
   }
 
   constructor(
@@ -232,6 +235,10 @@ export class AgentaabPatchProducer implements AiProducer {
     if (request.expectedRelease && pinned && request.expectedRelease !== pinned) {
       throw new ProducerError(`This turn was started on capability release ${request.expectedRelease}, but this deployment is now pinned to ${pinned}. Retrying would change the release; submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
     }
+    const schema = request.expectedSchemaVersion ?? PATCH_SCHEMA_VERSION;
+    if (schema !== PATCH_SCHEMA_VERSION) {
+      throw new ProducerError(`This turn was started on schema version ${schema}, but this deployment speaks ${PATCH_SCHEMA_VERSION}. Submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+    }
     if (!pinned) throw new ProducerError("This deployment has no pinned capability release (AGENTAAB_PATCH_RELEASE).", "invalid_configuration", false, false);
     let runtime: Awaited<ReturnType<AgentaabRuntimeClient["discover"]>>;
     try {
@@ -242,6 +249,7 @@ export class AgentaabPatchProducer implements AiProducer {
       throw err;
     }
     if (runtime.release !== pinned) throw releaseMismatch(pinned, runtime.release, false);
+    if (runtime.schemaVersion !== null && runtime.schemaVersion !== schema) throw schemaMismatch(schema, runtime.schemaVersion, false);
     if (!runtime.inputProperties) throw new ProducerError(`The published ${PATCH_CAPABILITY_ID} capability does not publish its input schema, so it cannot be verified.`, "capability_schema_unverified", false, false);
     const missing = Object.keys(inputs).filter((k) => !runtime.inputProperties!.has(k));
     if (missing.length) throw new ProducerError(`The published ${PATCH_CAPABILITY_ID} capability does not accept: ${missing.join(", ")}. Publish the current definition.`, "capability_out_of_date", false, false);
@@ -258,6 +266,7 @@ export class AgentaabPatchProducer implements AiProducer {
     }
     // The invocation ran: from here on a failure may have been charged. An artifact is accepted only from the pinned release.
     if (result.release !== pinned) throw releaseMismatch(pinned, result.release, true);
+    if (result.schemaVersion !== null && result.schemaVersion !== schema) throw schemaMismatch(schema, result.schemaVersion, true);
     const output = toProducerOutput(result.output, keys, context.allowedNodeIds);
     return {
       output,
@@ -265,6 +274,7 @@ export class AgentaabPatchProducer implements AiProducer {
       producer: {
         capabilityId: PATCH_CAPABILITY_ID,
         capabilityVersion: pinned,
+        schemaVersion: schema,
         ...(result.model ? { model: result.model } : {}),
         ...(result.traceId ? { traceId: result.traceId } : {}),
       },
@@ -279,4 +289,8 @@ function releaseMismatch(pinned: string, reported: string | null, charged: boole
     false,
     charged,
   );
+}
+
+function schemaMismatch(expected: string, reported: string, charged: boolean): ProducerError {
+  return new ProducerError(`The AI service reports schema version ${reported}, but this turn expects ${expected}.`, "CAPABILITY_RELEASE_MISMATCH", false, charged);
 }

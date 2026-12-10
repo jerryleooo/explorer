@@ -15,36 +15,58 @@ const STRUCTURE_LABELS = new Set<string>([
 ]);
 const USER_LABELS = new Set(["user", "me", "human", "i", "my note", "我", "用户"]);
 const AI_LABELS = new Set(["ai", "assistant", "chatgpt", "claude", "gemini", "gpt", "copilot", "bot", "llm", "助手"]);
-const LABEL = /^\s*(?:\[([^\]\n]{1,40})\]|([^\s:：>\[][^:：\n]{0,39}?)\s*[:：])(?=\s+\S|$)/u;
 const MAX_LABEL_WORDS = 3;
+/** List bullets, numbering and heading marks in front of a line carry no voice. */
+const LEADING_MARKS = /^\s*(?:(?:[-*+•]|\d{1,3}[.)]|#{1,6})\s+)*/u;
+
+/** "Name: text" with Markdown emphasis removed. A full-width colon needs no space after it; an ASCII colon does, unless the label is not ASCII ("助手:建议"). */
+function labelOf(line: string): string | null {
+  const text = line.replace(LEADING_MARKS, "").replace(/\*\*|__/g, "");
+  const bracket = /^\[([^\]\n]{1,40})\]/u.exec(text);
+  if (bracket) return bracket[1]!.trim();
+  const m = /^([^\s:：>\[][^:：\n]{0,39}?)\s*([:：])/u.exec(text);
+  if (!m) return null;
+  const rest = text.slice(m[0].length);
+  const label = m[1]!.trim();
+  if (!label || /^\d+$/.test(label) || rest.startsWith("//")) return null;
+  if (m[2] === "：") return /\S/.test(rest) ? label : null;
+  return /^\s+\S/.test(rest) || (/[^\x00-\x7f]/.test(label) && /\S/.test(rest)) ? label : null;
+}
+
+/** A quoted line, however it is nested in a list ("- > text"), is not the user's own voice. */
+const isQuote = (line: string): boolean => /^\s*>/.test(line.replace(LEADING_MARKS, "")) || /^\s*>/.test(line);
 
 /**
  * The voice of every line of a document, derived from the text itself and the declared origin of the source (§4.4):
- * a user label is the user, an assistant label is the AI, any other short "Name:" label is that external speaker, a quoted
- * line (">") is not verifiable, and a line with no label of its own continues the previous label until a blank line.
- * Unlabelled material takes the source's declared origin; a source that is not declared personal never yields "personal".
+ * an explicit user label is the user (unless the source is declared someone else's), an assistant label is the AI, any other
+ * short "Name:" label is that external speaker, a quoted line (">") cannot be verified, and a line with no label of its own
+ * (including a structural "Hypothesis:" heading) continues the speaker of its enclosing turn until a blank line. Material
+ * with no speaker takes the source's declared origin; a source that is not declared personal never yields "personal" without an
+ * explicit user label.
  */
 export function lineVoices(content: string, sourceOrigin: SourceOrigin): PassageVoice[] {
   const base: PassageVoice = { origin: sourceOrigin === "personal" ? "personal" : sourceOrigin === "external" ? "external" : "unknown", speaker: null };
+  const user: PassageVoice = sourceOrigin === "external" ? { origin: "unknown", speaker: null } : { origin: "personal", speaker: null };
   let current: PassageVoice | null = null;
   return sourceLines(content).map((line) => {
     if (!line.trim()) {
       current = null;
       return base;
     }
-    if (/^\s*>/.test(line)) return { origin: "unknown", speaker: null };
-    const m = LABEL.exec(line);
-    const label = (m?.[1] ?? m?.[2] ?? "").trim();
-    const key = label.toLowerCase();
+    if (isQuote(line)) return { origin: "unknown", speaker: null };
+    const label = labelOf(line);
+    const key = (label ?? "").toLowerCase();
     if (label && label.split(/\s+/).length <= MAX_LABEL_WORDS && !STRUCTURE_LABELS.has(key)) {
-      current = USER_LABELS.has(key) ? { origin: "personal", speaker: null } : AI_LABELS.has(key) ? { origin: "ai", speaker: null } : { origin: "external", speaker: label };
-      // The user's own label is only the user when the source is theirs.
-      if (current.origin === "personal" && sourceOrigin !== "personal") current = { origin: "unknown", speaker: null };
+      current = USER_LABELS.has(key) ? user : AI_LABELS.has(key) ? { origin: "ai", speaker: null } : { origin: "external", speaker: label };
       return current;
     }
-    if (label && STRUCTURE_LABELS.has(key)) current = null;
     return current ?? base;
   });
+}
+
+/** Whether a voice names who spoke: an unresolved voice can never establish that two claims share an author. */
+export function isIdentified(voice: PassageVoice): boolean {
+  return voice.origin === "personal" || voice.origin === "ai" || (voice.origin === "external" && !!voice.speaker);
 }
 
 /** The one voice of the cited passage, or `unknown` when its lines disagree. */
