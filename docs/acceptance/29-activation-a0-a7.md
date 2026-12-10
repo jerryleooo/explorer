@@ -2,23 +2,21 @@
 
 **Date:** 2026-12-10 · **Code:** `main` @ `73bb999` + this branch (test, trail and evidence only; no product code changed)
 **Design:** `docs/spec-living-map-product-validation.md` §3 and §10.3 (PR #41)
-**Scope:** isolated local instance only — `vite dev` + a fresh local D1 (`playwright.app.config.ts`), the dev entry
+**Scope:** isolated local instance only — `vite dev` + its own fresh local D1 (`playwright.activation.config.ts`, separate database, Worker and port from the default app suite), the dev entry
 (fixed local identity, always-failing stand-in AI). Structural mode only: no AI, no provider, no network, no paid call,
 no hosted or production resource, no real or private data.
 
 ## How to run
 
 ```sh
-pnpm exec playwright test -c playwright.app.config.ts tests/e2e/activation.app.spec.ts
-# another checkout already serving app specs on 5198? move this one:
-E2E_APP_PORT=5297 pnpm exec playwright test -c playwright.app.config.ts tests/e2e/activation.app.spec.ts
-# keep evidence somewhere else:
-ARTIFACTS_DIR=<dir> pnpm exec playwright test -c playwright.app.config.ts tests/e2e/activation.app.spec.ts
+pnpm e2e:activation                                  # own D1 (node_modules/.tmp/e2e-activation-d1), port 5196
+E2E_ACTIVATION_PORT=5296 pnpm e2e:activation         # if another checkout already uses 5196
+ARTIFACTS_DIR=<dir> pnpm e2e:activation              # keep evidence elsewhere (default test-results/activation)
 ```
 
-Run the file on its own: A0 asserts a clean workspace, and the app specs share one database per server start.
-Inputs: `evals/product-demo/agent-harness-trail/` (synthetic, CC0). Evidence from the recorded run:
-`docs/acceptance/29-activation/evidence.json` and the screenshots next to it.
+The default app suite (`pnpm e2e:app`, `playwright.app.config.ts`) excludes this spec, so neither suite sees the
+other's workspace. Inputs: `evals/product-demo/agent-harness-trail/` (synthetic, CC0). Evidence from the recorded
+run: `docs/acceptance/29-activation/evidence.json` and the screenshots next to it.
 
 ## Result
 
@@ -26,8 +24,8 @@ Inputs: `evals/product-demo/agent-harness-trail/` (synthetic, CC0). Evidence fro
 | --- | --- | --- | --- |
 | A0 clean workspace | **pass** | 0 nodes, head = baseline, empty conversation thread, structural mode selected | `A0-clean-workspace.png` |
 | A1 first map | **pass** | input-1 through `POST /conversation/turns` (structural) → draft only, map and head unchanged; explicit accept → one `proposal` revision with 5 nodes incl. one frontier | `A1-first-map.png`, evidence A1 |
-| A2-structural (V2a) | **pass** | input-2 (real text) → pending `attach_source` on the **existing** input-1 hypothesis and 2 pending edges to it; per-input diff lists `anchor:added` + 2 × `edge:added` on that ID; head unchanged before accept; after accept the committed diff touches the same pre-existing ID and the node carries both sources | evidence A2-structural |
-| A2-semantic (V2b) | **pass — contract fixture only** | `contract/input-2-update-node.json` (*contract fixture — not a model run*) via `POST /patches` → pending `update_node` on the same ID; node unchanged before accept; after accept `status = validated`, `confidence = 0.75` | evidence A2-semantic |
+| A2-structural (V2a) | **pass** | input-2 (real text) → pending `attach_source` on the **existing** input-1 hypothesis and 2 pending edges to it; per-input diff lists `anchor:added` + 2 × `edge:added` on that ID; head **and the whole accepted graph** unchanged before accept; after accept the committed diff has both an anchor and edge entries on that ID, the node's sources include input-2's source, and each linked edge is in the accepted graph with that node as an endpoint | evidence A2-structural |
+| A2-semantic (V2b) | **pass — contract fixture only** | `contract/input-2-update-node.json` (*contract fixture — not a model run*) via `POST /patches` → pending `update_node` on the same ID; `status`/`confidence` and head unchanged before accept; after accept `status = validated`, `confidence = 0.75` | evidence A2-semantic |
 | A2-semantic via #9 AI | **pending** | #9 producer output has no semantic update operation on `main`; provider smoke also needs gate P-1 | [#9](https://github.com/jerryleooo/explorer/issues/9) |
 | A3 selective review | **pass** | input-3 → one operation edited (finding title) and one rejected (`attach_source`), the rest accepted; statuses `rejected/accepted…`; the edited title is what was committed | `A3-review.png` (Diff Workspace showing the edited draft), evidence A3 |
 | A4 manual editing | **pass** | manual node + manual `supports` edge → 2 `manual` revisions by a human actor | evidence A4 |
@@ -36,7 +34,7 @@ Inputs: `evals/product-demo/agent-harness-trail/` (synthetic, CC0). Evidence fro
 | A7 export | **pass** | `GET /interchange/archive?deterministic=1` → ZIP validates (`level: structural`, 9 nodes, 8 edges, 9 revisions, 4 proposals, 4 sources); a second export is byte-identical | evidence A7-export |
 | A7 restore | **pending** | restore/import into a clean instance is #16 Phase B, not on `main` | [#16](https://github.com/jerryleooo/explorer/issues/16) |
 
-Two consecutive runs on 2026-12-10: 9/9 tests passed each time.
+On 2026-12-10: 9/9 on each run. Then `pnpm e2e:app` (default suite, its own database) passed 21/21 straight after an activation run, the same order that had failed before the two suites were separated.
 
 ## What this does not show
 
@@ -57,18 +55,25 @@ Two consecutive runs on 2026-12-10: 9/9 tests passed each time.
    When input-2 was a `mixed` conversation without a speaker on the question line, the question was proposed again as
    a new node (attribution `unknown`). The trail marks the user's lines with `Me:`; real transcripts often won't.
 3. **Fixed e2e port.** App specs default to port 5198; a second checkout running app specs at the same time made one
-   run read another server's database (a stray revision before accept). `E2E_APP_PORT` now moves the port; the
-   default is unchanged.
+   run read another server's database (a stray revision before accept). `E2E_APP_PORT` now moves the default suite's
+   port (default unchanged); activation has its own port and `E2E_ACTIVATION_PORT`.
 
 ## Verdict
 
-**Not yet deliverable as #29.** The core activation loop (A0–A6 and A7 export) works end to end on a clean local
-instance with synthetic input and no AI, with explicit review and an unmoved cursor until acknowledged. Still open:
-A7 restore (#16 Phase B), A2-semantic from a real producer (#9 plus gate P-1), and the #29 demo, onboarding, recording
-and self-host deliverables.
+**Not yet deliverable as #29.** What passed is the **local API main path plus the screenshots listed above**: on a
+clean local instance with synthetic input and no AI, A0–A6 and the A7 export behave as designed through the same HTTP
+API the UI uses, with explicit review and a cursor that moves only on acknowledgement. The **full browser AC1 is not
+accepted**: review, edits, frontier and Mark as seen were not clicked in the browser, the since-last-visit summary was
+not asserted on the page (only captured in a screenshot), and the three-week revisit was not a clock injection. Still
+pending, each on its own:
+
+- A2-semantic from a real producer: #9 field-update support on existing nodes, then gate P-1 and the configured
+  capability (provider semantic acceptance, design §3.5);
+- A7 restore into a clean instance: #16 Phase B;
+- the #29 demo, onboarding, recording and self-host deliverables.
 
 ## Gates
 
-`pnpm typecheck` passes. `pnpm test`: 773/774; the one failure is the timing test `layoutEngine.test.ts › AC4 heavily
+`pnpm typecheck` and `pnpm build` pass; `pnpm e2e:activation` 9/9; `pnpm e2e:app` 21/21. `pnpm test`: 773/774; the one failure is the timing test `layoutEngine.test.ts › AC4 heavily
 piled targets` (6.0 s against a 5 s limit while the machine's load average was 17–22). It passes when run alone, and
 this branch changes no product code.

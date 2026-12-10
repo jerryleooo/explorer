@@ -1,9 +1,9 @@
 /**
  * #29 activation acceptance A0–A7 (docs/spec-living-map-product-validation.md §3, §10.3 V2a/V2b/V3/V4) on a clean local
- * instance: `vite dev` + fresh local D1 (playwright.app.config.ts), structural mode only — no AI, no provider, no network.
- * Inputs are the synthetic trail in evals/product-demo/agent-harness-trail/. Steps whose dependency is not on `main`
- * are reported as pending with the public issue, never simulated. Run alone so A0 sees a clean workspace:
- *   pnpm exec playwright test -c playwright.app.config.ts activation
+ * instance: `vite dev` + its own fresh local D1 (playwright.activation.config.ts; the default app suite excludes this
+ * spec), structural mode only — no AI, no provider, no network. Inputs are the synthetic trail in
+ * evals/product-demo/agent-harness-trail/. Steps whose dependency is not on `main` are reported as pending with the
+ * public issue, never simulated. Run with `pnpm e2e:activation`.
  * ARTIFACTS_DIR=<dir> keeps screenshots and evidence.json there (default test-results/activation).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -110,6 +110,7 @@ test("A1 first map: input-1 → draft only → explicit accept → one proposal 
 });
 
 test("A2-structural (V2a): input-2 attaches evidence to and links new claims to the existing input-1 node; pending until accept", async ({ request }) => {
+  const graphBefore = JSON.stringify(await graph(request));
   const { proposalId } = await structuralTurn(request, "activation-a2", "input-2-ai-conversation.md", "mixed");
   const view = await proposal(request, proposalId);
   const attach = view.operations.filter((o: any) => o.op.kind === "attach_source" && o.op.nodeId === ids.h1);
@@ -123,6 +124,7 @@ test("A2-structural (V2a): input-2 attaches evidence to and links new claims to 
   expect(view.operations.every((o: any) => o.status === "pending")).toBeTruthy();
   const headBefore = await head(request);
   expect(headBefore, "nothing committed before accept").toBe(seqs.a1);
+  expect(JSON.stringify(await graph(request)), "accepted graph unchanged before accept").toBe(graphBefore);
   const draftDiff = await get(request, `/proposals/${proposalId}/diff?part=proposed`);
   expect(draftDiff.available).toBe(true);
   const names = (e: any) => e.entityId === ids.h1 || e.after?.nodeId === ids.h1 || e.after?.source?.nodeId === ids.h1 || e.after?.target?.nodeId === ids.h1;
@@ -134,9 +136,16 @@ test("A2-structural (V2a): input-2 attaches evidence to and links new claims to 
   const committed = await get(request, `/diff?from=${seqs.a1}&to=${seqs.a2}`);
   const touched = committed.entries.filter(names);
   expect(touched.length, "after accept, the revision touches the pre-existing node ID").toBeGreaterThanOrEqual(1);
-  const h1 = findNode((await graph(request)).nodes, H1);
+  expect(touched.map((e: any) => e.entityType), "both effects were committed: the anchor and the edge(s)").toEqual(expect.arrayContaining(["anchor", "edge"]));
+  const after = await graph(request);
+  const h1 = findNode(after.nodes, H1);
   expect(h1.id).toBe(ids.h1);
-  expect(h1.sourceRefs.length, "input-2 is now evidence on the existing node").toBeGreaterThanOrEqual(2);
+  expect(h1.sourceRefs, "input-2's source is now evidence on the same node").toContain(attach[0].op.sourceId);
+  for (const link of linkToExisting) {
+    const edge = after.edges.find((e: any) => e.id === link.op.edgeId);
+    expect(edge, `edge ${link.op.edgeId} is in the accepted graph`).toBeTruthy();
+    expect([edge.sourceId, edge.targetId], "and still ends at the pre-existing node").toContain(ids.h1);
+  }
   record("A2-structural", {
     proposalId,
     revisionSeq: seqs.a2,
@@ -160,7 +169,10 @@ test("A2-semantic (V2b): contract fixture update_node on the same ID through the
   const view = await proposal(request, proposalId);
   expect(view.operations).toHaveLength(1);
   expect(view.operations[0]).toMatchObject({ status: "pending", op: { kind: "update_node", nodeId: ids.h1 } });
-  expect(findNode((await graph(request)).nodes, H1).status, "unchanged before accept").toBe("open");
+  const pre = findNode((await graph(request)).nodes, H1);
+  expect(pre.id).toBe(ids.h1);
+  expect({ status: pre.status, confidence: pre.confidence }, "fields unchanged before accept").toEqual({ status: "open", confidence: null });
+  expect(await head(request), "nothing committed before accept").toBe(seqs.a2);
   const decided = await send(request, "post", `/proposals/${proposalId}/decisions`, { accept: "all", idempotencyKey: "act-a2-semantic-accept" });
   seqs.a2s = decided.revision.seq;
   const h1 = findNode((await graph(request)).nodes, H1);
