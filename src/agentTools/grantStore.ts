@@ -290,10 +290,10 @@ export class GrantStore {
     if (won) return grantFromRow(won);
     const cur = (await this.getById(grant.id))!;
     let code: ToolErrorCode;
-    if (cur.agentaabUserHash !== req.userHash) code = "GRANT_PRINCIPAL_MISMATCH";
+    if (cur.runIssuer !== "agentaab") code = "GRANT_BINDING_PROOF_INVALID";
+    else if (cur.agentaabUserHash !== req.userHash) code = "GRANT_PRINCIPAL_MISMATCH";
     else if (cur.revokedAt) code = "GRANT_REVOKED";
     else if (cur.expiresAt <= now) code = "GRANT_EXPIRED";
-    else if (cur.runIssuer !== "agentaab") code = "GRANT_BINDING_PROOF_INVALID";
     else if (cur.runId !== null) code = "GRANT_ALREADY_BOUND";
     else if (cur.bindDeadlineAt !== null && cur.bindDeadlineAt <= now) code = "GRANT_BINDING_EXPIRED";
     else code = "GRANT_BINDING_PROOF_INVALID";
