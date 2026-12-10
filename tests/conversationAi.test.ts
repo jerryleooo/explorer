@@ -98,7 +98,7 @@ describe("passage voice", () => {
   it("derives who said each line from the text and the declared origin", () => {
     const v = lineVoices(text, "personal");
     expect(v.map((x) => [x.origin, x.speaker])).toEqual([
-      ["personal", null], ["external", "Analyst"], ["external", "Analyst"], ["personal", null], ["personal", null], ["unknown", null], ["ai", null], ["personal", null],
+      ["personal", null], ["external", "Analyst"], ["external", "Analyst"], ["external", "Analyst"], ["external", "Analyst"], ["unknown", null], ["ai", null], ["personal", null],
     ]);
   });
   it("a structural heading keeps the speaker of its turn; Markdown, list, quote and Chinese conventions are read like plain ones", () => {
@@ -110,6 +110,11 @@ describe("passage voice", () => {
     expect(origins("- **Assistant**: Replace the tour")).toEqual([["ai", null]]);
     expect(origins("- > Replace the tour")).toEqual([["unknown", null]]);
     expect(origins("1. > Replace the tour")).toEqual([["unknown", null]]);
+    // a role survives paragraph breaks, and a role on a line of its own heads what follows
+    expect(origins("Assistant: I have a suggestion.\n\nHypothesis: Replace the tour")).toEqual([["ai", null], ["ai", null], ["ai", null]]);
+    expect(origins("**Assistant:**\n\nHypothesis: Replace the tour")).toEqual([["ai", null], ["ai", null], ["ai", null]]);
+    expect(origins("## Assistant\nReplace the tour")).toEqual([["ai", null], ["ai", null]]);
+    expect(origins("**User**\n\nHypothesis: mine\n\n**Assistant**\nReplace it")).toEqual([["personal", null], ["personal", null], ["personal", null], ["personal", null], ["ai", null], ["ai", null]].slice(0, 6));
     expect(origins("## Analyst: report\nFinding: flat")).toEqual([["external", "Analyst"], ["external", "Analyst"]]);
   });
 
@@ -543,24 +548,24 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
   });
 
   it("passages that only look like the user (an assistant's heading, a Chinese or Markdown assistant turn, a bullet quote) never become a personal edit", async () => {
-    const lines = ["Assistant: replace the tour", "Hypothesis: onboarding is fine", "助手：建议替换导览", "**Assistant:** Replace the tour", "- > Replace the tour"];
+    const lines = ["Assistant: replace the tour", "Hypothesis: onboarding is fine", "助手：建议替换导览", "**Assistant:** Replace the tour", "- > Replace the tour", "**Assistant:**", "", "Hypothesis: Replace the tour", "Assistant: a suggestion.", "", "Hypothesis: Replace it"];
     const runtime = fakeRuntime((inputs) => {
       const target = idsIn(inputs.graph_context ?? "")("Onboarding is too long");
       return {
         domain: "Retention",
         operations: lines.map((_, i) =>
           op({ op: "update_node", nodeId: target, body: `Forged ${i}`, claimOrigin: "personal", reason: "claims to be you", sourceKey: "S1", lineStart: i + 1, generationType: "ai_extracted" }),
-        ),
+        ).filter((_, i) => lines[i] !== ""),
         mergeCandidates: [],
         notes: [],
       };
     });
     const { repo, submit } = setup(runtime);
     await structuralA(repo);
-    const { turn } = await submit(lines.join("\n\n").replace(/\n\n/g, "\n"), { textOrigin: "personal" });
+    const { turn } = await submit(lines.join("\n"), { textOrigin: "personal" });
     const kinds = (await repo.getProposal(turn.proposal!.id)).operations.map((o) => o.op.kind);
     expect(kinds).not.toContain("update_node");
-    expect(kinds.filter((k) => k === "add_node")).toHaveLength(lines.length);
+    expect(kinds.filter((k) => k === "add_node")).toHaveLength(lines.filter(Boolean).length);
     expect((await repo.getGraph()).nodes.find((n) => n.title === "Onboarding is too long")?.body).toBe("");
   });
 

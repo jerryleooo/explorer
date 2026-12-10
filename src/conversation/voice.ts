@@ -22,6 +22,9 @@ const LEADING_MARKS = /^\s*(?:(?:[-*+•]|\d{1,3}[.)]|#{1,6})\s+)*/u;
 /** "Name: text" with Markdown emphasis removed. A full-width colon needs no space after it; an ASCII colon does, unless the label is not ASCII ("助手:建议"). */
 function labelOf(line: string): string | null {
   const text = line.replace(LEADING_MARKS, "").replace(/\*\*|__/g, "");
+  // A role on a line of its own ("## Assistant", "**Assistant:**") is a heading for what follows.
+  const bare = text.trim().replace(/[:：]$/, "").trim().toLowerCase();
+  if (USER_LABELS.has(bare) || AI_LABELS.has(bare)) return text.trim().replace(/[:：]$/, "").trim();
   const bracket = /^\[([^\]\n]{1,40})\]/u.exec(text);
   if (bracket) return bracket[1]!.trim();
   const m = /^([^\s:：>\[][^:：\n]{0,39}?)\s*([:：])/u.exec(text);
@@ -29,7 +32,8 @@ function labelOf(line: string): string | null {
   const rest = text.slice(m[0].length);
   const label = m[1]!.trim();
   if (!label || /^\d+$/.test(label) || rest.startsWith("//")) return null;
-  if (m[2] === "：") return /\S/.test(rest) ? label : null;
+  if (!/\S/.test(rest)) return label; // a speaker heading with the text on the following lines
+  if (m[2] === "：") return label;
   return /^\s+\S/.test(rest) || (/[^\x00-\x7f]/.test(label) && /\S/.test(rest)) ? label : null;
 }
 
@@ -40,7 +44,7 @@ const isQuote = (line: string): boolean => /^\s*>/.test(line.replace(LEADING_MAR
  * The voice of every line of a document, derived from the text itself and the declared origin of the source (§4.4):
  * an explicit user label is the user (unless the source is declared someone else's), an assistant label is the AI, any other
  * short "Name:" label is that external speaker, a quoted line (">") cannot be verified, and a line with no label of its own
- * (including a structural "Hypothesis:" heading) continues the speaker of its enclosing turn until a blank line. Material
+ * (including a structural "Hypothesis:" heading) continues the speaker of its enclosing turn until another speaker starts (paragraph breaks do not end a turn). Material
  * with no speaker takes the source's declared origin; a source that is not declared personal never yields "personal" without an
  * explicit user label.
  */
@@ -49,10 +53,8 @@ export function lineVoices(content: string, sourceOrigin: SourceOrigin): Passage
   const user: PassageVoice = sourceOrigin === "external" ? { origin: "unknown", speaker: null } : { origin: "personal", speaker: null };
   let current: PassageVoice | null = null;
   return sourceLines(content).map((line) => {
-    if (!line.trim()) {
-      current = null;
-      return base;
-    }
+    // A paragraph break does not end a turn: a speaker holds until another speaker starts.
+    if (!line.trim()) return current ?? base;
     if (isQuote(line)) return { origin: "unknown", speaker: null };
     const label = labelOf(line);
     const key = (label ?? "").toLowerCase();
