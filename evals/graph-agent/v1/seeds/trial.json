@@ -1,0 +1,16 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "A 14-day free trial maximizes conversion",
+      "domain": "Pricing",
+      "confidence": 0.4,
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

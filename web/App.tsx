@@ -1,9 +1,9 @@
-import { BrowserRouter, Link, Route, Routes } from "react-router";
+import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from "react-router";
+import { DemoBanner } from "./components/FirstRun";
 import { SearchBox } from "./components/SearchBox";
 import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
 import { HomePage } from "./pages/HomePage";
-import { ProposalPage } from "./pages/ProposalPage";
 import { SourcePage } from "./pages/SourcePage";
 import { StoreProvider, useStore } from "./store";
 
@@ -27,19 +27,25 @@ export function App() {
               </a>
             </div>
           </header>
+          <DemoBanner />
           <Notice />
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/map" element={<GraphPage />} />
             <Route path="/map/:domain" element={<GraphPage />} />
             <Route path="/graph/:nodeId" element={<GraphPage />} />
-            <Route path="/proposals/:proposalId" element={<ProposalPage />} />
+            <Route path="/proposals/:proposalId" element={<ProposalRedirect />} />
             <Route path="/sources/:sourceId" element={<SourcePage />} />
           </Routes>
         </div>
       </BrowserRouter>
     </StoreProvider>
   );
+}
+
+function ProposalRedirect() {
+  const { proposalId } = useParams();
+  return <Navigate to={`/map?view=diff&compare=input:${proposalId ?? ""}&layer=all&mode=diff`} replace />;
 }
 
 function Notice() {

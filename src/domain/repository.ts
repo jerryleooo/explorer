@@ -1,6 +1,9 @@
+import type { LayoutBatchInput, LayoutBatchResult, NodeLayoutInput, NodeLayoutResult, PlacementPage, PlacementQuery } from "./spatial";
 import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
+  ClaimBasis,
+  ClaimOrigin,
   ConflictInfo,
   EdgeType,
   ExplorationEdge,
@@ -18,6 +21,7 @@ import type {
   GraphRevision,
   GraphRevisionChange,
   Level,
+  MergeConflictConfirmation,
   MergeCandidate,
   NewEdge,
   NewNode,
@@ -36,7 +40,11 @@ import type {
   Source,
   SourceAnchor,
   SourceKind,
+  SourceMetadataChange,
+  SourceMetadataSnapshot,
   SourceOrigin,
+  SourcePatch,
+  SourcePatchResult,
 } from "./types";
 
 export interface NewProposal {
@@ -49,6 +57,11 @@ export interface NewProposal {
   attachTo?: { nodeId: string; edgeType: EdgeType };
   inputKind?: ProposalInputKind;
   receipt?: CreationReceipt;
+  /**
+   * The revision the extractor was shown (#20 §10.3). If the head has moved by the time the proposal is created, the
+   * request fails with `HEAD_MOVED` instead of recording a newer input base than the bytes the producer saw.
+   */
+  expectedBaseSeq?: number;
 }
 
 /** Identity of a keyed submission, written in the same batch as the proposal (§4.1.1). */
@@ -65,6 +78,8 @@ export interface ReviewOptions {
 
 export interface NewDraftNodeSpec {
   id?: string;
+  /** The source occurrence this claim comes from; defaults to the proposal's source. */
+  sourceId?: string;
   type: NodeType;
   title: string;
   body?: string;
@@ -75,6 +90,8 @@ export interface NewDraftNodeSpec {
   generationType?: GenerationType;
   anchor?: SourceAnchor | null;
   claimAttribution?: Partial<ClaimAttribution>;
+  /** Asserted by trusted producers only (never parsed from requests); checked against `generationType`. */
+  claimBasis?: ClaimBasis;
   frontier?: {
     potential?: Level | null;
     uncertainty?: Level | null;
@@ -188,11 +205,23 @@ export interface PatchProposalResult {
   preview: GraphDiff;
 }
 
+export interface KeptSeparatePair {
+  otherNodeId: string;
+  otherTitle: string;
+  /** Perspectives as they were when the review kept them apart. */
+  thisAttribution: { origin: ClaimOrigin; speaker: string | null } | null;
+  otherAttribution: { origin: ClaimOrigin; speaker: string | null } | null;
+  proposalId: string;
+  keptAt: string;
+}
+
 export interface DecideOperationsInput extends ReviewOptions {
   accept?: string[] | "all";
   reject?: string[];
   includeDependencies?: boolean;
   reason?: string;
+  /** Confirmations of cross-perspective merges/attaches, each naming the op it authorizes. */
+  confirmMergeConflicts?: MergeConflictConfirmation[];
 }
 
 export interface DecideOperationsResult {
@@ -244,7 +273,7 @@ export interface GraphRepository {
   updateNode(id: string, patch: NodePatch): Promise<ExplorationNode>;
   deleteNode(id: string): Promise<void>;
   /** Folds `fromId` into `intoId`: edges are re-pointed, the source reference kept, `fromId` removed. */
-  mergeNodes(fromId: string, intoId: string): Promise<ExplorationNode>;
+  mergeNodes(fromId: string, intoId: string, options?: { confirm?: MergeConflictConfirmation }): Promise<ExplorationNode>;
   listRevisions(nodeId: string): Promise<NodeRevision[]>;
 
   createEdge(input: NewEdge): Promise<ExplorationEdge>;
@@ -264,17 +293,27 @@ export interface GraphRepository {
   getProposal(id: string): Promise<ProposalView>;
   listProposals(): Promise<Proposal[]>;
   /** Merges all (or selected) draft nodes into the long-term graph; approval is recorded, authorship is untouched. */
-  acceptProposal(id: string, nodeIds?: string[], options?: ReviewOptions): Promise<Proposal & { replayed?: boolean }>;
+  acceptProposal(
+    id: string,
+    nodeIds?: string[],
+    options?: ReviewOptions & { confirmMergeConflicts?: MergeConflictConfirmation[] },
+  ): Promise<Proposal & { replayed?: boolean }>;
   discardProposal(id: string, options?: ReviewOptions): Promise<Proposal & { replayed?: boolean }>;
   resolveMergeCandidate(
     proposalId: string,
     proposedNodeId: string,
     existingNodeId: string,
     decision: "merge" | "keep",
-    options?: ReviewOptions,
+    options?: ReviewOptions & { confirm?: MergeConflictConfirmation },
   ): Promise<ProposalView>;
+  /** Accepted node pairs a review kept separate (or a rejected typed merge) that are both still accepted: offer Link as. */
+  listKeptSeparate(nodeId: string): Promise<KeptSeparatePair[]>;
   getSource(id: string): Promise<Source>;
   listSources(): Promise<Source[]>;
+  /** Auditable source reclassification and citation details (S3). */
+  updateSource(id: string, patch: SourcePatch): Promise<SourcePatchResult>;
+  listSourceHistory(id: string): Promise<SourceMetadataChange[]>;
+  getSourceMetadataAt(input?: { revision?: number; sourceMetadataCutoff?: Record<string, number> }): Promise<SourceMetadataSnapshot>;
 
   getActiveSession(): Promise<ExplorationSession | null>;
   startSession(title: string): Promise<ExplorationSession>;
@@ -292,12 +331,21 @@ export interface GraphRepository {
   resolveRevisionAt(time: string): Promise<TimeResolution>;
   resolveTimeRange(fromTime: string, toTime: string): Promise<TimeResolution & { fromSeq?: number; toSeq?: number; fromTime: string; toTime: string; rule: "half-open"; empty?: boolean }>;
   getProposalDiff(id: string): Promise<ProposalDiff>;
+  getComparisonView(query: import("./comparisonView").ComparisonQuery): Promise<import("./comparisonView").ComparisonView | { available: false; reason: string }>;
   createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult & { replayed?: boolean }>;
   decideOperations(proposalId: string, input: DecideOperationsInput): Promise<DecideOperationsResult>;
   editOperation(proposalId: string, opId: string, input: EditOperationInput): Promise<PatchOperation>;
   refreshProposal(proposalId: string, options?: ReviewOptions): Promise<RefreshProposalResult & { replayed?: boolean }>;
   getCursor(name?: string): Promise<CursorStatus>;
   ackCursor(revisionSeq: number, name?: string): Promise<CursorStatus>;
+
+  // Natural Exploration Map presentation store (#8): layout never creates graph revisions.
+  /** One page of every eligible placement (accepted and the authorized preview's drafts), ignoring visibility filters. */
+  getPlacements(query: PlacementQuery): Promise<PlacementPage>;
+  /** Atomic, guarded batch for incremental settlement and Tidy. */
+  applyLayout(input: LayoutBatchInput): Promise<LayoutBatchResult>;
+  /** Deliberate manual drag, pin or unpin of one node. */
+  setNodeLayout(id: string, input: NodeLayoutInput): Promise<NodeLayoutResult>;
 }
 
 export class NotFoundError extends Error {}
@@ -316,7 +364,10 @@ export class UnprocessableError extends Error {
 export class ConflictError extends Error {
   constructor(
     message: string,
-    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED",
+    readonly code:
+      | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
+      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "ATTRIBUTION_CONFLICT"
+      | "WORKSPACE_NOT_EMPTY" | "ID_COLLISION" | "JOB_IN_PROGRESS" | "JOB_LOST",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

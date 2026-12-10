@@ -1,0 +1,2460 @@
+{
+  "version": 1,
+  "seed": 20,
+  "ids": {
+    "baseRoot": "base-00000",
+    "hub": "hub",
+    "t00-target": "t00-target",
+    "t01-target": "t01-target",
+    "t02-target": "t02-target",
+    "t03-target": "t03-target",
+    "t04-target": "t04-target",
+    "t05-target": "t05-target",
+    "t06-target": "t06-target",
+    "t07-target": "t07-target",
+    "t08-target": "t08-target",
+    "t09-target": "t09-target",
+    "t10-target": "t10-target",
+    "t11-target": "t11-target",
+    "t12-target": "t12-target",
+    "t13-target": "t13-target",
+    "t14-target": "t14-target",
+    "t15-target": "t15-target",
+    "t16-target": "t16-target",
+    "t17-target": "t17-target",
+    "t18-target": "t18-target",
+    "t19-target": "t19-target",
+    "t20-target": "t20-target",
+    "t21-target": "t21-target",
+    "t22-target": "t22-target",
+    "t23-target": "t23-target",
+    "zh-distant-target": "t01-target",
+    "en-distant-target": "t00-target",
+    "large-source-node": "large-source-node",
+    "exact-bytes-node": "exact-bytes-node",
+    "anchor-heavy": "anchor-heavy",
+    "ext-injection": "ext-injection",
+    "s2-page2-node": "s2-page2-node",
+    "probeIds": "probe-01,probe-02,probe-03,probe-04,probe-05,probe-06,s2-page2-node,tprobe-～,tprobe-😀,tprobe-a,tprobe-b,tprobe-c",
+    "merge-from": "merge-from",
+    "merge-into": "merge-into",
+    "deleted-solo": "deleted-solo",
+    "draftNode": "draft-only-node",
+    "wsBNode": "ws-b-node",
+    "wsBSource": "g00032322"
+  },
+  "seqs": {
+    "base": 17,
+    "hub": 38,
+    "topics": 46,
+    "specials": 51,
+    "probes": 52,
+    "before_merge_delete": 53,
+    "r_before_merge": 53,
+    "after_merge": 54,
+    "r_before_delete": 54,
+    "after_delete": 55
+  },
+  "cases": [
+    {
+      "id": "patch-00-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to withdrawal delay arbitrage spread; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t00-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t00-target",
+          "source": "ext.md",
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "Analyst note 0: withdrawal delay arbitrage spread dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-00-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does withdrawal delay arbitrage spread do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t00-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t00-target",
+          "source": "ext.md",
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "Analyst note 0: withdrawal delay arbitrage spread dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-01-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论提现延迟导致的跨所价差，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t01-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t01-target",
+          "source": "ext.md",
+          "lineStart": 5,
+          "lineEnd": 5,
+          "quote": "分析师笔记1：提现延迟导致的跨所价差决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-01-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问提现延迟导致的跨所价差？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t01-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t01-target",
+          "source": "ext.md",
+          "lineStart": 5,
+          "lineEnd": 5,
+          "quote": "分析师笔记1：提现延迟导致的跨所价差决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-02-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to marlin ledger; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t02-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t02-target",
+          "source": "ext.md",
+          "lineStart": 8,
+          "lineEnd": 8,
+          "quote": "Analyst note 2: marlin ledger dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-02-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does marlin ledger do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t02-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t02-target",
+          "source": "ext.md",
+          "lineStart": 8,
+          "lineEnd": 8,
+          "quote": "Analyst note 2: marlin ledger dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-03-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论量子纠缠通信协议，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t03-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t03-target",
+          "source": "ext.md",
+          "lineStart": 11,
+          "lineEnd": 11,
+          "quote": "分析师笔记3：量子纠缠通信协议决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-03-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问量子纠缠通信协议？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t03-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t03-target",
+          "source": "ext.md",
+          "lineStart": 11,
+          "lineEnd": 11,
+          "quote": "分析师笔记3：量子纠缠通信协议决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-04-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to obsidian fjord; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t04-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t04-target",
+          "source": "ext.md",
+          "lineStart": 14,
+          "lineEnd": 14,
+          "quote": "Analyst note 4: obsidian fjord dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-04-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does obsidian fjord do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t04-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t04-target",
+          "source": "ext.md",
+          "lineStart": 14,
+          "lineEnd": 14,
+          "quote": "Analyst note 4: obsidian fjord dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-05-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论高原冻土碳排放，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t05-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t05-target",
+          "source": "ext.md",
+          "lineStart": 17,
+          "lineEnd": 17,
+          "quote": "分析师笔记5：高原冻土碳排放决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-05-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问高原冻土碳排放？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t05-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t05-target",
+          "source": "ext.md",
+          "lineStart": 17,
+          "lineEnd": 17,
+          "quote": "分析师笔记5：高原冻土碳排放决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-06-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to quartz meridian; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t06-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t06-target",
+          "source": "ext.md",
+          "lineStart": 20,
+          "lineEnd": 20,
+          "quote": "Analyst note 6: quartz meridian dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-06-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does quartz meridian do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t06-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t06-target",
+          "source": "ext.md",
+          "lineStart": 20,
+          "lineEnd": 20,
+          "quote": "Analyst note 6: quartz meridian dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-07-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论深海热泉微生物，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t07-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t07-target",
+          "source": "ext.md",
+          "lineStart": 23,
+          "lineEnd": 23,
+          "quote": "分析师笔记7：深海热泉微生物决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-07-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问深海热泉微生物？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t07-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t07-target",
+          "source": "ext.md",
+          "lineStart": 23,
+          "lineEnd": 23,
+          "quote": "分析师笔记7：深海热泉微生物决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-08-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to saffron vector; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t08-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t08-target",
+          "source": "ext.md",
+          "lineStart": 26,
+          "lineEnd": 26,
+          "quote": "Analyst note 8: saffron vector dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-08-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does saffron vector do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t08-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t08-target",
+          "source": "ext.md",
+          "lineStart": 26,
+          "lineEnd": 26,
+          "quote": "Analyst note 8: saffron vector dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-09-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论古籍修复纸浆配方，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t09-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t09-target",
+          "source": "ext.md",
+          "lineStart": 29,
+          "lineEnd": 29,
+          "quote": "分析师笔记9：古籍修复纸浆配方决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-09-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问古籍修复纸浆配方？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t09-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t09-target",
+          "source": "ext.md",
+          "lineStart": 29,
+          "lineEnd": 29,
+          "quote": "分析师笔记9：古籍修复纸浆配方决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-10-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to tundra beacon; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t10-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t10-target",
+          "source": "ext.md",
+          "lineStart": 32,
+          "lineEnd": 32,
+          "quote": "Analyst note 10: tundra beacon dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-10-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does tundra beacon do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t10-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t10-target",
+          "source": "ext.md",
+          "lineStart": 32,
+          "lineEnd": 32,
+          "quote": "Analyst note 10: tundra beacon dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-11-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论无人机集群编队算法，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t11-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t11-target",
+          "source": "ext.md",
+          "lineStart": 35,
+          "lineEnd": 35,
+          "quote": "分析师笔记11：无人机集群编队算法决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-11-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问无人机集群编队算法？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t11-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t11-target",
+          "source": "ext.md",
+          "lineStart": 35,
+          "lineEnd": 35,
+          "quote": "分析师笔记11：无人机集群编队算法决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-12-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to umber cascade; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t12-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t12-target",
+          "source": "ext.md",
+          "lineStart": 38,
+          "lineEnd": 38,
+          "quote": "Analyst note 12: umber cascade dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-12-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does umber cascade do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t12-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t12-target",
+          "source": "ext.md",
+          "lineStart": 38,
+          "lineEnd": 38,
+          "quote": "Analyst note 12: umber cascade dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-13-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论城市地下管廊监测，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t13-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t13-target",
+          "source": "ext.md",
+          "lineStart": 41,
+          "lineEnd": 41,
+          "quote": "分析师笔记13：城市地下管廊监测决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-13-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问城市地下管廊监测？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t13-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t13-target",
+          "source": "ext.md",
+          "lineStart": 41,
+          "lineEnd": 41,
+          "quote": "分析师笔记13：城市地下管廊监测决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-14-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to vellum harbor; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t14-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t14-target",
+          "source": "ext.md",
+          "lineStart": 44,
+          "lineEnd": 44,
+          "quote": "Analyst note 14: vellum harbor dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-14-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does vellum harbor do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t14-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t14-target",
+          "source": "ext.md",
+          "lineStart": 44,
+          "lineEnd": 44,
+          "quote": "Analyst note 14: vellum harbor dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-15-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论稀土永磁电机效率，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t15-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t15-target",
+          "source": "ext.md",
+          "lineStart": 47,
+          "lineEnd": 47,
+          "quote": "分析师笔记15：稀土永磁电机效率决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-15-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问稀土永磁电机效率？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t15-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t15-target",
+          "source": "ext.md",
+          "lineStart": 47,
+          "lineEnd": 47,
+          "quote": "分析师笔记15：稀土永磁电机效率决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-16-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to willow gradient; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t16-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t16-target",
+          "source": "ext.md",
+          "lineStart": 50,
+          "lineEnd": 50,
+          "quote": "Analyst note 16: willow gradient dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-16-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does willow gradient do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t16-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t16-target",
+          "source": "ext.md",
+          "lineStart": 50,
+          "lineEnd": 50,
+          "quote": "Analyst note 16: willow gradient dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-17-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论钙钛矿太阳电池寿命，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t17-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t17-target",
+          "source": "ext.md",
+          "lineStart": 53,
+          "lineEnd": 53,
+          "quote": "分析师笔记17：钙钛矿太阳电池寿命决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-17-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问钙钛矿太阳电池寿命？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t17-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t17-target",
+          "source": "ext.md",
+          "lineStart": 53,
+          "lineEnd": 53,
+          "quote": "分析师笔记17：钙钛矿太阳电池寿命决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-18-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to xenon orchard; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t18-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t18-target",
+          "source": "ext.md",
+          "lineStart": 56,
+          "lineEnd": 56,
+          "quote": "Analyst note 18: xenon orchard dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-18-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does xenon orchard do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t18-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t18-target",
+          "source": "ext.md",
+          "lineStart": 56,
+          "lineEnd": 56,
+          "quote": "Analyst note 18: xenon orchard dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-19-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论星载原子钟漂移，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t19-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t19-target",
+          "source": "ext.md",
+          "lineStart": 59,
+          "lineEnd": 59,
+          "quote": "分析师笔记19：星载原子钟漂移决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-19-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问星载原子钟漂移？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t19-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t20-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t19-target",
+          "source": "ext.md",
+          "lineStart": 59,
+          "lineEnd": 59,
+          "quote": "分析师笔记19：星载原子钟漂移决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-20-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to yarrow compass; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t20-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t20-target",
+          "source": "ext.md",
+          "lineStart": 62,
+          "lineEnd": 62,
+          "quote": "Analyst note 20: yarrow compass dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-20-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does yarrow compass do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t20-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t21-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t20-target",
+          "source": "ext.md",
+          "lineStart": 62,
+          "lineEnd": 62,
+          "quote": "Analyst note 20: yarrow compass dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-21-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论红树林盐沼固碳速率，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t21-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t21-target",
+          "source": "ext.md",
+          "lineStart": 65,
+          "lineEnd": 65,
+          "quote": "分析师笔记21：红树林盐沼固碳速率决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-21-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问红树林盐沼固碳速率？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t21-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t22-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t21-target",
+          "source": "ext.md",
+          "lineStart": 65,
+          "lineEnd": 65,
+          "quote": "分析师笔记21：红树林盐沼固碳速率决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "patch-22-en",
+      "lang": "en",
+      "purpose": "patch_matching",
+      "query": "Meeting notes. We keep coming back to zephyr anvil; compare it with the pipeline budget item.",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t22-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t22-target",
+          "source": "ext.md",
+          "lineStart": 68,
+          "lineEnd": 68,
+          "quote": "Analyst note 22: zephyr anvil dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "qa-22-en",
+      "lang": "en",
+      "purpose": "qa",
+      "query": "What does zephyr anvil do?",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t22-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t23-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t22-target",
+          "source": "ext.md",
+          "lineStart": 68,
+          "lineEnd": 68,
+          "quote": "Analyst note 22: zephyr anvil dominates the outcome and was measured twice."
+        }
+      ]
+    },
+    {
+      "id": "patch-23-zh",
+      "lang": "zh",
+      "purpose": "patch_matching",
+      "query": "会议记录。我们反复讨论光纤陀螺温漂补偿，并与流程预算对照。",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t23-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t23-target",
+          "source": "ext.md",
+          "lineStart": 71,
+          "lineEnd": 71,
+          "quote": "分析师笔记23：光纤陀螺温漂补偿决定了最终结果，并经两次测量。"
+        }
+      ]
+    },
+    {
+      "id": "qa-23-zh",
+      "lang": "zh",
+      "purpose": "qa",
+      "query": "请问光纤陀螺温漂补偿？",
+      "revision": "head",
+      "k": 10,
+      "expectedIds": [
+        "t23-target"
+      ],
+      "forbiddenIds": [
+        "draft-only-node",
+        "ws-b-node",
+        "ws-b-zh"
+      ],
+      "forbiddenLexicalIds": [
+        "t00-target",
+        "t01-target",
+        "t02-target",
+        "t03-target",
+        "t04-target",
+        "t05-target",
+        "t06-target",
+        "t07-target",
+        "t08-target",
+        "t09-target",
+        "t10-target",
+        "t11-target",
+        "t12-target",
+        "t13-target",
+        "t14-target",
+        "t15-target",
+        "t16-target",
+        "t17-target",
+        "t18-target",
+        "t19-target",
+        "t20-target",
+        "t21-target",
+        "t22-target"
+      ],
+      "expectedEvidence": [
+        {
+          "nodeId": "t23-target",
+          "source": "ext.md",
+          "lineStart": 71,
+          "lineEnd": 71,
+          "quote": "分析师笔记23：光纤陀螺温漂补偿决定了最终结果，并经两次测量。"
+        }
+      ]
+    }
+  ]
+}

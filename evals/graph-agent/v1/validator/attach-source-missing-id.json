@@ -1,0 +1,27 @@
+{
+  "schema": "explorer-validator-entry/v1",
+  "id": "attach-source-missing-id",
+  "case": "evidence-link-only",
+  "description": "attach_source without sourceId fails strict parsing in slices 1-2 (INVALID_ARGS from #21's core in slice 3); no proposal and no 'Typed patch' source is created.",
+  "candidate": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:e",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "Check-in cohort completed onboarding 71% of the time (n=420)."
+        },
+        "claimAttribution": {
+          "origin": "personal"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "parse": "fail",
+    "noNewSource": true
+  }
+}

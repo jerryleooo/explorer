@@ -7,3 +7,5 @@ dist
 .claude/worktrees
 test-results
 playwright-report
+artifacts
+eval-runs

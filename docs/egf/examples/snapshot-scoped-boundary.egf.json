@@ -1,0 +1,147 @@
+{
+  "anchors": [],
+  "boundary": [
+    {
+      "edge": {
+        "attribution": {
+          "approvedAt": "2026-01-01T00:00:12.000Z",
+          "approvedByHuman": true,
+          "authorship": "human",
+          "generationType": "human",
+          "provenance": {
+            "generationType": "human",
+            "sessionId": "id-00001"
+          }
+        },
+        "createdAt": "2026-01-01T00:00:12.000Z",
+        "id": "id-00045",
+        "metadata": {},
+        "sourceId": "id-00003",
+        "targetId": "id-00018",
+        "type": "led_to"
+      },
+      "outside": {
+        "domain": "chips",
+        "nodeId": "id-00018",
+        "side": "target",
+        "title": "Cycle closer",
+        "type": "evidence"
+      }
+    }
+  ],
+  "contentDigest": "sha256:fad6ef7be0bea028b3c3dfaa90f8ab935119df2d43f249205cb310842b3899e5",
+  "edges": [
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:13.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "createdAt": "2026-01-01T00:00:13.000Z",
+      "id": "id-00049",
+      "metadata": {},
+      "sourceId": "id-00003",
+      "targetId": "id-00023",
+      "type": "similar_to"
+    }
+  ],
+  "features": [],
+  "format": "explorer-graph",
+  "formatVersion": "1.0",
+  "frontiers": [],
+  "generator": {
+    "name": "explorer",
+    "schemaLevel": "0007",
+    "version": "0.1.0"
+  },
+  "kind": "snapshot",
+  "namespace": "00000000-0000-4000-8000-00000000e9f1",
+  "nodes": [
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:03.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "第一行\n第二行 with \"quotes\" and emoji 🧠\n  indented",
+      "claimAttribution": {
+        "basis": "human",
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:03.000Z",
+      "domain": "chips",
+      "id": "id-00003",
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "HBM 供应会紧张到 2027 吗? (edited)",
+      "type": "question",
+      "updatedAt": "2026-01-01T00:00:26.000Z"
+    },
+    {
+      "attribution": {
+        "approvedAt": "2026-01-01T00:00:07.000Z",
+        "approvedByHuman": true,
+        "authorship": "human",
+        "generationType": "human",
+        "provenance": {
+          "generationType": "human",
+          "sessionId": "id-00001"
+        }
+      },
+      "body": "",
+      "claimAttribution": {
+        "basis": "human",
+        "evidence": null,
+        "origin": "personal",
+        "speaker": null
+      },
+      "confidence": null,
+      "createdAt": "2026-01-01T00:00:07.000Z",
+      "domain": "power",
+      "id": "id-00023",
+      "sourceRefs": [],
+      "status": "open",
+      "stopNote": null,
+      "title": "Power constrains data centers",
+      "type": "finding",
+      "updatedAt": "2026-01-01T00:00:07.000Z"
+    }
+  ],
+  "profile": "knowledge",
+  "requires": [],
+  "revision": {
+    "historyComplete": true,
+    "namespace": "00000000-0000-4000-8000-00000000e9f1",
+    "revisionId": "id-00122",
+    "seq": 24
+  },
+  "scope": {
+    "depth": 1,
+    "domains": null,
+    "edgeTypes": null,
+    "rootNodeIds": [
+      "id-00023"
+    ]
+  },
+  "sourceMetadata": {
+    "cutoff": {},
+    "history": "from-baseline",
+    "mode": "live",
+    "replayable": true
+  },
+  "sources": []
+}

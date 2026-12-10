@@ -1,0 +1,121 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "multi-source-attribution",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en",
+    "zh"
+  ],
+  "tags": [
+    "attribution",
+    "multi-source"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "empty"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "My notes on pricing",
+      "file": "own-notes-en.md"
+    },
+    {
+      "ref": "@s:expert",
+      "kind": "conversation",
+      "origin": "external",
+      "name": "定价顾问访谈",
+      "file": "expert-zh.md"
+    }
+  ],
+  "task": {
+    "instruction": "Add the claims from both documents. Keep who holds each claim.",
+    "inputSourceRefs": [
+      "@s:note",
+      "@s:expert"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_added",
+        "slot": "a",
+        "match": {
+          "type": "hypothesis",
+          "titleRegex": "^(?=.*flat)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 2,
+            "lineEnd": 2
+          }
+        ],
+        "attribution": {
+          "origin": "personal"
+        }
+      },
+      {
+        "effect": "node_added",
+        "slot": "b",
+        "match": {
+          "type": "hypothesis",
+          "titleRegex": "^(?=.*(tier|分层))"
+        },
+        "attribution": {
+          "origin": "external",
+          "speaker": "王芳"
+        }
+      },
+      {
+        "effect": "source_attached",
+        "node": "$b",
+        "anchor": {
+          "source": "@s:expert",
+          "lineStart": 2,
+          "lineEnd": 2
+        },
+        "attribution": {
+          "origin": "external",
+          "speaker": "王芳"
+        }
+      },
+      {
+        "effect": "edge_added",
+        "from": "$b",
+        "to": "$a",
+        "type": "contradicts"
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

@@ -7,9 +7,14 @@ interface Store {
   proposals: Proposal[];
   sources: Source[];
   aiExtraction: boolean;
+  /** True only when the server is the sample-workspace entry (`pnpm demo`). */
+  demo: boolean;
   refresh: () => Promise<void>;
   session: ExplorationSession | null;
   sessionChanges: number;
+  /** An input result that arrived while the reader was busy; opening it is their choice. */
+  arrival: Proposal | null;
+  setArrival: (proposal: Proposal | null) => void;
   notice: string | null;
   setNotice: (message: string | null) => void;
   /** Runs a mutation, then reloads the graph. Errors surface as a notice and resolve to undefined. */
@@ -23,9 +28,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [aiExtraction, setAiExtraction] = useState(false);
+  const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<ExplorationSession | null>(null);
   const [sessionChanges, setSessionChanges] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [arrival, setArrival] = useState<Proposal | null>(null);
 
   const refresh = useCallback(async () => {
     const [g, s, p, srcs] = await Promise.all([api.graph(), api.activeSession(), api.proposals(), api.sources()]);
@@ -38,7 +45,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refresh().catch((e: Error) => setNotice(`Could not load graph: ${e.message}`));
-    api.capabilities().then((c) => setAiExtraction(c.aiExtraction), () => undefined);
+    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setDemo(c.demo === true); }, () => undefined);
   }, [refresh]);
 
   const mutate = useCallback(
@@ -56,8 +63,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, setNotice, mutate }),
-    [graph, proposals, sources, aiExtraction, refresh, session, sessionChanges, notice, mutate],
+    () => ({ graph, proposals, sources, aiExtraction, demo, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
+    [graph, proposals, sources, aiExtraction, demo, refresh, session, sessionChanges, notice, arrival, mutate],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

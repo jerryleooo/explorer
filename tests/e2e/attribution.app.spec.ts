@@ -50,7 +50,7 @@ test.describe("C1: batch import", () => {
     await page.screenshot({ path: `${out}/c1-staged.png` });
     await page.getByRole("button", { name: "Import 3 files" }).click();
 
-    await expect(page).toHaveURL(/\/proposals\//);
+    await expect(page).toHaveURL(/\/map\?view=diff&compare=input:/);
     const expected = ["ok-loose.md=unknown", "ok-mine.md=personal", "ok-report.md=external"];
     expect(await storedOrigins(request, "ok-")).toEqual(expected);
     await page.reload();
@@ -105,7 +105,7 @@ test.describe("C1: batch import", () => {
     const replayed = page.waitForResponse((r) => r.url().endsWith("/api/imports"));
     await page.getByRole("button", { name: "Import 1 file" }).click();
     expect((await replayed).headers()["idempotency-replayed"]).toBe("true");
-    await expect(page).toHaveURL(/\/proposals\//);
+    await expect(page).toHaveURL(/\/map\?view=diff&compare=input:/);
     const proposals = (await (await request.get("/api/proposals")).json()) as Array<{ sourceName: string }>;
     expect(proposals.filter((p) => p.sourceName.startsWith("lost-")).map((p) => p.sourceName).sort()).toEqual(["lost-a.md", "lost-b.md"]);
   });
@@ -118,7 +118,7 @@ test.describe("C1: batch import", () => {
     await page.goto("/");
     await page.locator('input[type="file"]').setInputFiles([md("same-new.md"), md("same-known.md", known)]);
     await page.getByRole("button", { name: "Import 2 files" }).click();
-    await expect(page).toHaveURL(/\/proposals\//);
+    await expect(page).toHaveURL(/\/map\?view=diff&compare=input:/);
     await expect(page.locator(".notice")).toContainText("No new knowledge changes detected in “same-known.md”.");
     await expect(page.getByText("same-new.md").first()).toBeVisible();
   });
@@ -141,7 +141,7 @@ test.describe("C1: batch import", () => {
 
     await page.getByLabel("Source origin", { exact: true }).selectOption("personal");
     await drop(["drop-single.md"]);
-    await expect(page).toHaveURL(/\/proposals\//);
+    await expect(page).toHaveURL(/\/map\?view=diff&compare=input:/);
     expect(await storedOrigins(request, "drop-")).toEqual(["drop-single.md=personal"]);
   });
 });
@@ -242,6 +242,12 @@ test.describe("C2: perspective filter", () => {
     await page.locator(".search-results li").first().click();
     await expect(page).toHaveURL(/\/graph\/[^?]+\?perspective=external$/);
     await expect(page.getByRole("status").filter({ hasText: "Showing" })).toContainText("Perspective: External");
+
+    const { seq } = await (await request.get("/api/revisions/head")).json();
+    await page.goto(`/map/${domain}?view=diff&compare=rev:0..${seq}&perspective=external`);
+    await page.getByRole("button", { name: "Exploration view" }).click();
+    await expect(toggle(page, "External perspectives")).toHaveAttribute("aria-pressed", "true");
+    await expect(cards(page)).toHaveCount(2);
 
     await page.goto(`/map/${domain}?perspective=bogus`);
     await expect(cards(page)).toHaveCount(8);

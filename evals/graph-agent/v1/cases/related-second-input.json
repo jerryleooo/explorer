@@ -1,0 +1,93 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "related-second-input",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "related-input",
+    "evidence"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "churn-base"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Team-account follow-up",
+      "file": "followup-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Add what this follow-up says to the existing map.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_added",
+        "slot": "e",
+        "match": {
+          "type": "evidence",
+          "titleRegex": "^(?=.*58)(?=.*44)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 2,
+            "lineEnd": 2
+          }
+        ]
+      },
+      {
+        "effect": "edge_added",
+        "from": "$e",
+        "to": "@n:h",
+        "type": "supports"
+      }
+    ],
+    "permitted": [
+      {
+        "effect": "node_changed",
+        "ref": "@n:h",
+        "fields": {
+          "confidence": "any"
+        }
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

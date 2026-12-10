@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import {
+  CLAIM_ORIGINS,
   EDGE_TYPES,
   LEVELS,
   NODE_STATUSES,
@@ -13,12 +14,22 @@ import {
   type NodeRevision,
   type NodeStatus,
   type NodeType,
-  type SourceOrigin,
+  type Source,
 } from "../../src/domain/types";
-import { describeMergedAnchor } from "../../src/domain/attribution";
+import {
+  attributionConflict,
+  attributionViolation,
+  describeMergedAnchor,
+  formatPerspective,
+  originallyExtractedAs,
+  perspectiveOf,
+} from "../../src/domain/attribution";
+import type { KeptSeparatePair } from "../../src/domain/repository";
 import { api } from "../api";
+import { SourceDetailRows } from "./SourceDetails";
 import {
   AUTHORSHIP_LABEL,
+  CLAIM_ORIGIN_LABEL,
   EDGE_TYPE_LABEL,
   GENERATION_LABEL,
   LEVEL_LABEL,
@@ -49,7 +60,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
   const [form, setForm] = useState(() => formOf(node));
   useEffect(() => setForm(formOf(node)), [node]);
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(node));
-  const sourceOrigin = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId)?.origin : undefined;
+  const source = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId) : undefined;
 
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -130,7 +141,9 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
       <SpatialSection node={node} mutate={mutate} />
       <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
       <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
-      <ProvenanceSection node={node} sourceOrigin={sourceOrigin} />
+      <ProvenanceSection node={node} source={source} mutate={mutate} />
+      <MakeMyOwnVersion node={node} mutate={mutate} onCreated={onSelectNode} />
+      <KeptSeparate node={node} mutate={mutate} onSelectNode={onSelectNode} />
       <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
       <Revisions node={node} />
 
@@ -280,6 +293,8 @@ function SpatialSection({ node, mutate }: { node: ExplorationNode; mutate: Mutat
         <button
           className={`btn small${node.pinned ? " primary" : " ghost"}`}
           type="button"
+          disabled={!node.pinned && (node.x == null || node.y == null)}
+          title={node.x == null || node.y == null ? "Drag the card once before locking its position" : undefined}
           onClick={() => void mutate(() => api.updateNode(node.id, { pinned: !node.pinned }))}
         >
           {node.pinned ? "⌖ Locked" : "⌖ Lock position"}
@@ -382,7 +397,7 @@ function Connections({
   );
 }
 
-export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNode; sourceOrigin?: SourceOrigin }) {
+export function ProvenanceSection({ node, source, mutate }: { node: ExplorationNode; source?: Source; mutate?: Mutate }) {
   const p = node.provenance;
   const anchor = p.anchor;
   const mergedAnchor = describeMergedAnchor(node);
@@ -395,11 +410,13 @@ export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNod
         <dd>
           {formatClaimAttribution(node.claimAttribution)}
           {node.claimAttribution.evidence && <div className="muted small">{node.claimAttribution.evidence}</div>}
+          {mutate && <PerspectiveCorrection node={node} mutate={mutate} />}
         </dd>
-        {sourceOrigin && (
+        {source && (
           <>
             <dt>Source origin</dt>
-            <dd>{SOURCE_ORIGIN_LABEL[sourceOrigin]}</dd>
+            <dd>{SOURCE_ORIGIN_LABEL[source.origin]}</dd>
+            <SourceDetailRows source={source} />
           </>
         )}
         <dt>Created by</dt>
@@ -439,31 +456,240 @@ export function ProvenanceSection({ node, sourceOrigin }: { node: ExplorationNod
   );
 }
 
+/** Corrects whose perspective a node expresses; the original extraction stays visible in the audit trail. */
+function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
+  const [open, setOpen] = useState(false);
+  const [origin, setOrigin] = useState(node.claimAttribution.origin);
+  const [speaker, setSpeaker] = useState(node.claimAttribution.speaker ?? "");
+  const [reason, setReason] = useState("");
+  const [original, setOriginal] = useState<ReturnType<typeof originallyExtractedAs>>(null);
+  const attribution = node.claimAttribution;
+  useEffect(() => {
+    setOrigin(attribution.origin);
+    setSpeaker(attribution.speaker ?? "");
+  }, [attribution.origin, attribution.speaker]);
+  useEffect(() => {
+    if (attribution.basis !== "human" || node.proposalId !== null) {
+      setOriginal(null);
+      return;
+    }
+    let live = true;
+    api.events({ entityId: node.id }).then((events) => live && setOriginal(originallyExtractedAs(events)), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [node.id, node.proposalId, attribution.basis, node.updatedAt]);
+
+  const personalBlocked = attributionViolation(node.provenance.generationType, { origin: "personal" });
+  const changed = origin !== attribution.origin || speaker.trim() !== (attribution.speaker ?? "");
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const done = await mutate(() =>
+      api.updateNode(node.id, {
+        claimAttribution: { origin, speaker: speaker.trim() || null },
+        attributionReason: reason.trim() || undefined,
+        expectedAttribution: { origin: attribution.origin, speaker: attribution.speaker },
+      }),
+    );
+    if (done) {
+      setOpen(false);
+      setReason("");
+    }
+  };
+
+  return (
+    <>
+      {original && <div className="muted small">Originally extracted as: {formatClaimAttribution(original)}</div>}
+      {!open ? (
+        <button className="link small" type="button" onClick={() => setOpen(true)}>
+          Correct
+        </button>
+      ) : (
+        <form className="stack perspective-correction" onSubmit={save} aria-label="Correct perspective">
+          <label className="field">
+            <span>Whose perspective is this?</span>
+            <select value={origin} onChange={(e) => setOrigin(e.target.value as typeof origin)}>
+              {CLAIM_ORIGINS.map((o) => (
+                <option key={o} value={o} disabled={o === "personal" && personalBlocked !== null} title={o === "personal" ? (personalBlocked ?? undefined) : undefined}>
+                  {CLAIM_ORIGIN_LABEL[o]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {personalBlocked && <p className="muted small">{personalBlocked}</p>}
+          <input value={speaker} onChange={(e) => setSpeaker(e.target.value)} placeholder="Speaker or publication (optional)" aria-label="Speaker" maxLength={120} />
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why? (optional)" aria-label="Reason" maxLength={280} />
+          <div className="row">
+            <button className="btn small primary" type="submit" disabled={!changed}>Save</button>
+            <button className="btn small ghost" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
 function MergeInto({ node, graph, mutate, onMerged }: { node: ExplorationNode; graph: Graph; mutate: Mutate; onMerged: (id: string) => void }) {
   const [target, setTarget] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const options = graph.nodes.filter((n) => n.id !== node.id);
   if (options.length === 0) return null;
+  const into = options.find((n) => n.id === target);
+  const from = perspectiveOf(node.claimAttribution);
+  const intoView = into ? perspectiveOf(into.claimAttribution) : null;
+  const differs = intoView !== null && attributionConflict(from, intoView);
+  const doMerge = async (confirm?: Parameters<typeof api.mergeNode>[2]) => {
+    const merged = await mutate(() => api.mergeNode(node.id, target, confirm));
+    setConfirming(false);
+    if (merged) onMerged(merged.id);
+  };
   return (
     <section className="section">
       <h3>Merge duplicate</h3>
       <div className="row">
-        <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Merge into">
+        <select
+          value={target}
+          onChange={(e) => {
+            setTarget(e.target.value);
+            setConfirming(false);
+          }}
+          aria-label="Merge into"
+        >
           <option value="">Merge this node into…</option>
           {options.map((n) => (
             <option key={n.id} value={n.id}>{n.title}</option>
           ))}
         </select>
-        <button
-          className="btn"
-          disabled={!target}
-          onClick={async () => {
-            const merged = await mutate(() => api.mergeNode(node.id, target));
-            if (merged) onMerged(merged.id);
-          }}
-        >
+        <button className="btn" disabled={!target} onClick={() => (differs ? setConfirming(true) : void doMerge())}>
           Merge
         </button>
       </div>
+      {differs && intoView && (
+        <p className="small" role="note">
+          <strong>Different perspectives:</strong> {formatPerspective(from)} vs {formatPerspective(intoView)}
+        </p>
+      )}
+      {confirming && differs && intoView && (
+        <div className="stack" role="alertdialog" aria-label="Merge across perspectives">
+          <span className="small">
+            Merging blends the two perspectives into Mixed. Both originals stay in history. To keep your own claim separate, cancel and use
+            "Make my own version" instead.
+          </span>
+          <div className="row">
+            <button className="btn primary small" type="button" onClick={() => void doMerge({ fromId: node.id, intoId: target, from, into: intoView })}>
+              Merge anyway (result: Mixed)
+            </button>
+            <button className="btn ghost small" type="button" onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A claim that is not mine stays untouched; the user writes their own stance beneath it (S4). */
+function MakeMyOwnVersion({ node, mutate, onCreated }: { node: ExplorationNode; mutate: Mutate; onCreated: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState<NodeType>(node.type);
+  const [title, setTitle] = useState(node.title);
+  if (node.claimAttribution.origin === "personal" || node.proposalId !== null) return null;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    const created = await mutate(() =>
+      api.createNode({
+        type,
+        title,
+        domain: node.domain,
+        claimAttribution: { origin: "personal" },
+        parent: { nodeId: node.id, edgeType: "derived_from" },
+      }),
+    );
+    if (created) {
+      setOpen(false);
+      onCreated(created.node.id);
+    }
+  };
+  return (
+    <section className="section">
+      <h3>My own version</h3>
+      {!open ? (
+        <button
+          className="btn small"
+          type="button"
+          onClick={() => {
+            setType(node.type);
+            setTitle(node.title);
+            setOpen(true);
+          }}
+        >
+          Make my own version
+        </button>
+      ) : (
+        <form className="stack" onSubmit={submit}>
+          <span className="small muted">Creates a new claim labelled "My thinking", linked beneath this one. This claim stays as it is.</span>
+          <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label="My version type">
+            {NODE_TYPES.map((t) => (
+              <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
+            ))}
+          </select>
+          <textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="My version title" />
+          <div className="row">
+            <button className="btn primary small" type="submit" disabled={!title.trim()}>Save my version</button>
+            <button className="btn ghost small" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+const LINK_AS: EdgeType[] = ["contradicts", "supports", "similar_to"];
+
+/** Pairs a review kept apart (or a rejected merge), offered once both nodes are on the map. */
+function KeptSeparate({ node, mutate, onSelectNode }: { node: ExplorationNode; mutate: Mutate; onSelectNode: (id: string) => void }) {
+  const [pairs, setPairs] = useState<KeptSeparatePair[]>([]);
+  const [linked, setLinked] = useState<Record<string, EdgeType>>({});
+  useEffect(() => {
+    let live = true;
+    if (node.proposalId !== null) {
+      setPairs([]);
+      return;
+    }
+    api.keptSeparate(node.id).then((p) => live && setPairs(p), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [node.id, node.updatedAt, node.proposalId]);
+  if (pairs.length === 0) return null;
+  return (
+    <section className="section">
+      <h3>Kept separate</h3>
+      {pairs.map((pair) => (
+        <div key={pair.otherNodeId} className="stack">
+          <span className="small">
+            Kept separate from{" "}
+            <button type="button" className="link" onClick={() => onSelectNode(pair.otherNodeId)}>{pair.otherTitle}</button>
+            {pair.otherAttribution && <span className="muted"> ({formatPerspective(pair.otherAttribution)})</span>}
+          </span>
+          <div className="row">
+            <span className="small muted">Link as…</span>
+            {LINK_AS.map((edgeType) => (
+              <button
+                key={edgeType}
+                type="button"
+                className={`btn small ${linked[pair.otherNodeId] === edgeType ? "primary" : "ghost"}`}
+                onClick={async () => {
+                  const edge = await mutate(() => api.createEdge({ sourceId: node.id, targetId: pair.otherNodeId, type: edgeType }));
+                  if (edge) setLinked((now) => ({ ...now, [pair.otherNodeId]: edgeType }));
+                }}
+              >
+                {EDGE_TYPE_LABEL[edgeType]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
     </section>
   );
 }

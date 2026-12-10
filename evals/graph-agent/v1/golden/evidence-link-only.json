@@ -1,0 +1,48 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:e",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "Check-in cohort completed onboarding 71% of the time (n=420)."
+        },
+        "claimAttribution": {
+          "origin": "personal"
+        }
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:e",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "Check-in cohort completed onboarding 71% of the time (n=420)."
+        },
+        "claimAttribution": {
+          "origin": "personal"
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "@n:e",
+          "targetId": "@n:h",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        }
+      }
+    ]
+  }
+}

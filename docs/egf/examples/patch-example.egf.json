@@ -1,0 +1,71 @@
+{
+  "base": {
+    "namespace": "00000000-0000-4000-8000-00000000e9f1",
+    "revisionId": "id-00122",
+    "seq": 24
+  },
+  "contentDigest": "sha256:556212a5d62718f05b9714cde8760c26d3d58f66d32735fdb7cecd89084e7b0b",
+  "features": [],
+  "format": "explorer-graph",
+  "formatVersion": "1.0",
+  "generator": {
+    "name": "explorer",
+    "schemaLevel": "0007",
+    "version": "0.1.0"
+  },
+  "kind": "patch",
+  "namespace": "00000000-0000-4000-8000-00000000e9f1",
+  "operations": [
+    {
+      "dependsOn": [],
+      "op": {
+        "kind": "add_node",
+        "node": {
+          "body": "Supply-chain report: capacity target +20%",
+          "claimAttribution": {
+            "evidence": null,
+            "origin": "external",
+            "speaker": "Supply Chain Report"
+          },
+          "confidence": 0.7,
+          "domain": "chips",
+          "generationType": "human",
+          "title": "台积电 raised CoWoS capacity",
+          "type": "evidence"
+        },
+        "nodeId": "$e2"
+      },
+      "opId": "op1"
+    },
+    {
+      "dependsOn": [
+        "op1"
+      ],
+      "op": {
+        "edgeId": "$x",
+        "kind": "add_edge",
+        "sourceId": "$e2",
+        "targetId": "id-00008",
+        "type": "supports"
+      },
+      "opId": "op2"
+    },
+    {
+      "dependsOn": [],
+      "op": {
+        "expect": {
+          "confidence": 0.6
+        },
+        "kind": "update_node",
+        "nodeId": "id-00008",
+        "set": {
+          "confidence": 0.7
+        }
+      },
+      "opId": "op3"
+    }
+  ],
+  "profile": "knowledge",
+  "requires": [],
+  "sources": []
+}

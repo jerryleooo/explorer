@@ -8,6 +8,9 @@ import type { Selection } from "./GraphCanvas";
 export function Workspace(props: {
   toolbar: ReactNode;
   leftSidebar?: ReactNode;
+  /** The conversation panel (#9): its own column between the canvas and the inspector, never over the canvas. */
+  conversation?: ReactNode;
+  conversationWidth?: number;
   canvas: ReactNode;
   aside?: ReactNode;
   graph: Graph;
@@ -18,20 +21,29 @@ export function Workspace(props: {
   onAcceptNode?: (id: string) => void;
   onExploreNext?: (id: string) => void;
   emptyInspector: ReactNode;
+  /** Replaces the selection inspector, for views that decide what the side panel shows. */
+  inspector?: ReactNode;
+  className?: string;
 }) {
-  const { toolbar, leftSidebar, canvas, aside, graph, selection, mutate, onSelect, onCenterNode, onAcceptNode, onExploreNext, emptyInspector } = props;
+  const { toolbar, leftSidebar, conversation, conversationWidth, canvas, aside, graph, selection, mutate, onSelect, onCenterNode, onAcceptNode, onExploreNext, emptyInspector } = props;
   const node = selection?.kind === "node" ? graph.nodes.find((n) => n.id === selection.id) : undefined;
   const edge = selection?.kind === "edge" ? graph.edges.find((e) => e.id === selection.id) : undefined;
   return (
-    <main className={`workspace${leftSidebar ? " with-sidebar" : ""}`}>
+    <main
+      className={`workspace${leftSidebar ? " with-sidebar" : ""}${conversation ? " with-conversation" : ""}${props.className ? ` ${props.className}` : ""}`}
+      style={conversation && conversationWidth ? ({ "--convo-w": `${conversationWidth}px` } as React.CSSProperties) : undefined}
+    >
       <div className="toolbar">{toolbar}</div>
       {leftSidebar}
       <div className="canvas">
         <ReactFlowProvider>{canvas}</ReactFlowProvider>
       </div>
+      {conversation}
       <aside className="side">
         {aside}
-        {node ? (
+        {props.inspector !== undefined ? (
+          props.inspector
+        ) : node ? (
           <NodeInspector
             key={node.id}
             node={node}

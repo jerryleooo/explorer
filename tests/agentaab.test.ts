@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 import { AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
+import { encodeExistingGraph } from "../src/retrieval/pack";
+import { sanitizeExtraction } from "../src/import/extraction";
 import { ExtractionInputSchema, ExtractionOutputSchema, INSTRUCTIONS, USER_TEMPLATE } from "../src/import/extractionContract";
 
 const CONFIG = { apiUrl: "https://api.agentaab.com/api", businessSlug: "exploration-graph", runtimeToken: "eu_rt_abc" };
@@ -200,5 +202,37 @@ describe("capability definition", () => {
     const text = JSON.stringify(definition, null, 2) + "\n";
     if (process.env.UPDATE_CAPABILITY) writeFileSync(file, text);
     expect(readFileSync(file, "utf8")).toBe(text);
+  });
+});
+
+describe("existing_graph contract (#20 §8.3 stub)", () => {
+  it("is one id<TAB>type<TAB>domain<TAB>title line per packed node, in selection order", () => {
+    const { text, ids } = encodeExistingGraph([
+      { id: "a", type: "question", domain: "Arbitrage", title: "First" },
+      { id: "b", type: "evidence", domain: "", title: "Second 中文" },
+    ]);
+    expect(text).toBe("a\tquestion\tArbitrage\tFirst\nb\tevidence\t-\tSecond 中文");
+    expect([...ids]).toEqual(["a", "b"]);
+  });
+
+  it("is '(empty)' for an empty selection", () => {
+    expect(encodeExistingGraph([]).text).toBe("(empty)");
+  });
+
+  it("the sent payload carries the packed lines and no 400-node slice", async () => {
+    const many = Array.from({ length: 450 }, (_, i) => ({ id: `n${i}`, type: "question" as const, title: `Question ${i}`, domain: "D" }));
+    const { calls, fetchImpl } = fakeRuntime({ body: { data: { outputs: { domain: "D", nodes: [], edges: [], mergeCandidates: [] } } } });
+    await new AgentaabGraphExtractor(CONFIG, fetchImpl).extract({ ...INPUT, existing: many });
+    const sent = JSON.parse(String(calls[1]!.init!.body));
+    expect(sent.inputs.existing_graph.split("\n")).toHaveLength(450);
+  });
+
+  it("rejects a merge candidate whose ID the model was not shown", () => {
+    const raw = { ...OUTPUT, extractor: { capabilityId: "x", capabilityVersion: "1" } } as never as Parameters<typeof sanitizeExtraction>[0];
+    const node = { key: "q", type: "question", title: "T", body: "", generationType: "ai_extracted", confidence: 1, anchor: null, claimAttribution: null, frontier: null };
+    const input = { ...raw, nodes: [node], edges: [], mergeCandidates: [{ key: "q", existingNodeId: "not-sent", likelihood: 0.9, reason: "r" }, { key: "q", existingNodeId: "n1", likelihood: 0.9, reason: "r" }] } as never as Parameters<typeof sanitizeExtraction>[0];
+    const sent = encodeExistingGraph([{ id: "n1", type: "question", domain: "D", title: "Old" }]);
+    const out = sanitizeExtraction(input, "T", sent.ids);
+    expect(out.mergeCandidates.map((m) => m.existingNodeId)).toEqual(["n1"]);
   });
 });

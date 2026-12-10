@@ -1,0 +1,56 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-f",
+          "type": "finding",
+          "title": "Retries amplify load during an outage",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          }
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "tmp-f",
+        "sourceId": "@s:design",
+        "anchor": {
+          "lineStart": 3,
+          "lineEnd": 3,
+          "quote": "Rationale: more retries amplify load during an outage."
+        },
+        "claimAttribution": {
+          "origin": "personal"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-f",
+          "targetId": "@n:h",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      }
+    ],
+    "sourceRefs": [
+      {
+        "nodeId": "@n:e",
+        "anchorId": "@a:cap",
+        "sourceId": "@s:design"
+      }
+    ]
+  }
+}
