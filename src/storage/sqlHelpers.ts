@@ -1,5 +1,6 @@
 import { emptyDiffSummary } from "../domain/diff";
 import {
+  normalizeClaimBasis,
   normalizeClaimOrigin,
   normalizeSourceOrigin,
   type ActorType,
@@ -39,6 +40,8 @@ import {
   type ReviewLogEntry,
   type Source,
   type SourceKind,
+  type SourceMetadata,
+  type SourceMetadataChange,
 } from "../domain/types";
 
 export interface AttributionRow {
@@ -63,6 +66,7 @@ export interface NodeRow extends AttributionRow {
   claim_origin: string | null;
   claim_speaker: string | null;
   claim_evidence: string | null;
+  claim_basis?: string | null;
   x: number | null;
   y: number | null;
   pinned: number;
@@ -104,6 +108,8 @@ export interface ProposalRow {
   review_base_revision_seq?: number | null;
   input_patch_hash?: string | null;
   input_kind: string | null;
+  turn_id?: string | null;
+  supersedes_proposal_id?: string | null;
   created_at: string;
   resolved_at: string | null;
 }
@@ -115,6 +121,24 @@ export interface SourceRow {
   name: string;
   content: string;
   content_hash: string | null;
+  author?: string | null;
+  publisher?: string | null;
+  original_url?: string | null;
+  published_at?: string | null;
+  metadata_seq?: number | null;
+  created_at: string;
+}
+
+export interface SourceMetadataChangeRow {
+  workspace_id: string;
+  source_id: string;
+  seq: number;
+  before: string;
+  after: string;
+  reason: string | null;
+  graph_revision_seq: number | null;
+  head_at_write: number;
+  head_asserted: number;
   created_at: string;
 }
 
@@ -270,12 +294,32 @@ export function isUniqueConstraintError(err: unknown): boolean {
   return false;
 }
 
+/** A NOT NULL failure on the head barrier of `source_metadata_changes` (the graph head moved since the read). */
+export function isHeadBarrierError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current != null; depth++) {
+    const message = current instanceof Error ? current.message : typeof current === "string" ? current : null;
+    if (message && /NOT NULL constraint failed.*head_asserted/i.test(message)) return true;
+    current = current instanceof Error ? current.cause : null;
+  }
+  return false;
+}
+
 export function pick<T>(value: T | null | undefined, fallback: T | null | undefined): T | null {
   return value === undefined ? (fallback ?? null) : value;
 }
 
 export function contentOf(n: ExplorationNode): NodeContent {
-  return { type: n.type, title: n.title, body: n.body, status: n.status, stopNote: n.stopNote, confidence: n.confidence, domain: n.domain };
+  return {
+    type: n.type,
+    title: n.title,
+    body: n.body,
+    status: n.status,
+    stopNote: n.stopNote,
+    confidence: n.confidence,
+    domain: n.domain,
+    claimAttribution: n.claimAttribution,
+  };
 }
 
 export function extractorProvenance(e: ExtractorInfo): Partial<Provenance> {
@@ -322,6 +366,7 @@ export function toNode(row: NodeRow): ExplorationNode {
       origin: normalizeClaimOrigin(row.claim_origin),
       speaker: row.claim_speaker ?? null,
       evidence: row.claim_evidence ?? null,
+      ...(row.claim_basis && row.claim_basis !== "legacy" ? { basis: normalizeClaimBasis(row.claim_basis) } : {}),
     },
     x: row.x,
     y: row.y,
@@ -373,6 +418,8 @@ export function toProposal(row: ProposalRow): Proposal {
     reviewBaseRevisionSeq: row.review_base_revision_seq ?? row.base_revision_seq ?? null,
     inputPatchHash: row.input_patch_hash ?? null,
     inputKind: (row.input_kind ?? "import") as ProposalInputKind,
+    ...(row.turn_id ? { turnId: row.turn_id } : {}),
+    ...(row.supersedes_proposal_id ? { supersedesProposalId: row.supersedes_proposal_id } : {}),
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,
   };
@@ -386,6 +433,34 @@ export function toSource(row: SourceRow): Source {
     name: row.name,
     content: row.content,
     contentHash: row.content_hash ?? null,
+    author: row.author ?? null,
+    publisher: row.publisher ?? null,
+    originalUrl: row.original_url ?? null,
+    publishedAt: row.published_at ?? null,
+    metadataSeq: row.metadata_seq ?? 0,
+    createdAt: row.created_at,
+  };
+}
+
+export function sourceMetadataOf(source: Source): SourceMetadata {
+  return {
+    origin: source.origin,
+    author: source.author ?? null,
+    publisher: source.publisher ?? null,
+    originalUrl: source.originalUrl ?? null,
+    publishedAt: source.publishedAt ?? null,
+  };
+}
+
+export function toSourceMetadataChange(row: SourceMetadataChangeRow): SourceMetadataChange {
+  return {
+    sourceId: row.source_id,
+    seq: row.seq,
+    before: JSON.parse(row.before) as SourceMetadata,
+    after: JSON.parse(row.after) as SourceMetadata,
+    reason: row.reason,
+    graphRevisionSeq: row.graph_revision_seq,
+    headAtWrite: row.head_at_write,
     createdAt: row.created_at,
   };
 }

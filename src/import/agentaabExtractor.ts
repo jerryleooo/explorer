@@ -1,4 +1,5 @@
 import { normalizeSourceOrigin, type Extraction, type ExtractorInfo } from "../domain/types";
+import { encodeExistingGraph } from "../retrieval/pack";
 import { numberLines, type ExtractionInput, type GraphExtractor } from "./extraction";
 import {
   CAPABILITY_ID,
@@ -8,7 +9,6 @@ import {
   type LegacyExtractionCapabilityInput,
 } from "./extractionContract";
 
-const MAX_EXISTING_CONTEXT = 400;
 const TIMEOUT_MS = 180_000;
 
 export interface AgentaabConfig {
@@ -111,11 +111,8 @@ export class AgentaabGraphExtractor implements GraphExtractor {
       document: numberLines(input.source.content),
       source_name: input.source.name,
       source_kind: input.source.kind,
-      existing_graph:
-        input.existing
-          .slice(0, MAX_EXISTING_CONTEXT)
-          .map((n) => `${n.id}\t${n.type}\t${n.domain || "-"}\t${n.title}`)
-          .join("\n") || "(empty)",
+      // The selection is already packed (#20 §8.3): exactly these rows are sent, and these ids are the ones the model may cite.
+      existing_graph: encodeExistingGraph(input.existing).text,
       domain_hint: input.domainHint,
     };
     const acceptsSourceOrigin = supportsSourceOriginInput(published);

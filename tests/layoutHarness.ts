@@ -4,9 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { D1SqlDatabase } from "../src/storage/d1";
 import type { SqlDatabase, SqlStatement } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
-import { app } from "../worker/index";
+import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { NodeSqliteDatabase } from "./nodeSqlite";
+
+// Auth is exercised in access.test.ts; these harnesses test the API behind it.
+const app = createApp(async (_c, next) => next());
 
 export const DRIVER_NAMES = ["NodeSqliteDatabase", "D1SqlDatabase(d1Shim)"] as const;
 export type DriverName = (typeof DRIVER_NAMES)[number];
@@ -25,6 +28,8 @@ export function gated(db: SqlDatabase, gate: Gate): SqlDatabase {
   return {
     all: (sql, params) => db.all(sql, params),
     first: (sql, params) => db.first(sql, params),
+    readBatch: (statements) => db.readBatch(statements),
+    readSnapshot: (statements) => db.readSnapshot(statements),
     batch: async (statements) => {
       const run = gate.run;
       gate.run = undefined;
@@ -155,6 +160,8 @@ export function legacyDb(driver: DriverName): LegacyDb {
   for (const file of ["0001_init.sql", "0002_spatial_layout.sql", "0003_source_and_claim_attribution.sql", "0004_graph_revisions.sql"]) {
     sqlite.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
   }
+  // The repository writes the attribution columns (S3); they are independent of the map store this harness migrates.
+  sqlite.exec(readFileSync(join(MIGRATIONS, "0006_attribution_corrections.sql"), "utf8"));
   const db: SqlDatabase = driver === "NodeSqliteDatabase" ? new NodeSqliteDatabase(sqlite) : new D1SqlDatabase(new D1Shim({ sqlite, skipMigrations: true }).asD1Database());
   return {
     sqlite,

@@ -40,6 +40,12 @@ class InstrumentableNodeSqlite implements SqlDatabase {
   first<T>(sql: string, params?: SqlValue[]): Promise<T | null> {
     return this.inner.first<T>(sql, params);
   }
+  readBatch(statements: SqlStatement[]) {
+    return this.inner.readBatch(statements);
+  }
+  readSnapshot(statements: SqlStatement[]) {
+    return this.inner.readSnapshot(statements);
+  }
   async batch(statements: SqlStatement[]): Promise<void> {
     this.lastBatchSize = statements.length;
     if (this.beforeBatch) await this.beforeBatch(statements);

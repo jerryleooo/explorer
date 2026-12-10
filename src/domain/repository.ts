@@ -2,6 +2,7 @@ import type { LayoutBatchInput, LayoutBatchResult, NodeLayoutInput, NodeLayoutRe
 import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
+  ClaimBasis,
   ConflictInfo,
   EdgeType,
   ExplorationEdge,
@@ -37,7 +38,11 @@ import type {
   Source,
   SourceAnchor,
   SourceKind,
+  SourceMetadataChange,
+  SourceMetadataSnapshot,
   SourceOrigin,
+  SourcePatch,
+  SourcePatchResult,
 } from "./types";
 
 export interface NewProposal {
@@ -50,6 +55,11 @@ export interface NewProposal {
   attachTo?: { nodeId: string; edgeType: EdgeType };
   inputKind?: ProposalInputKind;
   receipt?: CreationReceipt;
+  /**
+   * The revision the extractor was shown (#20 §10.3). If the head has moved by the time the proposal is created, the
+   * request fails with `HEAD_MOVED` instead of recording a newer input base than the bytes the producer saw.
+   */
+  expectedBaseSeq?: number;
 }
 
 /** Identity of a keyed submission, written in the same batch as the proposal (§4.1.1). */
@@ -66,6 +76,8 @@ export interface ReviewOptions {
 
 export interface NewDraftNodeSpec {
   id?: string;
+  /** The source occurrence this claim comes from; defaults to the proposal's source. */
+  sourceId?: string;
   type: NodeType;
   title: string;
   body?: string;
@@ -76,6 +88,8 @@ export interface NewDraftNodeSpec {
   generationType?: GenerationType;
   anchor?: SourceAnchor | null;
   claimAttribution?: Partial<ClaimAttribution>;
+  /** Asserted by trusted producers only (never parsed from requests); checked against `generationType`. */
+  claimBasis?: ClaimBasis;
   frontier?: {
     potential?: Level | null;
     uncertainty?: Level | null;
@@ -276,6 +290,10 @@ export interface GraphRepository {
   ): Promise<ProposalView>;
   getSource(id: string): Promise<Source>;
   listSources(): Promise<Source[]>;
+  /** Auditable source reclassification and citation details (S3). */
+  updateSource(id: string, patch: SourcePatch): Promise<SourcePatchResult>;
+  listSourceHistory(id: string): Promise<SourceMetadataChange[]>;
+  getSourceMetadataAt(input?: { revision?: number; sourceMetadataCutoff?: Record<string, number> }): Promise<SourceMetadataSnapshot>;
 
   getActiveSession(): Promise<ExplorationSession | null>;
   startSession(title: string): Promise<ExplorationSession>;
@@ -326,7 +344,9 @@ export class UnprocessableError extends Error {
 export class ConflictError extends Error {
   constructor(
     message: string,
-    readonly code: "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED" | "STALE_LAYOUT" | "NODE_PINNED",
+    readonly code:
+      | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
+      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

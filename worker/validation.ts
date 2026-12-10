@@ -1,4 +1,6 @@
 import { UnprocessableError, ValidationError, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
+import type { SubmitTurnBody } from "../src/conversation/turnService";
+import { TURN_INTENTS, TURN_MODES, type TurnFocus } from "../src/conversation/types";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
 import { LAYOUT_MODES, type LayoutBatchInput, type LayoutTarget, type NodeLayoutInput, type PlacementQuery, type SpatialChange } from "../src/domain/spatial";
 import {
@@ -19,6 +21,7 @@ import {
   type NodePatch,
   type PatchOp,
   type SourceAnchor,
+  type SourcePatch,
 } from "../src/domain/types";
 
 type Json = Record<string, unknown>;
@@ -33,6 +36,16 @@ function oneOf<T extends string>(options: readonly T[], value: unknown, field: s
     throw new ValidationError(`${field} must be one of ${options.join(", ")}`);
   }
   return value as T;
+}
+
+function list(value: unknown, field: string): unknown[] {
+  if (!Array.isArray(value)) throw new ValidationError(`${field} must be an array`);
+  return value;
+}
+
+function bool(value: unknown, field: string): boolean {
+  if (typeof value !== "boolean") throw new ValidationError(`${field} must be a boolean`);
+  return value;
 }
 
 function str(value: unknown, field: string): string {
@@ -125,6 +138,92 @@ export function parseNodePatch(body: unknown): NodePatch {
     if (typeof o.pinned !== "boolean") throw new ValidationError("pinned must be a boolean");
     patch.pinned = o.pinned;
   }
+  if (o.claimAttribution !== undefined) {
+    const ca = parseClaimAttribution(o.claimAttribution);
+    if (ca.origin === undefined) throw new ValidationError("claimAttribution.origin is required");
+    patch.claimAttribution = ca;
+  }
+  if (o.attributionReason !== undefined) patch.attributionReason = boundedText(o.attributionReason, "attributionReason", MAX_REASON);
+  if (o.expectedAttribution !== undefined) {
+    const expected = object(o.expectedAttribution);
+    patch.expectedAttribution = {
+      origin: oneOf(CLAIM_ORIGINS, expected.origin, "expectedAttribution.origin"),
+      speaker: expected.speaker === undefined ? null : nullableStr(expected.speaker, "expectedAttribution.speaker"),
+    };
+  }
+  return patch;
+}
+
+const MAX_REASON = 280;
+
+function boundedText(value: unknown, field: string, max: number): string {
+  const text = str(value, field).trim();
+  if (text.length > max) throw new ValidationError(`${field} must be at most ${max} characters`);
+  return text;
+}
+
+function boundedNullable(value: unknown, field: string, max: number): string | null {
+  if (value === null) return null;
+  return boundedText(value, field, max) || null;
+}
+
+/** `YYYY`, `YYYY-MM` or `YYYY-MM-DD` and a real calendar date. */
+function publishedAt(value: unknown): string | null {
+  if (value === null) return null;
+  const text = str(value, "publishedAt").trim();
+  if (!text) return null;
+  const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text);
+  if (!match) throw new ValidationError("publishedAt must be YYYY, YYYY-MM or YYYY-MM-DD");
+  const [year, month, day] = [Number(match[1]), match[2] ? Number(match[2]) : 1, match[3] ? Number(match[3]) : 1];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || month < 1 || month > 12) {
+    throw new ValidationError("publishedAt is not a valid calendar date");
+  }
+  return text;
+}
+
+/** Stored only and never fetched; only web URLs are accepted so it can be rendered as a link safely. */
+function originalUrl(value: unknown): string | null {
+  if (value === null) return null;
+  const text = boundedText(value, "originalUrl", 2048);
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ValidationError("originalUrl must be an absolute http or https URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ValidationError("originalUrl must be an http or https URL");
+  return text;
+}
+
+export function parseSourcePatch(body: unknown): SourcePatch {
+  const o = object(body);
+  const patch: SourcePatch = {};
+  if (o.origin !== undefined) patch.origin = oneOf(SOURCE_ORIGINS, o.origin, "origin");
+  if (o.author !== undefined) patch.author = boundedNullable(o.author, "author", 200);
+  if (o.publisher !== undefined) patch.publisher = boundedNullable(o.publisher, "publisher", 200);
+  if (o.originalUrl !== undefined) patch.originalUrl = originalUrl(o.originalUrl);
+  if (o.publishedAt !== undefined) patch.publishedAt = publishedAt(o.publishedAt);
+  if (o.reapplyToNodes !== undefined) {
+    if (typeof o.reapplyToNodes !== "boolean") throw new ValidationError("reapplyToNodes must be a boolean");
+    patch.reapplyToNodes = o.reapplyToNodes;
+  }
+  if (o.dryRun !== undefined) {
+    if (typeof o.dryRun !== "boolean") throw new ValidationError("dryRun must be a boolean");
+    patch.dryRun = o.dryRun;
+  }
+  if (o.reason !== undefined) patch.reason = boundedText(o.reason, "reason", MAX_REASON);
+  if (o.expected !== undefined) {
+    const e = object(o.expected);
+    const seq = (value: unknown, field: string) => {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new ValidationError(`${field} must be a non-negative integer`);
+      return value;
+    };
+    patch.expected = { metadataSeq: seq(e.metadataSeq, "expected.metadataSeq"), ...(e.headSeq === undefined ? {} : { headSeq: seq(e.headSeq, "expected.headSeq") }) };
+  }
+  const fields = ["origin", "author", "publisher", "originalUrl", "publishedAt"] as const;
+  if (!fields.some((f) => patch[f] !== undefined)) throw new ValidationError("provide at least one of origin, author, publisher, originalUrl or publishedAt");
   return patch;
 }
 
@@ -244,7 +343,7 @@ function parseFrontierKnowledge(value: unknown): FrontierKnowledge {
   };
 }
 
-function parsePatchOpInput(raw: unknown): NewPatchOpInput {
+export function parsePatchOpInput(raw: unknown): NewPatchOpInput {
   const o = object(raw);
   const kind = str(o.kind, "op.kind");
   const opId = o.opId === undefined ? undefined : str(o.opId, "op.opId");
@@ -469,6 +568,59 @@ export function parseEditOperation(body: unknown): EditOperationInput {
   res.idempotencyKey = requiredKey(o.idempotencyKey);
   Object.assign(res, parseExpectedReviewSeq(o));
   return res;
+}
+
+const TURN_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
+
+/** `POST /api/conversation/turns` (§8). Size limits are enforced by the service so they can return per-item reasons. */
+export function parseSubmitTurn(body: unknown): SubmitTurnBody {
+  const o = object(body);
+  const clientTurnId = str(o.clientTurnId, "clientTurnId");
+  if (!TURN_ID_RE.test(clientTurnId)) throw new ValidationError("clientTurnId must be 8-128 characters of letters, digits and _ . : -");
+  const intent = oneOf(TURN_INTENTS, o.intent, "intent");
+  const mode = oneOf(TURN_MODES, o.mode, "mode");
+  const text = o.text === undefined ? undefined : str(o.text, "text");
+  const textOrigin = o.textOrigin === undefined ? undefined : oneOf(SOURCE_ORIGINS, o.textOrigin, "textOrigin");
+  const attachments = o.attachments === undefined ? undefined : list(o.attachments, "attachments").map((raw, i) => {
+    const a = object(raw);
+    return {
+      name: str(a.name, `attachments[${i}].name`),
+      content: str(a.content, `attachments[${i}].content`),
+      ...(a.origin === undefined ? {} : { origin: oneOf(SOURCE_ORIGINS, a.origin, `attachments[${i}].origin`) }),
+      ...(a.kind === undefined ? {} : { kind: oneOf(SOURCE_KINDS, a.kind, `attachments[${i}].kind`) }),
+    };
+  });
+  const unsupported = o.unsupported === undefined ? undefined : list(o.unsupported, "unsupported").map((raw, i) => {
+    const u = object(raw);
+    return { name: str(u.name, `unsupported[${i}].name`), ...(u.reason === undefined ? {} : { reason: str(u.reason, `unsupported[${i}].reason`) }) };
+  });
+  let focus: TurnFocus | undefined;
+  if (o.focus !== undefined) {
+    const f = object(o.focus);
+    focus = {
+      ...(f.nodeIds === undefined ? {} : { nodeIds: list(f.nodeIds, "focus.nodeIds").map((id, i) => str(id, `focus.nodeIds[${i}]`)) }),
+      ...(f.domain === undefined ? {} : { domain: str(f.domain, "focus.domain") }),
+    };
+  }
+  return {
+    clientTurnId,
+    intent,
+    mode,
+    ...(text === undefined ? {} : { text }),
+    ...(textOrigin === undefined ? {} : { textOrigin }),
+    ...(attachments === undefined ? {} : { attachments }),
+    ...(unsupported === undefined ? {} : { unsupported }),
+    ...(focus === undefined ? {} : { focus }),
+    ...(o.includeDrafts === undefined ? {} : { includeDrafts: bool(o.includeDrafts, "includeDrafts") }),
+    ...(o.refinesProposalId === undefined ? {} : { refinesProposalId: str(o.refinesProposalId, "refinesProposalId") }),
+    ...(o.copyFromTurnId === undefined ? {} : { copyFromTurnId: str(o.copyFromTurnId, "copyFromTurnId") }),
+  };
+}
+
+export function parseRetryTurn(body: unknown): { attempt: number } {
+  const attempt = object(body).attempt;
+  if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) throw new ValidationError("attempt must be a positive integer");
+  return { attempt };
 }
 
 function finite(value: unknown, field: string): number {

@@ -12,6 +12,10 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
 - **Whose perspective.** Each source has an origin, set per file when you import several at once. The map sidebar can
   filter to *My thinking*, *External perspectives*, *AI suggestions* or *Mixed / unknown*; search follows the filter,
   which lives in the URL (`?perspective=external,ai`) and only changes what you see.
+  Wrong attribution is correctable and audited: **Correct** in the node inspector changes a node's perspective (the
+  original extraction stays visible as "Originally extracted as"), and **Edit source details** on a source page sets its
+  origin, author, publisher, link and date, optionally re-deriving only the nodes that merely inherited the source's
+  origin. An AI-generated claim can never be relabelled as your own thinking.
 - **Source anchors.** Every extracted node cites line ranges; anchors are rebuilt from the real source text, so they can't
   point at text that isn't there. "Open source" jumps to the highlighted lines.
 - **Authorship ≠ approval ≠ provenance.** Nodes, edges and frontiers store `authorship` (human / ai / mixed),
@@ -57,7 +61,8 @@ worker/         Cloudflare Worker (Hono) — the only code that sees Workers/D1 
 src/domain/     types, GraphRepository port, pure graph/frontier logic
 src/import/     extraction port + contract, agentaab and structural extractors, sanitising, merge matching
 capability/     generated agentaab Single Agent definition for extract-exploration-graph
-src/storage/    SqlGraphRepository over a tiny SqlDatabase port + D1 adapter
+src/storage/    SqlGraphRepository over a tiny SqlDatabase port + D1 adapter; sqlConversationRepository for conversation turns
+src/conversation/  conversation turns (docs/spec-conversation-map-ingestion.md): admission, structural producer, normalization
 src/layout/     pure, deterministic map layout (docs/spec-natural-exploration-map.md); not wired to the canvas yet
 prototypes/     layout candidate comparison page, run by `pnpm exec playwright test`
 migrations/     plain SQLite-subset schema (D1 now, local SQLite for a future Tauri app)
@@ -70,11 +75,34 @@ Tests run the same repository against Node's built-in SQLite (`tests/nodeSqlite.
 ```bash
 pnpm install
 pnpm db:migrate:local
-pnpm dev            # http://localhost:5173
+pnpm dev            # http://localhost:5173 — runs worker/dev.ts (a fixed local identity instead of Cloudflare Access)
 pnpm test
 pnpm typecheck
-pnpm exec playwright test -c playwright.app.config.ts   # real app on a fresh local D1
+node scripts/smoke-conversation.mjs http://localhost:5173   # structural conversation smoke, against `pnpm dev`
+pnpm exec playwright test -c playwright.app.config.ts   # real app (dev entry) on a fresh local D1, incl. the conversation panel
 ```
+
+Implementation status, the migration reverse script and what is blocked: `docs/conversation-ingestion-status.md`.
+
+`pnpm dev` points the Cloudflare plugin at `wrangler.dev.jsonc` (entry `worker/dev.ts`). `wrangler deploy` and
+`pnpm build` use `wrangler.jsonc` (entry `worker/index.ts`), which **always** verifies the Cloudflare Access assertion
+and answers `503 AUTH_NOT_CONFIGURED` when it is not configured. Never deploy with `wrangler.dev.jsonc`.
+
+### Graph-aware context retrieval (#20)
+
+Import, explore-next and `POST /api/graph/{search,context,nodes,neighborhood,evidence}` read a bounded, revision-pinned
+slice of the accepted graph through `src/retrieval/` (design: `docs/spec-graph-context-retrieval.md`). The lexical index
+is derived data in `graph_search_*` tables (migration `0009`) and is kept current by the write paths.
+
+```bash
+pnpm search:rebuild:local              # build/refresh the index of the local wrangler D1, with no step limit
+pnpm accept:retrieval [--driver node|d1shim|local-d1]   # spec §13.3 scenarios S1–S4 (+ exact bytes); artifacts/accept-retrieval/<driver>/
+pnpm bench:retrieval [--driver …] [--runs 30]           # first-400 baseline vs bounded retrieval; artifacts/bench-retrieval/<driver>.json
+pnpm gen:expectations                  # regenerates tests/fixtures/retrieval/expectations.v1.json from the seeded fixture
+```
+
+`local-d1` starts `wrangler dev --local` (the dev entry, fixed local identity) on a throw-away state directory; it never
+touches a Cloudflare account, resource or remote database.
 
 To enable AI extraction locally, put the agentaab runtime settings in `.dev.vars` (git-ignored):
 
@@ -95,7 +123,17 @@ wrangler secret put AGENTAAB_RUNTIME_TOKEN
 pnpm deploy
 ```
 
-There is no product auth: put the deployment behind Cloudflare Access for private dogfooding.
+The Worker verifies the `Cf-Access-Jwt-Assertion` header on every `/api/*` request and fails closed. Set these as
+Worker configuration (not in the repo):
+
+```
+ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+ACCESS_AUD=<the Access application audience tag>
+ACCESS_ALLOWED_EMAIL=<the single identity allowed to use the Worker>
+```
+
+Put the whole hostname behind a Cloudflare Access application whose policy allows only that identity, and disable
+`workers.dev` and preview URLs for the Worker (they carry no assertion and are refused with `401`).
 
 ## Not yet
 

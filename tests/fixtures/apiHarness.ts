@@ -1,7 +1,10 @@
-import { app } from "../../worker/index";
+import { createApp } from "../../worker/app";
 import type { FixtureApi } from "../../scripts/seed-diff-fixture.mjs";
 import { D1Shim } from "../d1Shim";
 import type { ComparisonView } from "../../src/domain/comparisonView";
+
+// Auth is exercised in access.test.ts; these harnesses test the API behind it.
+const app = createApp(async (_c, next) => next());
 
 /** Draft previews mint fresh change-row ids per request; only changeIds are stable. */
 export const stable = (entries: unknown): unknown =>

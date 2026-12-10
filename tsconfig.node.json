@@ -5,6 +5,6 @@
     "types": ["node", "./worker-configuration.d.ts"],
     "tsBuildInfoFile": "./node_modules/.tmp/node.tsbuildinfo"
   },
-  "include": ["tests", "src", "worker", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.app.config.ts"],
+  "include": ["tests", "scripts/**/*.ts", "src", "worker", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.app.config.ts"],
   "exclude": ["tests/e2e"]
 }

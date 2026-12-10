@@ -15,7 +15,9 @@ function withBarrier(db: SqlDatabase) {
   const next: { run?: () => Promise<unknown> } = {};
   const gated: SqlDatabase = {
     all: (sql, params) => db.all(sql, params),
+    readBatch: (statements) => db.readBatch(statements),
     first: (sql, params) => db.first(sql, params),
+    readSnapshot: (statements) => db.readSnapshot(statements),
     batch: async (statements: SqlStatement[]) => {
       const run = next.run;
       next.run = undefined;

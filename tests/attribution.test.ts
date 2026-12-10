@@ -570,6 +570,9 @@ describe("A3: legacy migration 0001+0002 -> 0003, explicit/unspecified origins, 
 
     // Apply 0003 migration on top of live legacy rows
     rawDb.exec(readFileSync(join(migrationsDir, "0003_source_and_claim_attribution.sql"), "utf8"));
+    // The repository writes the current schema (revisions, claim basis); the legacy rows above are what this test proves.
+    rawDb.exec(readFileSync(join(migrationsDir, "0004_graph_revisions.sql"), "utf8"));
+    rawDb.exec(readFileSync(join(migrationsDir, "0006_attribution_corrections.sql"), "utf8"));
 
     const adapter: SqlDatabase = {
       async all<T>(sql: string, params: SqlValue[] = []) {
@@ -577,6 +580,12 @@ describe("A3: legacy migration 0001+0002 -> 0003, explicit/unspecified origins, 
       },
       async first<T>(sql: string, params: SqlValue[] = []) {
         return (rawDb.prepare(sql).get(...params) as T | undefined) ?? null;
+      },
+      async readBatch(statements: SqlStatement[]) {
+        return statements.map((s) => ({ rows: rawDb.prepare(s.sql).all(...(s.params ?? [])) as unknown[], rowsRead: null }));
+      },
+      async readSnapshot(statements: SqlStatement[]) {
+        return statements.map((s) => rawDb.prepare(s.sql).all(...(s.params ?? [])) as Array<Record<string, unknown>>);
       },
       async batch(statements: SqlStatement[]) {
         rawDb.exec("BEGIN");
