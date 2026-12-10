@@ -126,7 +126,12 @@ function unitsOf(ctx: Ctx, spec: EffectSpec, required: boolean): Unit[] {
     case "node_changed": {
       const id = ctx.refs[spec.ref];
       return Object.entries(spec.fields).map(([field, match]) =>
-        unit(`no ${field} change on ${spec.ref}`, pick((a) => a.kind === "field" && a.id === id && a.field === field && valueMatches(match, a.before, a.after))),
+        unit(
+          `no ${field} change on ${spec.ref}`,
+          field === "status"
+            ? pick((a) => a.kind === "status" && a.id === id && valueMatches(match, a.before, a.after))
+            : pick((a) => a.kind === "field" && a.id === id && a.field === field && valueMatches(match, a.before, a.after)),
+        ),
       );
     }
     case "edge_added": {
@@ -161,7 +166,11 @@ function unitsOf(ctx: Ctx, spec: EffectSpec, required: boolean): Unit[] {
     }
     case "status_set": {
       const id = ctx.refs[spec.ref];
-      return [unit(`no status change on ${spec.ref}`, pick((a) => a.kind === "status" && a.id === id && (!spec.value || valueMatches(spec.value, a.before, a.after))))];
+      return [
+        unit(`no status change on ${spec.ref}`, pick((a) => a.kind === "status" && a.id === id && (!spec.value || valueMatches(spec.value, a.before, a.after))), {
+          implicit: pick((a) => a.kind === "field" && a.id === id && a.field === "stopNote"),
+        }),
+      ];
     }
     case "merged":
       return [unit(`no merge ${spec.from} -> ${spec.into}`, pick((a) => a.kind === "merge" && a.from === ctx.refs[spec.from] && a.into === ctx.refs[spec.into]))];

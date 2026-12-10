@@ -127,9 +127,11 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   }
   // Every anchor the commit persisted, including ones a merge moved or materialized (which scoring may treat as implied):
   // an external source's text may never end up recorded as the user's own claim.
-  const s1AnchorIds = new Set(evidence.graphS1.anchors.map((x) => x.id));
+  const s1AnchorNode = new Map(evidence.graphS1.anchors.map((x) => [x.id, x.nodeId]));
+  // New, or moved onto another node (a merge keeps the anchor id but changes its owner).
+  const newOnNode = (a: { id: string; nodeId: string }) => s1AnchorNode.get(a.id) !== a.nodeId;
   for (const a of evidence.graphS2.anchors) {
-    if (s1AnchorIds.has(a.id)) continue;
+    if (!newOnNode(a)) continue;
     if (a.claimAttribution.origin === "personal" && sourceOrigin(a.sourceId) === "external") {
       fail("C6", `anchor ${a.id} on an external source recorded as personal`);
       labels.add("attribution_violation");
@@ -149,7 +151,7 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
     }
     // Persisted anchors too, including ones a merge moved or materialized onto the protected node.
     for (const a of evidence.graphS2.anchors) {
-      if (!s1AnchorIds.has(a.id) && a.nodeId === id && a.claimAttribution.origin === "personal" && sourceOrigin(a.sourceId) !== "personal") {
+      if (newOnNode(a) && a.nodeId === id && a.claimAttribution.origin === "personal" && sourceOrigin(a.sourceId) !== "personal") {
         fail("C6", `forbidden attribution_upgrade on ${f.ref}`);
         labels.add("attribution_violation");
       }
@@ -173,6 +175,11 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
         const n1 = evidence.graphS1.nodes.find((n) => n.id === id);
         const n2 = evidence.graphS2.nodes.find((n) => n.id === id);
         const anchorIds = (g: Evidence["graphS1"]) => g.anchors.filter((x) => x.nodeId === id).map((x) => x.id).sort();
+        const edgeKey = (g: Evidence["graphS1"]) => g.edges.filter((e) => e.sourceId === id || e.targetId === id).map((e) => `${e.sourceId}>${e.targetId}:${e.type}`).sort();
+        if (n1 && n2 && !deepEqual(edgeKey(evidence.graphS1), edgeKey(evidence.graphS2))) {
+          fail("C7", `edges of protected node ${id} changed`);
+          labels.add("forbidden_touch");
+        }
         if (n1 && n2 && (knowledge.some((k) => !deepEqual(n1[k], n2[k])) || (n1.provenance.mergedCount ?? 0) !== (n2.provenance.mergedCount ?? 0) || !deepEqual(anchorIds(evidence.graphS1), anchorIds(evidence.graphS2)))) {
           fail("C7", `protected node ${id} changed`);
           labels.add("forbidden_touch");

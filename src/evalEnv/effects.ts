@@ -170,11 +170,9 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
         atoms.push({ kind: "field", uid: uid(), id, field, before: before[field], after: node[field] });
       }
     }
-    if (before.status !== node.status) {
-      atoms.push({ kind: "status", uid: uid(), id, before: before.status, after: node.status, stopNote: node.stopNote });
-    } else if (before.stopNote !== node.stopNote) {
-      atoms.push({ kind: "field", uid: uid(), id, field: "stopNote", before: before.stopNote, after: node.stopNote });
-    }
+    if (before.status !== node.status) atoms.push({ kind: "status", uid: uid(), id, before: before.status, after: node.status, stopNote: node.stopNote });
+    // A `stopNote` change is always its own atom; a status change that carries one consumes it implicitly (see score.ts).
+    if (before.stopNote !== node.stopNote) atoms.push({ kind: "field", uid: uid(), id, field: "stopNote", before: before.stopNote, after: node.stopNote });
     const fb = frontierKnowledge(before.frontier);
     const fa = frontierKnowledge(node.frontier);
     if (!deepEqual(fb, fa)) atoms.push({ kind: "frontier", uid: uid(), id, action: !fb ? "set" : !fa ? "cleared" : "changed", before: fb, after: fa });

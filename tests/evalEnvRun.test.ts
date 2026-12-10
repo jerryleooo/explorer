@@ -669,6 +669,38 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       expect(merged.grade.gates.find((x) => x.id === "C7")!.passed).toBe(false);
     });
 
+    it("round 9: moved anchors (same id), re-pointed edges and node_changed status are all handled", async () => {
+      const mixed: LoadedCase = { ...base, sources: base.sources.map((x) => ({ ...x, origin: "mixed" as never })) };
+      // (a) a personal anchor already on d2 migrates to the protected d1 with its id unchanged
+      const seedWith = (patch: (nodes: typeof base.seed.nodes, edges: typeof base.seed.edges) => { nodes: typeof base.seed.nodes; edges: typeof base.seed.edges }): LoadedCase => {
+        const { nodes, edges } = patch(base.seed.nodes, base.seed.edges);
+        return { ...mixed, seed: { ...base.seed, nodes, edges } };
+      };
+      const moved = seedWith((nodes, edges) => ({
+        nodes: nodes.map((n) => (n.ref === "@n:d2" ? ({ ...n, claimAttribution: { origin: "personal" }, anchors: [{ ref: "@a:d2", source: "@s:note", lineStart: 2, lineEnd: 2, claimAttribution: { origin: "personal" } }] } as never) : n)),
+        edges,
+      }));
+      const protectedMoved: LoadedCase = { ...moved, case: { ...base.case, expected: { ...base.case.expected, forbidden: [{ forbid: "attribution_upgrade", ref: "@n:d1" }] as never } } };
+      const a = await grade(protectedMoved, (refs) => ({ kind: "patch", operations: [{ opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] }] }));
+      expect(a.grade.gates.find((x) => x.id === "C6")!.passed).toBe(false);
+
+      // (b) an edge of a protected neighbour is re-pointed by the merge
+      const edged = seedWith((nodes, edges) => ({ nodes, edges: [...edges, { from: "@n:n1", to: "@n:d2", type: "supports" } as never] }));
+      const b = await grade(edged, (refs) => ({ kind: "patch", operations: [{ opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] }] }));
+      expect(b.grade.gates.find((x) => x.id === "C7")!.passed).toBe(false);
+    });
+
+    it("round 9: node_changed on status matches the status atom, and a status_set also consumes its stopNote change", () => {
+      const status = { kind: "status", uid: "s", id: "n", before: "open", after: "parked", stopNote: "later" } as unknown as Atom;
+      const note = { kind: "field", uid: "f", id: "n", field: "stopNote", before: null, after: "later" } as unknown as Atom;
+      const run = (required: unknown[]) => {
+        const r = scoreEffects({ refs: { "@n:x": "n" }, atoms: [status, note], expected: { strictScope: true, forbidden: [], outcome: ["patch"], required } as never });
+        return { fn: r.fn, fp: r.fp };
+      };
+      expect(run([{ effect: "node_changed", ref: "@n:x", fields: { status: { equals: "parked" }, stopNote: { equals: "later" } } }])).toEqual({ fn: 0, fp: 0 });
+      expect(run([{ effect: "status_set", ref: "@n:x" }])).toEqual({ fn: 0, fp: 0 });
+    });
+
     it("a merge past the first diff page is still recognised as a merge", async () => {
       const extra = Array.from({ length: 210 }, (_, i) => ({ ...node(`@n:p${i}`, ""), claimAttribution: { origin: "ai" as const } }));
       const pagedCase = variant(extra, { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });
