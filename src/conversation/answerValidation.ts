@@ -261,7 +261,6 @@ const COUNT_RE = /\b(?:how many|number of|count)\b|多少|几个/i;
 const PERCENT_IN = /\d[\d,.]*\s*(?:%|％|‰|percent\b|per cent\b|percentage points?\b)|\b\d+\s*(?:\/|out of)\s*\d+\b|百分之|[一二三四五六七八九十]成/i;
 const DATE_IN = /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d|\bq[1-4]\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:day|week|month|year)s?\s+\d+|\d+\s*(?:年|月|日|号|天|周)/i;
 
-const OF_FILLER = new Set(["the", "all", "our", "its", "their", "these", "those", "a", "an", "of", "total"]);
 
 /** Words that may sit between a measure and its number: "churn rate WAS 12%", "put the rate AT 12%", "fell TO 4%". */
 const LINKING = new Set(["was", "is", "were", "are", "be", "been", "at", "to", "of", "by", "from", "stood", "fell", "rose", "grew", "dropped", "hit", "around", "about", "roughly", "approximately", "nearly", "up", "down", "a", "an", "the", "remained", "increased", "decreased", "declined", "climbed", "totaled", "totalled", "as", "high", "low", "only", "just", "now", "currently"]);
@@ -275,11 +274,17 @@ const AFTER_RATE = new Set(["in", "during", "for", "among", "across", "over", "a
  * about; "90% of cohorts" and "the report reached 90%" never do.
  */
 const CLAUSE_CUT = /[,;，；]/;
+/** Words that end a measure phrase: what comes before them is another sentence part ("the report FOUND the conversion rate…"). */
+const PHRASE_BREAK = new Set(["found", "reported", "report", "reports", "showed", "shows", "said", "says", "noted", "that", "put", "puts", "covered", "reached", "with", "and", "but", "while", "because", "although", "which", "where", "stated", "states", "estimated", "measured", "saw", "had", "has", "have", "finds", "finding", "study", "survey", "analysis", "found"]);
+/** A number that is a change, not a level: "12% lower", "fell by 4%", "up from". */
+const RELATIVE_AFTER = new Set(["lower", "higher", "less", "more", "fewer", "greater", "smaller", "larger", "points", "point", "pp", "increase", "decrease", "drop", "rise", "growth", "change", "improvement", "reduction", "reduced", "increased", "decreased", "better", "worse", "below", "above"]);
+const RELATIVE_BEFORE = new Set(["by", "up", "down", "fell", "rose", "grew", "dropped", "increased", "decreased", "declined", "climbed", "improved", "reduced", "cut", "gained", "lost"]);
 
 function statesRate(question: string, passage: string): boolean {
   const asked = termSet(question);
+  const names = (w: string) => [...termSet(w)].some((t) => asked.has(t)) || RATE_RE.test(w);
   // What distinguishes the requested metric or event: everything asked except the year and the generic word for a ratio
-  // ("churn" in "churn rate", not "rate"). Each must appear next to the number, or a conversion rate would answer a churn question.
+  // ("churn" in "churn rate", not "rate"). All of it must belong to the same phrase as the number.
   const distinct = [
     ...termSet(
       question
@@ -289,34 +294,48 @@ function statesRate(question: string, passage: string): boolean {
         .replace(/\b(?:was|were|is|are|did|does|do|has|have|had|been|be|what|which|how|much|many)\b/gi, " "),
     ),
   ];
-  const local = (before: string, after: string): Set<string> => {
-    const a = after.split(CLAUSE_CUT)[0] ?? "";
-    return termSet(`${before} ${a}`);
+  // The head of the requested measure is the word right before the ratio word ("churn" in "churn rate"): it must name the
+  // measure the number belongs to, so a conversion rate in a churn report is not a churn rate.
+  const headWord = /([\p{L}\p{N}-]+)\s+(?:rate|percentage|proportion)\b/iu.exec(question.replace(YEAR_RE, " "))?.[1]?.toLowerCase() ?? null;
+  const head = headWord && !/^(?:the|a|an|of|what|was|were|is|are|did|does|do|this|that|its|their|our)$/.test(headWord) ? termSet(headWord) : new Set<string>();
+  const holdsAll = (text: string) => {
+    const have = termSet(text);
+    return distinct.every((t) => have.has(t));
   };
-  const names = (w: string) => [...termSet(w)].some((t) => asked.has(t)) || RATE_RE.test(w);
   const clean = (w: string) => w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   for (const m of passage.matchAll(new RegExp(PERCENT_IN.source, "gi"))) {
     const at = m.index ?? 0;
-    const near = local(passage.slice(0, at), passage.slice(at + m[0].length));
-    if (!distinct.every((t) => near.has(t))) continue;
-    const after = passage.slice(at + m[0].length).trimStart().split(/\s+/).filter(Boolean);
-    if (clean(after[0] ?? "") === "of") {
-      const object = after.slice(1).filter((w) => !OF_FILLER.has(clean(w))).slice(0, 2);
-      if (object.some(names)) return true;
+    const afterText = passage.slice(at + m[0].length).trimStart();
+    const after = afterText.split(/\s+/).filter(Boolean);
+    const next = clean(after[0] ?? "");
+    if (next === "of") {
+      // "40% of new users churn during onboarding": the thing counted and the event belong to this clause.
+      const clause = afterText.split(CLAUSE_CUT)[0] ?? "";
+      const object = clause.split(/\s+/).slice(1, 9).join(" ");
+      if (holdsAll(object) && !RELATIVE_AFTER.has(clean(clause.split(/\s+/)[1] ?? ""))) return true;
       continue;
     }
-    const next = clean(after[0] ?? "");
-    if (next && !/^\p{Script=Han}/u.test(next) && !AFTER_RATE.has(next) && !names(next)) continue;
+    if (RELATIVE_AFTER.has(next)) continue;
+    if (next && !/^\p{Script=Han}/u.test(next) && !AFTER_RATE.has(next) && ![...termSet(next)].some((t) => asked.has(t))) continue;
     const beforeText = passage.slice(0, at);
     if (/\p{Script=Han}$/u.test(beforeText.trimEnd())) {
-      if (names(beforeText.slice(-8))) return true;
+      if (holdsAll(beforeText.slice(-12).split(/[，。；,;]/).pop() ?? "")) return true;
       continue;
     }
-    const before = beforeText.split(/\s+/).filter(Boolean).map(clean).filter(Boolean);
-    while (before.length && LINKING.has(before[before.length - 1]!)) before.pop();
-    // The measure named right before the number must itself carry what was asked ("the churn rate", not "the conversion rate").
-    const phrase = before.slice(-3).join(" ");
-    if (before.length && names(before[before.length - 1]!) && distinct.some((t) => termSet(phrase).has(t))) return true;
+    const raw = beforeText.split(/\s+/).filter(Boolean);
+    if (raw.length && RELATIVE_BEFORE.has(clean(raw[raw.length - 1]!))) continue;
+    // The measure phrase: the words right before the number, past "was"/"at"/"fell to", up to a verb or clause that starts another phrase.
+    let end = raw.length;
+    while (end > 0 && LINKING.has(clean(raw[end - 1]!))) end--;
+    const phrase: string[] = [];
+    for (let i = end - 1; i >= 0 && phrase.length < 6; i--) {
+      const w = clean(raw[i]!);
+      if (!w || PHRASE_BREAK.has(w)) break;
+      phrase.unshift(w);
+      if (/[,;:.]$/.test(raw[i]!) && i < end - 1) { phrase.shift(); break; }
+    }
+    const named = termSet(phrase.join(" "));
+    if (phrase.length && names(phrase[phrase.length - 1]!) && [...head].every((t) => named.has(t)) && holdsAll(beforeText)) return true;
   }
   return false;
 }

@@ -163,6 +163,16 @@ describe("answer validation (§5.2)", () => {
     expect(supplies("2025 年新用户流失率是多少？", "2025 年新用户转化率为 90%。", "转化")).toBe(false);
   });
 
+  it("a mention nearby is not the measure: another measure inside a churn report, or a relative change, is not the churn rate", () => {
+    const q = "What was the onboarding churn rate in 2025?";
+    expect(supplies(q, "The 2025 onboarding churn report found the onboarding conversion rate was 90%.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn rate was 12% lower than in 2024.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn rate fell by 12%.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn rate was down 12%.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn rate was 12%, 3 points lower than in 2024.", "Report")).toBe(true);
+    expect(supplies(q, "The 2025 onboarding report put the churn rate at 12%.", "Report")).toBe(true);
+  });
+
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report reviewed 3 cohorts and deferred publication of its churn rate.", "Report")).toBe(false);
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
