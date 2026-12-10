@@ -1,0 +1,95 @@
+# Getting started
+
+Explorer keeps a **living map** of what you are working out: you add notes and AI conversations, review what each new
+source changes in the map, and later pick up where you stopped. This page gets you from a fresh clone to that loop in
+about ten minutes. Everything below runs on your own machine: no account, no network calls, no AI required.
+
+> Status: this is a prototype. See [What works today](#what-works-today-and-what-does-not) before relying on it.
+
+## 0. Requirements
+
+A recent Node.js (developed on Node 26) and [pnpm](https://pnpm.io). Then, once:
+
+```sh
+pnpm install
+```
+
+## 1. Look around first: the sample workspace (2 minutes)
+
+```sh
+pnpm demo            # http://localhost:5199
+pnpm demo --reset    # throw the sample away and start again
+```
+
+You get a small, made-up research trail ("Why do long agent runs fail more often than short ones?") on **its own local
+database** (`node_modules/.tmp/demo-d1`). A banner on every page says **Sample workspace — not your data**, and there is no
+way to merge it into another workspace. The map was written by hand: nothing in it came from an AI, and nothing was
+accepted on your behalf.
+
+Try the loop on it. The inputs are in [`evals/product-demo/agent-harness-trail/`](../evals/product-demo/agent-harness-trail/):
+
+1. Open **Map**. In the right-hand panel keep **Structural import (no AI)**, attach `input-2-ai-conversation.md`, set its
+   origin to *Mixed / unknown*, and press **Add to map**. This is a draft: the map does not change.
+2. Press **Review**. You see what the new source would change, including **evidence added to a hypothesis that is
+   already in your map** and **new links to it**. Accept some changes, reject or edit others, then **Accept all** for the rest.
+3. Add `input-3-followup.md` the same way. Come back later: Home shows **What's changed** since you last pressed
+   **Mark as seen**, and the frontier you stopped at under **Continue exploring**.
+
+## 2. Your own workspace (5 minutes)
+
+```sh
+pnpm db:migrate:local   # creates your local database (.wrangler/state)
+pnpm dev                # http://localhost:5173
+```
+
+1. **First map.** Home shows an empty-state card. Press **Paste a note or AI conversation** (or drop a `.md` / `.txt`
+   file). Notes work best with lines such as `Question:`, `Hypothesis:`, `Evidence:`, `Next:`; an AI transcript works too.
+   Whatever you send becomes a **draft**; **nothing is in your map until you accept it**.
+2. **Review and accept.** Every change shows its source lines and who said it (your own thinking, an external source,
+   or an AI). Accept all, or pick.
+3. **A second, related source.** This is where it pays off: a source that repeats or extends something you already
+   have is attached to the existing node instead of duplicated, and its new claims are linked to it. The panel reminds
+   you: *Add a related source to see what changes*.
+4. **Edit by hand.** Open a node (`/graph/<id>` or click it on the map) to change its title and notes, add a branch, or
+   link it to another node. Manual edits are saved as history like everything else.
+5. **Frontier.** Mark an open question as a frontier and write its next action. Home shows it under **Continue
+   exploring** with the reason you stopped.
+6. **Come back.** Home shows **What's changed** since your last **Mark as seen**. Review it, then mark it seen. The
+   cursor only moves when you press the button; opening the app never moves it.
+7. **Export.** `GET /api/interchange/archive?acknowledgeSensitive=1` downloads a ZIP of the whole workspace
+   (**Export JSON** in the top bar gives the older single-file export).
+
+The first-run checklist on Home is stored in your browser only and disappears after the second source.
+
+## 3. Optional: AI
+
+AI is optional. Without it, everything above works with the structural importer. To let a model read your sources,
+configure an [agentaab](../agentaab) capability (`AGENTAAB_BUSINESS_SLUG`, `AGENTAAB_RUNTIME_TOKEN`; see the README).
+Explorer holds no model key. Model calls may cost money and send your text to the provider you configure; the
+structural mode never does.
+
+## Where your data lives
+
+In the local database you created above: `.wrangler/state` for `pnpm dev`, `node_modules/.tmp/demo-d1` for `pnpm demo`.
+Nothing leaves your machine unless you configure AI. Back up by exporting the archive; delete by removing that
+directory.
+
+## What works today, and what does not
+
+| Works | Not yet |
+| --- | --- |
+| Draft → review → accept for notes and AI conversations, with source and authorship shown | **Restore** of an exported archive into a fresh instance (#16 Phase B). Export and validation work. |
+| Second-source additions: evidence attached to existing nodes, links to them (no AI needed) | **Field updates of an existing node from an AI run** (#9): the structural importer never proposes them and the AI producer cannot emit them yet |
+| Edit, reject, or accept per change; manual editing; frontiers; since-last-visit | In-place review on the canvas (#9 slice 3b is in progress) |
+| Sample workspace, local only | A hosted version, sign-in, sharing, billing |
+
+## How this is checked
+
+The whole path above is exercised by browser tests on a clean instance with synthetic data:
+
+```sh
+pnpm e2e:activation                       # api + browser + demo projects, each on its own database
+RECORD=1 pnpm e2e:activation --project browser   # also keeps a video of each test under test-results/
+```
+
+Results and limits: [`docs/acceptance/29-activation-a0-a7.md`](./acceptance/29-activation-a0-a7.md).

@@ -1,0 +1,95 @@
+{
+  "spec": "activation.browser.spec.ts",
+  "steps": [
+    {
+      "step": "A0",
+      "status": "pass",
+      "nodes": 0
+    },
+    {
+      "step": "A1",
+      "status": "pass",
+      "revisionSeq": 1,
+      "nodes": 5
+    },
+    {
+      "step": "A2-structural-rows",
+      "status": "pass",
+      "changeTypes": [
+        "node-added",
+        "node-added",
+        "edge-added",
+        "edge-added",
+        "source-added",
+        "source-added"
+      ]
+    },
+    {
+      "step": "A2-structural",
+      "status": "pass",
+      "existingNodeId": "11c1cdbf-bb85-44b6-91f7-51c5222f06d3",
+      "rowsOnExistingNode": 3
+    },
+    {
+      "step": "A3",
+      "status": "pass",
+      "proposalId": "6b38fb68-41fb-42c8-abf3-a9cad1ce0ab2",
+      "rejected": "☐ + New relation Context windows fill with stale tool output — led to → Truncating tool output to 2,000 characters cut failures from 31 to 12 (40 runs) Draft",
+      "statuses": [
+        "accepted",
+        "accepted",
+        "accepted",
+        "rejected"
+      ]
+    },
+    {
+      "step": "A4",
+      "status": "pass",
+      "manualRevisions": [
+        {
+          "seq": 5,
+          "kind": "manual",
+          "actorType": "human"
+        },
+        {
+          "seq": 4,
+          "kind": "manual",
+          "actorType": "human"
+        }
+      ]
+    },
+    {
+      "step": "A5",
+      "status": "pass",
+      "frontierNodeId": "8583aa94-1cec-405a-afe6-582423d09fc4"
+    },
+    {
+      "step": "A6",
+      "status": "pass",
+      "cursorAtLeave": 6,
+      "head": 7,
+      "clock": "browser +21 days",
+      "summaryItems": 1
+    },
+    {
+      "step": "A7-export",
+      "status": "pass",
+      "bytes": 36350,
+      "level": "structural",
+      "counts": {
+        "nodes": 9,
+        "draftNodes": 0,
+        "edges": 7,
+        "draftEdges": 1,
+        "revisions": 8,
+        "proposals": 3,
+        "sources": 3
+      }
+    },
+    {
+      "step": "A7-restore",
+      "status": "pending",
+      "pendingOn": "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)"
+    }
+  ]
+}

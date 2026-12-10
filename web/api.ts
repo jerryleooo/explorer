@@ -99,7 +99,7 @@ export const api = {
   mergeNode: (id: string, intoId: string) => request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId }),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean }>("GET", "/capabilities"),
+  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; demo?: boolean }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),

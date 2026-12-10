@@ -1,17 +1,19 @@
-# #29 activation acceptance A0–A7 — local run on synthetic data
+# #29 activation acceptance A0–A7 — local runs on synthetic data
 
-**Date:** 2026-12-10 · **Code:** `main` @ `73bb999` + this branch (test, trail and evidence only; no product code changed)
+**Date:** 2026-12-10 · **Code:** `main` @ `8732165` + #29 slice 1 (empty state, sample workspace, getting-started, browser-level run)
 **Design:** `docs/spec-living-map-product-validation.md` §3 and §10.3 (PR #41)
-**Scope:** isolated local instance only — `vite dev` + its own fresh local D1 (`playwright.activation.config.ts`, separate database, Worker and port from the default app suite), the dev entry
+**Scope:** isolated local instance only — `vite dev` + its own fresh local D1 per project (`playwright.activation.config.ts`: projects `api`, `browser`, `demo`, each with its own database, Worker and port, separate from the default app suite), the dev entry
 (fixed local identity, always-failing stand-in AI). Structural mode only: no AI, no provider, no network, no paid call,
 no hosted or production resource, no real or private data.
 
 ## How to run
 
 ```sh
-pnpm e2e:activation                                  # own D1 (node_modules/.tmp/e2e-activation-d1), port 5196
-E2E_ACTIVATION_PORT=5296 pnpm e2e:activation         # if another checkout already uses 5196
+pnpm e2e:activation                                  # all three projects (ports 5196/5197/5198, own D1 each)
+pnpm e2e:activation --project browser                # or api / demo
+E2E_ACTIVATION_PORT=5296 pnpm e2e:activation         # if another checkout already uses 5196 (the others follow: +1, +2)
 ARTIFACTS_DIR=<dir> pnpm e2e:activation              # keep evidence elsewhere (default test-results/activation)
+RECORD=1 pnpm e2e:activation --project browser       # also keep a video of each test (local file)
 ```
 
 The default app suite (`pnpm e2e:app`, `playwright.app.config.ts`) excludes this spec, so neither suite sees the
@@ -36,44 +38,51 @@ run: `docs/acceptance/29-activation/evidence.json` and the screenshots next to i
 
 On 2026-12-10: 9/9 on each run. Then `pnpm e2e:app` (default suite, its own database) passed 21/21 straight after an activation run, the same order that had failed before the two suites were separated.
 
+## Browser-level run (project `browser`, `tests/e2e/activation.browser.spec.ts`)
+
+Same journey, but every step is clicked in the browser; the API is only used to assert what the clicks did.
+
+| Step | Status | What was done in the browser and checked | Evidence |
+| --- | --- | --- | --- |
+| A0 clean workspace | **pass** | Home shows the empty-state card (value sentence, one primary action, `pnpm demo` hint), no demo banner, no first-run checklist; the action leads to the map, which shows the empty-map hint and the empty thread | `B-A0-home-empty.png`, `B-A0-map-empty.png` |
+| A1 first map | **pass** | input-1 attached in the composer (origin *My thinking*, structural) → draft card, tray 1, map and head unchanged → **Review** → **Accept all** → one `proposal` revision, 5 nodes; Home then shows the first-run steps and *Add a related source to see what changes*, the panel shows the same hint | `B-A1-review.png`, `B-A1-home.png` |
+| A2-structural | **pass** | input-2 → Review lists change rows on the **existing** hypothesis (new evidence anchor, new link); accepted map unchanged while reviewing; **Accept all** → the same node ID now cites input-2 and has more links; the first-run steps disappear | `B-A2-review.png` |
+| A3 selective review | **pass** | **Edit** the finding's title in its change card, **Reject** one other change in its card, **Accept all** for the rest; every operation decided; the edited title is what landed | `B-A3-review.png` |
+| A4 manual editing | **pass** | *Add branch* (experiment, *supports*) and *Save* a notes change in the inspector → ≥ 2 `manual` revisions by a human, no AI | evidence-browser.json |
+| A5 frontier | **pass** | Next action typed and *Save frontier* in the inspector → Home *Continue exploring* shows it as *Next step* | `B-A5-frontier.png` |
+| A6 return | **pass** | **Mark as seen** (button) → card gone, cursor = head; a manual edit lands; browser clock set to +21 days; Home shows **What's changed · rev N → M** with exactly one summary line and the frontier's last-explored time as *21 days ago*; reload leaves the cursor unchanged; **Review** shows exactly one change row and does not move the cursor; **Mark as seen** moves it to head | `B-A6-return.png` |
+| A7 export | **pass** | archive validates (structural) and is byte-stable | evidence-browser.json |
+| A7 restore | **pending** | #16 Phase B is not on `main` | [#16](https://github.com/jerryleooo/explorer/issues/16) |
+
+The A2-semantic rows of the `api` table above are unchanged: still the labelled contract fixture, and **pending** through the #9 producer.
+
+## Sample workspace run (project `demo`, `tests/e2e/activation.demo.spec.ts`; §10.3 V1)
+
+`node scripts/demo.mjs --reset` (what `pnpm demo` runs) on a port and database of its own; the test then checks: the entry reports `demo: true` and the plain dev entry `demo: false`; the seed is only manual, human, proposal-free revisions inside one `demo-seed` session and no proposal exists; the cursor starts at the head; the banner **Sample workspace — not your data** is on Home and on the map; there is no empty state; importing input-2 into the sample proposes `attach_source` on the **seeded** hypothesis, pending, with the head unchanged. The seeding script refuses to write unless the server reports `demo: true`.
+
 ## What this does not show
 
-- **Browser clicks for review.** Decisions, edits, frontier and ack go through the same HTTP API the UI calls; the
-  browser is used for the screenshots (A0, A1, A3, A6). In-place review on the canvas is #9 slice 3b, owned by its
-  original assignee and not duplicated here.
-- **Any AI or model quality.** Structural mode only. The A2-semantic pass is a hand-written contract fixture through the
-  #6 typed-patch path.
-- **#29 items not built yet:** `pnpm demo` with the demo banner and separate DB, A0 empty-state copy and the sample
-  button, `docs/getting-started.md`, a screen recording, `docs/self-host.md`, the competitor matrix and pilot
-  measurement (§9.2 migration). These are #29 implementation slices 1–3, after PR #41 is merged.
+- **Whether a first-time user understands it.** These are scripted runs on synthetic data, not user research.
+- **Any AI or model quality.** Structural mode only. A2-semantic is a hand-written contract fixture through the #6 typed-patch path.
+- **A real three-week gap.** The browser clock is advanced 21 days (so relative times read "21 days ago"); server timestamps are real. The since-last-visit view is cursor-based, so the assertions do not depend on elapsed time.
+- **Review on the canvas** (#9 slice 3b) and **export from a settings page** (none exists; the archive is an API endpoint).
+- **The screen recording as a committed file.** `RECORD=1 pnpm e2e:activation --project browser` produces one locally under `test-results/`; it is not committed (binary, no publication decision; spec §3.5 gates publication on P-5).
+- **#29 items still to come:** slice 2 (competitor matrix), slice 3 (pilot measurement, self-host checklist). Gated: P-1…P-5.
 
-## Observations from the run (product, not test, findings)
+## Observations from the runs (product, not test, findings)
 
-1. **Map split by heading.** With input-1's `# Agent harness reliability` heading, the sidebar puts 1 node under
-   "Agent harness reliability" and 8 under "General" (`A6-return.png`). A first-time user would expect one map.
-2. **Attribution decides de-duplication.** A repeated line becomes `attach_source` only when its attribution matches.
-   When input-2 was a `mixed` conversation without a speaker on the question line, the question was proposed again as
-   a new node (attribution `unknown`). The trail marks the user's lines with `Me:`; real transcripts often won't.
-3. **Fixed e2e port.** App specs default to port 5198; a second checkout running app specs at the same time made one
-   run read another server's database (a stray revision before accept). `E2E_APP_PORT` now moves the default suite's
-   port (default unchanged); activation has its own port and `E2E_ACTIVATION_PORT`.
+1. **Map split by heading.** With input-1's `# Agent harness reliability` heading, the sidebar puts 1 node under "Agent harness reliability" and 8 under "General" (`A6-return.png`). A first-time user would expect one map. Not changed here: it belongs to #8 and is recorded as a gap.
+2. **Attribution decides de-duplication.** A repeated line becomes `attach_source` only when its attribution matches. When input-2 was a `mixed` conversation without a speaker on the question line, the question was proposed again as a new node (attribution `unknown`). The trail marks the user's lines with `Me:`; real transcripts often won't.
+3. **Shared ports and caches.** Dev servers running side by side must not share a Vite cache or a port (an observed race served the wrong entry); the activation projects now use their own cache directories (`EXPLORER_VITE_CACHE`) and ports.
 
 ## Verdict
 
-**Not yet deliverable as #29.** What passed is the **local API main path plus the screenshots listed above**: on a
-clean local instance with synthetic input and no AI, A0–A6 and the A7 export behave as designed through the same HTTP
-API the UI uses, with explicit review and a cursor that moves only on acknowledgement. The **full browser AC1 is not
-accepted**: review, edits, frontier and Mark as seen were not clicked in the browser, the since-last-visit summary was
-not asserted on the page (only captured in a screenshot), and the three-week revisit was not a clock injection. Still
-pending, each on its own:
+**Slice 1 is deliverable; #29 AC1 is not closed.** On a clean local instance with synthetic input and no AI, a person can do A0–A6 and the A7 export in the browser, with explicit review, a visible per-input diff of what the second source changes on an existing node, and a cursor that only moves when asked; a separate banner-marked sample workspace exists for looking around. Still open, each on its own:
 
-- A2-semantic from a real producer: #9 field-update support on existing nodes, then gate P-1 and the configured
-  capability (provider semantic acceptance, design §3.5);
-- A7 restore into a clean instance: #16 Phase B;
-- the #29 demo, onboarding, recording and self-host deliverables.
+- A2-semantic from a real producer: #9 field-update support on existing nodes, then gate P-1 and the configured capability (provider semantic acceptance, design §3.5). **Blocker: #9 + P-1.**
+- A7 restore into a clean instance: **blocker: #16 Phase B.**
+- The recording as a published artifact: gate P-5.
 
 ## Gates
 
-`pnpm typecheck` and `pnpm build` pass; `pnpm e2e:activation` 9/9; `pnpm e2e:app` 21/21. `pnpm test`: 773/774; the one failure is the timing test `layoutEngine.test.ts › AC4 heavily
-piled targets` (6.0 s against a 5 s limit while the machine's load average was 17–22). It passes when run alone, and
-this branch changes no product code.
+See the PR description for the exact commands and output of `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm db:migrate:local`, `pnpm e2e:app` and `pnpm e2e:activation`.

@@ -13,7 +13,7 @@
       "step": "A1",
       "status": "pass",
       "evidence": {
-        "proposalId": "f9b9f377-2a02-4183-b8e9-9b359007bcc1",
+        "proposalId": "64561956-f0cc-4f07-954e-da5ce52f5d43",
         "revisionSeq": 1,
         "acceptedNodes": 5,
         "addNodeOps": 5
@@ -23,9 +23,9 @@
       "step": "A2-structural",
       "status": "pass",
       "evidence": {
-        "proposalId": "2c98efc0-4098-4b1a-a485-42bd07ab1162",
+        "proposalId": "f0d19ccf-9a67-4a68-a59f-d3c362a79670",
         "revisionSeq": 2,
-        "existingNodeId": "3504b375-aa39-42f8-8996-d0de707ffeae",
+        "existingNodeId": "38d3b87b-494e-4f1f-abbe-b92af8823868",
         "attachSourceOps": 1,
         "edgesToExistingNode": 2,
         "draftEntriesOnExistingNode": [
@@ -46,9 +46,9 @@
       "evidence": {
         "label": "contract fixture — not a model run",
         "path": "#6 typed patch (POST /patches)",
-        "proposalId": "41238576-3199-4e9c-9218-f701fcf5b0f7",
+        "proposalId": "a7d9f599-b7e1-446d-8331-4f028aa34d5a",
         "revisionSeq": 3,
-        "nodeId": "3504b375-aa39-42f8-8996-d0de707ffeae",
+        "nodeId": "38d3b87b-494e-4f1f-abbe-b92af8823868",
         "set": {
           "status": "validated",
           "confidence": 0.75
@@ -67,11 +67,11 @@
       "step": "A3",
       "status": "pass",
       "evidence": {
-        "proposalId": "054974ff-6a55-48af-9554-2c8fa9ac0f9a",
+        "proposalId": "902622d1-1f4e-4057-b98d-013f7b3ead6a",
         "revisionSeq": 4,
-        "edited": "ea1d59ba-bc3e-4bb7-9a28-609094a52c13",
+        "edited": "d8625fed-725f-491c-86c8-c376c0a4f081",
         "rejected": {
-          "opId": "4ffd4c5a-0ed6-4c99-ae2a-3e24d7628aa1",
+          "opId": "2dbc4378-54bd-40d9-a2bf-a5e2d86b2375",
           "kind": "attach_source"
         },
         "statuses": [
@@ -104,7 +104,7 @@
       "step": "A5",
       "status": "pass",
       "evidence": {
-        "frontierNodeId": "9b02e748-a9fe-49e3-a1d8-dc60da862c1d",
+        "frontierNodeId": "1ad2db91-dcb5-4610-b1e3-c5613f752d44",
         "nextAction": "Run the 40 logged runs with tool output truncated at 2,000 characters",
         "revisionSeq": 7
       }
@@ -123,7 +123,7 @@
       "step": "A7-export",
       "status": "pass",
       "evidence": {
-        "bytes": 37300,
+        "bytes": 37299,
         "valid": true,
         "level": "structural",
         "counts": {
