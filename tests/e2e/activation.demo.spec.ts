@@ -6,7 +6,7 @@
  * Part of `pnpm e2e:activation` (project "demo"); the server is started by playwright.activation.config.ts.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -85,15 +85,20 @@ test("V1 the plain dev entry opening the demo's persist directory sees none of t
   const demoConfig = readFileSync("wrangler.demo.jsonc", "utf8");
   const id = (text: string) => /"database_id":\s*"([^"]+)"/.exec(text)![1];
   expect(id(demoConfig), "the demo database id differs from the dev one").not.toBe(id(plainConfig));
-  // Same directory, plain config: reads the dev-identity database, never the sample's.
+  // Same persisted state, plain config: reads the dev-identity database, never the sample's. Done on a copy, so the live
+  // sample directory never gains a database of the dev identity (which `--reset` would then, rightly, refuse to delete).
+  const copy = "node_modules/.tmp/e2e-demo-isolation-copy";
+  rmSync(copy, { recursive: true, force: true });
+  cpSync(demoState, copy, { recursive: true });
   const run = (config: string) =>
-    spawnSync("pnpm", ["exec", "wrangler", "d1", "execute", "DB", "--local", "-c", config, "--persist-to", demoState, "--json", "--command", "SELECT COUNT(*) AS n FROM nodes"], { encoding: "utf8", timeout: 90_000 });
+    spawnSync("pnpm", ["exec", "wrangler", "d1", "execute", "DB", "--local", "-c", config, "--persist-to", copy, "--json", "--command", "SELECT COUNT(*) AS n FROM nodes"], { encoding: "utf8", timeout: 90_000 });
   const asDemo = run("wrangler.demo.jsonc");
   expect(asDemo.status, asDemo.stderr).toBe(0);
   expect(JSON.parse(asDemo.stdout)[0].results[0].n, "sanity: the demo config does see the seeded nodes").toBeGreaterThanOrEqual(seed.nodes.length);
   const asPlain = run("wrangler.dev.jsonc");
   if (asPlain.status === 0) expect(JSON.parse(asPlain.stdout)[0].results[0].n, "the plain config sees an empty database").toBe(0);
   else expect(asPlain.stdout + asPlain.stderr).toMatch(/no such table/i);
+  rmSync(copy, { recursive: true, force: true });
 });
 
 test("V1 the seeder refuses a plain dev entry and writes nothing to it", async () => {
@@ -131,5 +136,52 @@ test("V1 reset only deletes a marked demo directory inside node_modules/.tmp; an
   } finally {
     rmSync(unmarked, { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+const wranglerD1 = (config: string, dir: string, command: string) =>
+  spawnSync("pnpm", ["exec", "wrangler", "d1", "execute", "DB", "--local", "-c", config, "--persist-to", dir, "--json", "--command", command], { encoding: "utf8", timeout: 90_000 });
+
+test("V1 a marked directory that also holds a plain dev database is refused for reset and start; the plain database survives", async () => {
+  const dir = "node_modules/.tmp/e2e-demo-guard-mixed";
+  rmSync(dir, { recursive: true, force: true });
+  try {
+    const { prepareDemoDir, recordDemoDatabase } = await import("../../scripts/demoState.mjs");
+    prepareDemoDir(dir, { reset: false });
+    const migrated = spawnSync("pnpm", ["exec", "wrangler", "d1", "migrations", "apply", "DB", "--local", "-c", "wrangler.demo.jsonc", "--persist-to", dir], { encoding: "utf8", timeout: 90_000 });
+    expect(migrated.status, migrated.stderr).toBe(0);
+    recordDemoDatabase(dir);
+    const made = wranglerD1("wrangler.dev.jsonc", dir, "CREATE TABLE plain_keep (x TEXT); INSERT INTO plain_keep VALUES ('keep')");
+    expect(made.status, made.stderr).toBe(0);
+    for (const args of [["--reset"], []]) {
+      const res = spawnSync("node", ["scripts/demo.mjs", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, DEMO_STATE_DIR: dir, DEMO_PORT: "5390" } });
+      expect(res.status, `${args.join(" ")}: ${res.stdout}${res.stderr}`).toBe(2);
+      expect(res.stderr).toMatch(/not the sample's/);
+    }
+    const kept = wranglerD1("wrangler.dev.jsonc", dir, "SELECT x FROM plain_keep");
+    expect(kept.status, kept.stderr).toBe(0);
+    expect(JSON.parse(kept.stdout)[0].results[0].x, "the plain database is intact").toBe("keep");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("V1 a symlink on the state path never lets a start or reset create or delete anything outside node_modules/.tmp", () => {
+  const outside = mkdtempSync(join(tmpdir(), "explorer-demo-symlink-"));
+  const link = "node_modules/.tmp/e2e-demo-guard-link";
+  rmSync(link, { force: true });
+  writeFileSync(`${outside}/keep.txt`, "outside the repo");
+  symlinkSync(outside, link);
+  try {
+    for (const args of [[], ["--reset"]]) {
+      const res = spawnSync("node", ["scripts/demo.mjs", ...args], { encoding: "utf8", timeout: 30_000, env: { ...process.env, DEMO_STATE_DIR: `${link}/state`, DEMO_PORT: "5390" } });
+      expect(res.status, `${args.join(" ")}: ${res.stdout}${res.stderr}`).toBe(2);
+      expect(res.stderr).toMatch(/resolves outside/);
+    }
+    expect(existsSync(`${outside}/state`), "nothing was created through the link").toBe(false);
+    expect(readFileSync(`${outside}/keep.txt`, "utf8")).toBe("outside the repo");
+  } finally {
+    rmSync(link, { force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });

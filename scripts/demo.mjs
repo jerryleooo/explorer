@@ -4,7 +4,7 @@
 //   pnpm demo --reset    throw the sample database away and start again
 // Env: DEMO_PORT (default 5199), DEMO_STATE_DIR (default node_modules/.tmp/demo-d1; must be inside node_modules/.tmp, and a marked demo directory or empty). Local only: no network, no AI, no account.
 import { spawn, spawnSync } from "node:child_process";
-import { prepareDemoDir } from "./demoState.mjs";
+import { prepareDemoDir, recordDemoDatabase } from "./demoState.mjs";
 import { seedDemo, waitForDemo } from "./demoSeed.mjs";
 
 const port = Number(process.env.DEMO_PORT ?? 5199);
@@ -21,6 +21,12 @@ try {
 
 const migrate = spawnSync("pnpm", ["exec", "wrangler", "d1", "migrations", "apply", "DB", "--local", "-c", "wrangler.demo.jsonc", "--persist-to", state], { stdio: "inherit" });
 if (migrate.status !== 0) process.exit(migrate.status ?? 1);
+try {
+  recordDemoDatabase(state);
+} catch (e) {
+  console.error(String(e instanceof Error ? e.message : e));
+  process.exit(2);
+}
 
 const server = spawn("pnpm", ["exec", "vite", "dev", "--port", String(port), "--strictPort", "--host", "localhost"], {
   stdio: "inherit",
