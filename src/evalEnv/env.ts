@@ -342,52 +342,44 @@ export class GraphAgentEnv {
   }
 
   /**
-   * What the candidate's merges alone do to each merge target (`sourceRefs`, `claimAttribution`): #6's real review path
-   * applied to a throw-away clone of S1 with only the structural operations (`add_node`, `remove_node`, `merge_nodes`), so
-   * explicit edits cannot be baked into the baseline. Dependencies are contracted through the left-out operations, so
-   * #6 orders and skips exactly as it does for the real commit (forward references, removed nodes, draft nodes, chains).
-   * If that cannot be derived, scoring fails loudly (`EnvError` → trial `error`) instead of guessing.
+   * The implied baseline (see `MergeBaseline`): the candidate's patch applied to a throw-away clone of S1 through #6's real
+   * review path with every explicit write to `claimAttribution` / `sourceRefs` and every `attach_source` neutralized in
+   * place (same operations, same `dependsOn`, same order). #6 therefore orders, skips, materializes drafts and moves or
+   * materializes anchors exactly as in the real commit, while the candidate's own writes to those fields are absent from
+   * the result. Not derivable → the trial fails loudly (`EnvError`), never a guess.
    */
   private async deriveMergeBaseline(operations: NewPatchOpInput[], run: RunConfig): Promise<MergeBaseline | null> {
     if (!operations.some((op) => op.kind === "merge_nodes")) return null;
-    const keep = (op: NewPatchOpInput) => op.kind === "add_node" || op.kind === "remove_node" || op.kind === "merge_nodes";
-    const byId = new Map(operations.map((op) => [op.opId!, op]));
-    const contracted = (op: NewPatchOpInput): string[] => {
-      const out = new Set<string>();
-      const seen = new Set<string>();
-      const walk = (ids: readonly string[]) => {
-        for (const id of ids) {
-          if (seen.has(id)) continue;
-          seen.add(id);
-          const dep = byId.get(id);
-          if (!dep) continue;
-          if (keep(dep)) out.add(id);
-          else walk(dep.dependsOn ?? []);
-        }
-      };
-      walk(op.dependsOn ?? []);
-      return [...out];
-    };
-    const structural = operations.filter(keep).map((op) => ({ ...op, dependsOn: contracted(op) }) as NewPatchOpInput);
+    const neutral = operations.map((op): NewPatchOpInput => {
+      if (op.kind === "attach_source") return { opId: op.opId, kind: "update_node", nodeId: op.nodeId, set: {}, dependsOn: op.dependsOn };
+      if (op.kind === "update_node") {
+        const { claimAttribution: _claim, sourceRefs: _refs, ...set } = op.set;
+        return { opId: op.opId, kind: "update_node", nodeId: op.nodeId, set, dependsOn: op.dependsOn };
+      }
+      return op;
+    });
+    const s1 = await this.repo.getGraphAt((await this.repo.getHead()).seq);
+    const s1Anchors = new Set(s1.anchors.map((a) => a.id));
     const clone = await this.db.clone();
     try {
       let tick = 0;
       let n = 0;
       const repo = new SqlGraphRepository(clone.sql, { now: () => new Date(CLOCK_EPOCH_MS + (1_000_000 + tick++) * 1000), newId: () => `baseline-${(n++).toString(16)}` });
       const created = await repo.createPatchProposal({
-        operations: structural,
+        operations: neutral,
         sourceId: this.sourceIds.primary,
         producingClaimOrigin: run.producingClaimOrigin,
         producingSpeaker: run.producingSpeaker,
       });
-      if (created.proposal.status === "no_change") return new Map();
-      await repo.decideOperations(created.proposal.id, { accept: "all" });
+      if (created.proposal.status !== "no_change") await repo.decideOperations(created.proposal.id, { accept: "all" });
       const graph = await repo.getGraphAt((await repo.getHead()).seq);
-      const out: MergeBaseline = new Map();
-      for (const node of graph.nodes) out.set(node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution });
-      return out;
+      const nodes: MergeBaseline["nodes"] = new Map(graph.nodes.map((node) => [node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution }]));
+      const anchors: MergeBaseline["anchors"] = graph.anchors
+        .filter((a) => !s1Anchors.has(a.id))
+        .map((a) => ({ node: a.nodeId, source: a.sourceId, lineStart: a.anchor?.lineStart ?? null, lineEnd: a.anchor?.lineEnd ?? null, attribution: a.claimAttribution }));
+      return { nodes, anchors };
     } catch (error) {
-      throw new EnvError(`merge baseline not derivable: ${(error as Error).message}`);
+      throw new EnvError(`implied baseline not derivable: ${(error as Error).message}`);
     } finally {
       clone.close();
     }

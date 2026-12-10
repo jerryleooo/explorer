@@ -1,6 +1,5 @@
 import type { ClaimAttribution, ExplorationEdge, ExplorationNode, FrontierKnowledge, GraphDiff, NodeSourceAnchor } from "../domain/types";
 import { deepEqual, frontierKnowledge } from "../domain/diff";
-import { mergeClaimAttribution } from "../domain/patch";
 
 /**
  * Effect atoms (spec §5.2b): one independent knowledge change inside the candidate's net effect `S1 → S2`.
@@ -73,8 +72,15 @@ export const isAnchorAdded = (a: Atom): a is AnchorAtom => a.kind === "anchor+";
 export const isEdgeAdded = (a: Atom): a is EdgeAtom => a.kind === "edge+";
 export const isNodeAdded = (a: Atom): a is NodeAddedAtom => a.kind === "node+";
 
-/** What the candidate's merges alone leave on each merge target (derived by the environment on a clone of S1). */
-export type MergeBaseline = Map<string, { sourceRefs: string[]; claimAttribution: ClaimAttribution }>;
+/**
+ * What the candidate's patch leaves behind once its explicit writes to `claimAttribution` / `sourceRefs` and its attachments
+ * are neutralized (derived by the environment on a clone of S1, through #6's own apply path): the merge-implied part of
+ * those fields, and the anchors merges move or materialize.
+ */
+export interface MergeBaseline {
+  nodes: Map<string, { sourceRefs: string[]; claimAttribution: ClaimAttribution }>;
+  anchors: Array<{ node: string; source: string; lineStart: number | null; lineEnd: number | null; attribution: ClaimAttribution }>;
+}
 
 export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | null, mergeBaseline?: MergeBaseline | null): Atom[] {
   const atoms: Atom[] = [];
@@ -98,31 +104,31 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
       for (const id of parseChangeIds(e.movedAnchorChangeIds, "anchor")) movedAnchors.add(id);
     }
   }
-  // What the merges themselves do to a target's `sourceRefs` / `claimAttribution`: the baseline the environment derived with
-  // #6's own merge path. Anything it does not explain stays visible as an ordinary field change, so a merge cannot hide an
-  // extra write. Without a baseline (synthetic states), the diff's merges are replayed in diff order from S1.
-  const mergeExpected = new Map<string, { sourceRefs: string[]; claim: ClaimAttribution }>();
-  if (mergeBaseline) {
-    // Only merge targets (a node that absorbed something) carry an implied change; every other node is judged against S1.
-    const targets = new Set(mergedFrom.values());
-    for (const [id, v] of mergeBaseline) if (targets.has(id) && nodes2.has(id) && nodes1.has(id)) mergeExpected.set(id, { sourceRefs: v.sourceRefs, claim: v.claimAttribution });
-  } else {
-    const replayed = new Map<string, ExplorationNode>();
-    for (const [fromId, intoId] of mergedFrom) {
-      const from = nodes1.get(fromId);
-      const into = replayed.get(intoId) ?? nodes1.get(intoId);
-      if (!from || !into) continue;
-      const sourceRefs = [...new Set([...into.sourceRefs, ...from.sourceRefs, ...(into.provenance.sourceId ? [into.provenance.sourceId] : []), ...(from.provenance.sourceId ? [from.provenance.sourceId] : [])])];
-      replayed.set(intoId, { ...structuredClone(into), sourceRefs, claimAttribution: mergeClaimAttribution(into, from) });
+  // Expected `sourceRefs` / `claimAttribution` of every surviving node: the baseline #6 produces without the candidate's
+  // explicit writes (so merge-implied changes are explained exactly as #6 does them), else the S1 value. A difference from
+  // it is the candidate's own write and stays visible as a field change.
+  const expected = new Map<string, { sourceRefs: string[]; claim: ClaimAttribution }>();
+  for (const [id, node] of nodes1) {
+    const b = mergeBaseline?.nodes.get(id);
+    expected.set(id, { sourceRefs: b?.sourceRefs ?? node.sourceRefs, claim: b?.claimAttribution ?? node.claimAttribution });
+  }
+  // Anchors a merge moved or materialized (matched by content against the baseline, one baseline anchor per real anchor).
+  const baselineAnchors = [...(mergeBaseline?.anchors ?? [])];
+  const mergeAnchors = new Set<string>();
+  for (const [id, a] of anchors2) {
+    if (anchors1.has(id)) continue;
+    const i = baselineAnchors.findIndex((b) => b.node === a.nodeId && b.source === a.sourceId && b.lineStart === (a.anchor?.lineStart ?? null) && b.lineEnd === (a.anchor?.lineEnd ?? null) && deepEqual(b.attribution, a.claimAttribution));
+    if (i >= 0) {
+      baselineAnchors.splice(i, 1);
+      mergeAnchors.add(id);
     }
-    for (const [id, node] of replayed) if (nodes2.has(id)) mergeExpected.set(id, { sourceRefs: node.sourceRefs, claim: node.claimAttribution });
   }
   const removedNodes = new Set([...nodes1.keys()].filter((id) => !nodes2.has(id)));
 
   // Sources newly cited by attached anchors per node: attach_source adds the source to the node's sourceRefs.
   const attachedSources = new Map<string, Set<string>>();
   for (const [id, a] of anchors2) {
-    if (anchors1.has(id) || movedAnchors.has(id)) continue; // moved / materialized by a merge: part of the merge, not an attachment
+    if (anchors1.has(id) || mergeAnchors.has(id)) continue; // materialized by a merge: part of the merge, not an attachment
     const set = attachedSources.get(a.nodeId) ?? new Set<string>();
     set.add(a.sourceId);
     attachedSources.set(a.nodeId, set);
@@ -149,17 +155,17 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
       continue;
     }
     const before = nodes1.get(id)!;
-    const merged = mergeExpected.get(id);
+    const exp = expected.get(id)!;
     for (const field of KNOWLEDGE_FIELDS) {
       if (field === "sourceRefs") {
         // Implied set = what the merge (if any) leaves, plus every source an attached anchor on the node cites.
-        const implied = [...new Set([...(merged?.sourceRefs ?? before.sourceRefs), ...(attachedSources.get(id) ?? [])])];
+        const implied = [...new Set([...exp.sourceRefs, ...(attachedSources.get(id) ?? [])])];
         const same = implied.length === node.sourceRefs.length && implied.every((x) => node.sourceRefs.includes(x));
         if (same) continue;
         atoms.push({ kind: "field", uid: uid(), id, field, before: deepEqual(before.sourceRefs, node.sourceRefs) ? implied : before.sourceRefs, after: node.sourceRefs });
-      } else if (field === "claimAttribution" && merged) {
-        if (deepEqual(merged.claim, node.claimAttribution)) continue; // incidental to the merge
-        atoms.push({ kind: "field", uid: uid(), id, field, before: deepEqual(before.claimAttribution, node.claimAttribution) ? merged.claim : before.claimAttribution, after: node.claimAttribution });
+      } else if (field === "claimAttribution") {
+        if (deepEqual(exp.claim, node.claimAttribution)) continue; // unchanged, or exactly what #6 derives from the merges
+        atoms.push({ kind: "field", uid: uid(), id, field, before: deepEqual(before.claimAttribution, node.claimAttribution) ? exp.claim : before.claimAttribution, after: node.claimAttribution });
       } else if (!deepEqual(before[field], node[field])) {
         atoms.push({ kind: "field", uid: uid(), id, field, before: before[field], after: node[field] });
       }
@@ -198,7 +204,7 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
 
   // Attached anchors
   for (const [id, a] of anchors2) {
-    if (anchors1.has(id) || movedAnchors.has(id)) continue;
+    if (anchors1.has(id) || mergeAnchors.has(id)) continue;
     atoms.push({ kind: "anchor+", uid: uid(), id, node: a.nodeId, source: a.sourceId, lineStart: a.anchor?.lineStart ?? null, lineEnd: a.anchor?.lineEnd ?? null, attribution: a.claimAttribution, primary: false });
   }
   for (const [id, a] of anchors1) {

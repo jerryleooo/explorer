@@ -452,7 +452,8 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
     it("writing a merge's implied sourceRefs increment back to the S1 value is still an atom", () => {
       const s1 = state([mk("d1", "T"), mk("d2", "D", ["srcB"])]);
       const s2 = state([mk("d1", "T")]); // sourceRefs rolled back to []; claim differs from a plain merge too
-      const atoms = extractAtoms(s1 as never, s2 as never, diffOf(merged("d2", "d1")));
+      const baseline = { nodes: new Map([["d1", { sourceRefs: ["srcB"], claimAttribution: mk("d1", "T").claimAttribution }]]), anchors: [] };
+      const atoms = extractAtoms(s1 as never, s2 as never, diffOf(merged("d2", "d1")), baseline);
       expect(fieldAtoms(atoms)).toContain("sourceRefs");
     });
 
@@ -461,11 +462,22 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       const froms = ["a", "b", "c", "d", "e", "f"].map((id) => mk(id, id.toUpperCase()));
       let cur = t;
       for (const f of froms) cur = { ...cur, claimAttribution: mergeClaimAttribution(cur, f) };
-      const baseline = new Map([["t", { sourceRefs: [], claimAttribution: cur.claimAttribution }]]);
+      const baseline = { nodes: new Map([["t", { sourceRefs: [], claimAttribution: cur.claimAttribution }]]), anchors: [] };
       const diff = diffOf(...froms.map((f) => merged(f.id, "t")));
       const run = (claim: typeof cur.claimAttribution) => fieldAtoms(extractAtoms(state([t, ...froms]) as never, state([{ ...t, claimAttribution: claim }]) as never, diff, baseline));
       expect(run(cur.claimAttribution)).toEqual([]);
       expect(run({ ...cur.claimAttribution, speaker: "Forged" })).toContain("claimAttribution");
+    });
+
+    it("a materialized anchor is consumed only if it matches the baseline; a rewritten one stays an atom", () => {
+      const t = mk("t", "T");
+      const att = { origin: "ai", speaker: null, evidence: null } as const;
+      const anchor = (id: string, evidence: string | null) => ({ id, nodeId: "t", sourceId: "src", anchor: { lineStart: 1, lineEnd: 1, quote: "q" }, claimAttribution: { ...att, evidence }, revisionId: null, createdAt: "" });
+      const baseline = { nodes: new Map([["t", { sourceRefs: ["src"], claimAttribution: t.claimAttribution }]]), anchors: [{ node: "t", source: "src", lineStart: 1, lineEnd: 1, attribution: { ...att, evidence: null } }] };
+      const run = (evidence: string | null) =>
+        extractAtoms(state([t]) as never, { nodes: [{ ...t, sourceRefs: ["src"] }], edges: [], anchors: [anchor("merged-x", evidence)] } as never, diffOf(), baseline).filter((a) => a.kind === "anchor+").length;
+      expect(run(null)).toBe(0);
+      expect(run("rewritten")).toBe(1);
     });
 
     it("an attached source that is then dropped from sourceRefs is an atom, with or without a merge", () => {
@@ -473,7 +485,7 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       const d2 = mk("d2", "D");
       const anchor = { id: "an1", nodeId: "d1", sourceId: "srcTask", anchor: { lineStart: 1, lineEnd: 1, quote: "q" }, claimAttribution: { origin: "personal" }, revisionId: null, createdAt: "" };
       const withAnchor = (nodes: ExplorationNode[]) => ({ nodes, edges: [], anchors: [anchor] });
-      const baseline = new Map([["d1", { sourceRefs: [], claimAttribution: d1.claimAttribution }]]);
+      const baseline = { nodes: new Map([["d1", { sourceRefs: [], claimAttribution: d1.claimAttribution }]]), anchors: [] };
       const diff = diffOf(merged("d2", "d1"));
       const ok = extractAtoms(state([d1, d2]) as never, withAnchor([{ ...d1, sourceRefs: ["srcTask"] }]) as never, diff, baseline);
       expect(fieldAtoms(ok)).toEqual([]);
@@ -561,6 +573,29 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       }));
       expect(result.verdict).toMatchObject({ status: "valid" });
       expect({ fn: g.score.fn, fp: g.score.fp }).toEqual({ fn: 0, fp: 0 });
+    });
+
+    it("round 6: order, skips, draft absorption, and draft absorption are judged against #6's own result", async () => {
+      // (a) the last two ops' relative order differs from their DFS order: a skipped merge must not be counted as implied
+      const skip = variant([node("@n:t", "Target"), node("@n:b", "B"), node("@n:c", "C")], { strictScope: true, alternatives: undefined, required: [{ effect: "removed", ref: "@n:b" }, { effect: "merged", from: "@n:c", into: "@n:t" }], forbidden: [] });
+      const skipOps = (refs: Record<string, string>) => [
+        { opId: "u0", kind: "update_node", nodeId: refs["@n:t"], set: {}, dependsOn: ["r1"] },
+        { opId: "m1", kind: "merge_nodes", fromId: refs["@n:b"], intoId: refs["@n:t"], dependsOn: ["r1"] },
+        { opId: "r1", kind: "remove_node", nodeId: refs["@n:b"] },
+        { opId: "m2", kind: "merge_nodes", fromId: refs["@n:c"], intoId: refs["@n:t"] },
+      ];
+      const plain = await grade(skip, (refs) => ({ kind: "patch", operations: skipOps(refs) }));
+      expect({ fn: plain.grade.score.fn, fp: plain.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
+
+      // (c) a draft created and absorbed in the same patch leaves no node entry in the diff but is still explained
+      const draftAnchored = await grade(variant([node("@n:t", "Target")], { strictScope: true, alternatives: undefined, required: [], forbidden: [] }), (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "d1", kind: "add_node", node: { id: "tmp-d", type: "hypothesis", title: "Absorbed draft", generationType: "ai_generated", claimAttribution: { origin: "ai" }, anchor: { lineStart: 1, lineEnd: 1, quote: base.sources[0]!.content.split("\n")[0]! } } },
+          { opId: "m1", kind: "merge_nodes", fromId: "tmp-d", intoId: refs["@n:t"], dependsOn: ["d1"] },
+        ],
+      }));
+      expect({ fn: draftAnchored.grade.score.fn, fp: draftAnchored.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
     });
 
     it("a merge past the first diff page is still recognised as a merge", async () => {
