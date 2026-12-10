@@ -85,8 +85,8 @@ describe("workspace archive export", () => {
     const check = await validateArchiveFiles(files);
     expect(check.diagnostics).toEqual([]);
     expect(check.valid).toBe(true);
-    expect(check.level).toBe("structural");
-    expect(check.deferred).toContain("history-replay");
+    expect(check.level).toBe("full");
+    expect(check.deferred).toEqual([]);
     expect(check.counts).toEqual(manifest.counts);
   });
 

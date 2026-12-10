@@ -5,11 +5,15 @@
  *   pnpm egf export snapshot --db <sqlite file> [--workspace default] [--revision n|head] [--root id[,id]] [--depth d]
  *                            [--domain d] [--layout] [--deterministic] [-o <path>]
  *   pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <archive.egf.zip | new directory>
+ *   pnpm egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace default]
+ *                    --confirm restore-into-empty-workspace [--idempotency-key <key>]
+ *   pnpm egf cleanup --db <sqlite file>
  *   pnpm egf schemas
  */
 import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { ValidationError } from "../src/domain/repository";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { cleanupExpiredJobs, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
 import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
@@ -52,7 +56,10 @@ const USAGE = `usage:
   egf validate <file | archive.egf.zip | archive directory> [--json]
   egf export snapshot --db <sqlite file> [--workspace <id>] [--revision <n|head>] [--root <id>] [--depth <0-5>]
                       [--domain <name>] [--layout] [--deterministic] [-o <path>]
-  egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] -o <archive.egf.zip | new directory>
+  egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] [--features <a,b>] -o <archive.egf.zip | new directory>
+  egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace <id>] --confirm restore-into-empty-workspace
+              [--idempotency-key <key>]
+  egf cleanup --db <sqlite file>
   egf schemas`;
 
 export async function main(args: string[]): Promise<number> {
@@ -105,12 +112,49 @@ export async function main(args: string[]): Promise<number> {
         const workspaceId = flag("workspace") ?? "default";
         const { files, manifest } = await exportArchiveFiles(
           { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS },
-          { deterministic: flags.has("deterministic") },
+          { deterministic: flags.has("deterministic"), ...(flag("features") !== undefined ? { features: flag("features")!.split(",").filter(Boolean) } : {}) },
         );
         if (output.endsWith(".zip")) writeFileSync(output, encodeZip(files, CLI_LIMITS));
         else writeArchiveDir(output, files);
         console.error("warning: this archive contains the full text of every source, all drafts and review history; anyone with the file can read it. It contains no passwords or API keys.");
         console.error(`wrote ${output} (head r${manifest.head.seq}, ${manifest.counts.nodes} nodes, ${manifest.counts.sources} sources, manifestDigest ${manifest.manifestDigest})`);
+      } finally {
+        db.close();
+      }
+      return 0;
+    }
+    if (command === "restore") {
+      const file = sub;
+      if (!file || !existsSync(file)) throw new ValidationError("restore needs an existing archive (.egf.zip or directory)");
+      const dbPath = flag("db");
+      if (!dbPath || !existsSync(dbPath)) throw new ValidationError("--db must name an existing, migrated SQLite file (run `pnpm db:migrate:local` first)");
+      const isDir = lstatSync(file).isDirectory();
+      const read = isDir ? readArchiveDir(file, CLI_LIMITS) : readZip(new Uint8Array(readFileSync(file)), CLI_LIMITS);
+      if (!read.files) {
+        for (const d of read.diagnostics) console.error(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
+        return 1;
+      }
+      const db = new FileSqliteDatabase(dbPath);
+      try {
+        const workspaceId = flag("workspace") ?? "default";
+        const result = await restoreArchive(
+          { db, workspaceId, limits: CLI_LIMITS },
+          { files: read.files, confirm: flag("confirm"), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` },
+        );
+        console.log(`${result.replayed ? "already restored" : "restored"}  workspace=${result.workspaceId}  head=r${result.head.seq}  contentDigest=${result.contentDigest}`);
+        console.log(`counts: ${JSON.stringify(result.counts)}`);
+      } finally {
+        db.close();
+      }
+      return 0;
+    }
+    if (command === "cleanup") {
+      const dbPath = flag("db");
+      if (!dbPath || !existsSync(dbPath)) throw new ValidationError("--db must name an existing SQLite file");
+      const db = new FileSqliteDatabase(dbPath);
+      try {
+        const summary = await cleanupExpiredJobs({ db, workspaceId: flag("workspace") ?? "default" }, { max: 1000 });
+        console.log(`cleaned ${summary.cleaned.length} expired restore job(s)${summary.skipped.length ? `, ${summary.skipped.length} could not be finished (run again)` : ""}`);
       } finally {
         db.close();
       }

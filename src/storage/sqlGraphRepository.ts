@@ -16,7 +16,15 @@ import {
   reconstructAnchorsFromChanges,
   reconstructGraphFromChanges,
 } from "../domain/diff";
-import { RECLASSIFIED_SUFFIX, attributionViolation, producerClaimBasis, withClaimBasis } from "../domain/attribution";
+import {
+  RECLASSIFIED_SUFFIX,
+  attributionConflict,
+  attributionViolation,
+  confirmationMatches,
+  perspectiveOf,
+  producerClaimBasis,
+  withClaimBasis,
+} from "../domain/attribution";
 import {
   applyPatch,
   checkSelectionDependencies,
@@ -39,6 +47,7 @@ import {
   type EditOperationInput,
   type GraphRepository,
   type GraphRevisionDetail,
+  type KeptSeparatePair,
   type NewPatchOpInput,
   type NewPatchProposal,
   type NewProposal,
@@ -60,6 +69,7 @@ import {
   type EdgeType,
   type EntityType,
   type EventType,
+  type ClaimOrigin,
   type ExplorationEdge,
   type ExplorationNode,
   type ExplorationSession,
@@ -73,6 +83,7 @@ import {
   type GraphRevision,
   type GraphRevisionChange,
   type MergeCandidate,
+  type MergeConflictConfirmation,
   type NewEdge,
   type NewNode,
   type NodeFieldsPatch,
@@ -223,6 +234,15 @@ interface ReviewState {
   reviewLogId: string;
   ts: string;
   session: ExplorationSession | null;
+}
+
+/** What a merge-candidate review edit stores in the review log (the durable Keep separate record). */
+interface MergeCandidateResult {
+  decision: "merge" | "keep";
+  proposedNodeId?: string;
+  existingNodeId?: string;
+  proposedAttribution?: { origin: ClaimOrigin; speaker: string | null } | null;
+  existingAttribution?: { origin: ClaimOrigin; speaker: string | null } | null;
 }
 
 interface ReviewPlan<T> {
@@ -1036,7 +1056,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     });
   }
 
-  async mergeNodes(fromId: string, intoId: string): Promise<ExplorationNode> {
+  async mergeNodes(fromId: string, intoId: string, options: { confirm?: MergeConflictConfirmation } = {}): Promise<ExplorationNode> {
     if (fromId === intoId) throw new ValidationError("cannot merge a node into itself");
 
     return this.withManualRetry(async () => {
@@ -1044,6 +1064,16 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       const [from, into] = await Promise.all([this.requireNode(fromId), this.requireNode(intoId)]);
       if (into.proposalId !== null && into.proposalId !== from.proposalId) {
         throw new ValidationError("a draft node can only absorb drafts from the same proposal");
+      }
+      // What can never be allowed is refused before asking anyone to confirm it.
+      const mergedViolation = attributionViolation(into.provenance.generationType, mergeClaimAttribution(into, from));
+      if (mergedViolation) throw new UnprocessableError(mergedViolation, "ATTRIBUTION_NOT_ALLOWED", { nodeId: intoId });
+      // Blending different perspectives is never silent: the caller must confirm the pair as it reads now.
+      const pair = { fromId, intoId, from: perspectiveOf(from.claimAttribution), into: perspectiveOf(into.claimAttribution) };
+      if (attributionConflict(pair.from, pair.into) && !confirmationMatches(options.confirm, pair)) {
+        throw new ConflictError("merging across perspectives needs your confirmation", "ATTRIBUTION_CONFLICT", {
+          pairs: [{ ...pair, reason: options.confirm ? "stale" : "unconfirmed" }],
+        });
       }
       const useRevisions = into.proposalId === null && (await this.hasRevisionSchema());
       const head = useRevisions ? pinned : null;
@@ -2180,6 +2210,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       ts,
       revisionId: "",
       revisionSeq: head.seq + 1,
+      assumeConfirmed: true,
       newId: () => "",
       anchors: acceptedAnchors,
     });
@@ -2369,9 +2400,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
         active.filter((op) => op.status === "pending" && !blocked.has(op.id)),
         context.draftNodes,
         context.draftEdges,
-        { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors },
+        { ts: this.timestamp(), revisionId: `preview:${proposal.id}`, revisionSeq: head.seq + 1, newId: () => `pending-${proposal.id}-${changeCount++}`, anchors: context.anchors, assumeConfirmed: true },
       );
-      const fresh = applied.violations.filter((v) => !blocked.has(v.opId));
+      const fresh = applied.violations.filter((v) => !blocked.has(v.opId)).map((v) => ({ opId: v.opId, message: v.message }));
       if (fresh.length === 0) break;
       sequenceInvalid = true;
       for (const error of fresh) block({ opId: error.opId, reason: error.message });
@@ -2491,6 +2522,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       ts: proposal.createdAt,
       revisionId: `proposed:${proposal.id}`,
       revisionSeq: inputBase + 1,
+      assumeConfirmed: true,
       newId: () => `proposed-${proposal.id}-${n++}`,
       anchors: base.anchors,
     });
@@ -2794,6 +2826,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       reject: input.reject ?? null,
       includeDependencies: Boolean(input.includeDependencies),
       reason: input.reason ?? null,
+      confirmMergeConflicts: input.confirmMergeConflicts ?? null,
     };
     const { result, replayed } = await this.reviewMutation(
       { proposalId, action: "decide", key: input.idempotencyKey, expectedReviewSeq: input.expectedReviewSeq, request },
@@ -2885,11 +2918,19 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     }
 
     const allResolved = !allOps.some((o) => isActive(o) && !acceptSet.has(o.id) && !rejectSet.has(o.id));
+    const confirmations = new Map<string, MergeConflictConfirmation>();
+    for (const confirmation of choice.confirmMergeConflicts ?? []) {
+      if (!confirmation.opId) throw new ValidationError("a merge confirmation on a decision must name its opId");
+      confirmations.set(confirmation.opId, confirmation);
+    }
     const acceptStatements = (revisionId: string | null): SqlStatement[] =>
-      selected.map((op) => ({
-        sql: `UPDATE proposal_operations SET status = 'accepted', conflict = NULL, decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
-        params: [JSON.stringify(decided(op)), revisionId, op.id, this.ws],
-      }));
+      selected.map((op) => {
+        const confirmation = confirmations.get(op.id);
+        return {
+          sql: `UPDATE proposal_operations SET status = 'accepted', conflict = NULL, decision = ?, committed_revision_id = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
+          params: [JSON.stringify({ ...decided(op), ...(confirmation ? { attributionConfirmation: confirmation } : {}) }), revisionId, op.id, this.ws],
+        };
+      });
     const resolve = (promotedNodeIds: readonly string[], revisionId: string | null) => {
       const promoted = new Set(promotedNodeIds);
       const candidates = allResolved ? [] : proposal.mergeCandidates.filter((c) => !promoted.has(c.proposedNodeId));
@@ -2919,9 +2960,13 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       revisionSeq: nextSeq,
       newId: () => this.newId(),
       anchors: context.anchors,
+      confirmations,
     });
     if (applied.violations.length > 0) {
       throw new UnprocessableError(applied.violations[0]!.message, applied.violations[0]!.code, { errors: applied.violations });
+    }
+    if (applied.attributionConflicts.length > 0) {
+      throw new ConflictError("merging across perspectives needs your confirmation", "ATTRIBUTION_CONFLICT", { pairs: applied.attributionConflicts });
     }
     if (applied.changes.length === 0) {
       const { next, update, event } = resolve([], null);
@@ -3268,11 +3313,29 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       conflicts.push(...(fresh.length > 0 ? fresh : conflict ? [conflict] : []));
       const refreshed = recaptureExpect(op.op, context.graph);
       const status = conflict ? "conflict" : "pending";
+      // A confirmation only ever authorizes the exact perspectives the user was shown: once either side moved, it is
+      // cleared (kept in history) and the op needs a fresh one.
+      const staleConfirmation = op.decision?.attributionConfirmation && this.confirmationOutdated(op, context);
+      const decision: OpDecision | null | undefined = staleConfirmation
+        ? (() => {
+            const { attributionConfirmation, ...rest } = op.decision!;
+            return {
+              ...rest,
+              attributionConfirmationHistory: [...(rest.attributionConfirmationHistory ?? []), { ...attributionConfirmation!, clearedAt: ts }],
+            };
+          })()
+        : op.decision;
+      if (staleConfirmation) {
+        statements.push({
+          sql: `UPDATE proposal_operations SET decision = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
+          params: [JSON.stringify(decision), op.id, this.ws],
+        });
+      }
       statements.push({
         sql: `UPDATE proposal_operations SET expect = ?, status = ?, conflict = ? WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'conflict')`,
         params: [serializePatchOp(refreshed).expect, status, conflict ? JSON.stringify(conflict) : null, op.id, this.ws],
       });
-      return { ...op, op: refreshed, status, conflict };
+      return { ...op, op: refreshed, status, conflict, decision };
     });
 
     statements.push(
@@ -3291,7 +3354,93 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     };
   }
 
-  async acceptProposal(id: string, nodeIds?: string[], options: ReviewOptions = {}): Promise<Proposal & { replayed?: boolean }> {
+  async listKeptSeparate(nodeId: string): Promise<KeptSeparatePair[]> {
+    const own = await this.db.first<{ id: string }>(`SELECT id FROM nodes WHERE workspace_id = ? AND id = ? AND proposal_id IS NULL`, [this.ws, nodeId]);
+    if (!own) return [];
+    const candidates = new Map<string, Omit<KeptSeparatePair, "otherTitle">>();
+    const view = (v: unknown) => (v && typeof v === "object" ? (v as { origin: ClaimOrigin; speaker: string | null }) : null);
+    // Keep separate is recorded in the review log; both nodes must be accepted now for a link to make sense.
+    const kept = await this.db.all<{ proposal_id: string; result: string; created_at: string }>(
+      `SELECT proposal_id, result, created_at FROM proposal_review_log
+       WHERE workspace_id = ? AND json_extract(result, '$.decision') = 'keep'
+         AND (json_extract(result, '$.proposedNodeId') = ? OR json_extract(result, '$.existingNodeId') = ?)
+       ORDER BY created_at, seq`,
+      [this.ws, nodeId, nodeId],
+    );
+    for (const row of kept) {
+      const r = JSON.parse(row.result) as { proposedNodeId: string; existingNodeId: string; proposedAttribution?: unknown; existingAttribution?: unknown };
+      const mine = r.proposedNodeId === nodeId;
+      const other = mine ? r.existingNodeId : r.proposedNodeId;
+      candidates.set(other, {
+        otherNodeId: other,
+        thisAttribution: view(mine ? r.proposedAttribution : r.existingAttribution),
+        otherAttribution: view(mine ? r.existingAttribution : r.proposedAttribution),
+        proposalId: row.proposal_id,
+        keptAt: row.created_at,
+      });
+    }
+    // A typed merge that was rejected leaves the same trace.
+    const rejected = await this.db.all<{ proposal_id: string; payload: string; created_at: string }>(
+      `SELECT o.proposal_id, o.payload, p.created_at FROM proposal_operations o JOIN proposals p ON p.id = o.proposal_id
+       WHERE o.workspace_id = ? AND o.kind = 'merge_nodes' AND o.status = 'rejected'
+         AND (json_extract(o.payload, '$.fromId') = ? OR json_extract(o.payload, '$.intoId') = ?)`,
+      [this.ws, nodeId, nodeId],
+    );
+    for (const row of rejected) {
+      const r = JSON.parse(row.payload) as { fromId: string; intoId: string };
+      const other = r.fromId === nodeId ? r.intoId : r.fromId;
+      if (!candidates.has(other)) {
+        candidates.set(other, { otherNodeId: other, thisAttribution: null, otherAttribution: null, proposalId: row.proposal_id, keptAt: row.created_at });
+      }
+    }
+    if (candidates.size === 0) return [];
+    const ids = [...candidates.keys()];
+    const accepted = await this.db.all<{ id: string; title: string }>(
+      `SELECT id, title FROM nodes WHERE workspace_id = ? AND proposal_id IS NULL AND id IN (${ids.map(() => "?").join(",")})`,
+      [this.ws, ...ids],
+    );
+    return accepted.map((n) => ({ ...candidates.get(n.id)!, otherTitle: n.title }));
+  }
+
+  /** True when the perspectives a stored confirmation was given for are no longer the current ones. */
+  private confirmationOutdated(op: PatchOperation, context: ReviewContext): boolean {
+    const confirmation = op.decision?.attributionConfirmation;
+    if (!confirmation) return false;
+    // Any perspective change of either node inside the review window clears it, even when a later change restored the
+    // original value: the user confirmed a state they have not seen since.
+    const sides = new Set([confirmation.fromId, confirmation.intoId]);
+    const perspective = (value: unknown) => {
+      const attribution = (value as { claimAttribution?: ClaimAttribution } | null | undefined)?.claimAttribution;
+      return attribution ? `${attribution.origin}|${attribution.speaker ?? ""}` : null;
+    };
+    const movedInWindow = context.changes.some(
+      (change) =>
+        change.entityType === "node" &&
+        sides.has(change.entityId) &&
+        (change.changeKind === "merged" || change.changeKind === "deleted" || perspective(change.before) !== perspective(change.after)),
+    );
+    if (movedInWindow) return true;
+    const nodes = new Map(context.graph.nodes.map((n) => [n.id, n]));
+    let from: ClaimAttribution | undefined;
+    let into: ClaimAttribution | undefined;
+    if (op.op.kind === "attach_source") {
+      from = op.op.claimAttribution;
+      into = nodes.get(op.op.nodeId)?.claimAttribution;
+    } else if (op.op.kind === "merge_nodes") {
+      from = (nodes.get(op.op.fromId) ?? context.draftNodes.get(op.op.fromId))?.claimAttribution;
+      into = nodes.get(op.op.intoId)?.claimAttribution;
+    } else {
+      return false;
+    }
+    if (!from || !into) return true;
+    return !confirmationMatches(confirmation, { fromId: confirmation.fromId, intoId: confirmation.intoId, opId: confirmation.opId, from: perspectiveOf(from), into: perspectiveOf(into) });
+  }
+
+  async acceptProposal(
+    id: string,
+    nodeIds?: string[],
+    options: ReviewOptions & { confirmMergeConflicts?: MergeConflictConfirmation[] } = {},
+  ): Promise<Proposal & { replayed?: boolean }> {
     if (!(await this.hasRevisionSchema())) {
       return this.acceptProposalLegacy(id, nodeIds);
     }
@@ -3302,8 +3451,18 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     const seen = options.expectedReviewSeq === undefined ? "" : `@${options.expectedReviewSeq}`;
     const key = options.idempotencyKey ?? `legacy-accept:${id}:${await sha256Hex(canonicalJson(requested))}${seen}`;
     const { result, replayed } = await this.reviewMutation(
-      { proposalId: id, action: "decide", key, expectedReviewSeq: options.expectedReviewSeq, request: { legacy: "accept", nodeIds: requested } },
-      async (state) => this.planDecision(state, await this.legacyAcceptSelection(state, requested)),
+      {
+        proposalId: id,
+        action: "decide",
+        key,
+        expectedReviewSeq: options.expectedReviewSeq,
+        request: { legacy: "accept", nodeIds: requested, ...(options.confirmMergeConflicts ? { confirmMergeConflicts: options.confirmMergeConflicts } : {}) },
+      },
+      async (state) =>
+        this.planDecision(state, {
+          ...(await this.legacyAcceptSelection(state, requested)),
+          ...(options.confirmMergeConflicts ? { confirmMergeConflicts: options.confirmMergeConflicts } : {}),
+        }),
     );
     return { ...result.proposal, replayed };
   }
@@ -3453,7 +3612,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     proposedNodeId: string,
     existingNodeId: string,
     decision: "merge" | "keep",
-    options: ReviewOptions = {},
+    options: ReviewOptions & { confirm?: MergeConflictConfirmation } = {},
   ): Promise<ProposalView> {
     await this.reviewMutation(
       {
@@ -3461,9 +3620,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
         action: "edit",
         key: options.idempotencyKey,
         expectedReviewSeq: options.expectedReviewSeq,
-        request: { mergeCandidate: { proposedNodeId, existingNodeId, decision } },
+        request: { mergeCandidate: { proposedNodeId, existingNodeId, decision, confirm: options.confirm ?? null } },
       },
-      (state) => this.planMergeCandidate(state, proposedNodeId, existingNodeId, decision),
+      (state) => this.planMergeCandidate(state, proposedNodeId, existingNodeId, decision, options.confirm),
     );
     return this.getProposal(proposalId);
   }
@@ -3473,7 +3632,8 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     proposedNodeId: string,
     existingNodeId: string,
     decision: "merge" | "keep",
-  ): Promise<ReviewPlan<{ decision: "merge" | "keep" }>> {
+    confirm: MergeConflictConfirmation | undefined,
+  ): Promise<ReviewPlan<MergeCandidateResult>> {
     const { head, proposal, operations: allOps, reviewLogId, ts, session } = state;
     const proposalId = proposal.id;
     this.assertOpen(proposal);
@@ -3483,15 +3643,32 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       decision === "merge" ? c.proposedNodeId !== proposedNodeId : c !== candidate,
     );
     const candidatesStmt = { sql: `UPDATE proposals SET merge_candidates = ? WHERE id = ?`, params: [JSON.stringify(remaining), proposalId] };
-    if (decision === "keep") return { result: { decision }, statements: [candidatesStmt] };
+    const { graph, draftNodes, draftEdges } = await this.loadReviewContext(proposal, head);
+    const existing = graph.nodes.find((n) => n.id === existingNodeId);
+    const proposedPerspective = draftNodes.has(proposedNodeId) ? perspectiveOf(draftNodes.get(proposedNodeId)!.claimAttribution) : null;
+    const existingPerspective = existing ? perspectiveOf(existing.claimAttribution) : null;
+    if (decision === "keep") {
+      // The durable record Keep separate / Link as is derived from (S4).
+      return {
+        result: { decision, proposedNodeId, existingNodeId, proposedAttribution: proposedPerspective, existingAttribution: existingPerspective },
+        statements: [candidatesStmt],
+      };
+    }
 
     const addNodeOp = allOps.find((o) => o.op.kind === "add_node" && o.op.nodeId === proposedNodeId);
     if (!addNodeOp) throw new NotFoundError(`draft node ${proposedNodeId} not found`);
     this.requireActiveOp(allOps, addNodeOp.id, proposalId);
-    const { graph, draftNodes, draftEdges } = await this.loadReviewContext(proposal, head);
     const draftNode = draftNodes.get(proposedNodeId);
     if (!draftNode) throw new NotFoundError(`draft node ${proposedNodeId} not found`);
-    if (!graph.nodes.some((n) => n.id === existingNodeId)) throw new NotFoundError(`node ${existingNodeId} not found`);
+    if (!existing) throw new NotFoundError(`node ${existingNodeId} not found`);
+    // Attaching a claim of a different perspective is an explicit, recorded choice, never a silent merge.
+    const conflictPair = { fromId: proposedNodeId, intoId: existingNodeId, from: perspectiveOf(draftNode.claimAttribution), into: perspectiveOf(existing.claimAttribution) };
+    const conflicting = attributionConflict(conflictPair.from, conflictPair.into);
+    if (conflicting && !confirmationMatches(confirm ? { ...confirm, opId: undefined } : undefined, conflictPair)) {
+      throw new ConflictError("attaching a claim of a different perspective needs your confirmation", "ATTRIBUTION_CONFLICT", {
+        pairs: [{ ...conflictPair, reason: confirm ? "stale" : "unconfirmed" }],
+      });
+    }
 
     const statements: SqlStatement[] = [];
     // Rewrite draft edges touching proposedNodeId -> existingNodeId (draft rows only, I2!)
@@ -3556,6 +3733,8 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       reviewLogId,
       editedFrom: { kind: "add_node", nodeId: proposedNodeId },
       reviewedSeq: head.seq,
+      // Bound to the rewritten op, so the commit check (and only it) can use it.
+      ...(conflicting ? { attributionConfirmation: { ...conflictPair, opId: addNodeOp.id } } : {}),
     };
     statements.push(
       {
@@ -3905,6 +4084,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
         ts: proposal.createdAt,
         revisionId: `preview:${spec.proposalId}`,
         revisionSeq: diff.headSeq + 1,
+        assumeConfirmed: true,
         newId: () => this.newId(),
       }).nextGraph;
       const originalAfter = query.part === "original" ? (await this.projectOriginal(proposal)).applied.nextGraph : undefined;
@@ -5063,6 +5243,11 @@ function patchHash(ops: readonly PatchOperation[], originals: readonly string[])
   return sha256Hex(
     canonicalJson(ops.map((op, i) => ({ opId: op.id, ord: op.ord, originalKind: op.op.kind, originalPayload: JSON.parse(originals[i]!) as unknown }))),
   );
+}
+
+/** The same digest from stored operation rows (archive validation recomputes `proposals.input_patch_hash` with it). */
+export function inputPatchHashOf(ops: ReadonlyArray<{ id: string; ord: number; originalKind: string; originalPayload: unknown }>): Promise<string> {
+  return sha256Hex(canonicalJson(ops.map((op) => ({ opId: op.id, ord: op.ord, originalKind: op.originalKind, originalPayload: op.originalPayload }))));
 }
 
 /** Evidence rows as they stood before a manual edit, taken from the edit's own change rows. */

@@ -1,3 +1,4 @@
+import type React from "react";
 import { Link } from "react-router";
 import type { ConversationMessage, ConversationTurn } from "../../src/conversation/types";
 import type { DiffSummary, SourceOrigin } from "../../src/domain/types";
@@ -19,6 +20,11 @@ interface SummaryPayload {
   alreadyAccepted?: Array<{ nodeId: string; title: string }>;
 }
 
+/** New tab / window / download clicks keep the link's own behaviour. */
+export function isModified(e: React.MouseEvent): boolean {
+  return e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+}
+
 export interface TurnActions {
   cancel: (turn: ConversationTurn) => void;
   retry: (turn: ConversationTurn) => void;
@@ -26,6 +32,8 @@ export interface TurnActions {
   sendStructural: (turn: ConversationTurn) => void;
   refine: (turn: ConversationTurn) => void;
   discard: (turn: ConversationTurn) => void;
+  /** Inside the Diff workspace: switch its input instead of navigating away (keeps Back to Context). */
+  review?: (proposalId: string) => void;
 }
 
 export function originChip(origin: SourceOrigin, t: T) {
@@ -218,7 +226,15 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
           )}
           {proposal && open && (
             <div className="row wrap">
-              <Link className="btn primary small" to={`/proposals/${proposal.id}`}>
+              <Link
+                className="btn primary small"
+                to={`/proposals/${proposal.id}`}
+                onClick={(e) => {
+                  if (!actions.review || isModified(e)) return;
+                  e.preventDefault();
+                  actions.review(proposal.id);
+                }}
+              >
                 {tui.review}
               </Link>
               <button className="btn ghost small" disabled={busy} onClick={() => actions.refine(turn)}>
