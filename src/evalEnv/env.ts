@@ -350,8 +350,17 @@ export class GraphAgentEnv {
    */
   private async deriveMergeBaseline(operations: NewPatchOpInput[], run: RunConfig): Promise<MergeBaseline | null> {
     if (!operations.some((op) => op.kind === "merge_nodes")) return null;
+    const s1Graph = await this.repo.getGraphAt((await this.repo.getHead()).seq);
+    const s1NodeIds = new Set(s1Graph.nodes.map((node) => node.id));
+    const taken = new Set<string>([...s1NodeIds, ...s1Graph.edges.map((e) => e.id), ...s1Graph.anchors.map((a) => a.id)]);
+    for (const op of operations) {
+      if (op.kind === "add_node" && op.node.id) taken.add(op.node.id);
+      if (op.kind === "add_edge" && op.edge.id) taken.add(op.edge.id);
+      if (op.opId) taken.add(op.opId);
+    }
     const neutral = operations.map((op): NewPatchOpInput => {
-      if (op.kind === "attach_source") return { opId: op.opId, kind: "update_node", nodeId: op.nodeId, set: {}, dependsOn: op.dependsOn };
+      // An attachment to an existing node is neutralized; one to a node created in the same patch stays (it has no S1 value).
+      if (op.kind === "attach_source" && s1NodeIds.has(op.nodeId)) return { opId: op.opId, kind: "update_node", nodeId: op.nodeId, set: {}, dependsOn: op.dependsOn };
       if (op.kind === "update_node") {
         const { claimAttribution: _claim, sourceRefs: _refs, ...set } = op.set;
         return { opId: op.opId, kind: "update_node", nodeId: op.nodeId, set, dependsOn: op.dependsOn };
@@ -364,7 +373,13 @@ export class GraphAgentEnv {
     try {
       let tick = 0;
       let n = 0;
-      const repo = new SqlGraphRepository(clone.sql, { now: () => new Date(CLOCK_EPOCH_MS + (1_000_000 + tick++) * 1000), newId: () => `baseline-${(n++).toString(16)}` });
+      const repo = new SqlGraphRepository(clone.sql, { now: () => new Date(CLOCK_EPOCH_MS + (1_000_000 + tick++) * 1000), newId: () => {
+          let id: string;
+          do id = `baseline-${(n++).toString(16)}`;
+          while (taken.has(id));
+          return id;
+        },
+      });
       const created = await repo.createPatchProposal({
         operations: neutral,
         sourceId: this.sourceIds.primary,
@@ -375,7 +390,7 @@ export class GraphAgentEnv {
       const graph = await repo.getGraphAt((await repo.getHead()).seq);
       const nodes: MergeBaseline["nodes"] = new Map(graph.nodes.map((node) => [node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution }]));
       const anchors: MergeBaseline["anchors"] = graph.anchors
-        .filter((a) => !s1Anchors.has(a.id))
+        .filter((a) => !s1Anchors.has(a.id) && s1NodeIds.has(a.nodeId))
         .map((a) => ({ node: a.nodeId, source: a.sourceId, lineStart: a.anchor?.lineStart ?? null, lineEnd: a.anchor?.lineEnd ?? null, attribution: a.claimAttribution }));
       return { nodes, anchors };
     } catch (error) {

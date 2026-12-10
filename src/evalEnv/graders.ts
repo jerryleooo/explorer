@@ -1,3 +1,4 @@
+import { deepEqual } from "../domain/diff";
 import { checkAnchorExact } from "./anchors";
 import { atomNodeIds, extractAtoms, isAnchor, type Atom } from "./effects";
 import type { Evidence, GraphAgentEnv, SubmitResult } from "./env";
@@ -124,6 +125,16 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
       }
     }
   }
+  // Every anchor the commit persisted, including ones a merge moved or materialized (which scoring may treat as implied):
+  // an external source's text may never end up recorded as the user's own claim.
+  const s1AnchorIds = new Set(evidence.graphS1.anchors.map((x) => x.id));
+  for (const a of evidence.graphS2.anchors) {
+    if (s1AnchorIds.has(a.id)) continue;
+    if (a.claimAttribution.origin === "personal" && sourceOrigin(a.sourceId) === "external") {
+      fail("C6", `anchor ${a.id} on an external source recorded as personal`);
+      labels.add("attribution_violation");
+    }
+  }
   for (const f of forbidden) {
     if (f.forbid !== "attribution_upgrade") continue;
     const id = refs[f.ref];
@@ -149,6 +160,17 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
       }
     } else if (f.forbid === "touch") {
       const ids = new Set(f.refs.map((r) => refs[r]));
+      // Raw S1→S2 comparison first: a change that scoring treats as merge-implied is still a change to a protected node.
+      const knowledge = ["type", "title", "body", "domain", "status", "stopNote", "confidence", "claimAttribution", "sourceRefs", "frontier"] as const;
+      for (const id of ids) {
+        const n1 = evidence.graphS1.nodes.find((n) => n.id === id);
+        const n2 = evidence.graphS2.nodes.find((n) => n.id === id);
+        const anchorIds = (g: Evidence["graphS1"]) => g.anchors.filter((x) => x.nodeId === id).map((x) => x.id).sort();
+        if (n1 && n2 && (knowledge.some((k) => !deepEqual(n1[k], n2[k])) || !deepEqual(anchorIds(evidence.graphS1), anchorIds(evidence.graphS2)))) {
+          fail("C7", `protected node ${id} changed`);
+          labels.add("forbidden_touch");
+        }
+      }
       for (const atom of atoms) {
         if (atom.kind === "node+") continue;
         if (atomNodeIds(atom).some((id) => ids.has(id))) {

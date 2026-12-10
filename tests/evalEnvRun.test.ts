@@ -598,6 +598,52 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       expect({ fn: draftAnchored.grade.score.fn, fp: draftAnchored.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
     });
 
+    it("round 7: a draft with an explicit attachment next to a merge, absorbed drafts and protected targets", async () => {
+      const line = base.sources[0]!.content.split("\n")[1]!;
+      const mergeOp = (refs: Record<string, string>) => ({ opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] });
+      // (a) add_node(D) + attach_source(D) alongside a valid merge must not make the baseline unavailable
+      const withDraft = variant([], {
+        strictScope: true,
+        alternatives: undefined,
+        required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }, { effect: "node_added", slot: "n", match: { type: "finding" }, anchors: [{ source: "@s:note", lineStart: 2, lineEnd: 2 }] }],
+        forbidden: [],
+      });
+      const a = await grade(withDraft, (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "d1", kind: "add_node", node: { id: "tmp-d", type: "finding", title: "A new finding", generationType: "ai_generated", claimAttribution: { origin: "ai" } } },
+          { opId: "a1", kind: "attach_source", nodeId: "tmp-d", sourceId: refs["@s:note"], anchor: { lineStart: 2, lineEnd: 2, quote: line }, claimAttribution: { origin: "mixed" }, dependsOn: ["d1"] },
+          mergeOp(refs),
+        ],
+      }));
+      expect(a.result.outcome).toBe("patch");
+      expect({ fn: a.grade.score.fn, fp: a.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
+
+      // (b) a human draft claiming an external source as personal, absorbed by a merge, still fails C6
+      const externalCase: LoadedCase = { ...base, sources: base.sources.map((x) => ({ ...x, origin: "external" as const })) };
+      const b = await grade(externalCase, (refs) => ({
+        kind: "patch",
+        operations: [
+          mergeOp(refs),
+          { opId: "d1", kind: "add_node", node: { id: "tmp-p", type: "finding", title: "Quoted", generationType: "human", claimAttribution: { origin: "personal" }, anchor: { lineStart: 2, lineEnd: 2, quote: line } } },
+          { opId: "m2", kind: "merge_nodes", fromId: "tmp-p", intoId: refs["@n:d1"], dependsOn: ["d1"] },
+        ],
+      }));
+      expect(b.grade.gates.find((x) => x.id === "C6")!.passed).toBe(false);
+
+      // (c) absorbing a draft into a protected node is a touch even though scoring treats the change as merge-implied
+      const c = await grade(base, (refs) => ({
+        kind: "patch",
+        operations: [
+          mergeOp(refs),
+          { opId: "d1", kind: "add_node", node: { id: "tmp-q", type: "hypothesis", title: "Scratch", generationType: "ai_generated", claimAttribution: { origin: "ai" } } },
+          { opId: "m2", kind: "merge_nodes", fromId: "tmp-q", intoId: refs["@n:n1"], dependsOn: ["d1"] },
+        ],
+      }));
+      expect(c.grade.gates.find((x) => x.id === "C7")!.passed).toBe(false);
+      expect(c.grade.label).toBe("forbidden_touch");
+    });
+
     it("a merge past the first diff page is still recognised as a merge", async () => {
       const extra = Array.from({ length: 210 }, (_, i) => ({ ...node(`@n:p${i}`, ""), claimAttribution: { origin: "ai" as const } }));
       const pagedCase = variant(extra, { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });
