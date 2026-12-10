@@ -180,8 +180,8 @@ app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env)
 app.get("/interchange/capabilities", (c) =>
   c.json({
     formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch", "archive-manifest"], features: [...SUPPORTED_FEATURES] }],
-    // Archives: export and structural validation only. Restore and reviewed import are not available yet.
-    archive: { encodings: ["zip"], export: true, validation: "structural", restore: false },
+    // Archives: export and full validation (structure, history replay, proposals, summaries). Restore and reviewed import are not available yet.
+    archive: { encodings: ["zip"], export: true, validation: "full", restore: false },
     legacy: [{ version: 1 }],
     limits: API_LIMITS,
   }),

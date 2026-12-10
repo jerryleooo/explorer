@@ -34,7 +34,7 @@ describe("interchange HTTP API", () => {
     const body = (await (await call("/interchange/capabilities")).json()) as any;
     expect(body.formats[0]).toMatchObject({ format: "explorer-graph", versions: ["1.0"] });
     expect(body.formats[0].kinds).toEqual(["snapshot", "patch", "archive-manifest"]);
-    expect(body.archive).toEqual({ encodings: ["zip"], export: true, validation: "structural", restore: false });
+    expect(body.archive).toEqual({ encodings: ["zip"], export: true, validation: "full", restore: false });
     expect(body.legacy).toEqual([{ version: 1 }]);
     expect(body.limits.documentBytes).toBe(API_LIMITS.documentBytes);
   });
@@ -127,7 +127,7 @@ describe("interchange HTTP API: workspace archive", () => {
     expect((await call("/interchange/archive?acknowledgeSensitive=1&deterministic=maybe")).status).toBe(400);
   });
 
-  it("downloads a deterministic ZIP that validates structurally and is not cacheable", async () => {
+  it("downloads a deterministic ZIP that validates in full and is not cacheable", async () => {
     const { call, repo, shim } = harness();
     await seedGraphF(repo);
     const first = await call("/interchange/archive?acknowledgeSensitive=1&deterministic=1");
@@ -145,8 +145,8 @@ describe("interchange HTTP API: workspace archive", () => {
     const check = await call("/interchange/validate", { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
     const body = (await check.json()) as any;
     expect(check.status).toBe(200);
-    expect(body).toMatchObject({ valid: true, kind: "archive-manifest", level: "structural", formatVersion: "1.0", features: ["conversations", "map-placements"] });
-    expect(body.deferred).toContain("history-replay");
+    expect(body).toMatchObject({ valid: true, kind: "archive-manifest", level: "full", formatVersion: "1.0", features: ["conversations", "map-placements"] });
+    expect(body.deferred).toEqual([]);
     expect(body.counts.nodes).toBeGreaterThan(5);
     expect(body.manifestDigest).toMatch(/^sha256:/);
     expect(dump(shim)).toBe(before); // validation is a dry run

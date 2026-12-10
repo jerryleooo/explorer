@@ -90,7 +90,7 @@ check("archive export returns a ZIP", z1.status === 200 && z1.type === "applicat
 check("deterministic archives are byte-identical", z1.bytes.length === z2.bytes.length && z1.bytes.every((b, i) => b === z2.bytes[i]));
 const zv = await fetch(`${api}/interchange/validate`, { method: "POST", headers: { "content-type": "application/zip" }, body: z1.bytes });
 const zbody = await zv.json();
-check("validate accepts the exported archive (structural)", zv.status === 200 && zbody.valid === true && zbody.kind === "archive-manifest" && zbody.level === "structural", JSON.stringify(zbody.diagnostics));
+check("validate accepts the exported archive (full)", zv.status === 200 && zbody.valid === true && zbody.kind === "archive-manifest" && zbody.level === "full", JSON.stringify(zbody.diagnostics));
 check("archive counts include the hand-made nodes", zbody.counts?.nodes >= 2);
 const damaged = z1.bytes.slice();
 damaged[Math.floor(damaged.length / 2)] ^= 0xff;

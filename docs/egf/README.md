@@ -7,7 +7,7 @@ extensions are provisional.
 
 Implemented so far: the envelope, the **Snapshot** and **Patch** kinds, canonical serialization and digests,
 validation, the legacy `GraphExport v1` reader, snapshot export (API + CLI) and the lineage namespace (Phase A1), and
-the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2).
+the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2) and deep validation (Phase B1).
 Not yet implemented (later slices): restore, reviewed import, UI.
 
 ## Envelope
@@ -103,7 +103,7 @@ encodings with the same relative paths: a ZIP (`.egf.zip`, manifest first) and a
 
 ```
 GET  /api/interchange/archive?acknowledgeSensitive=1[&deterministic=1]     → application/zip
-POST /api/interchange/validate   (Content-Type: application/zip)           → structural validation, writes nothing
+POST /api/interchange/validate   (Content-Type: application/zip)           → full validation, writes nothing
 pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <file.egf.zip | new dir>
 pnpm egf validate <file.egf.zip | archive directory>
 ```
@@ -149,13 +149,59 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
   is neither mapped nor excluded, or a foreign key has no declared reference, so a new migration cannot silently make
   archives lossy.
 
-**Validation level: `structural`.** It checks the ZIP (path safety, entry set, compression/size limits enforced while
-inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked, per-entry and total
-ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry sha256/bytes/count,
-the record schemas, canonical form and sort order, duplicate keys, source text coverage, every declared reference
-(real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving inside the archive, and the dense revision chain with its head. It does
-**not** yet replay history, check proposal consistency, summaries or historical references (listed in `deferred` in
-every result), so a `valid: true` result is not a claim that the archive is restorable. Restore is not implemented.
+**Validation level: `full`.** Structural checks come first: the ZIP (path safety, entry set, compression/size limits
+enforced while inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked,
+per-entry and total ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry
+sha256/bytes/count, the record schemas, canonical form and sort order, duplicate keys, source text coverage, every
+declared reference (real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving
+inside the archive, and the dense revision chain with its head. Only an archive that passes them is checked in depth
+(spec §6.2), by recomputing what the application itself wrote, never trusting the archive:
+
+- **History replay** (`HISTORY_MISMATCH`). Every change is typed (entity and kind known, `baseline` only in revision 0,
+  before/after present exactly as its kind requires, snapshots describe the entity they are filed under and are not
+  drafts), sits at one `(seq, ord)` and is the one net change of its entity in that revision. Each `before` is the state
+  the previous change of that entity left, and replaying the whole stream yields exactly the accepted nodes, edges and
+  evidence rows of the head. Excluded from that comparison, because they change in place without a change row: layout
+  (`x`, `y`, `pinned`), the frontier copy embedded in a node snapshot, and a frontier's `lastExploredAt`. The attribution
+  `basis` that migration 0006 backfilled (`source`, `merge`) onto rows without touching any snapshot is accepted
+  only where the node's own provenance and evidence support it (the migration's own predicate); any other difference in
+  attribution is a mismatch. A change's `opId` and `cause.opIds` name accepted operations of the revision's proposal that
+  were committed in that very revision (a manual revision names none); `cause.statusOpIds` ⊆ `cause.opIds`, and only on a
+  node change several operations wrote.
+- **Proposal consistency** (`PROPOSAL_INCONSISTENT`, `HASH_MISMATCH`). `inputPatchHash` is recomputed from the operations
+  the proposal was created with, in order (operations added by hand later, `originalKind: "hand"`, are not part of the
+  input); a missing hash is only valid when the proposal has no operations at all. An accepted operation names the `decide`
+  entry that accepted it (a `legacy` decision, from an operation synthesized for a pre-#6 proposal, still does) and, when it
+  wrote a revision, that revision is of kind `proposal`, names the same entry, and the entry names the revision back (an
+  operation with no effect has a decide with no revision); nothing else is committed; every proposal revision is the product of exactly
+  one decision; review-log slots run 1..n without gaps; a proposal that is not open waits for no operation; every draft
+  node and edge is introduced by an undecided or rejected `add_*` operation of its proposal (rejected ones keep their
+  drafts), and every undecided `add_node` operation has its draft (a draft edge may be missing only when an endpoint of the operation is gone. The operation's current payload keeps the
+  edge content for hand-made and edited operations and is the authority on where the edge hangs now, since an edit may
+  have re-pointed it; the original endpoints and the drafts it depends on are only a fallback for an operation that was
+  never edited. Deleting a node removes the draft edges on it. With no current endpoint recorded for an edited operation
+  the loss cannot be explained or refuted, and the result lists `draft-edge-endpoints` in `deferred` instead of claiming
+  `full`).
+- **Summaries** (`SUMMARY_MISMATCH`). Each revision summary is recomputed with the diff engine from the state before the
+  revision (kept running, so a step costs the revision's own changes plus the size of that state) and compared field by
+  field; a summary must be an object of the defined counts, a field it does not carry counts as 0. The work is counted
+  before any of it is done: above `replayWork` (50 000 000 at the API, 5 000 000 000 in the CLI) the result is a
+  `LIMIT_EXCEEDED` failure (HTTP 413) with `summaries` left in `deferred` (level `structural`), never a skipped check
+  reported as passed.
+- **Historical references** (`UNKNOWN_REFERENCE`, `REFERENCE_CYCLE`). Source references inside history snapshots and
+  operation payloads resolve to a source of the archive. An accepted operation's targets (nodes, edges, merge ends)
+  existed in the revision before its commit, or are introduced by its own proposal; later deletion does not matter. An
+  undecided or rejected operation's targets exist in the history, as drafts, or in its own proposal. The immutable
+  original payload is resolved against the proposal's input base and its own original additions (an `add_edge`'s
+  endpoints included), so a later rewrite of an operation does not change what it was created with. An accepted
+  `attach_source` that took effect is matched by a `created` anchor change of its revision attributed to that very
+  operation (`opId` / `cause.opIds`), on the named node or the one that absorbed it, from the named source (one batched with the removal of its target has
+  none); an undecided one has a draft anchor unless its target is gone. Every edge or anchor snapshot hangs on nodes that
+  are part of the graph at its revision. `copiedFromTurnId` chains do not loop.
+
+A result of `valid: true, level: "full"` is a claim about the archive, not about a target database: restore (Phase B2)
+additionally refuses ID collisions and non-empty workspaces. When structural checks fail the deep checks are not run and
+the result reports `level: "structural"` with the unrun checks in `deferred`. Restore is not implemented yet.
 
 ## Legacy `GraphExport v1`
 
