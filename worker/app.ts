@@ -13,7 +13,9 @@ import { ConversationError } from "../src/conversation/errors";
 import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
+import { AgentaabPatchProducer } from "../src/conversation/aiPatcher";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
+import { configIsUsable, conversationConfigFrom } from "../src/import/agentaabRuntime";
 import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
@@ -62,6 +64,15 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_BUSINESS_SLUG?: string;
   AGENTAAB_RUNTIME_TOKEN?: string;
   AGENTAAB_GUEST_ID?: string;
+  /** Conversation capabilities (#9 §6): a business slug per capability; token, guest and URL default to the shared values. */
+  AGENTAAB_PATCH_BUSINESS_SLUG?: string;
+  AGENTAAB_PATCH_RUNTIME_TOKEN?: string;
+  AGENTAAB_PATCH_GUEST_ID?: string;
+  AGENTAAB_PATCH_RELEASE?: string;
+  AGENTAAB_ANSWER_BUSINESS_SLUG?: string;
+  AGENTAAB_ANSWER_RUNTIME_TOKEN?: string;
+  AGENTAAB_ANSWER_GUEST_ID?: string;
+  AGENTAAB_ANSWER_RELEASE?: string;
 };
 export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase } };
 
@@ -192,7 +203,10 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
   return new AgentaabGraphExtractor(agentaab);
 }
 
-app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiConversation: options.ai !== undefined }));
+app.get("/capabilities", (c) => {
+  const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiConversation: aiPatch });
+});
 
 app.get("/interchange/capabilities", (c) =>
   c.json({
@@ -474,7 +488,13 @@ app.post("/proposals/:id/merge-candidates", async (c) => {
   return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 // ---- Conversation turns (#9 §8). A turn never writes accepted knowledge; review goes through the #6 endpoints above.
-const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: options.ai });
+/** The AI organize producer: an injected one (dev, tests) or the agentaab `propose-graph-patch` capability from the environment. */
+function aiProducerFor(c: Context<AppEnv>): AiProducer | undefined {
+  if (options.ai) return options.ai;
+  const config = conversationConfigFrom(c.env, "patch");
+  return configIsUsable(config) ? new AgentaabPatchProducer(c.var.repo, config) : undefined;
+}
+const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: aiProducerFor(c) });
 
 app.get("/conversation", async (c) => {
   const beforeSeq = c.req.query("beforeSeq");

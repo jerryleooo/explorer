@@ -11,8 +11,35 @@ blocked, and how to verify it. It is not a design document.
 | 2 — turn service, `/api/conversation/*`, structural producer, fail-closed Access entry | done | AI producers are only a port (`AiProducer`); tests use fakes |
 | 3a — composer, thread, draft tray | done | structural import; Ask is disabled |
 | 3b — proposal→Diff, review bar beside the panel, refresh after decisions | done | #7 is on `main`; the Diff workspace now mounts the conversation panel (`DiffWorkspace` `conversation` prop). Browser spec `tests/e2e/conversation.review.app.spec.ts`. No new backend or migration |
-| 4 — answer contract / Q&A, context adapter | not started on `main` | #20 is merged (PR #46); work is on its own branch |
+| 4a — AI organize: `propose-graph-patch`, context adapter, existing-node ops | this PR | single-completion path against the agentaab runtime, tested with a fake runtime; never exercised against the hosted capability (not published from here) |
+| 4b — answer contract / Q&A (`answer-from-graph`), Ask UI | not started | follows 4a; the tool path (AC5) needs #21 and agentaab #1472/#1473 |
 | 5 — capability sync, AI producer through agentaab | **blocked** | needs #21 and agentaab #1472/#1473 |
+
+## Slice 4a guarantees (review round 1)
+
+- **Release binding.** `AGENTAAB_PATCH_RELEASE` is required (no release, no AI organize). Discovery and the completion must both
+  report exactly that release and discovery must publish an input schema covering every input; an absent release is a failure,
+  and a completion from another release fails with `CAPABILITY_RELEASE_MISMATCH` (`chargedPossibly: true`) before anything is
+  persisted. The POST itself cannot request a release (the runtime has no such parameter), so the check is on the response.
+- **Strict final artifact.** Every operation is parsed against the published schema; an out-of-contract field fails the turn as a
+  retryable `report_contract_mismatch` and nothing is repaired. Only an operation outside the whitelist is dropped with a note.
+- **Voice is verified, not claimed.** An operation on an existing claim must cite a document of the turn; a "personal" voice is
+  accepted only when that document is the user's own, and generated text is never an in-place edit. `set_status`/`set_frontier`
+  need the same origin/speaker as the claim. Cited line ranges must exist (never clamped); a same-voice revision also attaches
+  its own verified evidence.
+- **Retries keep their base.** An AI retry reads the accepted state at the revision the first attempt pinned and fails with
+  `CONTEXT_UNAVAILABLE` when it can no longer be served.
+- **Manifest = what was sent.** Edge, anchor and source ids come from the serialized pack; focus ids not in the pack are not sent.
+- **Passage-level voice (round 2).** The voice of an existing-node operation is derived from the cited lines (`src/conversation/voice.ts`):
+  user / assistant / named-speaker labels, quoted lines, and the source's declared origin; the model's label is ignored. Every
+  existing-node operation must cite lines (missing fields are a contract mismatch, not a partial success), and a revision cannot be
+  accepted without the evidence attachment it depends on.
+- **Identified voices only (round 3).** Markdown emphasis/bullets, Chinese labels and nested quotes are read like plain ones, a structural
+  heading keeps the speaker of its turn, and an explicit user turn is the user in a mixed or unknown transcript (not in one declared
+  someone else's). An in-place edit or transition needs a positively identified voice equal to the claim's; an unresolved one keeps the revision separate.
+- **Release identity on retry.** The intended capability and release are written on the turn before the first invocation; a retry
+  runs on exactly that release and schema version (the runtime-reported ones are checked on discovery and completion) or fails uncharged with `CAPABILITY_RELEASE_MISMATCH`.
+- Not verified: the hosted capability itself (not published from this repository).
 
 ## Reverse script (documentation only — there is no down migration)
 
