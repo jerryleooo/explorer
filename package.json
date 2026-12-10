@@ -20,7 +20,11 @@
     "gen:expectations": "vitest run --config vitest.tools.config.ts tests/tools/genExpectations.tool.ts",
     "accept:retrieval": "node scripts/run-tool.mjs accept",
     "bench:retrieval": "node scripts/run-tool.mjs bench",
-    "search:rebuild:local": "node scripts/run-tool.mjs rebuild"
+    "search:rebuild:local": "node scripts/run-tool.mjs rebuild",
+    "mcp:stdio": "node scripts/explorer-mcp-stdio.mjs",
+    "test:mcp": "vitest run tests/mcpClients.test.ts tests/agentToolsMcp.test.ts",
+    "capability:tools": "node scripts/run-ts.mjs scripts/generate-tool-catalog.ts",
+    "bench:tools": "node scripts/run-tool.mjs tools"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.3",

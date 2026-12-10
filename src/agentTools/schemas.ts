@@ -2,7 +2,7 @@ import { z } from "zod";
 import { EDGE_TYPES, NODE_STATUSES, NODE_TYPES } from "../domain/types";
 import { PERSPECTIVE_BUCKETS } from "../domain/attribution";
 import type { ToolName } from "./catalog";
-import { ToolError } from "./errors";
+import { TOOL_ERROR_CODES, ToolError } from "./errors";
 
 /**
  * Input schemas (§5.2). Every object is strict (`additionalProperties: false`): a model cannot even send a
@@ -115,3 +115,10 @@ export function parseToolInput<N extends ToolName>(name: N, args: unknown): z.in
   if (!res.success) throw toolErrorFromZod(res.error);
   return res.data as z.infer<(typeof INPUT_SCHEMAS)[N]>;
 }
+
+/** The §6.2 place-3 / REST error object. Part of every tool's `outputSchema`, because MCP clients validate `structuredContent` of `isError` results too. */
+export const ToolErrorResultSchema = z.strictObject({
+  code: z.enum(TOOL_ERROR_CODES as [string, ...string[]]),
+  error: z.string().max(300),
+  retryAfterSeconds: z.number().int().min(0).optional(),
+});
