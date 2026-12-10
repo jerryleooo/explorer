@@ -47,13 +47,23 @@ On 2026-12-10: 9/9 on each run. Then `pnpm e2e:app` (default suite, its own data
   button, `docs/getting-started.md`, a screen recording, `docs/self-host.md`, the competitor matrix and pilot
   measurement (§9.2 migration). These are #29 implementation slices 1–3, after PR #41 is merged.
 
-## Observations from the run (product, not test, findings)
+## Observations from the run (re-checked 2026-12-10 on `main` @ `8732165`)
 
-1. **Map split by heading.** With input-1's `# Agent harness reliability` heading, the sidebar puts 1 node under
-   "Agent harness reliability" and 8 under "General" (`A6-return.png`). A first-time user would expect one map.
-2. **Attribution decides de-duplication.** A repeated line becomes `attach_source` only when its attribution matches.
-   When input-2 was a `mixed` conversation without a speaker on the question line, the question was proposed again as
-   a new node (attribution `unknown`). The trail marks the user's lines with `Me:`; real transcripts often won't.
+1. **"Map split by heading" — not a product bug (corrected).** The first version of this report read the sidebar in
+   `A6-return.png` (1 node under "Agent harness reliability", 8 under "General") as a split of input-1. The 1 node is
+   the **manual** node created in A4 with `domain: "Agent harness reliability"` by this spec. Every structural-turn node
+   lands in the same map (domain `""`, shown as General); the conversation path does not derive a domain from a
+   Markdown heading. Minimal check: one structural turn with `# Agent harness` + `Question: …`, accepted → the node's
+   domain is `""`. **Blocking for AC1: no.** Owner if a heading-derived map name is wanted later: #29 slice 1 copy /
+   demo seed, not a global change.
+2. **Repeated line with different attribution → new node, flagged.** Minimal repro: accept `Question: Why do long runs
+   fail?` from a `personal` source, then send the same line from a `mixed` source with no speaker. Result: one
+   `add_node` (attribution `unknown`) with `possibleDuplicateOf` → the accepted node, and a merge candidate (likelihood
+   1, "Similar title") that the Diff Workspace review offers. This is #9's rule (spec-conversation-map-ingestion §4.5:
+   equivalence needs the same type, title, body, origin and speaker; a title match only *suggests* a duplicate for
+   human review), so it is designed behaviour, not silent duplication. **Blocking for AC1: no** — the trail marks
+   the user's lines with `Me:`, and the browser AC1 may additionally exercise the merge suggestion. Owner: #9; no
+   change to global de-duplication.
 3. **Fixed e2e port.** App specs default to port 5198; a second checkout running app specs at the same time made one
    run read another server's database (a stray revision before accept). `E2E_APP_PORT` now moves the default suite's
    port (default unchanged); activation has its own port and `E2E_ACTIVATION_PORT`.
