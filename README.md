@@ -40,7 +40,9 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
   (120 entities/groups, 240 edges, 100 changes, 20 evidence excerpts), ordered deterministically and continued with opaque
   cursors bound to workspace, scope, filters and the resolved revision; a pending view that moved is `409 STALE_PROJECTION`.
   Reads never write. `/list` is the Compact List over it: keyboard tree, typed links, evidence, change list, a review panel
-  (decisions carry `expectedReviewSeq`) and the manual editing commands. `tests/projectionImports.test.ts` pins the
+  (decisions carry `expectedReviewSeq`) and the manual editing commands (edit, delete and merge send the node's
+  `updatedAt` as `expectedUpdatedAt`, retype sends `expectedType`; a stale one is `409 STALE_ENTITY` and writes nothing).
+  Until history exists the projection serves the live graph as revision 0 and never initializes it. `tests/projectionImports.test.ts` pins the
   dependency direction (domain/diff/import/storage never reach projection, layout, React Flow, Dagre or the UI).
 - **Export.** `GET /api/export` returns the whole graph with sources, revisions, sessions and events as JSON.
 

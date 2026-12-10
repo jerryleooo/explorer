@@ -92,13 +92,15 @@ export const api = {
     request<GraphRevision[]>("GET", `/revisions?limit=50${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
-  deleteNode: (id: string) => request<void>("DELETE", `/nodes/${id}`),
+  deleteNode: (id: string, expectedUpdatedAt?: string) =>
+    request<void>("DELETE", `/nodes/${id}${expectedUpdatedAt === undefined ? "" : `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`}`),
   setFrontier: (id: string, input: FrontierInput) => request<ExplorationNode>("PUT", `/nodes/${id}/frontier`, input),
   clearFrontier: (id: string) => request<ExplorationNode>("DELETE", `/nodes/${id}/frontier`),
   createEdge: (input: NewEdge) => request<ExplorationEdge>("POST", "/edges", input),
-  updateEdge: (id: string, type: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type }),
+  updateEdge: (id: string, type: EdgeType, expectedType?: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type, ...(expectedType === undefined ? {} : { expectedType }) }),
   deleteEdge: (id: string) => request<void>("DELETE", `/edges/${id}`),
-  mergeNode: (id: string, intoId: string) => request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId }),
+  mergeNode: (id: string, intoId: string, expectedUpdatedAt?: string) =>
+    request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId, ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }) }),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
   capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; workspaceId: string }>("GET", "/capabilities"),

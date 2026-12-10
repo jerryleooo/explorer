@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { EDGE_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, type EdgeType, type NodeStatus, type NodeType } from "../../src/domain/types";
-import type { ProjectionEntity, ProjectionEvidence, ProjectionIdentity, ProjectionResponse } from "../../src/projection/contract";
+import type { ProjectionEdge, ProjectionEntity, ProjectionEvidence, ProjectionIdentity, ProjectionResponse } from "../../src/projection/contract";
 import { api } from "../api";
 import { commands } from "../commands";
 import { EDGE_TYPE_LABEL, LEVEL_LABEL, NODE_TYPE_LABEL, STATUS_LABEL } from "../labels";
@@ -41,6 +41,12 @@ export function DetailPane(props: DetailPaneProps) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [more, setMore] = useState<ProjectionEvidence[]>([]);
   const [moreCursor, setMoreCursor] = useState<string | null | undefined>(undefined);
+  // The rest of a long note and of a high-degree entity's connections, one capped page at a time (§8.4).
+  const [moreBody, setMoreBody] = useState("");
+  const [bodyCursor, setBodyCursor] = useState<string | null | undefined>(undefined);
+  const [moreEdges, setMoreEdges] = useState<ProjectionEdge[]>([]);
+  const [moreStubs, setMoreStubs] = useState<Array<{ id: string; title: string }>>([]);
+  const [edgeCursor, setEdgeCursor] = useState<string | null | undefined>(undefined);
 
   // A refusal stays on screen through the reload it triggers; it clears when another entity is selected.
   useEffect(() => setError(null), [selectedId]);
@@ -48,6 +54,11 @@ export function DetailPane(props: DetailPaneProps) {
     setConfirm(null);
     setMore([]);
     setMoreCursor(undefined);
+    setMoreBody("");
+    setBodyCursor(undefined);
+    setMoreEdges([]);
+    setMoreStubs([]);
+    setEdgeCursor(undefined);
   }, [selectedId, version]);
   useEffect(() => {
     if (!detail || !entity) return setForm(null);
@@ -87,8 +98,12 @@ export function DetailPane(props: DetailPaneProps) {
   }
   if (!detail || !entity || !form) return <p className="muted">Loading…</p>;
 
-  const bodyComplete = detail.body.offset === 0 && detail.body.text.length >= detail.body.total;
-  const titles = new Map<string, string>([...data.entities, ...data.stubs].map((e) => [e.id, e.title]));
+  const fullBody = detail.body.text + moreBody;
+  const bodyComplete = detail.body.offset === 0 && fullBody.length >= detail.body.total;
+  const bodyNext = bodyCursor === undefined ? (data.page.sections?.body ?? null) : bodyCursor;
+  const connections = [...data.edges, ...moreEdges];
+  const edgeNext = edgeCursor === undefined ? (data.page.sections?.edges ?? null) : edgeCursor;
+  const titles = new Map<string, string>([...data.entities, ...data.stubs, ...moreStubs].map((e) => [e.id, e.title]));
   const evidence = [...(data.evidence ?? []), ...more];
   const evidenceNext = moreCursor === undefined ? (data.page.sections?.evidence ?? null) : moreCursor;
 
@@ -98,22 +113,41 @@ export function DetailPane(props: DetailPaneProps) {
     if (form.type !== entity.type) patch.type = form.type;
     if (form.domain !== entity.domain) patch.domain = form.domain;
     if (form.title !== entity.title) patch.title = form.title;
-    if (bodyComplete && form.body !== detail.body.text) patch.body = form.body;
+    if (bodyComplete && form.body !== fullBody) patch.body = form.body;
     if (form.status !== entity.status) patch.status = form.status;
     if (form.stopNote !== (detail.stopNote ?? "")) patch.stopNote = form.stopNote === "" ? null : form.stopNote;
     if (form.confidence !== percent(detail.confidence)) patch.confidence = form.confidence === "" ? null : Number(form.confidence) / 100;
     if (Object.keys(patch).length === 0) return;
-    await run(() => commands.editNode(entity.id, patch));
+    await run(() => commands.editNode(entity.id, { ...patch, expectedUpdatedAt: detail.updatedAt }));
   };
   const cancel = () => {
     setError(null);
-    setForm({ type: entity.type, domain: entity.domain, title: entity.title, body: detail.body.text, status: entity.status, stopNote: detail.stopNote ?? "", confidence: percent(detail.confidence) });
+    setForm({ type: entity.type, domain: entity.domain, title: entity.title, body: fullBody, status: entity.status, stopNote: detail.stopNote ?? "", confidence: percent(detail.confidence) });
   };
   const onFormKey = (event: KeyboardEvent) => {
     if (event.key === "Escape") cancel();
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void save();
   };
-  const dirty = form.type !== entity.type || form.domain !== entity.domain || form.title !== entity.title || (bodyComplete && form.body !== detail.body.text) || form.status !== entity.status || form.stopNote !== (detail.stopNote ?? "") || form.confidence !== percent(detail.confidence);
+  const dirty = form.type !== entity.type || form.domain !== entity.domain || form.title !== entity.title || (bodyComplete && form.body !== fullBody) || form.status !== entity.status || form.stopNote !== (detail.stopNote ?? "") || form.confidence !== percent(detail.confidence);
+
+  const loadSection = async (section: "body" | "edges", cursor: string) => {
+    try {
+      const page: ProjectionResponse = await api.projection(workspaceId, { scope: "detail", focus: entity.id, ...cmp, cursor });
+      if (section === "body") {
+        const text = page.detail?.body.text ?? "";
+        setMoreBody((now) => now + text);
+        setBodyCursor(page.page.sections?.body ?? null);
+        // The note is read-only until it is whole; once it is, the editor starts from all of it.
+        setForm((now) => (now && now.body === fullBody ? { ...now, body: fullBody + text } : now));
+      } else {
+        setMoreEdges((now) => [...now, ...page.edges]);
+        setMoreStubs((now) => [...now, ...page.stubs]);
+        setEdgeCursor(page.page.sections?.edges ?? null);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const loadMoreEvidence = async () => {
     if (!evidenceNext) return;
@@ -162,10 +196,15 @@ export function DetailPane(props: DetailPaneProps) {
 
       {detail.stopNote && <p className="small">Stop note: {detail.stopNote}</p>}
       {detail.confidence !== null && <p className="small muted">Confidence {percent(detail.confidence)}%</p>}
-      {detail.body.text && (
+      {fullBody && (
         <div className="clist-body" data-testid="body">
-          {detail.body.text}
-          {!bodyComplete && <p className="muted small">Showing the first {detail.body.text.length} of {detail.body.total} characters.</p>}
+          {fullBody}
+          {!bodyComplete && (
+            <p className="muted small">
+              Showing the first {fullBody.length} of {detail.body.total} characters.{" "}
+              {bodyNext && <button type="button" className="btn small" onClick={() => void loadSection("body", bodyNext)}>Load the rest of the note</button>}
+            </p>
+          )}
         </div>
       )}
 
@@ -189,17 +228,17 @@ export function DetailPane(props: DetailPaneProps) {
       </section>
 
       <section aria-label="Connections">
-        <h3>Connections ({data.edges.length})</h3>
-        {data.edges.length === 0 && <p className="muted small">No connections.</p>}
+        <h3>Connections ({data.totals.edges})</h3>
+        {connections.length === 0 && <p className="muted small">No connections.</p>}
         <ul className="clist-conns">
-          {data.edges.map((edge) => {
+          {connections.map((edge) => {
             const outgoing = edge.sourceId === entity.id;
             const otherId = outgoing ? edge.targetId : edge.sourceId;
             return (
               <li key={edge.id} className="row" data-testid={`conn-${edge.id}`}>
                 <span aria-hidden>{outgoing ? "→" : "←"}</span>
                 {canEdit && edge.state === "accepted" ? (
-                  <select aria-label={`Relation type to ${titles.get(otherId) ?? otherId}`} value={edge.type} disabled={busy} onChange={(e) => void run(() => commands.retype(edge.id, e.target.value as EdgeType))}>
+                  <select aria-label={`Relation type to ${titles.get(otherId) ?? otherId}`} value={edge.type} disabled={busy} onChange={(e) => void run(() => commands.retype(edge.id, e.target.value as EdgeType, edge.type))}>
                     {EDGE_TYPES.map((t) => <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>)}
                   </select>
                 ) : (
@@ -216,6 +255,7 @@ export function DetailPane(props: DetailPaneProps) {
             );
           })}
         </ul>
+        {edgeNext && <button type="button" className="btn small" onClick={() => void loadSection("edges", edgeNext)}>Show more connections ({connections.length} of {data.totals.edges})</button>}
       </section>
 
       {canEdit && (
@@ -275,7 +315,7 @@ export function DetailPane(props: DetailPaneProps) {
                   autoFocus
                   onClick={() =>
                     void run(
-                      () => (confirm.kind === "delete" ? commands.deleteNode(entity.id) : commands.mergeNode(entity.id, confirm.intoId)),
+                      () => (confirm.kind === "delete" ? commands.deleteNode(entity.id, detail.updatedAt) : commands.mergeNode(entity.id, confirm.intoId, detail.updatedAt)),
                       () => {
                         setConfirm(null);
                         onSelect(confirm.kind === "merge" ? confirm.intoId : null);

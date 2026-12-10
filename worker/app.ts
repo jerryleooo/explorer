@@ -33,7 +33,7 @@ import {
   parseDiffFrom,
   parseDiffPart,
   parseDiffTo,
-  parseEdgeType,
+  parseEdgeRetype,
   parseEditOperation,
   parseExplore,
   parseFrontier,
@@ -342,10 +342,13 @@ app.get("/layout", async (c) => c.json(await c.var.repo.getPlacements(parsePlace
 app.patch("/layout", async (c) => c.json(await c.var.repo.applyLayout(parseLayoutBatch(await c.req.json()))));
 app.patch("/nodes/:id/layout", async (c) => c.json(await c.var.repo.setNodeLayout(c.req.param("id"), parseNodeLayout(await c.req.json()))));
 app.delete("/nodes/:id", async (c) => {
-  await c.var.repo.deleteNode(c.req.param("id"));
+  await c.var.repo.deleteNode(c.req.param("id"), { updatedAt: c.req.query("expectedUpdatedAt") });
   return c.body(null, 204);
 });
-app.post("/nodes/:id/merge", async (c) => c.json(await c.var.repo.mergeNodes(c.req.param("id"), parseMergeInto(await c.req.json()))));
+app.post("/nodes/:id/merge", async (c) => {
+  const { intoId, expectedUpdatedAt } = parseMergeInto(await c.req.json());
+  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, { updatedAt: expectedUpdatedAt }));
+});
 app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await optionalBody(c));
   const agentaab = agentaabConfigFrom(c.env);
@@ -358,7 +361,10 @@ app.put("/nodes/:id/frontier", async (c) => c.json(await c.var.repo.setFrontier(
 app.delete("/nodes/:id/frontier", async (c) => c.json(await c.var.repo.clearFrontier(c.req.param("id"))));
 
 app.post("/edges", async (c) => c.json(await c.var.repo.createEdge(parseNewEdge(await c.req.json())), 201));
-app.patch("/edges/:id", async (c) => c.json(await c.var.repo.updateEdge(c.req.param("id"), parseEdgeType(await c.req.json()))));
+app.patch("/edges/:id", async (c) => {
+  const { type, expectedType } = parseEdgeRetype(await c.req.json());
+  return c.json(await c.var.repo.updateEdge(c.req.param("id"), type, { type: expectedType }));
+});
 app.delete("/edges/:id", async (c) => {
   await c.var.repo.deleteEdge(c.req.param("id"));
   return c.body(null, 204);

@@ -257,13 +257,14 @@ export interface GraphRepository {
   getNode(id: string): Promise<ExplorationNode | null>;
   createNode(input: NewNode): Promise<{ node: ExplorationNode; edge: ExplorationEdge | null }>;
   updateNode(id: string, patch: NodePatch): Promise<ExplorationNode>;
-  deleteNode(id: string): Promise<void>;
+  /** `expect.updatedAt` is the node version the caller confirmed; a different one is 409 STALE_ENTITY and nothing is written. */
+  deleteNode(id: string, expect?: { updatedAt?: string }): Promise<void>;
   /** Folds `fromId` into `intoId`: edges are re-pointed, the source reference kept, `fromId` removed. */
-  mergeNodes(fromId: string, intoId: string): Promise<ExplorationNode>;
+  mergeNodes(fromId: string, intoId: string, expect?: { updatedAt?: string }): Promise<ExplorationNode>;
   listRevisions(nodeId: string): Promise<NodeRevision[]>;
 
   createEdge(input: NewEdge): Promise<ExplorationEdge>;
-  updateEdge(id: string, type: EdgeType): Promise<ExplorationEdge>;
+  updateEdge(id: string, type: EdgeType, expect?: { type?: EdgeType }): Promise<ExplorationEdge>;
   deleteEdge(id: string): Promise<void>;
 
   setFrontier(nodeId: string, input: FrontierInput): Promise<ExplorationNode>;
@@ -304,6 +305,14 @@ export interface GraphRepository {
 
   // Versioned Graph Diff (#6)
   getHead(): Promise<{ seq: number; revision: GraphRevision }>;
+  /**
+   * What history readers may rely on without initializing anything. `baselined` is false until the first history
+   * access writes revision 0; `proposalExists` is whether the named proposal belongs to this workspace; `proposalBackfilled` is false for a legacy open draft whose operations are still
+   * synthesized on first access. Pure read: unlike getHead, it never creates a baseline or backfills a draft.
+   */
+  peekHistory(proposalId?: string): Promise<{ baselined: boolean; proposalExists: boolean; proposalBackfilled: boolean }>;
+  /** The accepted graph and evidence anchors as they are now, read without touching revision history. */
+  getLiveSnapshot(): Promise<Graph & { anchors: NodeSourceAnchor[] }>;
   listGraphRevisions(opts?: { beforeSeq?: number; limit?: number }): Promise<GraphRevision[]>;
   getGraphRevision(seq: number): Promise<GraphRevisionDetail>;
   getGraphAt(seq: number): Promise<Graph & { anchors: NodeSourceAnchor[] }>;
@@ -346,7 +355,7 @@ export class ConflictError extends Error {
     message: string,
     readonly code:
       | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
-      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "STALE_PROJECTION",
+      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "STALE_PROJECTION" | "STALE_ENTITY",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

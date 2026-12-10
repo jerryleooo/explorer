@@ -41,6 +41,8 @@ export interface ReadData {
 
 export interface PageRequest {
   offset: number;
+  /** Incident edges of the entity at `offset` that earlier pages already delivered (a high-degree entity spans pages). */
+  edgeSkip?: number;
   section?: DetailSection;
 }
 
@@ -291,29 +293,47 @@ function stubFor(data: ReadData, node: ExplorationNode, inWindow: boolean): Proj
   return { id: node.id, title: node.title, type: node.type, domain: node.domain, state: stateOf(data, node), inWindow };
 }
 
-/** Edges of a page of entities and the endpoint stubs they need; the edge cap shrinks the page deterministically. */
+/**
+ * Edges of a page of entities and the endpoint stubs they need. The edge cap shrinks the page deterministically; an
+ * entity with more incident edges than the cap is delivered once and its edges continue on the following pages
+ * (`edgeSkip` counts the ones already sent), so no page ever exceeds the cap and none are unreachable.
+ */
 function pageWithEdges(
   data: ReadData,
   ordered: ExplorationNode[],
   offset: number,
+  edgeSkip: number,
   limit: number,
   deg: Degrees,
   window: ReadonlySet<string>,
   hops?: Map<string, number>,
-): { entities: ProjectionEntity[]; edges: ProjectionEdge[]; stubs: ProjectionStub[]; next: number | null } {
+): { entities: ProjectionEntity[]; edges: ProjectionEdge[]; stubs: ProjectionStub[]; next: { offset: number; edgeSkip: number } | null } {
   const nodes = new Map(data.graph.nodes.map((n) => [n.id, n]));
+  const edgesById = new Map(data.graph.edges.map((e) => [e.id, e]));
   const chosen: ExplorationNode[] = [];
   const edgeIds = new Set<string>();
   let next = offset;
+  let nextSkip = 0;
   for (; next < ordered.length && chosen.length < limit; next++) {
     const node = ordered[next]!;
-    const fresh = (deg.incident.get(node.id) ?? []).filter((e) => !edgeIds.has(e.id));
-    if (chosen.length > 0 && edgeIds.size + fresh.length > PROJECTION_CAPS.edges) break;
-    chosen.push(node);
+    const resumed = next === offset && edgeSkip > 0;
+    const incident = (deg.incident.get(node.id) ?? []).slice(resumed ? edgeSkip : 0);
+    const fresh = incident.filter((e) => !edgeIds.has(e.id));
+    const room = PROJECTION_CAPS.edges - edgeIds.size;
+    if (fresh.length > room) {
+      // Too many edges for what is left of this page: start the entity on a fresh page, unless this page is still
+      // empty, in which case send as many edges as fit and resume the same entity next.
+      if (edgeIds.size > 0 || chosen.length > 0) break;
+      for (const e of fresh.slice(0, room)) edgeIds.add(e.id);
+      if (!resumed) chosen.push(node);
+      nextSkip = (resumed ? edgeSkip : 0) + room;
+      break;
+    }
+    if (!resumed) chosen.push(node);
     for (const e of fresh) edgeIds.add(e.id);
   }
   const onPage = new Set(chosen.map((n) => n.id));
-  const edges = [...edgeIds].sort(byText).map((id) => data.graph.edges.find((e) => e.id === id)!);
+  const edges = [...edgeIds].sort(byText).map((id) => edgesById.get(id)!);
   const stubs = new Map<string, ProjectionStub>();
   for (const edge of edges) {
     for (const id of [edge.sourceId, edge.targetId]) {
@@ -325,7 +345,7 @@ function pageWithEdges(
     entities: chosen.map((n) => entityOf(data, n, deg, hops?.get(n.id))),
     edges: edges.map((e) => edgeOf(data, e)),
     stubs: [...stubs.values()].sort((a, b) => byText(a.id, b.id)),
-    next: next < ordered.length ? next : null,
+    next: next < ordered.length ? { offset: next, edgeSkip: nextSkip } : null,
   };
 }
 
@@ -427,6 +447,7 @@ export function buildResponse(data: ReadData, q: ProjectionQuery, request: PageR
   };
   const finish = (response: ProjectionResponse): Built => ({ response, sourceIds: [...new Set((response.evidence ?? []).map((e) => e.sourceId))] });
   const cursorFor = (next: number | null) => (next === null ? null : String(next));
+  const pageCursor = (next: { offset: number; edgeSkip: number } | null) => (next === null ? null : next.edgeSkip > 0 ? `${next.offset}:${next.edgeSkip}` : String(next.offset));
 
   if (q.scope === "overview") {
     if (q.group === undefined) {
@@ -437,14 +458,14 @@ export function buildResponse(data: ReadData, q: ProjectionQuery, request: PageR
     }
     const inGroup = sortedEntities(allNodes.filter((n) => entityMatches(data, q, n)));
     const limit = limitOf(q, PROJECTION_CAPS.entities);
-    const page = pageWithEdges(data, inGroup, request.offset, limit, deg, new Set(inGroup.map((n) => n.id)));
+    const page = pageWithEdges(data, inGroup, request.offset, request.edgeSkip ?? 0, limit, deg, new Set(inGroup.map((n) => n.id)));
     return finish({
       ...base,
       groups: groupsOf(data, q, inGroup),
       entities: page.entities,
       edges: page.edges,
       stubs: page.stubs,
-      page: { limit, nextCursor: cursorFor(page.next) },
+      page: { limit, nextCursor: pageCursor(page.next) },
       totals: { ...base.totals, entities: inGroup.length },
     });
   }
@@ -463,8 +484,8 @@ export function buildResponse(data: ReadData, q: ProjectionQuery, request: PageR
   if (q.scope === "neighborhood") {
     const { ordered, hops } = neighborhood(data, q, focus, deg);
     const limit = limitOf(q, PROJECTION_CAPS.entities);
-    const page = pageWithEdges(data, ordered, request.offset, limit, deg, new Set(ordered.map((n) => n.id)), hops);
-    return finish({ ...base, target, entities: page.entities, edges: page.edges, stubs: page.stubs, page: { limit, nextCursor: cursorFor(page.next) }, totals: { ...base.totals, entities: ordered.length } });
+    const page = pageWithEdges(data, ordered, request.offset, request.edgeSkip ?? 0, limit, deg, new Set(ordered.map((n) => n.id)), hops);
+    return finish({ ...base, target, entities: page.entities, edges: page.edges, stubs: page.stubs, page: { limit, nextCursor: pageCursor(page.next) }, totals: { ...base.totals, entities: ordered.length } });
   }
 
   // detail: body, incident edges and evidence page independently.

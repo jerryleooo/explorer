@@ -145,6 +145,7 @@ export function parseNodePatch(body: unknown): NodePatch {
     patch.claimAttribution = ca;
   }
   if (o.attributionReason !== undefined) patch.attributionReason = boundedText(o.attributionReason, "attributionReason", MAX_REASON);
+  if (o.expectedUpdatedAt !== undefined) patch.expectedUpdatedAt = str(o.expectedUpdatedAt, "expectedUpdatedAt");
   if (o.expectedAttribution !== undefined) {
     const expected = object(o.expectedAttribution);
     patch.expectedAttribution = {
@@ -237,6 +238,11 @@ export function parseEdgeType(body: unknown): EdgeType {
   return oneOf(EDGE_TYPES, object(body).type, "type");
 }
 
+export function parseEdgeRetype(body: unknown): { type: EdgeType; expectedType?: EdgeType } {
+  const o = object(body);
+  return { type: oneOf(EDGE_TYPES, o.type, "type"), ...(o.expectedType === undefined ? {} : { expectedType: oneOf(EDGE_TYPES, o.expectedType, "expectedType") }) };
+}
+
 export function parseFrontier(body: unknown): FrontierInput {
   const o = object(body);
   const level = (v: unknown, field: string) => (v === null ? null : oneOf(LEVELS, v, field));
@@ -279,8 +285,9 @@ export function parseMergeDecision(body: unknown): { proposedNodeId: string; exi
   };
 }
 
-export function parseMergeInto(body: unknown): string {
-  return str(object(body).intoId, "intoId");
+export function parseMergeInto(body: unknown): { intoId: string; expectedUpdatedAt?: string } {
+  const o = object(body);
+  return { intoId: str(o.intoId, "intoId"), ...(o.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: str(o.expectedUpdatedAt, "expectedUpdatedAt") }) };
 }
 
 export function parseAcceptProposal(body: unknown): string[] | undefined {

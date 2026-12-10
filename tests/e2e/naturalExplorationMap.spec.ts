@@ -330,3 +330,40 @@ test.describe("AC14 manual editing from Compact List without AI", () => {
     await expect(page.getByTestId("create-form")).toHaveCount(0);
   });
 });
+
+test.describe("AC14 long content and stale edits in Compact List", () => {
+  const app = useApp(async () => undefined);
+
+  test("AC14 a long note and a high-degree entity page in, and a stale save is refused without a revision", async ({ page }) => {
+    const hub = (await app.api("POST", "/nodes", { type: "question", title: "Hub entity", body: "x".repeat(4000) + "TAIL-MARKER", domain: "Star" })).body.node.id as string;
+    for (let i = 0; i < 245; i++) await app.api("POST", "/nodes", { type: "evidence", title: `Leaf ${String(i).padStart(3, "0")}`, domain: "Star", parent: { nodeId: hub, edgeType: "led_to" } });
+
+    await page.goto(`${app.url}/list`);
+    await expandAll(page);
+    await row(page, "Hub entity").click();
+    const detail = page.getByTestId("detail");
+    await expect(detail).toBeVisible();
+    await expect(detail.getByTestId("body")).not.toContainText("TAIL-MARKER");
+    await expect(detail.getByLabel("Notes")).toBeDisabled();
+    await detail.getByRole("button", { name: "Load the rest of the note" }).click();
+    await expect(detail.getByTestId("body")).toContainText("TAIL-MARKER");
+    await expect(detail.getByLabel("Notes")).toBeEnabled();
+    await expect(detail.getByLabel("Notes")).toHaveValue(/TAIL-MARKER$/);
+
+    await expect(detail.locator('[data-testid^="conn-"]')).toHaveCount(240);
+    await detail.getByRole("button", { name: /Show more connections/ }).click();
+    await expect(detail.locator('[data-testid^="conn-"]')).toHaveCount(245);
+    await expect(detail.getByRole("button", { name: /Show more connections/ })).toHaveCount(0);
+
+    // Another tab saves first; this tab's form is stale and must not overwrite it.
+    const revisions = async () => (await app.get("/revisions?limit=500")).length;
+    await detail.getByTestId("edit-form").getByLabel("Title").fill("Hub (this tab)");
+    await app.api("PATCH", `/nodes/${hub}`, { title: "Hub (other tab)" });
+    const before = await revisions();
+    await detail.getByTestId("edit-form").getByRole("button", { name: "Save" }).click();
+    await expect(detail.getByRole("alert")).toContainText(/changed since you opened it/i);
+    expect(await revisions()).toBe(before);
+    expect((await app.get("/graph")).nodes.find((n: any) => n.id === hub).title).toBe("Hub (other tab)");
+    await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Hub (other tab)");
+  });
+});

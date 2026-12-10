@@ -15,6 +15,8 @@ export interface PageToken {
     pending?: { proposalId: string; headSeq: number; reviewSeq: number };
   };
   off: number;
+  /** Edges of the entity at `off` already delivered (an entity with more incident edges than the page cap spans pages). */
+  es?: number;
   sec?: DetailSection;
 }
 
@@ -38,7 +40,7 @@ export function encodeToken(token: PageToken): string {
 export function decodeToken(raw: string): PageToken {
   try {
     const token = JSON.parse(fromBase64Url(raw)) as PageToken;
-    if (token?.v === 1 && typeof token.w === "string" && typeof token.k === "string" && Number.isInteger(token.off) && token.off >= 0 && token.p && Number.isInteger(token.p.rev)) {
+    if (token?.v === 1 && typeof token.w === "string" && typeof token.k === "string" && Number.isInteger(token.off) && token.off >= 0 && (token.es === undefined || (Number.isInteger(token.es) && token.es > 0)) && token.p && Number.isInteger(token.p.rev)) {
       return token;
     }
   } catch {

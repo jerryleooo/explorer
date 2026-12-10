@@ -27,12 +27,43 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+const EXTENSION_MAP: Record<string, string[]> = {
+  ".js": [".ts", ".tsx"],
+  ".jsx": [".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+};
+const SOURCE_FILE = /\.(?:ts|tsx|mts|cts)$/;
+
+/**
+ * Resolves a relative specifier the way TypeScript's bundler/node resolution does: the written file, `./x.js` naming
+ * `x.ts` or `x.tsx`, an appended extension, or a directory's index. A path alias would hide an import from this
+ * resolver, so the next test fails the build if any config declares one (TypeScript 7 ships no JS API to reuse).
+ */
 function resolveLocal(from: string, specifier: string): string | null {
+  if (!specifier.startsWith(".")) return null;
   const base = resolve(ROOT, dirname(from), specifier);
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")]) {
-    if (existsSync(candidate) && statSync(candidate).isFile()) return relative(ROOT, candidate);
+  const ext = /\.[cm]?[jt]sx?$/.exec(base)?.[0];
+  const stem = ext ? base.slice(0, -ext.length) : base;
+  const candidates = [
+    base,
+    ...(ext ? (EXTENSION_MAP[ext] ?? []).map((replacement) => `${stem}${replacement}`) : []),
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.mts`,
+    join(base, "index.ts"),
+    join(base, "index.tsx"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isFile() && SOURCE_FILE.test(candidate) && !candidate.endsWith(".d.ts")) return relative(ROOT, candidate);
   }
   return null;
+}
+
+/** JSON with comments and trailing commas, as tsconfig files are written. */
+function readJsonc(file: string): any {
+  const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1");
+  return JSON.parse(text);
 }
 
 const UI_PACKAGES = /^(?:(?:react|react-dom|react-router|reactflow|dagre|elkjs|d3-force)(?:\/|$)|@(?:xyflow|dagrejs)\/)/;
@@ -88,11 +119,28 @@ describe("AC10: dependency direction", () => {
     expect(specifiersOf(source).sort()).toEqual(["./a", "./b", "./c", "./d", "./e", "./lazy", "./legacy", "./ns", "./side", "@xyflow/react"]);
   });
 
-  it("AC10: no path alias can hide an import from the scanner", () => {
-    for (const config of ["tsconfig.base.json", "tsconfig.web.json", "tsconfig.worker.json", "tsconfig.node.json", "vite.config.ts"]) {
-      const text = readFileSync(join(ROOT, config), "utf8");
-      expect(text, config).not.toMatch(/"paths"|baseUrl|alias\s*:/);
+  it("AC10: no path alias, baseUrl or subpath import can hide an import from the scanner", () => {
+    const configs = readdirSync(ROOT).filter((name) => /^tsconfig.*\.json$/.test(name));
+    expect(configs).toEqual(expect.arrayContaining(["tsconfig.base.json", "tsconfig.web.json", "tsconfig.worker.json"]));
+    for (const config of configs) {
+      const options = readJsonc(join(ROOT, config)).compilerOptions ?? {};
+      expect(options.paths, config).toBeUndefined();
+      expect(options.baseUrl, config).toBeUndefined();
     }
+    expect(readJsonc(join(ROOT, "package.json")).imports, "package.json imports").toBeUndefined();
+    for (const bundler of readdirSync(ROOT).filter((name) => /^(?:vite|vitest|playwright|wrangler).*\.(?:ts|mts|js|mjs|jsonc?)$/.test(name))) {
+      expect(readFileSync(join(ROOT, bundler), "utf8"), bundler).not.toMatch(/\balias\b/);
+    }
+  });
+
+  it("AC10: relative resolution follows TypeScript: extension-mapped, extensionless, directory and package specifiers", () => {
+    // `./module.js` names `module.ts` in ESM TypeScript; appending an extension to the written path misses it.
+    expect(resolveLocal("src/projection/service.ts", "./build.js")).toBe("src/projection/build.ts");
+    expect(resolveLocal("src/projection/service.ts", "./build")).toBe("src/projection/build.ts");
+    expect(resolveLocal("src/projection/service.ts", ".")).toBe("src/projection/index.ts");
+    expect(resolveLocal("src/projection/service.ts", "../domain/repository")).toBe("src/domain/repository.ts");
+    expect(resolveLocal("src/projection/service.ts", "hono")).toBeNull();
+    expect(resolveLocal("src/projection/service.ts", "./missing.js")).toBeNull();
   });
 
   it("AC10: domain, diff, import and storage code never reach a projection, layout algorithm, React Flow, Dagre or the UI", () => {

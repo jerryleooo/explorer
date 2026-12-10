@@ -60,6 +60,8 @@ interface Resolved {
   view: ComparisonView | null;
   unavailable?: string;
   pendingStamp?: { proposalId: string; headSeq: number; reviewSeq: number };
+  /** History has not been initialized yet: serve the live accepted graph as revision 0 without writing a baseline. */
+  live?: boolean;
 }
 
 export class ProjectionService {
@@ -89,11 +91,31 @@ export class ProjectionService {
     if (token.w !== this.workspaceId || token.k !== bindingKey(q)) {
       throw new UnprocessableError("the cursor belongs to a different workspace, scope or filter", "CURSOR_MISMATCH");
     }
+    // A cursor is pinned to the revision and range of its first page; an explicit, different one is a contradiction.
+    // `head` and `last_seen` stay valid: they follow the pin, however far the workspace moved while paging.
+    const contradicts =
+      (typeof q.revision === "number" && q.revision !== token.p.rev) ||
+      (q.from !== undefined && q.from !== token.p.from) ||
+      (q.to !== undefined && q.to !== token.p.to);
+    if (contradicts) {
+      throw new UnprocessableError("the cursor was issued for a different revision or range", "CURSOR_MISMATCH", { cursorRevision: token.p.rev, ...(token.p.from === undefined ? {} : { cursorFrom: token.p.from }), ...(token.p.to === undefined ? {} : { cursorTo: token.p.to }) });
+    }
     return token;
   }
 
   private async resolve(q: ProjectionQuery, token: PageToken | undefined): Promise<Resolved> {
+    // Reads never write: until history exists, serve the live graph as revision 0 rather than initializing it, and
+    // leave a legacy draft whose operations are not backfilled yet to the first write path that touches it.
+    const spec0 = q.compare ? parseCompare(q.compare) : null;
+    const history = await this.repo.peekHistory(spec0?.kind === "input" ? spec0.proposalId : undefined);
+    if (!history.proposalExists) throw new NotFoundError("proposal not found");
+    if (!history.baselined) {
+      const wanted = q.revision === undefined || q.revision === "head" ? 0 : q.revision;
+      if (wanted !== 0) throw unknownRevision(wanted, 0);
+      return { head: 0, revision: 0, pins: {}, view: null, live: true, ...(q.compare ? { unavailable: "history_not_initialized" } : {}) };
+    }
     const head = (await this.repo.getHead()).seq;
+    if (!history.proposalBackfilled) return { head, revision: head, pins: {}, view: null, unavailable: "proposal_not_backfilled" };
     const pins = { from: token?.p.from ?? q.from, to: token?.p.to ?? q.to };
     if (!q.compare) {
       const revision = token?.p.rev ?? (q.revision === undefined || q.revision === "head" ? head : q.revision);
@@ -194,12 +216,12 @@ export class ProjectionService {
         ]);
       }
     } else {
-      const at = await this.repo.getGraphAt(resolved.revision);
+      const at = resolved.live ? await this.repo.getLiveSnapshot() : await this.repo.getGraphAt(resolved.revision);
       graph = { nodes: at.nodes, edges: at.edges };
       anchors = at.anchors;
     }
     const data = readData(identity, view, graph, anchors, beforeAnchors, view ? projectReview(view) : undefined, mode);
-    const { response, sourceIds } = buildResponse(data, q, { offset: token?.off ?? 0, section: token?.sec });
+    const { response, sourceIds } = buildResponse(data, q, { offset: token?.off ?? 0, edgeSkip: token?.es, section: token?.sec });
 
     const names = new Map<string, { name: string; origin: string }>();
     for (const id of sourceIds) {
@@ -220,7 +242,8 @@ export class ProjectionService {
             w: this.workspaceId,
             k: bindingKey(q),
             p: { rev: resolved.revision, ...(resolved.pins.from === undefined ? {} : { from: resolved.pins.from }), ...(resolved.pins.to === undefined ? {} : { to: resolved.pins.to }), ...(resolved.pendingStamp ? { pending: resolved.pendingStamp } : {}) },
-            off: Number(offset),
+            off: Number.parseInt(offset, 10),
+            ...(offset.includes(":") ? { es: Number(offset.split(":")[1]) } : {}),
             ...(sec ? { sec } : {}),
           });
     const sections = response.page.sections;

@@ -291,11 +291,94 @@ describe("AC10: shared projection contract", () => {
     expect(await h.get("/cursors/last_seen")).toEqual(cursor);
   });
 
+  it("AC10: an entity with more incident edges than the page cap spans pages: no page exceeds the cap and none are lost", async () => {
+    const h = apiHarness();
+    const hub = (await h.api("POST", "/nodes", { type: "question", title: "Hub", domain: "Star" })).body.node.id as string;
+    const leaves: string[] = [];
+    const total = PROJECTION_CAPS.edges + 5;
+    for (let i = 0; i < total; i++) {
+      const res = await h.api("POST", "/nodes", { type: "evidence", title: `Leaf ${String(i).padStart(3, "0")}`, domain: "Star", parent: { nodeId: hub, edgeType: "led_to" } });
+      expect(res.status).toBe(201);
+      leaves.push(res.body.node.id);
+    }
+    const { walk } = reader(h);
+    for (const query of [
+      { scope: "neighborhood" as const, focus: hub, depth: 1 },
+      { scope: "overview" as const, group: "d:Star" },
+    ]) {
+      const pages = await walk(query);
+      expect(pages.length).toBeGreaterThan(1);
+      for (const page of pages) {
+        expect(page.edges.length, "edge cap per page").toBeLessThanOrEqual(PROJECTION_CAPS.edges);
+        expect(page.entities.length).toBeLessThanOrEqual(PROJECTION_CAPS.entities);
+      }
+      const edgeIds = pages.flatMap((p) => p.edges.map((e) => e.id));
+      expect(new Set(edgeIds).size).toBe(total);
+      const entityIds = pages.flatMap((p) => p.entities.map((e) => e.id));
+      expect(entityIds.sort()).toEqual([hub, ...leaves].sort());
+      expect(new Set(entityIds).size, "each entity is delivered exactly once").toBe(total + 1);
+      // Deterministic: the same walk returns the same pages.
+      expect((await walk(query)).map((p) => [p.entities.map((e) => e.id), p.edges.map((e) => e.id)])).toEqual(pages.map((p) => [p.entities.map((e) => e.id), p.edges.map((e) => e.id)]));
+    }
+  }, 120_000);
+
+  it("AC10: the first read of a workspace without history writes nothing, and a legacy draft is not backfilled by reading", async () => {
+    const h = apiHarness();
+    const { ok } = reader(h);
+    const before = h.rowCounts();
+    const overview = await ok({ scope: "overview" });
+    expect(overview.identity).toMatchObject({ revisionSeq: 0, headSeq: 0 });
+    expect(overview.groups).toEqual([]);
+    const compared = await ok({ scope: "changes", compare: "last_seen" });
+    expect(compared.unavailable).toEqual({ reason: "history_not_initialized" });
+    await ok({ scope: "overview", revision: 0 });
+    expect(h.rowCounts()).toEqual(before);
+
+    // An open draft that predates operations: reading its comparison must not synthesize them.
+    const seed = await seedSmallBase(h.api, "lg");
+    const proposal = await createPatch(h.api, smallB1(seed));
+    const id = proposal.proposal.id as string;
+    h.shim.sqlite.prepare(`DELETE FROM proposal_operations WHERE proposal_id = ?`).run(id);
+    h.shim.sqlite.prepare(`UPDATE proposals SET base_revision_seq = NULL WHERE id = ?`).run(id);
+    const mid = h.rowCounts();
+    const legacy = await ok({ scope: "changes", compare: `input:${id}` });
+    expect(legacy.unavailable).toEqual({ reason: "proposal_not_backfilled" });
+    expect(h.rowCounts()).toEqual(mid);
+  });
+
+  it("AC10: a cursor cannot be replayed against a different explicit revision or range, but head and last_seen follow its pin", async () => {
+    const h = apiHarness();
+    const seed = await seedSmall(h.api, "cp");
+    const { ok, read } = reader(h);
+    await acceptAll(h.api, seed.proposals.b2, "cp-b2");
+    const head = (await h.get("/revisions/head")).seq;
+    const first = await ok({ scope: "overview", group: "d:Semiconductors", revision: head, limit: 1 });
+    expect(first.page.nextCursor).toBeTruthy();
+    expect(await read({ scope: "overview", group: "d:Semiconductors", revision: head - 1, limit: 1, cursor: first.page.nextCursor! })).toMatchObject({ status: 422, body: { code: "CURSOR_MISMATCH" } });
+    const sameRevision = await read({ scope: "overview", group: "d:Semiconductors", revision: head, limit: 1, cursor: first.page.nextCursor! });
+    expect(sameRevision.status).toBe(200);
+    expect(sameRevision.body.identity.revisionSeq).toBe(head);
+    // The workspace moves on while paging; `head` keeps reading the pinned revision.
+    await h.api("POST", "/nodes", { type: "question", title: "Later", domain: "Semiconductors" });
+    const pinned = await read({ scope: "overview", group: "d:Semiconductors", revision: "head", limit: 1, cursor: first.page.nextCursor! });
+    expect(pinned.status).toBe(200);
+    expect(pinned.body.identity).toMatchObject({ revisionSeq: head });
+    expect(pinned.body.identity.headSeq).toBeGreaterThan(head);
+
+    const compare = "last_seen";
+    const pages = await ok({ scope: "changes", compare, limit: 1, from: seed.baseSeq, to: head });
+    if (pages.page.nextCursor) {
+      expect(await read({ scope: "changes", compare, limit: 1, from: seed.baseSeq + 1, to: head, cursor: pages.page.nextCursor })).toMatchObject({ status: 422, body: { code: "CURSOR_MISMATCH" } });
+      expect(await read({ scope: "changes", compare, limit: 1, cursor: pages.page.nextCursor })).toMatchObject({ status: 200 });
+    }
+  });
+
   it("AC10: an unavailable comparison is reported explicitly, never as an empty success", async () => {
     const h = apiHarness();
-    await seedSmallBase(h.api, "u");
+    const seed = await seedSmallBase(h.api, "u");
+    const proposal = await createPatch(h.api, smallB1(seed));
     vi.spyOn(SqlGraphRepository.prototype, "getComparisonView").mockResolvedValue({ available: false, reason: "pre_revision_input" });
-    const res = await reader(h).ok({ scope: "changes", compare: "input:whatever" });
+    const res = await reader(h).ok({ scope: "changes", compare: `input:${proposal.proposal.id}` });
     expect(res.unavailable).toEqual({ reason: "pre_revision_input" });
     expect(res.changes ?? []).toEqual([]);
   });
@@ -449,6 +532,39 @@ describe("AC14: manual editing without AI", () => {
     expect(drafts.entities.find((e) => e.id === "d-e2")).toMatchObject({ state: "draft" });
     expect((await r.ok({ scope: "overview", group: "d:Semiconductors" })).entities.some((e) => e.id === "d-e2")).toBe(false);
     expect(await h.get("/cursors/last_seen")).toMatchObject({ revisionSeq: seed.baseSeq });
+  });
+
+  it("AC14: a stale form, confirmation or retype from an old read is a 409 and writes no revision", async () => {
+    const h = apiHarness();
+    await seedSmallBase(h.api, "sv");
+    const a = (await h.api("POST", "/nodes", { type: "question", title: "A", domain: "Manual" })).body.node;
+    const b = (await h.api("POST", "/nodes", { type: "evidence", title: "B", domain: "Manual" })).body.node;
+    const edge = (await h.api("POST", "/edges", { sourceId: a.id, targetId: b.id, type: "supports" })).body;
+    const count = async () => (await h.get<unknown[]>("/revisions?limit=200")).length;
+    const detailVersion = async (id: string) => (await reader(h).ok({ scope: "detail", focus: id })).detail!.updatedAt;
+
+    // Two tabs read the same version; the first save wins, the second is refused and changes nothing.
+    const seen = await detailVersion(a.id);
+    const first = await h.api("PATCH", `/nodes/${a.id}`, { title: "A (tab 1)", expectedUpdatedAt: seen });
+    expect(first.status).toBe(200);
+    const n = await count();
+    const second = await h.api("PATCH", `/nodes/${a.id}`, { title: "A (tab 2)", expectedUpdatedAt: seen });
+    expect(second).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect(await count()).toBe(n);
+    expect((await h.get<any>("/graph")).nodes.find((x: any) => x.id === a.id).title).toBe("A (tab 1)");
+
+    // A delete or merge confirmed against the old version is refused as well.
+    expect(await h.api("DELETE", `/nodes/${a.id}?expectedUpdatedAt=${encodeURIComponent(seen)}`)).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect(await h.api("POST", `/nodes/${a.id}/merge`, { intoId: b.id, expectedUpdatedAt: seen })).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect(await h.api("PATCH", `/edges/${edge.id}`, { type: "contradicts", expectedType: "led_to" })).toMatchObject({ status: 409, body: { code: "STALE_ENTITY" } });
+    expect(await count()).toBe(n);
+
+    // The current version goes through, and callers that send no expectation keep working.
+    const now = await detailVersion(a.id);
+    expect((await h.api("PATCH", `/edges/${edge.id}`, { type: "contradicts", expectedType: "supports" })).status).toBe(200);
+    expect((await h.api("PATCH", `/nodes/${a.id}`, { body: "plain", expectedUpdatedAt: now })).status).toBe(200);
+    expect((await h.api("PATCH", `/nodes/${a.id}`, { body: "plain 2" })).status).toBe(200);
+    expect((await h.api("DELETE", `/nodes/${b.id}?expectedUpdatedAt=${encodeURIComponent(await detailVersion(b.id))}`)).status).toBe(204);
   });
 
   it("AC14: a comparison of past revisions is a read; reading it creates no revision", async () => {
