@@ -30,6 +30,12 @@ blocked, and how to verify it. It is not a design document.
 - **Retries keep their base.** An AI retry reads the accepted state at the revision the first attempt pinned and fails with
   `CONTEXT_UNAVAILABLE` when it can no longer be served.
 - **Manifest = what was sent.** Edge, anchor and source ids come from the serialized pack; focus ids not in the pack are not sent.
+- **Passage-level voice (round 2).** The voice of an existing-node operation is derived from the cited lines (`src/conversation/voice.ts`):
+  user / assistant / named-speaker labels, quoted lines, and the source's declared origin; the model's label is ignored. Every
+  existing-node operation must cite lines (missing fields are a contract mismatch, not a partial success), and a revision cannot be
+  accepted without the evidence attachment it depends on.
+- **Release identity on retry.** The intended capability and release are written on the turn before the first invocation; a retry
+  runs on exactly that release or fails uncharged with `CAPABILITY_RELEASE_MISMATCH`.
 - Not verified: the hosted capability itself (not published from this repository).
 
 ## Reverse script (documentation only — there is no down migration)

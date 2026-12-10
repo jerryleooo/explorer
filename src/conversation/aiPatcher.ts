@@ -40,6 +40,9 @@ const NULL_OPERATION = Object.fromEntries(PATCH_OPERATION_KEYS.map((k) => [k, k 
 const MergeCandidateSchema = z.object({ key: z.string(), existingNodeId: z.string(), likelihood: z.number().min(0).max(1), reason: z.string() });
 
 const mismatch = () => new ProducerError("The AI service returned an answer that does not match the contract. Nothing was saved; you can retry.", "report_contract_mismatch", true, true);
+function required(ok: unknown): asserts ok {
+  if (!ok) throw mismatch();
+}
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
 
 /**
@@ -74,6 +77,8 @@ export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string,
   if (!mergeOk.success) throw mismatch();
 
   const drop = (index: number, what: string, why: string) => notes.push({ code: "OP_MALFORMED", op: index, message: `A proposed ${what} was dropped: ${why}.` });
+  /** A permitted operation that lacks a field its own contract requires is a malformed artifact, never a partial success. */
+
   /** A cited range is valid only inside the document, in order; it is never clamped into one. */
   const anchorOf = (op: PatchOperationOutput, doc: DocumentRef | undefined): { anchor: SourceAnchor | null; invalid: boolean } => {
     if (op.lineStart == null) return { anchor: null, invalid: false };
@@ -95,7 +100,8 @@ export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string,
     if (kind === "add_node") {
       const title = str(op.title);
       const key = str(op.key);
-      if (!op.type || !title || !key || !sourceId) return drop(index, "claim", !sourceId ? "it cites a document that is not part of this turn" : "it has no key, title or type");
+      required(op.type && title && key && op.sourceKey);
+      if (!sourceId) return drop(index, "claim", "it cites a document that is not part of this turn");
       if (invalid) notes.push({ code: "ANCHOR_UNRESOLVED", op: index, message: `The lines cited for "${title}" are not in the document; the claim was kept without a line reference.` });
       nodes.push({
         key,
@@ -116,12 +122,13 @@ export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string,
     if (kind === "add_edge") {
       const source = str(op.source);
       const target = str(op.target);
-      if (!op.edgeType || !source || !target) return drop(index, "link", "it has no ends or no type");
+      required(op.edgeType && source && target);
       edges.push({ source, target, type: op.edgeType, generationType });
       return;
     }
-    if (!nodeId) return drop(index, kind.replace("_", " "), "it names no claim");
-    if (kind !== "attach_source" && !reason) return drop(index, kind.replace("_", " "), "it gives no reason");
+    // Every operation on an existing claim names it, gives a reason, and cites lines of a document of this turn.
+    required(nodeId && op.sourceKey && op.lineStart != null);
+    if (kind !== "attach_source") required(reason);
     if (invalid) return notes.push({ code: "ANCHOR_UNRESOLVED", op: index, nodeId, message: `A proposed ${kind.replace("_", " ")} was dropped: the lines it cites are not in the document.` });
     const grounding = { ...(sourceId ? { sourceId } : {}), anchor };
     if (kind === "attach_source") {
@@ -139,12 +146,12 @@ export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string,
       return;
     }
     if (kind === "set_status") {
-      if (!op.status) return drop(index, "status change", "it has no status");
+      required(op.status);
       nodeOps.push({ kind, nodeId, status: op.status, stopNote: str(op.stopNote), reason, claimAttribution: attribution, ...grounding });
       return;
     }
     if (kind === "set_frontier") {
-      if (!op.frontier) return drop(index, "frontier change", "it has no frontier");
+      required(op.frontier);
       nodeOps.push({ kind, nodeId, frontier: { nextAction: op.frontier.nextAction, potential: op.frontier.potential, uncertainty: op.frontier.uncertainty }, reason, claimAttribution: attribution, ...grounding });
       return;
     }
@@ -181,6 +188,11 @@ async function draftUnderRevision(repo: SqlGraphRepository, proposalId: string):
  * only: the tool path needs #21 and agentaab #1472/#1473 (§6.1) and is not simulated.
  */
 export class AgentaabPatchProducer implements AiProducer {
+  /** The identity this deployment will invoke, recorded on the turn before the first invocation. */
+  get capability(): { id: string; release: string | null } {
+    return { id: PATCH_CAPABILITY_ID, release: this.config.release ?? null };
+  }
+
   constructor(
     private readonly repo: SqlGraphRepository,
     private readonly config: AgentaabConfig,
@@ -217,6 +229,9 @@ export class AgentaabPatchProducer implements AiProducer {
     });
     // The deployment is pinned to one Capability Release; discovery and the completion must both report exactly it.
     const pinned = client.pinnedRelease;
+    if (request.expectedRelease && pinned && request.expectedRelease !== pinned) {
+      throw new ProducerError(`This turn was started on capability release ${request.expectedRelease}, but this deployment is now pinned to ${pinned}. Retrying would change the release; submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+    }
     if (!pinned) throw new ProducerError("This deployment has no pinned capability release (AGENTAAB_PATCH_RELEASE).", "invalid_configuration", false, false);
     let runtime: Awaited<ReturnType<AgentaabRuntimeClient["discover"]>>;
     try {
@@ -236,7 +251,8 @@ export class AgentaabPatchProducer implements AiProducer {
     } catch (err) {
       if (err instanceof AgentaabError) {
         const retryable = err.status >= 500 || err.status === 429 || err.code === "runtime_unavailable";
-        throw new ProducerError(err.message, err.code, retryable, err.code === "runtime_unavailable");
+        // Once the POST left, a timeout, a 5xx or an unreadable response may still have run (and been charged).
+        throw new ProducerError(err.message, err.code, retryable, err.status >= 500 || err.code === "runtime_unavailable");
       }
       throw err;
     }

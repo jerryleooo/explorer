@@ -4,7 +4,7 @@ import { hashSourceContent } from "../import/extractionToPatch";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { ConversationError, ProducerError } from "./errors";
 import { patchFromOutput, type ProducerOutput, type TurnSourceFacts } from "./patchFromOutput";
-import { UnprocessableError } from "../domain/repository";
+import { NotFoundError, UnprocessableError } from "../domain/repository";
 import type { TurnSource } from "./repository";
 import { STRUCTURAL_INFO, StructuralPatcher } from "./structuralPatcher";
 import { buildOutcomeMessage } from "./summary";
@@ -60,10 +60,14 @@ export interface AiProducerRequest {
   baseRevisionSeq: number;
   refinesProposalId: string | null;
   signal: AbortSignal;
+  /** On a retry, the capability release the turn's first attempt was started on; the retry must run on exactly it (§6.1). */
+  expectedRelease?: string;
 }
 
 /** Port: the agentaab-backed patcher plugs in here once #20/#21 exist. Without one, `mode: "ai"` is refused. */
 export interface AiProducer {
+  /** The capability and release this producer will invoke, when it has one; recorded on the turn before the first call. */
+  readonly capability?: { id: string; release: string | null };
   produce(request: AiProducerRequest): Promise<AiProduction>;
 }
 
@@ -305,8 +309,10 @@ export class TurnService {
     if (turn.mode === "ai" && turn.baseRevisionSeq != null) {
       try {
         base = await conv.readAcceptedBase(turn.baseRevisionSeq);
-      } catch {
-        throw new ProducerError("The map could not be read at this turn's revision. Your input was kept.", "CONTEXT_UNAVAILABLE", false, false);
+      } catch (err) {
+        // Only a revision that no longer exists ends the turn; a storage hiccup is an outage and can be retried (§4.2).
+        if (err instanceof NotFoundError) throw new ProducerError("The map could not be read at this turn's revision. Your input was kept.", "CONTEXT_UNAVAILABLE", false, false);
+        throw new ProducerError("The map could not be read for this turn right now. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
       }
     } else {
       base = await conv.readAcceptedBase();
@@ -315,7 +321,7 @@ export class TurnService {
     await conv.recordTurnProgress(turn.id, turn.attempt, {
       baseRevisionSeq: base.head.seq,
       manifest: { retrieval: "not_used" },
-      producer: turn.mode === "ai" ? {} : STRUCTURAL_INFO,
+      producer: turn.mode === "ai" ? this.intendedProducer(turn) : STRUCTURAL_INFO,
     });
 
     let output: ProducerOutput;
@@ -383,6 +389,13 @@ export class TurnService {
     return outcome.turn;
   }
 
+  /** The capability identity written on the turn before anything is invoked; a retry keeps the one its first attempt recorded. */
+  private intendedProducer(turn: ConversationTurn): Partial<ExtractorInfo> {
+    if (turn.producer.capabilityVersion) return turn.producer;
+    const cap = this.ai?.capability;
+    return cap?.release ? { capabilityId: cap.id, capabilityVersion: cap.release } : {};
+  }
+
   private async runAi(turn: ConversationTurn, sources: TurnSource[], baseRevisionSeq: number): Promise<AiProduction> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -394,7 +407,7 @@ export class TurnService {
     });
     try {
       return await Promise.race([
-        this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal: controller.signal }),
+        this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal: controller.signal, ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}) }),
         timeout,
       ]);
     } catch (err) {

@@ -20,6 +20,7 @@ import { resolveAnchor, sanitizeClaimAttribution, sourceLines } from "../import/
 import { normalizeClaimText } from "../import/extractionToPatch";
 import { lexicalMergeCandidates } from "../import/similarity";
 import { claimKey, sameClaim } from "./equivalence";
+import { passageVoice } from "./voice";
 import type { AcceptedBase } from "./repository";
 import type { ValidationNote } from "./types";
 
@@ -120,12 +121,13 @@ function sameAttribution(a: Pick<ClaimAttribution, "origin" | "speaker">, b: Pic
 }
 
 /**
- * The voice a producer's output can really speak in. A producer may claim "personal" only when the source it cites is the
- * user's own; otherwise the claim is downgraded to unknown. A generated claim is never personal (sanitized by generation type).
+ * The voice an operation can really speak in, derived from the cited passage and not from the model's label (§4.4): who
+ * said those lines (user, assistant, a named external speaker, a quote) comes from the text and the source's declared origin.
+ * A generated claim is never a human voice (sanitized by generation type). `evidence` is the model's cue and carries no authority.
  */
-function verifiedVoice(claimed: Partial<ClaimAttribution> | null | undefined, source: TurnSourceFacts, generationType: GenerationType): ClaimAttribution {
-  const voice = sanitizeClaimAttribution(claimed, generationType);
-  return voice.origin === "personal" && source.origin !== "personal" ? { ...voice, origin: "unknown" } : voice;
+function verifiedVoice(claimed: Partial<ClaimAttribution> | null | undefined, source: TurnSourceFacts, anchor: SourceAnchor | null, generationType: GenerationType): ClaimAttribution {
+  const passage = passageVoice(source.content, source.origin, anchor);
+  return sanitizeClaimAttribution({ origin: passage.origin, speaker: passage.speaker, evidence: claimed?.evidence }, generationType);
 }
 
 const sameAnchor = (a: SourceAnchor | null | undefined, b: SourceAnchor | null | undefined): boolean =>
@@ -195,8 +197,13 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
       return;
     }
     const generationType = raw.generationType;
-    const claimAttribution = output.allowedNodeIds ? verifiedVoice(raw.claimAttribution, source, generationType) : sanitizeClaimAttribution(raw.claimAttribution, generationType);
     const anchor = raw.anchor ? resolveAnchor(raw.anchor, sourceLines(source.content)) : null;
+    let claimAttribution = sanitizeClaimAttribution(raw.claimAttribution, generationType);
+    if (output.allowedNodeIds && claimAttribution.origin === "personal") {
+      // A new claim may say it is the user's only when the cited passage really is (§4.4).
+      const passage = verifiedVoice(raw.claimAttribution, source, anchor, generationType);
+      if (passage.origin !== "personal") claimAttribution = { ...claimAttribution, origin: passage.origin, speaker: passage.speaker };
+    }
     if (raw.anchor && !anchor) notes.push({ code: "ANCHOR_UNRESOLVED", op: index, message: `The quote for "${title}" could not be found in ${source.name}; the claim was kept without a line reference.` });
     const incoming = {
       type: raw.type,
@@ -302,8 +309,12 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
     }
     const anchor = unresolved(op, index, node, source, what);
     if (anchor === "invalid") return;
+    if (!anchor) {
+      notes.push({ code: "OP_UNGROUNDED", op: index, nodeId: node.id, message: `A proposed ${what} on "${title}" was dropped: it cites no lines of the document.` });
+      return;
+    }
     const generationType: GenerationType = op.kind === "update_node" || op.kind === "attach_source" ? op.generationType ?? "ai_extracted" : "ai_extracted";
-    const producing = verifiedVoice(op.claimAttribution, source, generationType);
+    const producing = verifiedVoice(op.claimAttribution, source, anchor, generationType);
 
     if (op.kind === "attach_source") {
       if (evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution: producing })) {
@@ -355,11 +366,11 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
         notes.push({ code: "UPDATE_REWRITTEN", op: index, nodeId: node.id, message: `"${title}" was expressed by someone else, so the change is proposed as a separate attributed claim linked to it instead of an edit.` });
         return;
       }
-      operations.push({ opId: ctx.newId(), kind: "update_node", nodeId: node.id, set, expect });
-      // The revised text keeps its own verified evidence, next to what the claim already had.
-      if (!evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution: producing })) {
-        operations.push({ opId: ctx.newId(), kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: producing });
-      }
+      // The revised text keeps its own verified evidence, and cannot be accepted without it when that evidence is new.
+      const evidenceOpId = ctx.newId();
+      const needsEvidence = !evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution: producing });
+      if (needsEvidence) operations.push({ opId: evidenceOpId, kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: producing });
+      operations.push({ opId: ctx.newId(), kind: "update_node", nodeId: node.id, set, expect, ...(needsEvidence ? { dependsOn: [evidenceOpId] } : {}) });
       return;
     }
     if (!sameVoice) {
