@@ -103,7 +103,9 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
   // extra write. Without a baseline (synthetic states), the diff's merges are replayed in diff order from S1.
   const mergeExpected = new Map<string, { sourceRefs: string[]; claim: ClaimAttribution }>();
   if (mergeBaseline) {
-    for (const [id, v] of mergeBaseline) if (nodes2.has(id) && nodes1.has(id)) mergeExpected.set(id, { sourceRefs: v.sourceRefs, claim: v.claimAttribution });
+    // Only merge targets (a node that absorbed something) carry an implied change; every other node is judged against S1.
+    const targets = new Set(mergedFrom.values());
+    for (const [id, v] of mergeBaseline) if (targets.has(id) && nodes2.has(id) && nodes1.has(id)) mergeExpected.set(id, { sourceRefs: v.sourceRefs, claim: v.claimAttribution });
   } else {
     const replayed = new Map<string, ExplorationNode>();
     for (const [fromId, intoId] of mergedFrom) {
@@ -120,7 +122,7 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
   // Sources newly cited by attached anchors per node: attach_source adds the source to the node's sourceRefs.
   const attachedSources = new Map<string, Set<string>>();
   for (const [id, a] of anchors2) {
-    if (anchors1.has(id)) continue;
+    if (anchors1.has(id) || movedAnchors.has(id)) continue; // moved / materialized by a merge: part of the merge, not an attachment
     const set = attachedSources.get(a.nodeId) ?? new Set<string>();
     set.add(a.sourceId);
     attachedSources.set(a.nodeId, set);
@@ -196,7 +198,7 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
 
   // Attached anchors
   for (const [id, a] of anchors2) {
-    if (anchors1.has(id)) continue;
+    if (anchors1.has(id) || movedAnchors.has(id)) continue;
     atoms.push({ kind: "anchor+", uid: uid(), id, node: a.nodeId, source: a.sourceId, lineStart: a.anchor?.lineStart ?? null, lineEnd: a.anchor?.lineEnd ?? null, attribution: a.claimAttribution, primary: false });
   }
   for (const [id, a] of anchors1) {

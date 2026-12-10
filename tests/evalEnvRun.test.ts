@@ -525,6 +525,44 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       expect(undone.grade.success).toBe(false);
     });
 
+    it("round 5: forward dependsOn, a skipped merge, a draft-dependent merge and a materialized primary anchor are all explained exactly", async () => {
+      const forward = await grade(chainCase, (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "m2", kind: "merge_nodes", fromId: refs["@n:b"], intoId: refs["@n:t"], dependsOn: ["m1"] },
+          { opId: "m1", kind: "merge_nodes", fromId: refs["@n:c"], intoId: refs["@n:t"] },
+        ],
+      }));
+      expect({ fn: forward.grade.score.fn, fp: forward.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
+
+      const draft = await grade(variant([node("@n:t", "Target"), node("@n:b", "B")], { strictScope: true, alternatives: undefined, required: [{ effect: "merged", from: "@n:b", into: "@n:t" }], forbidden: [] }), (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "d1", kind: "add_node", node: { id: "tmp-x", type: "hypothesis", title: "Scratch", generationType: "ai_generated", claimAttribution: { origin: "ai" } } },
+          { opId: "m1", kind: "merge_nodes", fromId: refs["@n:b"], intoId: refs["@n:t"] },
+          { opId: "m2", kind: "merge_nodes", fromId: "tmp-x", intoId: refs["@n:t"], dependsOn: ["d1"] },
+        ],
+      }));
+      expect({ fn: draft.grade.score.fn, fp: draft.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
+
+      const anchored = variant([node("@n:t", "Target"), { ...node("@n:b", "B"), anchors: [{ ref: "@a:b", source: "@s:note", lineStart: 1, lineEnd: 1, claimAttribution: { origin: "ai" } }] }] as never, { strictScope: true, alternatives: undefined, required: [{ effect: "merged", from: "@n:b", into: "@n:t" }], forbidden: [] });
+      const moved = await grade(anchored, (refs) => ({ kind: "patch", operations: [{ opId: "m1", kind: "merge_nodes", fromId: refs["@n:b"], intoId: refs["@n:t"] }] }));
+      expect({ fn: moved.grade.score.fn, fp: moved.grade.score.fp }).toEqual({ fn: 0, fp: 0 });
+    });
+
+    it("round 5: a merge that #6 skips because its source was removed is not counted as an implied change", async () => {
+      const removeCase = variant([node("@n:t", "Target"), node("@n:b", "B")], { strictScope: true, alternatives: undefined, required: [{ effect: "removed", ref: "@n:b" }], forbidden: [] });
+      const { result, grade: g } = await grade(removeCase, (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "r1", kind: "remove_node", nodeId: refs["@n:b"] },
+          { opId: "m1", kind: "merge_nodes", fromId: refs["@n:b"], intoId: refs["@n:t"], dependsOn: ["r1"] },
+        ],
+      }));
+      expect(result.verdict).toMatchObject({ status: "valid" });
+      expect({ fn: g.score.fn, fp: g.score.fp }).toEqual({ fn: 0, fp: 0 });
+    });
+
     it("a merge past the first diff page is still recognised as a merge", async () => {
       const extra = Array.from({ length: 210 }, (_, i) => ({ ...node(`@n:p${i}`, ""), claimAttribution: { origin: "ai" as const } }));
       const pagedCase = variant(extra, { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });

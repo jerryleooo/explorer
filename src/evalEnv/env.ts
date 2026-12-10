@@ -325,12 +325,15 @@ export class GraphAgentEnv {
   private s1Hashes: TableHashes | null = null;
   private mergeBaselineValue: MergeBaseline | null = null;
 
-  /** Every page of the committed diff (the repository pages at 200 entries). */
+  /** Every page of the committed diff (the repository pages at 200 entries); never silently truncated. */
   private async fullDiff(from: number, to: number): Promise<GraphDiff> {
     const diff = await this.repo.diffRevisions(from, to);
     const entries = [...diff.entries];
+    const seen = new Set<string>();
     let cursor = diff.page.nextCursor;
-    for (let guard = 0; cursor && guard < 1000; guard++) {
+    while (cursor) {
+      if (seen.has(cursor)) throw new EnvError("diff pagination did not advance");
+      seen.add(cursor);
       const next = await this.repo.diffRevisions(from, to, { cursor });
       entries.push(...next.entries);
       cursor = next.page.nextCursor;
@@ -339,37 +342,52 @@ export class GraphAgentEnv {
   }
 
   /**
-   * What the candidate's `merge_nodes` operations do on their own to each merge target (`sourceRefs`, `claimAttribution`):
-   * #6's real merge path, applied to a throw-away clone of S1 with only the merge operations, in the candidate's order.
-   * This is the exact implied baseline (chains and multi-source merges included); the committed revision rows cannot give
-   * it because #6 coalesces changes per entity. Not derivable (merges that depend on other ops) → `null`.
+   * What the candidate's merges alone do to each merge target (`sourceRefs`, `claimAttribution`): #6's real review path
+   * applied to a throw-away clone of S1 with only the structural operations (`add_node`, `remove_node`, `merge_nodes`), so
+   * explicit edits cannot be baked into the baseline. Dependencies are contracted through the left-out operations, so
+   * #6 orders and skips exactly as it does for the real commit (forward references, removed nodes, draft nodes, chains).
+   * If that cannot be derived, scoring fails loudly (`EnvError` → trial `error`) instead of guessing.
    */
   private async deriveMergeBaseline(operations: NewPatchOpInput[], run: RunConfig): Promise<MergeBaseline | null> {
-    const merges = operations.filter((op): op is Extract<NewPatchOpInput, { kind: "merge_nodes" }> => op.kind === "merge_nodes");
-    if (merges.length === 0) return null;
+    if (!operations.some((op) => op.kind === "merge_nodes")) return null;
+    const keep = (op: NewPatchOpInput) => op.kind === "add_node" || op.kind === "remove_node" || op.kind === "merge_nodes";
+    const byId = new Map(operations.map((op) => [op.opId!, op]));
+    const contracted = (op: NewPatchOpInput): string[] => {
+      const out = new Set<string>();
+      const seen = new Set<string>();
+      const walk = (ids: readonly string[]) => {
+        for (const id of ids) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const dep = byId.get(id);
+          if (!dep) continue;
+          if (keep(dep)) out.add(id);
+          else walk(dep.dependsOn ?? []);
+        }
+      };
+      walk(op.dependsOn ?? []);
+      return [...out];
+    };
+    const structural = operations.filter(keep).map((op) => ({ ...op, dependsOn: contracted(op) }) as NewPatchOpInput);
     const clone = await this.db.clone();
     try {
       let tick = 0;
       let n = 0;
       const repo = new SqlGraphRepository(clone.sql, { now: () => new Date(CLOCK_EPOCH_MS + (1_000_000 + tick++) * 1000), newId: () => `baseline-${(n++).toString(16)}` });
       const created = await repo.createPatchProposal({
-        operations: merges.map((op) => ({ opId: op.opId, kind: "merge_nodes" as const, fromId: op.fromId, intoId: op.intoId })),
+        operations: structural,
         sourceId: this.sourceIds.primary,
         producingClaimOrigin: run.producingClaimOrigin,
         producingSpeaker: run.producingSpeaker,
       });
-      if (created.proposal.status === "no_change") return null;
+      if (created.proposal.status === "no_change") return new Map();
       await repo.decideOperations(created.proposal.id, { accept: "all" });
       const graph = await repo.getGraphAt((await repo.getHead()).seq);
-      const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
       const out: MergeBaseline = new Map();
-      for (const op of merges) {
-        const node = nodes.get(op.intoId);
-        if (node) out.set(node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution });
-      }
+      for (const node of graph.nodes) out.set(node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution });
       return out;
-    } catch {
-      return null;
+    } catch (error) {
+      throw new EnvError(`merge baseline not derivable: ${(error as Error).message}`);
     } finally {
       clone.close();
     }
