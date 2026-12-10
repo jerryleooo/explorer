@@ -4,6 +4,7 @@ import { UnprocessableError, type NewPatchOpInput } from "../domain/repository";
 import type { ExplorationEdge, ExplorationNode, Graph, NodeSourceAnchor } from "../domain/types";
 import { quoteOfLines, sanitizeClaimAttribution } from "../import/extraction";
 import { RetrievalError } from "../retrieval/errors";
+import { toBytes } from "../retrieval/evidence";
 import { AnchorWindows, NodeStates, Round } from "../retrieval/reader";
 import { Session, type Planned } from "../retrieval/session";
 import { LINES_PER_BLOCK, splitLines } from "../retrieval/sourceLines";
@@ -55,9 +56,12 @@ function planOf(ops: readonly NewPatchOpInput[]): Plan {
   for (const op of ops) {
     switch (op.kind) {
       case "add_node":
+        // An explicit new ID is read too: a visible collision is #6's verdict, and a later write to it is drift.
+        if (op.node.id) p.nodeIds.add(op.node.id);
         if (op.possibleDuplicateOf) p.nodeIds.add(op.possibleDuplicateOf.nodeId);
         break;
       case "add_edge":
+        if (op.edge.id) p.edgeIds.add(op.edge.id);
         p.nodeIds.add(op.edge.sourceId);
         p.nodeIds.add(op.edge.targetId);
         break;
@@ -102,6 +106,8 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
   const incidentNodes = [...new Set([...plan.removed, ...plan.merged])];
   const anchorNodes = new Set([...plan.removed, ...[...plan.merged].filter((id) => id !== undefined)]);
 
+  // The incident windows of every removed or merged node are reserved together, before anything is read.
+  if (incidentNodes.length * 2 * (LIMITS.incidentEdgesPerOp + 1) > session.limits.maxRowsExamined / 4) throw new Unavailable("LIMIT_EXCEEDED", "the patch removes or merges too many nodes to read their edges");
   const round1 = new Round();
   states.want(round1, [...plan.nodeIds, ...refs.map((r) => r.nodeId)]);
   for (const stmt of edgesByIds(ws, [...plan.edgeIds])) {
@@ -149,6 +155,12 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
       const before = c.before as ExplorationEdge | null;
       if (before && (before.sourceId === nodeId || before.targetId === nodeId)) edges.set(before.id, before);
     }
+  }
+  // The cap is on a node's unique incident edges at r (both directions together, delta-restored ones included).
+  for (const nodeId of incidentNodes) {
+    let n = 0;
+    for (const e of edges.values()) if (e.sourceId === nodeId || e.targetId === nodeId) n++;
+    if (n > LIMITS.incidentEdgesPerOp) throw new Unavailable("LIMIT_EXCEEDED", `node ${nodeId} has more than ${LIMITS.incidentEdgesPerOp} incident edges`);
   }
   const anchors: NodeSourceAnchor[] = [];
   for (const nodeId of anchorNodes) {
@@ -235,8 +247,25 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
     });
   }
   await a.run(session);
+  // A source whose line index has no rows at all cannot be checked: that is "unavailable", never an out-of-range verdict.
+  const missingIndex = [...new Set(todo.filter((it) => spans.get(it) === null).map((it) => it.sourceId))];
+  if (missingIndex.length) {
+    const c = new Round();
+    const indexed = new Map<string, number>();
+    for (const sourceId of missingIndex) {
+      c.add({ label: "source_index_rows", sql: `SELECT COUNT(*) AS n FROM graph_source_lines WHERE workspace_id = ? AND source_id = ?`, params: [ws, sourceId], reserve: 1 }, (rows) => {
+        if (rows) indexed.set(sourceId, Number((rows[0] as { n: number } | undefined)?.n ?? 0));
+      });
+    }
+    await c.run(session);
+    for (const sourceId of missingIndex) {
+      if (!indexed.has(sourceId)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
+      if (indexed.get(sourceId) === 0) throw new Unavailable("SOURCE_UNAVAILABLE", "the line index of a cited source cannot be read");
+    }
+  }
   const b = new Round();
   const text = new Map<(typeof todo)[number], string | null>();
+  const unreadable = new Set<(typeof todo)[number]>();
   for (const it of todo) {
     const sp = spans.get(it);
     if (!sp || sp.to <= sp.from) {
@@ -246,10 +275,11 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
     }
     b.add(sourceSpan(ws, it.sourceId, sp.from, sp.to - sp.from), (rows) => {
       if (!rows) return;
-      const chunk = (rows[0] as { chunk: unknown } | undefined)?.chunk;
-      const bytes = chunk instanceof Uint8Array ? chunk : chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : typeof chunk === "string" ? new TextEncoder().encode(chunk) : null;
+      // The D1 binding returns a BLOB as an array of numbers, node:sqlite as a Uint8Array: one shared conversion for both.
+      const bytes = rows[0] ? toBytes((rows[0] as { chunk: unknown }).chunk) : null;
+      if (!bytes) return void unreadable.add(it);
       try {
-        text.set(it, bytes ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) : null);
+        text.set(it, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
       } catch {
         text.set(it, null);
       }
@@ -259,6 +289,7 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
   for (const it of todo) {
     const sp = spans.get(it);
     if (!sp || sp.to <= sp.from) continue;
+    if (unreadable.has(it)) throw new Unavailable("SOURCE_UNAVAILABLE", "the bytes of a cited source cannot be read");
     if (!text.has(it)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
     const body = text.get(it);
     const count = it.lineEnd - it.lineStart + 1;
@@ -268,6 +299,28 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
     else if (body === null || body === undefined || quoteOfLines(lines) !== it.quote) out.push(diag("ANCHOR_QUOTE_MISMATCH", it.opId, "anchor.quote", "the quote is not the text of the cited lines"));
   }
   return out;
+}
+
+/** The operation as admission will read it: the defaults `materializePatchInputs` applies are written out. */
+function normalizeOp(op: NewPatchOpInput): unknown {
+  const common = { opId: op.opId ?? null, dependsOn: op.dependsOn ?? [] };
+  switch (op.kind) {
+    case "add_node": {
+      const n = op.node;
+      return {
+        ...common,
+        kind: op.kind,
+        possibleDuplicateOf: op.possibleDuplicateOf ?? null,
+        node: { ...n, id: n.id ?? null, body: n.body ?? "", status: n.status ?? "open", stopNote: n.stopNote ?? null, confidence: n.confidence ?? null, domain: n.domain ?? "", generationType: n.generationType ?? "import", sourceId: n.sourceId ?? null, anchor: n.anchor ?? null, frontier: n.frontier ?? null, x: n.x ?? null, y: n.y ?? null, claimAttribution: sanitizeClaimAttribution(n.claimAttribution, n.generationType ?? "import") },
+      };
+    }
+    case "add_edge":
+      return { ...common, kind: op.kind, edge: { ...op.edge, id: op.edge.id ?? null, generationType: op.edge.generationType ?? "import" } };
+    case "attach_source":
+      return { ...common, ...op, anchor: op.anchor ?? null, claimAttribution: sanitizeClaimAttribution(op.claimAttribution, "import") };
+    default:
+      return { ...common, ...op };
+  }
 }
 
 export async function runValidatePatch(
@@ -285,20 +338,33 @@ export async function runValidatePatch(
   const producingClaimOrigin = grant.producingClaimOrigin;
 
   // Schema and normalization: the parser `POST /api/patches` uses. Failures are diagnostics, not exceptions.
+  // That parser drops `node.sourceId` (the proposal route supplies one itself); here an explicit citation is kept so it can be checked.
   const diagnostics: Diagnostic[] = [];
   const ops: NewPatchOpInput[] = [];
+  const normalized: unknown[] = [];
   input.operations.forEach((raw, i) => {
     try {
       const op = parsePatchOpInput(raw);
       if (op.kind === "attach_source" && !op.sourceId) diagnostics.push(diag("INVALID_ARGS", op.opId ?? null, `operations[${i}].sourceId`, "attach_source requires an explicit sourceId"));
+      if (op.kind === "add_node") {
+        const cited = (raw as { node?: { sourceId?: unknown } }).node?.sourceId;
+        if (cited !== undefined) {
+          if (typeof cited !== "string" || cited === "") throw new Error("node.sourceId must be a non-empty string");
+          op.node.sourceId = cited;
+        }
+      }
+      const norm = normalizeOp(op);
       ops.push(op);
+      normalized.push(norm);
     } catch (err) {
       diagnostics.push(diag("SCHEMA_INVALID", null, `operations[${i}]`, err instanceof Error ? err.message : "invalid operation"));
+      normalized.push({ malformed: raw });
     }
   });
   const byKind: Record<string, number> = {};
   for (const op of ops) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
-  const candidateDigest = "sha256:" + (await sha256Hex(canonicalJson({ contract: VALIDATOR.contract, baseRevision, producingClaimOrigin, operations: ops })));
+  // The digest identifies what received the diagnostics: every operation, malformed ones as received, defaults filled as #6 admission fills them.
+  const candidateDigest = "sha256:" + (await sha256Hex(canonicalJson({ contract: VALIDATOR.contract, baseRevision, producingClaimOrigin, operations: normalized })));
   const base = { candidateDigest, baseRevision, counts: { operations: input.operations.length, byKind }, validator: VALIDATOR, notice: NOTICE };
   const finish = (status: Status, head: { seq: number; drift: Drift[] }, d: Diagnostic[]) => ({ status, ...base, head, diagnostics: d.slice(0, 100) });
   if (diagnostics.length) return finish("invalid", { seq: baseRevision.seq, drift: [] }, diagnostics);
@@ -348,17 +414,36 @@ export async function runValidatePatch(
     });
     const unauthorizedOps = new Set<string>();
     const anchorItems: Array<{ opId: string; sourceId: string; lineStart: number; lineEnd: number; quote: string }> = [];
+    const nodeAtR = new Map(closure.graph.nodes.map((n) => [n.id, n] as const));
+    const unauthorized = (i: number, path: string) => {
+      unauthorizedOps.add(opIdOf(i));
+      // The same code and message whether the source is draft-only, foreign, newer than r or unknown: no existence leak.
+      diagnostics.push(diag("SOURCE_NOT_FOUND", opIdOf(i), path, "the source is not authorized for this grant"));
+    };
     ops.forEach((op, i) => {
-      const sourceId = op.kind === "attach_source" ? op.sourceId : op.kind === "add_node" ? op.node.sourceId : undefined;
-      if (!sourceId) return;
-      if (!authorized.has(sourceId)) {
-        unauthorizedOps.add(opIdOf(i));
-        // The same code and message whether the source is draft-only, foreign, newer than r or unknown: no existence leak.
-        diagnostics.push(diag("SOURCE_NOT_FOUND", opIdOf(i), "sourceId", "the source is not authorized for this grant"));
+      if (op.kind === "update_node" && (op.set as { sourceRefs?: unknown }).sourceRefs !== undefined) {
+        const refs = (op.set as { sourceRefs?: unknown }).sourceRefs;
+        const retained = new Set(nodeAtR.get(op.nodeId)?.sourceRefs ?? []);
+        if (!Array.isArray(refs) || refs.some((r) => typeof r !== "string")) diagnostics.push(diag("INVALID_ARGS", opIdOf(i), "set.sourceRefs", "sourceRefs must be an array of strings"));
+        else if (refs.some((r) => !retained.has(r) && !authorized.has(r))) unauthorized(i, "set.sourceRefs");
         return;
       }
       const anchor = op.kind === "attach_source" ? op.anchor : op.kind === "add_node" ? op.node.anchor : null;
+      const sourceId = op.kind === "attach_source" ? op.sourceId : op.kind === "add_node" ? op.node.sourceId : undefined;
+      if (!sourceId) {
+        // An anchor says where in a source a claim sits; without a source to check it against it cannot be accepted.
+        if (anchor) unauthorized(i, "sourceId");
+        return;
+      }
+      if (!authorized.has(sourceId)) return unauthorized(i, "sourceId");
       if (anchor) anchorItems.push({ opId: opIdOf(i), sourceId, lineStart: anchor.lineStart, lineEnd: anchor.lineEnd, quote: anchor.quote });
+    });
+    // An explicit new ID that already exists at r: admission's insert fails on it (`INVALID_PATCH`), so the tool says so too.
+    const edgeAtR = new Set(closure.graph.edges.map((e) => e.id));
+    ops.forEach((op, i) => {
+      if ((op.kind === "add_node" && op.node.id && nodeAtR.has(op.node.id)) || (op.kind === "add_edge" && op.edge.id && edgeAtR.has(op.edge.id))) {
+        diagnostics.push(diag("INVALID_PATCH", opIdOf(i), op.kind === "add_node" ? "node.id" : "edge.id", "an id in this patch is already in use"));
+      }
     });
     for (const e of validation.errors) {
       if (e.code === "DANGLING_REFERENCE" && unauthorizedOps.has(e.opId) && e.message.startsWith("source ")) continue;

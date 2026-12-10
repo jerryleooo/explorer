@@ -33,7 +33,7 @@ interface Excerpt {
 
 const decoder = () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-function toBytes(value: unknown): Uint8Array | null {
+export function toBytes(value: unknown): Uint8Array | null {
   if (value == null) return null;
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
