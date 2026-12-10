@@ -3406,6 +3406,20 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   private confirmationOutdated(op: PatchOperation, context: ReviewContext): boolean {
     const confirmation = op.decision?.attributionConfirmation;
     if (!confirmation) return false;
+    // Any perspective change of either node inside the review window clears it, even when a later change restored the
+    // original value: the user confirmed a state they have not seen since.
+    const sides = new Set([confirmation.fromId, confirmation.intoId]);
+    const perspective = (value: unknown) => {
+      const attribution = (value as { claimAttribution?: ClaimAttribution } | null | undefined)?.claimAttribution;
+      return attribution ? `${attribution.origin}|${attribution.speaker ?? ""}` : null;
+    };
+    const movedInWindow = context.changes.some(
+      (change) =>
+        change.entityType === "node" &&
+        sides.has(change.entityId) &&
+        (change.changeKind === "merged" || change.changeKind === "deleted" || perspective(change.before) !== perspective(change.after)),
+    );
+    if (movedInWindow) return true;
     const nodes = new Map(context.graph.nodes.map((n) => [n.id, n]));
     let from: ClaimAttribution | undefined;
     let into: ClaimAttribution | undefined;

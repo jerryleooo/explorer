@@ -261,6 +261,40 @@ describe.each(DRIVERS)("C6: perspective-safe merge [%s]", (_name, make) => {
     expect(anchors).toEqual([{ claim_origin: "external", claim_speaker: ANALYST }]);
   });
 
+  it("refresh clears a stored confirmation when a perspective changed in the window, even if it was restored", async () => {
+    const { repo, personal } = setup();
+    const mine = await personal("HBM demand may be overestimated");
+    const imported = await importSource(repo, new HeuristicExtractor(), {
+      kind: "markdown",
+      origin: "external",
+      name: "analyst.md",
+      content: `> ${ANALYST}: Hypothesis: HBM demand may be overestimated`,
+    });
+    const proposedId = imported.mergeCandidates.find((c) => c.existingNodeId === mine.id)!.proposedNodeId;
+    await repo.resolveMergeCandidate(imported.id, proposedId, mine.id, "merge", {
+      confirm: confirmationOf({ fromId: proposedId, intoId: mine.id, from: analystView, into: personalView }),
+    });
+    const attach = (await repo.getProposal(imported.id)).operations.find((o) => o.op.kind === "attach_source")!;
+    expect(attach.decision?.attributionConfirmation).toBeDefined();
+
+    // personal -> mixed -> personal: the value is the same again, but the confirmation was not for a node that moved.
+    await repo.updateNode(mine.id, { claimAttribution: { origin: "mixed" } });
+    await repo.updateNode(mine.id, { claimAttribution: { origin: "personal" } });
+    expect((await repo.getNode(mine.id))!.claimAttribution).toMatchObject({ origin: "personal" });
+
+    const refreshed = await repo.refreshProposal(imported.id, { idempotencyKey: "r-restored" });
+    const held = refreshed.operations.find((o) => o.id === attach.id)!;
+    expect(held.decision?.attributionConfirmation).toBeUndefined();
+    expect(held.decision?.attributionConfirmationHistory).toHaveLength(1);
+
+    // A second refresh moves nothing more into history, and without a new confirmation the op cannot commit.
+    const again = await repo.refreshProposal(imported.id, { idempotencyKey: "r-restored-2" });
+    expect(again.operations.find((o) => o.id === attach.id)!.decision?.attributionConfirmationHistory).toHaveLength(1);
+    const head = (await repo.getHead()).seq;
+    expect((await conflictOf(repo.decideOperations(imported.id, { accept: [attach.id], idempotencyKey: "a-none" }))).pairs[0]!.reason).toBe("unconfirmed");
+    expect((await repo.getHead()).seq).toBe(head);
+  });
+
   it("keep separate is recorded with both attributions and offers Link as once both nodes are accepted", async () => {
     const { db, repo, personal } = setup();
     const mine = await personal("HBM demand may be overestimated");

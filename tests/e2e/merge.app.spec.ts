@@ -56,9 +56,8 @@ test("C6: merging an external claim into mine asks first, and Mixed is the confi
   expect((await graph(request)).nodes.some((n) => n.id === analyst.id)).toBe(true);
 
   await inspector.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
-  await expect(inspector).toContainText("Mixed");
+  await expect.poll(async () => (await graph(request)).nodes.some((x) => x.id === analyst.id)).toBe(false);
   const after = await graph(request);
-  expect(after.nodes.some((n) => n.id === analyst.id)).toBe(false);
   expect(after.nodes.find((n) => n.id === mine.id)!.claimAttribution).toMatchObject({ origin: "mixed", basis: "merge" });
   await page.screenshot({ path: `${out}/c6-merged-mixed.png` });
 });
@@ -104,4 +103,41 @@ test("C6: a conflicting import candidate defaults to Keep separate, then offers 
   const finalGraph = await graph(request);
   expect(finalGraph.nodes.some((n) => n.id === mine.id)).toBe(true);
   expect(finalGraph.nodes.some((n) => n.id === candidate.proposedNodeId)).toBe(true);
+});
+
+test("C6: a chained selection is confirmed one step at a time and commits as a whole", async ({ page, request }) => {
+  const a = await makeNode(request, "MRG chain A analyst view", { origin: "external", speaker: ANALYST }, 1200, 0);
+  const b = await makeNode(request, "MRG chain B my view", { origin: "personal" }, 1200, 200);
+  const c = await makeNode(request, "MRG chain C my other view", { origin: "personal" }, 1200, 400);
+  const created = (await (
+    await request.post("/api/patches", {
+      data: {
+        idempotencyKey: "mrg-chain",
+        domain,
+        source: { kind: "text", name: "mrg-chain", content: "chain" },
+        operations: [
+          { opId: "a-b", kind: "merge_nodes", fromId: a.id, intoId: b.id },
+          { opId: "b-c", kind: "merge_nodes", fromId: b.id, intoId: c.id, dependsOn: ["a-b"] },
+        ],
+      },
+    })
+  ).json()) as { proposal: { id: string } };
+
+  await page.goto(`/proposals/${created.proposal.id}`);
+  await page.getByRole("button", { name: "Accept all" }).click();
+  const dialog = page.getByTestId("perspective-confirmation");
+  await expect(dialog).toContainText("MRG chain A analyst view");
+  await page.screenshot({ path: `${out}/c6-chain-step-1.png` });
+  await dialog.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
+
+  // The first confirmation is kept while the next, chained pair is asked for.
+  await expect(dialog).toContainText("MRG chain B my view");
+  await expect(dialog).toContainText("An earlier step in this selection changed it.");
+  await page.screenshot({ path: `${out}/c6-chain-step-2.png` });
+  await dialog.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
+
+  await expect.poll(async () => (await graph(request)).nodes.some((n) => n.id === a.id)).toBe(false);
+  const after = await graph(request);
+  expect(after.nodes.some((n) => n.id === b.id)).toBe(false);
+  expect(after.nodes.find((n) => n.id === c.id)!.claimAttribution.origin).toBe("mixed");
 });

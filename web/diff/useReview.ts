@@ -15,6 +15,13 @@ export interface PerspectiveConfirmation {
   pairs: AttributionConflictPair[];
 }
 
+/** Later confirmations replace earlier ones for the same op; the rest carry over. */
+export function mergeConfirmations(earlier: MergeConflictConfirmation[], later: MergeConflictConfirmation[]): MergeConflictConfirmation[] {
+  const byOp = new Map<string, MergeConflictConfirmation>();
+  for (const c of [...earlier, ...later]) byOp.set(c.opId ?? `${c.fromId}>${c.intoId}`, c);
+  return [...byOp.values()];
+}
+
 export function confirmationOf(pair: AttributionConflictPair): MergeConflictConfirmation {
   return { fromId: pair.fromId, intoId: pair.intoId, ...(pair.opId ? { opId: pair.opId } : {}), from: pair.from, into: pair.into };
 }
@@ -143,7 +150,8 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
           return result.revision ? `Committed as rev ${result.revision.seq}.` : "Decision recorded.";
         },
         opIds,
-        (confirm) => acceptWith(opIds, includeDependencies, confirm),
+        // The same selection keeps what was already confirmed, so a chain reaches the end one confirmation at a time.
+        (confirm) => acceptWith(opIds, includeDependencies, mergeConfirmations(confirmations ?? [], confirm)),
       );
     },
     [submit],
