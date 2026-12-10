@@ -86,6 +86,17 @@ test("AC7 an edit made in another tab blocks a decision taken on the old version
   await expect(evidence(page)).toContainText("edited elsewhere");
   await expect(page.getByTestId("review-count")).toContainText("0 selected");
   await button(page, "Accept all").click();
+
+  // The input attaches an external source to a node of mine: nothing is written until each such pair is confirmed.
+  const confirmation = page.getByTestId("perspective-confirmation");
+  await expect(confirmation).toBeVisible();
+  expect((await app.get("/revisions/head")).seq).toBe(head);
+  expect((await operations(proposals.b1)).find((o) => o.id === added).status).toBe("pending");
+  // Each confirmation is for the pair the server named; a chained pair asks again.
+  for (let asked = 0; asked < 4 && (await confirmation.isVisible()); asked++) {
+    await confirmation.getByRole("button", { name: /Attach anyway|Merge anyway/ }).click();
+    await page.waitForTimeout(300);
+  }
   await expect.poll(async () => (await operations(proposals.b1)).find((o) => o.id === added).status).toBe("accepted");
   const node = (await app.get("/graph")).nodes.find((n: any) => n.id === `${run}-e2`);
   expect(node.title).toBe(rewritten);
