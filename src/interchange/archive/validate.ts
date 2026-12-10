@@ -40,6 +40,8 @@ export interface ArchiveValidationResult {
   diagnostics: Diagnostic[];
   truncated?: boolean;
   total?: number;
+  /** The parsed records and source texts, only when `keepRecords` was asked for and the structure was sound (restore). */
+  parsed?: { records: Map<string, ArchiveRecord[]>; contents: Map<string, string> };
 }
 
 export const DEEP_CHECKS = ["history-replay", "proposal-consistency", "summaries", "historical-references"] as const;
@@ -66,11 +68,12 @@ function decode(bytes: Uint8Array): string | null {
   }
 }
 
-export async function validateArchiveFiles(files: ArchiveFiles, options: { limits?: InterchangeLimits } = {}): Promise<ArchiveValidationResult> {
+export async function validateArchiveFiles(files: ArchiveFiles, options: { limits?: InterchangeLimits; keepRecords?: boolean } = {}): Promise<ArchiveValidationResult> {
   const limits = options.limits ?? API_LIMITS;
   const out = new Collector();
   let deep = false;
   let unrun: string[] = [];
+  let kept: ArchiveValidationResult["parsed"];
   const finish = (manifest?: ArchiveManifest, counts: Record<string, number> = {}): ArchiveValidationResult => {
     const valid = out.errors === 0;
     const bounded = out.list.slice(0, limits.diagnostics);
@@ -79,6 +82,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
       level: deep && unrun.length === 0 ? "full" : "structural",
       deferred: deep ? unrun : [...DEEP_CHECKS],
       ...(manifest ? { manifest } : {}),
+      ...(valid && kept ? { parsed: kept } : {}),
       counts,
       diagnostics: bounded,
       ...(out.list.length > bounded.length ? { truncated: true, total: out.list.length } : {}),
@@ -254,6 +258,7 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
     const result = await deepValidate(parsedRecords, (d) => out.add(d), limits);
     deep = true;
     unrun = result.unrun;
+    if (options.keepRecords) kept = { records: parsedRecords, contents };
   }
   return finish(manifest, counts);
 }

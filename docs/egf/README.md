@@ -199,9 +199,61 @@ inside the archive, and the dense revision chain with its head. Only an archive 
   none); an undecided one has a draft anchor unless its target is gone. Every edge or anchor snapshot hangs on nodes that
   are part of the graph at its revision. `copiedFromTurnId` chains do not loop.
 
-A result of `valid: true, level: "full"` is a claim about the archive, not about a target database: restore (Phase B2)
+A result of `valid: true, level: "full"` is a claim about the archive, not about a target database: restore
 additionally refuses ID collisions and non-empty workspaces. When structural checks fail the deep checks are not run and
-the result reports `level: "structural"` with the unrun checks in `deferred`. Restore is not implemented yet.
+the result reports `level: "structural"` with the unrun checks in `deferred`; restore only writes an archive that is
+valid at level `full` with nothing deferred (`422 ARCHIVE_NOT_FULLY_VALIDATED` otherwise).
+
+### Restore
+
+```
+POST /api/interchange/restores?confirm=restore-into-empty-workspace   (Content-Type: application/zip, Idempotency-Key: <key>)
+GET  /api/interchange/restores/<jobId>
+GET  /api/interchange/workspace      → { namespace, origin: native|restored, restoredFrom }
+pnpm egf restore <file.egf.zip | archive directory> --db <migrated sqlite file> [--workspace default]
+                 --confirm restore-into-empty-workspace [--idempotency-key <key>]
+pnpm egf cleanup --db <sqlite file>
+```
+
+A restore writes a whole workspace, so the request must say so (`confirm`) and carry an idempotency key. The archive is
+the request body (a binary body cannot hold JSON fields, so `confirm` and the key travel beside it: query/header, or
+`--confirm`/`--idempotency-key` on the CLI). Authorization is the same Cloudflare Access gate as every other `/api/*`
+route; restore adds no machine access.
+
+**Where it can be restored.** The target workspace must be *empty*: no rows in any workspace table except an untouched
+fresh baseline revision and its `last_seen` cursor (`409 WORKSPACE_NOT_EMPTY`; reviewed import is for workspaces that
+have data). Table primary keys are global, so an archive cannot be restored into a database that holds any of its rows in
+**any** workspace, for example the database it came from (`409 ID_COLLISION`, a count only, no IDs). Restore into a
+separate database. The archive's features must have tables in the target (`422 FEATURE_UNAVAILABLE`).
+
+**How it is written.** Nothing becomes visible until the copy is verified:
+
+1. The archive is validated in full (nothing is written, and nothing is read from the database).
+2. A job row reserves the idempotency key and a private staging workspace id (`__egf_staging__:<jobId>`). Records are
+   inserted under it in guarded batches (at most 100 bound parameters per statement), in the topological order of the
+   real foreign keys; rows that reference their own table (`copiedFromTurnId`) are ordered per row. Every batch starts
+   with a guard row that fails the whole batch if the job lost its lease or changed state, and renews the lease.
+3. The staged workspace is re-exported and its `contentDigest` and per-table row counts must equal the archive's
+   (`422 RESTORE_VERIFY_FAILED` otherwise; the target was never touched).
+4. One atomic batch checks that the target is still empty and the staged copy still has the verified counts, deletes the
+   target's fresh baseline, moves the staged rows to the target (`UPDATE … SET workspace_id`), records the lineage
+   (`workspaces.origin = 'restored'`, `restored_from`) and marks the job published. If the guard fails, nothing happens.
+
+A restore that fails, or loses its lease, leaves the target as it was and its staged rows are removed. The derived
+search index (#20) is not restored: the restored workspace starts with an uninitialized index and rebuilds it.
+Restored approvals, decisions and review history are historical record; open proposals stay `pending`/`conflict` and
+need new decisions.
+
+**Idempotency and cleanup.** The same key with the same archive replays the finished job (`200`, `replayed: true`); the
+same key with a different archive (the manifest digest tells them apart, so a different namespace or head counts) is
+`422 IDEMPOTENCY_KEY_REUSED`; while a job is running it is `409 JOB_IN_PROGRESS`. A job that never finishes (a crashed
+process) keeps its staged rows and key until its lease (10 minutes, renewed by every batch) expires; any later restore
+request and `egf cleanup` then claim it, remove its staged rows in guarded chunks, and release the key. A cleaner that
+crashes is itself taken over after its lease. Publication and cleanup cannot both commit: the one that loses fails its
+guard (`409 JOB_LOST` for an owner whose job was cleaned).
+
+**Limits.** The API stages at most `restoreBatches` (400, in `GET /interchange/capabilities`) batches of up to 200 rows,
+because every batch is a database round trip; larger archives answer `413 LIMIT_EXCEEDED` and are restored with the CLI.
 
 ## Legacy `GraphExport v1`
 
@@ -217,6 +269,10 @@ stubs; and a patch.
 
 ## Known limitations of this slice
 
+- A restored workspace lists rows in ID order, not in the order the source created them; reads without an explicit
+  ordering (for example the draft nodes of a proposal) can therefore list in a different order. Diff locators sort the
+  ids they carry for this reason.
+- Production restore into the *same* database is not possible by design (global primary keys); see §10 of the spec.
 - The historical-layout fallback for nodes without a recorded hint (#8 §4.3 ghost cascade) is not on `main`; such
   nodes simply carry no `layout`.
 - `FrontierRecord` has no `createdAt`: the domain model does not carry it, so it cannot be exported faithfully. The

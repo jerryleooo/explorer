@@ -1,5 +1,6 @@
 import { LimitExceededError } from "../src/interchange/errors";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
 import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
@@ -180,8 +181,9 @@ app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env)
 app.get("/interchange/capabilities", (c) =>
   c.json({
     formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch", "archive-manifest"], features: [...SUPPORTED_FEATURES] }],
-    // Archives: export and full validation (structure, history replay, proposals, summaries). Restore and reviewed import are not available yet.
-    archive: { encodings: ["zip"], export: true, validation: "full", restore: false },
+    // Archives: export, full validation (structure, history replay, proposals, summaries) and restore into an empty workspace.
+    // Reviewed import is not available yet.
+    archive: { encodings: ["zip"], export: true, validation: "full", restore: true, restoreConfirmation: RESTORE_CONFIRMATION },
     legacy: [{ version: 1 }],
     limits: API_LIMITS,
   }),
@@ -233,6 +235,50 @@ app.post("/interchange/validate", async (c) => {
   const result = await validateArtifact(bytes, { limits: API_LIMITS });
   const body = describeValidation(result, API_LIMITS);
   return c.json(body, result.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+});
+
+/**
+ * Restore (spec §6): the `.egf.zip` is the request body; the confirmation and the idempotency key travel beside it
+ * (`?confirm=restore-into-empty-workspace`, `Idempotency-Key` header) because a binary body cannot carry JSON fields.
+ * Access (the shared `/api/*` middleware above) is the only authorization; restore adds no machine access.
+ */
+app.post("/interchange/restores", async (c) => {
+  const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (!ZIP_TYPES.has(contentType)) throw new ValidationError("send the .egf.zip archive as the request body (Content-Type: application/zip)");
+  const bytes = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
+  const read = readZip(bytes, API_LIMITS);
+  if (!read.files) {
+    const limit = read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED");
+    return c.json({ error: "the archive could not be read; nothing was written", code: read.diagnostics[0]?.code ?? "SCHEMA_INVALID", errors: read.diagnostics }, limit ? 413 : 422);
+  }
+  const result = await restoreArchive(
+    { db: c.var.db, workspaceId: c.var.access.workspaceId, limits: API_LIMITS },
+    { files: read.files, confirm: c.req.query("confirm"), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") },
+  );
+  return c.json(result, result.replayed ? 200 : 201);
+});
+
+/** The lineage of this workspace: where it came from when a restore wrote it (nothing is minted by reading). */
+app.get("/interchange/workspace", async (c) => {
+  const row = await c.var.db.first<{ namespace: string; origin: string; restored_from: string | null }>(
+    `SELECT namespace, origin, restored_from FROM workspaces WHERE workspace_id = ?`,
+    [c.var.access.workspaceId],
+  );
+  return c.json({
+    workspaceId: c.var.access.workspaceId,
+    namespace: row?.namespace ?? null,
+    origin: row?.origin ?? "native",
+    restoredFrom: row?.restored_from ? JSON.parse(row.restored_from) : null,
+  });
+});
+
+app.get("/interchange/restores/:id", async (c) => {
+  const job = await c.var.db.first<{ id: string; status: string; created_at: string; finished_at: string | null; report: string; verified_digest: string | null }>(
+    `SELECT id, status, created_at, finished_at, report, verified_digest FROM interchange_jobs WHERE id = ? AND workspace_id = ? AND kind = 'restore'`,
+    [c.req.param("id"), c.var.access.workspaceId],
+  );
+  if (!job) throw new NotFoundError("no such restore");
+  return c.json({ jobId: job.id, status: job.status, createdAt: job.created_at, finishedAt: job.finished_at, verifiedDigest: job.verified_digest, report: JSON.parse(job.report) });
 });
 
 app.get("/graph", async (c) => {

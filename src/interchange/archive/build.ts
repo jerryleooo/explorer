@@ -40,6 +40,12 @@ export interface ArchiveExportDeps {
 
 export interface ArchiveExportParams {
   deterministic?: boolean;
+  /**
+   * Read-only re-export of a restore's staged copy (spec §6.5): writes nothing (no baseline, no namespace), carries only
+   * the given features, and skips the self-validation (the archive being restored was validated; the digest comparison is
+   * the check on the copy).
+   */
+  staged?: { namespace: string; features: readonly string[] };
 }
 
 const encoder = new TextEncoder();
@@ -62,12 +68,16 @@ const TOO_LARGE = /too (large|big)|exceed|timed? ?out|result.*size|limit/i;
 export async function exportArchiveFiles(deps: ArchiveExportDeps, params: ArchiveExportParams = {}): Promise<{ files: ArchiveFiles; manifest: ArchiveManifest }> {
   const limits = deps.limits ?? API_LIMITS;
   // The first export of a workspace writes what a read cannot find: the #6 baseline revision and the lineage namespace.
-  await deps.repo.getHead();
-  await deps.namespaces.getOrCreateNamespace();
+  if (!params.staged) {
+    await deps.repo.getHead();
+    await deps.namespaces.getOrCreateNamespace();
+  }
 
   const tableRows = await deps.db.all<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table'`);
   const tables = new Set(tableRows.map((r) => r.name));
-  const { features, unavailable } = detectFeatures(tables);
+  const detected = detectFeatures(tables);
+  const features = params.staged ? detected.features.filter((f) => params.staged!.features.includes(f)) : detected.features;
+  const unavailable = detected.unavailable;
   const active = RECORD_SPECS.filter((s) => s.feature === "core" || features.includes(s.feature as (typeof ARCHIVE_FEATURES)[number]));
   const featureSet = new Set<ArchiveFeature>(["core", ...features]);
 
@@ -96,7 +106,7 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   if (mark.locks >= 0 && results[mark.locks]!.length > 0) {
     throw new ConflictError("a conversation turn is still processing; an export now could not be restored. Retry when it has finished.", "TURN_IN_PROGRESS");
   }
-  const namespace = results[mark.namespace]![0]?.namespace;
+  const namespace = params.staged ? params.staged.namespace : results[mark.namespace]![0]?.namespace;
   if (typeof namespace !== "string") throw new Error("workspace namespace is missing");
 
   const records = new Map<string, ArchiveRecord[]>();
@@ -189,7 +199,7 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   files.set(MANIFEST_PATH, manifestBytes);
 
   // Held to the same validation a reader applies: an archive that Explorer itself would reject is never produced.
-  const check = await validateArchiveFiles(files, { limits });
+  const check = params.staged ? { valid: true, diagnostics: [] as Diagnostic[] } : await validateArchiveFiles(files, { limits });
   if (!check.valid) {
     const limit = pureLimitFailure(check.diagnostics);
     if (limit) throw new LimitExceededError(limit.limit?.name ?? "archive", limit.limit?.max ?? limits.archiveUncompressedBytes, `${limit.message}; use the CLI for larger exports`);
