@@ -11,7 +11,8 @@ blocked, and how to verify it. It is not a design document.
 | 2 — turn service, `/api/conversation/*`, structural producer, fail-closed Access entry | done | AI producers are only a port (`AiProducer`); tests use fakes |
 | 3a — composer, thread, draft tray | done | structural import; Ask is disabled |
 | 3b — proposal→Diff, review bar beside the panel, refresh after decisions | done | #7 is on `main`; the Diff workspace now mounts the conversation panel (`DiffWorkspace` `conversation` prop). Browser spec `tests/e2e/conversation.review.app.spec.ts`. No new backend or migration |
-| 4 — answer contract / Q&A, context adapter | not started on `main` | #20 is merged (PR #46); work is on its own branch |
+| 4a — AI organize: `propose-graph-patch`, context adapter, existing-node ops | this PR | single-completion path against the agentaab runtime, tested with a fake runtime; never exercised against the hosted capability (not published from here) |
+| 4b — answer contract / Q&A (`answer-from-graph`), Ask UI | not started | follows 4a; the tool path (AC5) needs #21 and agentaab #1472/#1473 |
 | 5 — capability sync, AI producer through agentaab | **blocked** | needs #21 and agentaab #1472/#1473 |
 
 ## Reverse script (documentation only — there is no down migration)
