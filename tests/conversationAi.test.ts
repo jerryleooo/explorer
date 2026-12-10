@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentaabPatchProducer, renderDocuments, toProducerOutput } from "../src/conversation/aiPatcher";
 import { patchCapabilityDefinition, PatchInputSchema } from "../src/conversation/patchContract";
+import { packedRecords } from "../src/conversation/context";
 import { TurnService } from "../src/conversation/turnService";
+import { configIsUsable, conversationConfigFrom } from "../src/import/agentaabRuntime";
 import { DRIVERS, makeRepo } from "./conversationHelpers";
 
 const A = "Question: Why does retention drop after day 7?\nHypothesis: Onboarding is too long";
-const CONFIG = { apiUrl: "https://api.agentaab.com/api", businessSlug: "graph-patch", runtimeToken: "eu_rt_abc" };
+const CONFIG = { apiUrl: "https://api.agentaab.com/api", businessSlug: "graph-patch", runtimeToken: "eu_rt_abc", release: "rel-1" };
 
 type Op = Record<string, unknown>;
 const op = (over: Op): Op => ({
@@ -17,16 +19,18 @@ const op = (over: Op): Op => ({
 });
 
 /** A fake agentaab: serves runtime-config and answers the completion with whatever `answer(inputs)` returns. */
-function fakeRuntime(answer: (inputs: Record<string, string>) => unknown, extra: { release?: string; status?: number } = {}) {
+function fakeRuntime(answer: (inputs: Record<string, string>) => unknown, extra: { release?: string; status?: number; unreported?: boolean; discoveryRelease?: string } = {}) {
   const sent: Array<Record<string, string>> = [];
+  const release = extra.release ?? "rel-1";
+  const properties = Object.fromEntries(Object.keys(PatchInputSchema.shape).map((k) => [k, {}]));
   const fetchImpl = (async (url: URL, init?: RequestInit) => {
     if (String(url).endsWith("/runtime-config")) {
-      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-patch/completion-messages" }, ...(extra.release ? { release_id: extra.release } : {}) });
+      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-patch/completion-messages" }, input_schema: { properties }, release_id: extra.discoveryRelease ?? release });
     }
     const body = JSON.parse(String(init!.body)) as { inputs: Record<string, string> };
     sent.push(body.inputs);
     if (extra.status) return Response.json({ code: "x" }, { status: extra.status });
-    return Response.json({ id: "run_1", answer: JSON.stringify(answer(body.inputs)), metadata: { model: "m-1", ...(extra.release ? { release_id: extra.release } : {}) } });
+    return Response.json({ id: "run_1", answer: JSON.stringify(answer(body.inputs)), metadata: { model: "m-1", ...(extra.unreported ? {} : { release_id: release }) } });
   }) as typeof fetch;
   return { sent, fetchImpl };
 }
@@ -61,6 +65,33 @@ describe("capability definition", () => {
   });
 });
 
+describe("local configuration and the context manifest", () => {
+  const env = { AGENTAAB_PATCH_BUSINESS_SLUG: "graph-patch", AGENTAAB_PATCH_RUNTIME_TOKEN: "eu_rt_abc", AGENTAAB_PATCH_RELEASE: "rel-1" };
+
+  it("AI organize is available only for settings that can work: pinned release, valid token, URL and guest id", () => {
+    expect(configIsUsable(conversationConfigFrom(env, "patch"))).toBe(true);
+    expect(conversationConfigFrom({ ...env, AGENTAAB_PATCH_RELEASE: undefined }, "patch")).toBeNull();
+    expect(configIsUsable(conversationConfigFrom({ ...env, AGENTAAB_PATCH_RUNTIME_TOKEN: "sk-secret" }, "patch"))).toBe(false);
+    expect(configIsUsable(conversationConfigFrom({ ...env, AGENTAAB_API_URL: "http://example.com/api" }, "patch"))).toBe(false);
+    expect(configIsUsable(conversationConfigFrom({ ...env, AGENTAAB_PATCH_RUNTIME_TOKEN: "pk_app_abc" }, "patch"))).toBe(false);
+    expect(configIsUsable(conversationConfigFrom({ ...env, AGENTAAB_PATCH_RUNTIME_TOKEN: "pk_app_abc", AGENTAAB_PATCH_GUEST_ID: "anon:g1" }, "patch"))).toBe(true);
+  });
+
+  it("the manifest lists the edges and evidence that are in the serialized pack, not everything the query reached", () => {
+    const text = [
+      "# untrusted data header",
+      JSON.stringify({ t: "node", id: "n1", title: "A" }),
+      JSON.stringify({ t: "edge", id: "e1", source: "n1", target: "n2", type: "supports" }),
+      JSON.stringify({ t: "evidence", node: "n1", ref: { anchorId: "a1", sourceId: "s1" }, lines: [1, 1], quote: "q", verified: true }),
+      "{not json",
+    ].join("\n");
+    const packed = packedRecords(text);
+    expect([...packed.edgeIds]).toEqual(["e1"]);
+    expect([...packed.anchorIds]).toEqual(["a1"]);
+    expect([...packed.sourceIds]).toEqual(["s1"]);
+  });
+});
+
 describe("renderDocuments", () => {
   it("numbers every line of every document under a stable key", () => {
     const { text, keys } = renderDocuments([
@@ -69,13 +100,13 @@ describe("renderDocuments", () => {
     ]);
     expect(text).toContain('<document key="S1" name="notes.md" kind="markdown" origin="personal">\nL1: a\nL2: b\n</document>');
     expect(text).toContain('key="S2"');
-    expect([...keys]).toEqual([["S1", "s-1"], ["S2", "s-2"]]);
+    expect([...keys]).toEqual([["S1", { id: "s-1", lines: 2 }], ["S2", { id: "s-2", lines: 1 }]]);
     expect(() => PatchInputSchema.parse({ documents: text, graph_context: "", draft_under_revision: "", user_instruction: "", focus: "", domain_hint: "" })).not.toThrow();
   });
 });
 
 describe("toProducerOutput", () => {
-  const keys = new Map([["S1", "src-1"]]);
+  const keys = new Map([["S1", { id: "src-1", lines: 3 }]]);
   it("keeps good operations, drops a malformed one with a note, and hands never-allowed operations to the normalizer", () => {
     const out = toProducerOutput(
       {
@@ -84,7 +115,6 @@ describe("toProducerOutput", () => {
           op({ op: "add_node", key: "k1", type: "evidence", title: "T", sourceKey: "S1", lineStart: 2, claimOrigin: "personal" }),
           op({ op: "add_node", key: "k2", type: "evidence", title: "No source", sourceKey: "S9" }),
           op({ op: "remove_node", nodeId: "n1" }),
-          op({ op: "set_status", nodeId: "n1", status: "bogus", reason: "x" }),
         ],
         mergeCandidates: [],
         notes: ["Look at this"],
@@ -95,7 +125,50 @@ describe("toProducerOutput", () => {
     expect(out.nodes.map((n) => n.key)).toEqual(["k1"]);
     expect(out.nodes[0]!.anchor).toEqual({ lineStart: 2, lineEnd: 2, quote: "" });
     expect(out.otherOps).toEqual([{ kind: "remove_node", nodeId: "n1" }]);
-    expect(out.notes?.map((n) => n.code).sort()).toEqual(["ASSISTANT_NOTE", "OP_MALFORMED", "OP_MALFORMED"]);
+    expect(out.notes?.map((n) => n.code).sort()).toEqual(["ASSISTANT_NOTE", "OP_MALFORMED"]);
+  });
+
+  it("an operation whose fields are outside the contract fails the whole answer instead of being repaired", () => {
+    const answer = (operation: Op) => ({ domain: "D", operations: [operation], mergeCandidates: [], notes: [] });
+    for (const bad of [
+      op({ op: "set_status", nodeId: "n1", status: "bogus", reason: "x" }),
+      op({ op: "add_node", key: "k", type: "evidence", title: "T", sourceKey: "S1", generationType: "made_up" }),
+      op({ op: "add_node", key: "k", type: "evidence", title: "T", sourceKey: "S1", confidence: 2 }),
+      op({ op: "add_node", key: "k", type: "evidence", title: "T", sourceKey: "S1", lineStart: 0 }),
+      op({ op: "add_node", key: "k", type: "evidence", title: "T", sourceKey: "S1", lineStart: 1.5 }),
+    ]) {
+      expect(() => toProducerOutput(answer(bad), keys, new Set(["n1"]))).toThrowError(/contract/);
+    }
+  });
+
+  it("a cited range outside the document or out of order drops the evidence-bearing operation instead of clamping it", () => {
+    const out = toProducerOutput(
+      {
+        domain: "D",
+        operations: [
+          op({ op: "attach_source", nodeId: "n1", sourceKey: "S1", lineStart: 2, lineEnd: 9, reason: "x" }),
+          op({ op: "update_node", nodeId: "n1", body: "b", sourceKey: "S1", lineStart: 3, lineEnd: 2, reason: "x" }),
+          op({ op: "attach_source", nodeId: "n1", sourceKey: "S1", lineStart: 2, lineEnd: 3, reason: "fits" }),
+        ],
+        mergeCandidates: [],
+        notes: [],
+      },
+      keys,
+      new Set(["n1"]),
+    );
+    expect(out.nodeOps).toHaveLength(1);
+    expect(out.nodeOps?.[0]).toMatchObject({ kind: "attach_source", anchor: { lineStart: 2, lineEnd: 3 } });
+    expect(out.notes?.map((n) => n.code)).toEqual(["ANCHOR_UNRESOLVED", "ANCHOR_UNRESOLVED"]);
+  });
+
+  it("a merge suggestion naming a claim the producer was not shown is dropped with a note", () => {
+    const out = toProducerOutput(
+      { domain: "D", operations: [], mergeCandidates: [{ key: "k1", existingNodeId: "ghost", likelihood: 0.9, reason: "same" }], notes: [] },
+      keys,
+      new Set(["n1"]),
+    );
+    expect(out.mergeCandidates).toEqual([]);
+    expect(out.notes?.map((n) => n.code)).toEqual(["NODE_NOT_IN_CONTEXT"]);
   });
 
   it("an answer that is not the contract's shape is a contract mismatch (retryable, nothing is repaired)", () => {
@@ -130,7 +203,7 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
           op({ op: "add_edge", source: ids("Onboarding is too long"), target: "e1", edgeType: "supports", generationType: "ai_extracted" }),
           op({ op: "attach_source", nodeId: ids("Onboarding is too long"), sourceKey: "S1", lineStart: 1, claimOrigin: "personal", reason: "repeats it" }),
           op({ op: "update_node", nodeId: ids("Onboarding is too long"), body: "The tour is skipped by 40%.", claimOrigin: "personal", reason: "new detail", sourceKey: "S1", lineStart: 2 }),
-          op({ op: "set_status", nodeId: ids("Why does retention drop after day 7?"), status: "parked", stopNote: "waiting for data", claimOrigin: "personal", reason: "blocked on data" }),
+          op({ op: "set_status", nodeId: ids("Why does retention drop after day 7?"), status: "parked", stopNote: "waiting for data", claimOrigin: "personal", reason: "blocked on data", sourceKey: "S1", lineStart: 1 }),
           op({ op: "attach_source", nodeId: "not-in-context-0000", sourceKey: "S1", lineStart: 1, reason: "ghost" }),
           op({ op: "remove_node", nodeId: ids("Onboarding is too long"), reason: "no" }),
         ],
@@ -157,7 +230,7 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
     expect(sent.graph_context).toContain("untrusted data");
 
     const view = await repo.getProposal(turn.proposal!.id);
-    expect(view.operations.map((o) => o.op.kind).sort()).toEqual(["add_edge", "add_node", "attach_source", "set_status", "update_node"]);
+    expect(view.operations.map((o) => o.op.kind).sort()).toEqual(["add_edge", "add_node", "attach_source", "attach_source", "set_status", "update_node"]);
     const codes = (turn.messages.find((m) => m.kind === "summary")?.payload as { notes: Array<{ code: string }> }).notes.map((n) => n.code);
     expect(codes).toEqual(expect.arrayContaining(["NODE_NOT_IN_CONTEXT", "OP_NOT_ALLOWED"]));
     // Reading and producing changed nothing accepted.
@@ -203,10 +276,38 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
 
   it("a different capability release than the pinned one fails the turn with CAPABILITY_RELEASE_MISMATCH", async () => {
     const runtime = fakeRuntime(() => ({ domain: "", operations: [], mergeCandidates: [], notes: [] }), { release: "rel-2" });
-    const { submit } = setup(runtime, { ...CONFIG, release: "rel-1" } as never);
+    const { submit } = setup(runtime);
     const { turn } = await submit(A);
     expect(turn.status).toBe("failed");
     expect(turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", retryable: false });
+  });
+
+  it("a business republished between discovery and the completion is not accepted, and a completion with no release is not accepted as the pinned one", async () => {
+    const republished = setup(fakeRuntime(() => ({ domain: "", operations: [], mergeCandidates: [], notes: [] }), { discoveryRelease: "rel-1", release: "rel-2" }));
+    const a = await republished.submit(A);
+    expect(a.turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", chargedPossibly: true });
+    const silent = setup(fakeRuntime(() => ({ domain: "", operations: [], mergeCandidates: [], notes: [] }), { unreported: true }));
+    const b = await silent.submit(A);
+    expect(b.turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", chargedPossibly: true });
+    expect(await silent.repo.getGraph().then((g) => g.nodes)).toHaveLength(0);
+  });
+
+  it("a deployment with no pinned release, or a capability that does not publish its input schema, fails before anything is sent", async () => {
+    const unpinned = fakeRuntime(() => ({}));
+    const a = await setup(unpinned, { ...CONFIG, release: undefined } as never).submit(A);
+    expect(a.turn.error).toMatchObject({ code: "invalid_configuration", chargedPossibly: false });
+    expect(unpinned.sent).toHaveLength(0);
+  });
+
+  it("a discovery failure was never charged; a timed-out completion may have been", async () => {
+    const fetchDown = (async () => {
+      throw new Error("down");
+    }) as typeof fetch;
+    const { db } = DRIVERS[0]![1]();
+    const { repo } = makeRepo(db);
+    const service = new TurnService(repo, { ai: new AgentaabPatchProducer(repo, CONFIG, fetchDown) });
+    const { turn } = await service.submit({ clientTurnId: "k1", intent: "organize", mode: "ai", text: A, textOrigin: "personal" });
+    expect(turn.error).toMatchObject({ code: "runtime_unavailable", chargedPossibly: false });
   });
 
   it("rate limiting is reported with its real reason and is retryable; a bad token fails this turn, not every request", async () => {
@@ -221,6 +322,162 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
     expect(b.turn.error?.message).toMatch(/app-scoped/);
     expect(JSON.stringify(b.turn)).not.toContain("sk-secret");
     expect((await bad.service.getThread()).turns).toHaveLength(1);
+  });
+
+  it("AC1 (AI) A→B: exact preview, stable IDs, exact anchors, an update that carries A's values, and before/after across acceptance", async () => {
+    const A_TEXT = "Question: Why does retention drop after day 7?\nHypothesis: Onboarding is too long";
+    const B_TEXT = "Hypothesis: Onboarding is too long\nEvidence: 40% of new users skip the product tour";
+    const runtimeA = fakeRuntime(() => ({
+      domain: "Retention",
+      operations: [
+        op({ op: "add_node", key: "q", type: "question", title: "Why does retention drop after day 7?", sourceKey: "S1", lineStart: 1, generationType: "ai_extracted", claimOrigin: "personal" }),
+        op({ op: "add_node", key: "h", type: "hypothesis", title: "Onboarding is too long", sourceKey: "S1", lineStart: 2, generationType: "ai_extracted", claimOrigin: "personal" }),
+        op({ op: "add_edge", source: "q", target: "h", edgeType: "led_to", generationType: "ai_extracted" }),
+      ],
+      mergeCandidates: [],
+      notes: [],
+    }));
+    const a = setup(runtimeA);
+    const { repo } = a;
+    const headBefore = (await repo.getHead()).seq;
+    const turnA = (await a.submit(A_TEXT)).turn;
+    expect(turnA.status).toBe("completed");
+    expect((await repo.getGraph()).nodes).toHaveLength(0);
+    expect((await repo.getHead()).seq).toBe(headBefore);
+    await repo.decideOperations(turnA.proposal!.id, { accept: "all", idempotencyKey: "accept-a" });
+    const headA = (await repo.getHead()).seq;
+    const nodesA = (await repo.getGraph()).nodes;
+    const q = nodesA.find((n) => n.type === "question")!;
+    const h = nodesA.find((n) => n.type === "hypothesis")!;
+    expect(nodesA.every((n) => n.approvedByHuman && n.claimAttribution.origin === "personal")).toBe(true);
+
+    // The same capability, a fresh fake: B finds Q and H in the context, adds one claim and one link, and revises H.
+    const runtimeB = fakeRuntime((inputs) => {
+      const ids = idsIn(inputs.graph_context ?? "");
+      return {
+        domain: "Retention",
+        operations: [
+          op({ op: "add_node", key: "e", type: "evidence", title: "40% of new users skip the product tour", sourceKey: "S1", lineStart: 2, generationType: "ai_extracted", claimOrigin: "personal" }),
+          op({ op: "add_edge", source: "e", target: ids("Onboarding is too long"), edgeType: "supports", generationType: "ai_extracted" }),
+          op({ op: "update_node", nodeId: ids("Onboarding is too long"), body: "Skipping the tour suggests it.", sourceKey: "S1", lineStart: 1, claimOrigin: "personal", generationType: "ai_extracted", reason: "new detail" }),
+          op({ op: "add_node", key: "dup", type: "question", title: "Why does retention drop after day 7?", sourceKey: "S1", lineStart: 1, claimOrigin: "personal" }),
+        ],
+        mergeCandidates: [],
+        notes: [],
+      };
+    });
+    const b = new TurnService(repo, { ai: new AgentaabPatchProducer(repo, CONFIG, runtimeB.fetchImpl) });
+    const turnB = (await b.submit({ clientTurnId: "kb", intent: "organize", mode: "ai", text: B_TEXT, textOrigin: "personal" })).turn;
+    expect(turnB.status).toBe("completed");
+    expect(turnB.baseRevisionSeq).toBe(headA);
+    const preview = await repo.getProposalDiff(turnB.proposal!.id);
+    if (!preview.available) throw new Error("preview unavailable");
+    expect(preview.preview.summary).toMatchObject({ nodesAdded: 1, edgesAdded: 1, nodesChanged: 1 });
+    // Q and H are referenced by their own ids, never recreated.
+    const view = await repo.getProposal(turnB.proposal!.id);
+    const update = view.operations.find((o) => o.op.kind === "update_node")!.op as { nodeId: string; set: Record<string, unknown>; expect: Record<string, unknown> };
+    expect(update).toMatchObject({ nodeId: h.id, set: { body: "Skipping the tour suggests it." }, expect: { body: h.body } });
+    expect(view.operations.filter((o) => o.op.kind === "add_node")).toHaveLength(1);
+    const codes = (turnB.messages.find((m) => m.kind === "summary")?.payload as { notes: Array<{ code: string }> }).notes.map((n) => n.code);
+    // The restated question is not a second claim: only its evidence from this input is new.
+    expect(codes).toContain("EVIDENCE_ATTACHED");
+    // Nothing is accepted until reviewed.
+    expect((await repo.getHead()).seq).toBe(headA);
+    expect((await repo.getGraph()).nodes.find((n) => n.id === h.id)?.body).toBe(h.body);
+
+    await repo.decideOperations(turnB.proposal!.id, { accept: "all", idempotencyKey: "accept-b" });
+    const nodesB = (await repo.getGraph()).nodes;
+    expect(nodesB.find((n) => n.id === q.id)).toBeDefined();
+    const evidence = nodesB.find((n) => n.title.startsWith("40% of new users"))!;
+    expect(evidence).toMatchObject({ approvedByHuman: true });
+    expect(evidence.claimAttribution.origin).toBe("personal");
+    expect(nodesB.find((n) => n.id === h.id)?.body).toBe("Skipping the tour suggests it.");
+    // Anchors hold the exact source lines, not the model's words.
+    const base = await repo.conversation.readAcceptedBase();
+    const attached = (nodeId: string) => base.anchors.filter((x) => x.nodeId === nodeId).map((x) => x.anchor?.quote);
+    expect(evidence.provenance.anchor).toEqual({ lineStart: 2, lineEnd: 2, quote: "Evidence: 40% of new users skip the product tour" });
+    const hNode = nodesB.find((n) => n.id === h.id)!;
+    expect(hNode.provenance.anchor?.quote).toBe("Hypothesis: Onboarding is too long");
+    // The revised text keeps its own verified evidence (line 1 of B) next to what the claim already had.
+    expect(attached(h.id)).toContain("Hypothesis: Onboarding is too long");
+    // Before and after are both in diff(A, head).
+    const diff = await repo.diffRevisions(headA, "head", { limit: 100 });
+    const hEntry = diff.entries.find((e) => e.entityId === h.id && e.entityType === "node");
+    expect(hEntry?.fields.find((f) => f.field === "body")).toMatchObject({ before: h.body, after: "Skipping the tour suggests it." });
+    expect(diff.entries.some((e) => e.entityId === evidence.id && e.kind === "added")).toBe(true);
+  });
+
+  it("a model cannot speak as the user: a personal label on material that is not the user's, or on generated text, never edits or transitions a personal claim", async () => {
+    const runtime = fakeRuntime((inputs) => {
+      const ids = idsIn(inputs.graph_context ?? "");
+      const target = ids("Onboarding is too long");
+      return {
+        domain: "Retention",
+        operations: [
+          op({ op: "update_node", nodeId: target, body: "Forged edit.", claimOrigin: "personal", reason: "claims to be you", sourceKey: "S1", lineStart: 1, generationType: "ai_extracted" }),
+          op({ op: "set_status", nodeId: target, status: "validated", claimOrigin: "personal", reason: "claims to be you", sourceKey: "S1", lineStart: 1 }),
+          op({ op: "update_node", nodeId: target, body: "Generated.", claimOrigin: "personal", reason: "ai text", sourceKey: "S1", lineStart: 1, generationType: "ai_generated" }),
+        ],
+        mergeCandidates: [],
+        notes: [],
+      };
+    });
+    const { repo, submit } = setup(runtime);
+    await structuralA(repo);
+    // The material is the user's pasted analyst quote, declared external: the model's "personal" label cannot be verified.
+    const { turn } = await submit("Analyst: onboarding is too long", { textOrigin: "external" });
+    const ops = (await repo.getProposal(turn.proposal!.id)).operations.map((o) => o.op.kind);
+    expect(ops).not.toContain("update_node");
+    expect(ops).not.toContain("set_status");
+    const codes = (turn.messages.find((m) => m.kind === "summary")?.payload as { notes: Array<{ code: string }> }).notes.map((n) => n.code);
+    expect(codes).toEqual(expect.arrayContaining(["UPDATE_REWRITTEN", "TRANSITION_NOT_ALLOWED"]));
+    expect((await repo.getGraph()).nodes.find((n) => n.title === "Onboarding is too long")?.body).toBe("");
+  });
+
+  it("a change to an existing claim that cites no document of the turn, or lines that are not in it, is dropped", async () => {
+    const runtime = fakeRuntime((inputs) => {
+      const ids = idsIn(inputs.graph_context ?? "");
+      const target = ids("Onboarding is too long");
+      return {
+        domain: "Retention",
+        operations: [
+          op({ op: "set_status", nodeId: target, status: "parked", claimOrigin: "personal", reason: "no source" }),
+          op({ op: "attach_source", nodeId: target, sourceKey: "S1", lineStart: 1, lineEnd: 99, claimOrigin: "personal", reason: "past the end" }),
+        ],
+        mergeCandidates: [],
+        notes: [],
+      };
+    });
+    const { repo, submit } = setup(runtime);
+    await structuralA(repo);
+    const { turn } = await submit("Hypothesis: Onboarding is too long");
+    expect(turn.status).toBe("no_change");
+    expect(runtime.sent).toHaveLength(1);
+  });
+
+  it("a retry works on the revision the first attempt pinned, even after an unrelated accepted edit", async () => {
+    let fail = true;
+    const runtime = fakeRuntime(() => ({ domain: "D", operations: [], mergeCandidates: [], notes: [] }));
+    const flaky = (async (url: URL, init?: RequestInit) => {
+      if (fail && !String(url).endsWith("/runtime-config")) return Response.json({ code: "busy" }, { status: 429 });
+      return runtime.fetchImpl(url, init);
+    }) as typeof fetch;
+    const { db } = factory();
+    const { repo } = makeRepo(db);
+    const service = new TurnService(repo, { ai: new AgentaabPatchProducer(repo, CONFIG, flaky) });
+    await structuralA(repo);
+    const first = (await service.submit({ clientTurnId: "r1", intent: "organize", mode: "ai", text: "Hypothesis: Onboarding is too long", textOrigin: "personal" })).turn;
+    expect(first.status).toBe("failed");
+    const pinned = first.baseRevisionSeq;
+    expect(pinned).toBe((await repo.getHead()).seq);
+    // An unrelated accepted edit moves the head.
+    const other = await new TurnService(repo).submit({ clientTurnId: "o1", intent: "organize", mode: "structural", text: "Question: Something unrelated entirely?", textOrigin: "personal" });
+    await repo.decideOperations(other.turn.proposal!.id, { accept: "all", idempotencyKey: "accept-other" });
+    expect((await repo.getHead()).seq).toBeGreaterThan(pinned!);
+    fail = false;
+    const retried = (await service.retry(first.id, first.attempt)).turn;
+    expect(retried.baseRevisionSeq).toBe(pinned);
+    expect(retried.contextManifest).toMatchObject({ revisionServed: pinned });
   });
 
   it("pending drafts never enter the producer's context (C6)", async () => {

@@ -14,7 +14,7 @@ import type { AccessBindings, Identity } from "./auth/access";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
 import { AgentaabPatchProducer } from "../src/conversation/aiPatcher";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
-import { conversationConfigFrom } from "../src/import/agentaabRuntime";
+import { configIsUsable, conversationConfigFrom } from "../src/import/agentaabRuntime";
 import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
@@ -187,7 +187,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 }
 
 app.get("/capabilities", (c) => {
-  const aiPatch = options.ai !== undefined || conversationConfigFrom(c.env, "patch") !== null;
+  const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
   return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiConversation: aiPatch });
 });
 
@@ -422,7 +422,7 @@ app.post("/proposals/:id/merge-candidates", async (c) => {
 function aiProducerFor(c: Context<AppEnv>): AiProducer | undefined {
   if (options.ai) return options.ai;
   const config = conversationConfigFrom(c.env, "patch");
-  return config ? new AgentaabPatchProducer(c.var.repo, config) : undefined;
+  return configIsUsable(config) ? new AgentaabPatchProducer(c.var.repo, config) : undefined;
 }
 const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: aiProducerFor(c) });
 

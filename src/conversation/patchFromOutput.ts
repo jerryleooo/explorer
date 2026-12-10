@@ -13,6 +13,7 @@ import type {
   NodeSourceAnchor,
   NodeStatus,
   SourceAnchor,
+  SourceOrigin,
 } from "../domain/types";
 import { EDGE_TYPES, NODE_TYPES } from "../domain/types";
 import { resolveAnchor, sanitizeClaimAttribution, sourceLines } from "../import/extraction";
@@ -38,24 +39,26 @@ export interface ProducerEdge {
   generationType: GenerationType;
 }
 
+/** Where a change to an existing claim is grounded: the turn source it cites, and the voice the producer says it came from. */
+interface OpGrounding {
+  reason: string;
+  claimAttribution: ClaimAttribution;
+  sourceId?: string;
+  anchor?: SourceAnchor | null;
+}
+
 /** An operation on an existing accepted node (AI producers only; §4.3). */
 export type ProducerNodeOp =
-  | {
+  | ({
       kind: "update_node";
       nodeId: string;
       set: { title?: string; body?: string; type?: ExplorationNode["type"]; confidence?: number | null };
-      reason: string;
-      /** Who the producer says expressed the revised claim; decides between an update and an attributed new claim. */
-      claimAttribution: ClaimAttribution;
-      /** Where the revised claim is grounded, used when the update becomes a new attributed claim. */
-      sourceId?: string;
-      anchor?: SourceAnchor | null;
       generationType: GenerationType;
-    }
-  | { kind: "attach_source"; nodeId: string; sourceId: string; anchor: SourceAnchor | null; claimAttribution: ClaimAttribution; reason: string }
-  | { kind: "set_status"; nodeId: string; status: NodeStatus; stopNote: string | null; reason: string; claimAttribution: ClaimAttribution }
-  | { kind: "set_frontier"; nodeId: string; frontier: { nextAction: string | null; potential: Level | null; uncertainty: Level | null }; reason: string; claimAttribution: ClaimAttribution }
-  | { kind: "clear_frontier"; nodeId: string; reason: string; claimAttribution: ClaimAttribution };
+    } & OpGrounding)
+  | { kind: "attach_source"; nodeId: string; sourceId: string; anchor: SourceAnchor | null; claimAttribution: ClaimAttribution; reason: string; generationType?: GenerationType }
+  | (OpGrounding & { kind: "set_status"; nodeId: string; status: NodeStatus; stopNote: string | null })
+  | (OpGrounding & { kind: "set_frontier"; nodeId: string; frontier: { nextAction: string | null; potential: Level | null; uncertainty: Level | null } })
+  | (OpGrounding & { kind: "clear_frontier"; nodeId: string });
 
 /** What any producer hands back: the structural importer, or the AI capability (slice 4). */
 export interface ProducerOutput {
@@ -79,6 +82,8 @@ export interface ProducerOutput {
 export interface TurnSourceFacts {
   id: string;
   name: string;
+  /** Whose thinking the source is, as the user declared it; the only basis for a producer's claim to speak as the user. */
+  origin: SourceOrigin;
   content: string;
   hash: string;
 }
@@ -112,6 +117,15 @@ const OPS_NEVER_ALLOWED = new Set(["remove_node", "remove_edge", "merge_nodes", 
 
 function sameAttribution(a: Pick<ClaimAttribution, "origin" | "speaker">, b: Pick<ClaimAttribution, "origin" | "speaker">): boolean {
   return a.origin === b.origin && (a.speaker ?? null) === (b.speaker ?? null);
+}
+
+/**
+ * The voice a producer's output can really speak in. A producer may claim "personal" only when the source it cites is the
+ * user's own; otherwise the claim is downgraded to unknown. A generated claim is never personal (sanitized by generation type).
+ */
+function verifiedVoice(claimed: Partial<ClaimAttribution> | null | undefined, source: TurnSourceFacts, generationType: GenerationType): ClaimAttribution {
+  const voice = sanitizeClaimAttribution(claimed, generationType);
+  return voice.origin === "personal" && source.origin !== "personal" ? { ...voice, origin: "unknown" } : voice;
 }
 
 const sameAnchor = (a: SourceAnchor | null | undefined, b: SourceAnchor | null | undefined): boolean =>
@@ -181,7 +195,7 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
       return;
     }
     const generationType = raw.generationType;
-    const claimAttribution = sanitizeClaimAttribution(raw.claimAttribution, generationType);
+    const claimAttribution = output.allowedNodeIds ? verifiedVoice(raw.claimAttribution, source, generationType) : sanitizeClaimAttribution(raw.claimAttribution, generationType);
     const anchor = raw.anchor ? resolveAnchor(raw.anchor, sourceLines(source.content)) : null;
     if (raw.anchor && !anchor) notes.push({ code: "ANCHOR_UNRESOLVED", op: index, message: `The quote for "${title}" could not be found in ${source.name}; the claim was kept without a line reference.` });
     const incoming = {
@@ -268,28 +282,38 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
     }
     return node;
   };
+  const unresolved = (op: ProducerNodeOp, index: number, node: ExplorationNode, source: TurnSourceFacts, name: string): SourceAnchor | null | "invalid" => {
+    if (!op.anchor) return null;
+    const anchor = resolveAnchor(op.anchor, sourceLines(source.content));
+    if (anchor) return anchor;
+    notes.push({ code: "ANCHOR_UNRESOLVED", op: index, nodeId: node.id, message: `A proposed ${name} on "${node.title}" was dropped: the lines it cites are not in ${source.name}.` });
+    return "invalid";
+  };
   (output.nodeOps ?? []).forEach((op, index) => {
     const node = unusable(op, index);
     if (!node) return;
     const title = node.title;
+    const what = op.kind.replace("_", " ");
+    // Every change to an existing claim is grounded in a document of this turn: the voice is verified against it.
+    const source = op.sourceId ? ctx.sources.get(op.sourceId) : undefined;
+    if (!source) {
+      notes.push({ code: "OP_UNGROUNDED", op: index, nodeId: node.id, message: `A proposed ${what} on "${title}" was dropped: it cites no document of this turn.` });
+      return;
+    }
+    const anchor = unresolved(op, index, node, source, what);
+    if (anchor === "invalid") return;
+    const generationType: GenerationType = op.kind === "update_node" || op.kind === "attach_source" ? op.generationType ?? "ai_extracted" : "ai_extracted";
+    const producing = verifiedVoice(op.claimAttribution, source, generationType);
+
     if (op.kind === "attach_source") {
-      const source = ctx.sources.get(op.sourceId);
-      if (!source) {
-        notes.push({ code: "ATTACH_DROPPED", op: index, nodeId: node.id, message: "A proposed evidence attachment was dropped: it cites a source that is not part of this turn." });
-        return;
-      }
-      const anchor = op.anchor ? resolveAnchor(op.anchor, sourceLines(source.content)) : null;
-      if (op.anchor && !anchor) notes.push({ code: "ANCHOR_UNRESOLVED", op: index, nodeId: node.id, message: `The quote for the evidence on "${title}" could not be found in ${source.name}; it was attached without a line reference.` });
-      const attribution = sanitizeClaimAttribution(op.claimAttribution, "ai_extracted");
-      if (evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution })) {
+      if (evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution: producing })) {
         notes.push({ code: "ALREADY_ACCEPTED", op: index, nodeId: node.id, message: `"${title}" already has this evidence.` });
         return;
       }
-      operations.push({ opId: ctx.newId(), kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: attribution });
+      operations.push({ opId: ctx.newId(), kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: producing });
       return;
     }
-    const producing = sanitizeClaimAttribution(op.claimAttribution, "ai_extracted");
-    const sameVoice = node.claimAttribution.origin !== "personal" || sameAttribution(node.claimAttribution, producing);
+    const sameVoice = sameAttribution(node.claimAttribution, producing);
     if (op.kind === "update_node") {
       const set: Partial<Pick<ExplorationNode, "title" | "body" | "type" | "confidence">> = {};
       const expect: Partial<Pick<ExplorationNode, "title" | "body" | "type" | "confidence">> = {};
@@ -304,14 +328,9 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
         notes.push({ code: "ALREADY_CURRENT", op: index, nodeId: node.id, message: `"${title}" already says this; no update was proposed.` });
         return;
       }
-      if (!sameVoice || !sameAttribution(node.claimAttribution, producing)) {
-        // §4.3: never overwrite another perspective. The revision becomes its own attributed claim, linked to the original.
-        const source = op.sourceId ? ctx.sources.get(op.sourceId) : undefined;
-        if (!source) {
-          notes.push({ code: "UPDATE_DROPPED", op: index, nodeId: node.id, message: `A proposed change to "${title}" was dropped: it came from a different voice and has no source to attribute it to.` });
-          return;
-        }
-        const anchor = op.anchor ? resolveAnchor(op.anchor, sourceLines(source.content)) : null;
+      if (!sameVoice || generationType === "ai_generated") {
+        // §4.3: never overwrite another perspective, and a generated rewrite is never an edit of a human claim. The revision
+        // becomes its own attributed claim, linked to the original.
         const nodeId = ctx.newId();
         const opId = ctx.newId();
         draftOpByNodeId.set(nodeId, opId);
@@ -326,21 +345,25 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
             body: set.body ?? node.body,
             domain: ctx.domain,
             confidence: set.confidence ?? node.confidence,
-            generationType: op.generationType,
+            generationType,
             anchor,
             claimAttribution: producing,
             frontier: null,
           },
         });
-        operations.push({ opId: ctx.newId(), kind: "add_edge", edge: { id: ctx.newId(), sourceId: nodeId, targetId: node.id, type: "contradicts", generationType: op.generationType }, dependsOn: [opId] });
+        operations.push({ opId: ctx.newId(), kind: "add_edge", edge: { id: ctx.newId(), sourceId: nodeId, targetId: node.id, type: "contradicts", generationType }, dependsOn: [opId] });
         notes.push({ code: "UPDATE_REWRITTEN", op: index, nodeId: node.id, message: `"${title}" was expressed by someone else, so the change is proposed as a separate attributed claim linked to it instead of an edit.` });
         return;
       }
       operations.push({ opId: ctx.newId(), kind: "update_node", nodeId: node.id, set, expect });
+      // The revised text keeps its own verified evidence, next to what the claim already had.
+      if (!evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution: producing })) {
+        operations.push({ opId: ctx.newId(), kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: producing });
+      }
       return;
     }
     if (!sameVoice) {
-      notes.push({ code: "TRANSITION_NOT_ALLOWED", op: index, nodeId: node.id, message: `A proposed ${op.kind.replace("_", " ")} on your own claim "${title}" was dropped: it did not come from you.` });
+      notes.push({ code: "TRANSITION_NOT_ALLOWED", op: index, nodeId: node.id, message: `A proposed ${what} on "${title}" was dropped: it did not come from the same voice as the claim.` });
       return;
     }
     if (op.kind === "set_status") {

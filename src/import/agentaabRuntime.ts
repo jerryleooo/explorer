@@ -59,6 +59,17 @@ export function agentaabConfigFrom(env: Env): AgentaabConfig | null {
 
 export type ConversationCapability = "patch" | "answer";
 
+/** Whether the local settings can ever work: the same checks the client constructor makes, without any network call. */
+export function configIsUsable(config: AgentaabConfig | null): config is AgentaabConfig {
+  if (!config) return false;
+  try {
+    new AgentaabRuntimeClient(config);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Settings for one conversation capability. The per-capability business slug is required (there is no fallback to the
  * extraction business); token, guest id and API URL default to the shared `AGENTAAB_*` values (§6). The values are
@@ -83,6 +94,9 @@ export function conversationConfigFrom(
   if (!slug || !token) return null;
   const guest = env[`${prefix}GUEST_ID` as keyof typeof env] || env.AGENTAAB_GUEST_ID;
   const release = env[`${prefix}RELEASE` as keyof typeof env];
+  // A conversation capability is always pinned to a Capability Release: an unpinned deployment would record whatever
+  // happens to be published as the producer of a proposal.
+  if (!release) return null;
   return {
     apiUrl: env.AGENTAAB_API_URL || "https://api.agentaab.com/api",
     businessSlug: slug,

@@ -4,6 +4,7 @@ import { hashSourceContent } from "../import/extractionToPatch";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { ConversationError, ProducerError } from "./errors";
 import { patchFromOutput, type ProducerOutput, type TurnSourceFacts } from "./patchFromOutput";
+import { UnprocessableError } from "../domain/repository";
 import type { TurnSource } from "./repository";
 import { STRUCTURAL_INFO, StructuralPatcher } from "./structuralPatcher";
 import { buildOutcomeMessage } from "./summary";
@@ -262,6 +263,12 @@ export class TurnService {
     if (err instanceof ConversationError) {
       return { code: err.code, message: err.message, retryable: false, chargedPossibly: turn.mode === "ai", ...(err.details ? { details: err.details } : {}) };
     }
+    if (err instanceof UnprocessableError && err.code === "INVALID_PATCH") {
+      // The producer's final artifact did not make a valid patch: for the AI that is a contract mismatch, and a retry may succeed.
+      return turn.mode === "ai"
+        ? { code: "report_contract_mismatch", message: "The AI service returned a patch that could not be applied. Nothing was saved; you can retry.", retryable: true, chargedPossibly: true }
+        : { code: "PATCH_INVALID", message: err.message, retryable: false, chargedPossibly: false };
+    }
     console.error(err);
     const message = err instanceof Error ? err.message : "unexpected error";
     const invalid = /invalid patch|INVALID_PATCH/i.test(message);
@@ -292,7 +299,18 @@ export class TurnService {
       if (!this.ai) throw new ProducerError("AI organizing is not configured.", "AI_NOT_CONFIGURED", false, false);
     }
 
-    const base = await conv.readAcceptedBase();
+    // An AI retry works on the revision the first attempt pinned, so a later accepted edit cannot change its context,
+    // targets or `expect` values underneath the user (§6.1). If that revision can no longer be served, the retry fails.
+    let base: Awaited<ReturnType<typeof conv.readAcceptedBase>>;
+    if (turn.mode === "ai" && turn.baseRevisionSeq != null) {
+      try {
+        base = await conv.readAcceptedBase(turn.baseRevisionSeq);
+      } catch {
+        throw new ProducerError("The map could not be read at this turn's revision. Your input was kept.", "CONTEXT_UNAVAILABLE", false, false);
+      }
+    } else {
+      base = await conv.readAcceptedBase();
+    }
     const snapshot = turn.refinesProposalId ? await conv.readTurnSnapshot(turn.id) : null;
     await conv.recordTurnProgress(turn.id, turn.attempt, {
       baseRevisionSeq: base.head.seq,
@@ -314,7 +332,7 @@ export class TurnService {
     }
 
     const facts = new Map<string, TurnSourceFacts>();
-    for (const s of sources) facts.set(s.id, { id: s.id, name: s.name, content: s.content, hash: await hashSourceContent(s.content) });
+    for (const s of sources) facts.set(s.id, { id: s.id, name: s.name, origin: s.origin, content: s.content, hash: await hashSourceContent(s.content) });
 
     let carry: { nodes: Map<string, import("../domain/types").ExplorationNode>; edges: Map<string, import("../domain/types").ExplorationEdge> } | undefined;
     let domain = focusDomain || output.domain.trim();

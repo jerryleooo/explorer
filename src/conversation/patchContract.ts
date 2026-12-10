@@ -26,11 +26,11 @@ const PatchOperationSchema = z.object({
   title: z.string().nullable(),
   body: z.string().nullable(),
   generationType: z.enum(AI_GENERATION).nullable(),
-  confidence: z.number().nullable(),
+  confidence: z.number().min(0).max(1).nullable(),
   /** The document key (S1, S2, …) and the cited line numbers. */
   sourceKey: z.string().nullable(),
-  lineStart: z.number().int().nullable(),
-  lineEnd: z.number().int().nullable(),
+  lineStart: z.number().int().min(1).nullable(),
+  lineEnd: z.number().int().min(1).nullable(),
   claimOrigin: z.enum(CLAIM_ORIGINS).nullable(),
   claimSpeaker: z.string().nullable(),
   /** add_edge: temp keys of this output or existing node ids. */
@@ -46,18 +46,24 @@ const PatchOperationSchema = z.object({
   reason: z.string(),
 });
 
+/** The keys every operation carries; an omitted one is read as null before the strict parse. */
+export const PATCH_OPERATION_KEYS = Object.keys(PatchOperationSchema.shape);
+export { PatchOperationSchema };
+
 export const PatchOutputSchema = z.object({
   domain: z.string(),
   operations: z.array(PatchOperationSchema),
-  mergeCandidates: z.array(z.object({ key: z.string(), existingNodeId: z.string(), likelihood: z.number(), reason: z.string() })),
+  mergeCandidates: z.array(z.object({ key: z.string(), existingNodeId: z.string(), likelihood: z.number().min(0).max(1), reason: z.string() })),
   notes: z.array(z.string()),
 });
 export type PatchOutput = z.infer<typeof PatchOutputSchema>;
 export type PatchOperationOutput = z.infer<typeof PatchOperationSchema>;
 
 /**
- * Runtime parser: the structure must hold (an unparseable answer fails the turn as a contract mismatch), but each
- * operation is validated one by one by the mapper, so one bad operation is dropped with a note instead of losing the rest.
+ * Runtime parser, first stage: the answer must be an object with a domain and a list of operations. Every operation is then
+ * read against the strict `PatchOperationSchema` (an omitted nullable key counts as null); one that does not conform fails
+ * the whole turn as a contract mismatch, and nothing is repaired into a partial proposal (§6). Only an operation name outside
+ * the whitelist is dropped with a note (§4.3), because that is a policy refusal, not a malformed answer.
  */
 export const RuntimePatchOutputSchema = z.object({
   domain: z.string(),
@@ -110,8 +116,9 @@ Operations (field "op"):
 - add_edge: a link between nodes. Set source, target (temp keys or existing ids), edgeType, generationType. Edges point down the exploration: a question led_to its hypotheses; a hypothesis supports its supporting evidence and contradicts the evidence against it; requires / blocked_by point from the dependent node to what it needs.
 - attach_source: the document gives additional evidence for an existing node. Set nodeId, sourceKey, lineStart, lineEnd. Do not add a duplicate node for a claim already on the map.
 - update_node: change an existing node's title, body, type or confidence. Set nodeId and only the fields that change. Give the reason. Only when the document clearly revises that same claim.
-- set_status: change an existing node's status (open, validated, rejected, blocked, parked, low_roi, needs_more_evidence). Set nodeId, status, stopNote (why it stopped, when it did) and the reason.
-- set_frontier / clear_frontier: set or clear the next action on an existing node. Give the reason.
+- set_status: change an existing node's status (open, validated, rejected, blocked, parked, low_roi, needs_more_evidence). Set nodeId, status, stopNote (why it stopped, when it did), the reason, and the sourceKey and lines where the document says so.
+- set_frontier / clear_frontier: set or clear the next action on an existing node. Give the reason, and the sourceKey and lines where the document says so.
+- update_node and attach_source also need sourceKey and lineStart/lineEnd: an operation on an existing node must be grounded in the lines of a document in this turn.
 
 Prefer incremental operations over re-creating things that are already on the map. Keep conflicting perspectives as separate, attributed claims linked with contradicts; do not overwrite someone else's claim with yours.
 When refining a draft, return the complete set of operations the draft should now contain, reusing what is still right.
