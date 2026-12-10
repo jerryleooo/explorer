@@ -41,6 +41,7 @@ import {
   parseExplore,
   parseFrontier,
   parseImport,
+  parseConfirmations,
   parseMergeDecision,
   parseMergeInto,
   parseNewEdge,
@@ -357,7 +358,11 @@ app.delete("/nodes/:id", async (c) => {
   await c.var.repo.deleteNode(c.req.param("id"));
   return c.body(null, 204);
 });
-app.post("/nodes/:id/merge", async (c) => c.json(await c.var.repo.mergeNodes(c.req.param("id"), parseMergeInto(await c.req.json()))));
+app.post("/nodes/:id/merge", async (c) => {
+  const { intoId, confirm } = parseMergeInto(await c.req.json());
+  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, { confirm }));
+});
+app.get("/nodes/:id/kept-separate", async (c) => c.json(await c.var.repo.listKeptSeparate(c.req.param("id"))));
 app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await optionalBody(c));
   const agentaab = agentaabConfigFrom(c.env);
@@ -406,7 +411,7 @@ app.post("/proposals/:id/refresh", async (c) => {
 });
 app.post("/proposals/:id/accept", async (c) => {
   const body = await optionalBody(c);
-  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body), ...parseConfirmations(body) };
   return c.json(await c.var.repo.acceptProposal(c.req.param("id"), parseAcceptProposal(body), options));
 });
 app.post("/proposals/:id/discard", async (c) => {
@@ -415,8 +420,8 @@ app.post("/proposals/:id/discard", async (c) => {
 });
 app.post("/proposals/:id/merge-candidates", async (c) => {
   const body: unknown = await c.req.json();
-  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(body);
-  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  const { proposedNodeId, existingNodeId, decision, confirm } = parseMergeDecision(body);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body), confirm };
   return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 // ---- Conversation turns (#9 §8). A turn never writes accepted knowledge; review goes through the #6 endpoints above.

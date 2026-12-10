@@ -1,0 +1,6 @@
+{
+  "label": "contract fixture — not a model run",
+  "purpose": "A2-semantic: a field update of a node created by input-1, reviewed through the #6 typed-patch path. Proves the canonical review path handles a semantic update on a pre-existing ID; says nothing about #9 production or model quality.",
+  "target": { "type": "hypothesis", "title": "Tool errors compound because the harness retries without fresh context" },
+  "set": { "status": "validated", "confidence": 0.75 }
+}

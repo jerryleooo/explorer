@@ -1,4 +1,4 @@
-import { attributionViolation } from "./attribution";
+import { attributionConflict, attributionViolation, confirmationMatches, perspectiveOf } from "./attribution";
 import { coalesceChanges, contributingOpIds, deepEqual, edgeKnowledgeEqual, nodeKnowledgeEqual, frontierKnowledge, nodeKnowledge } from "./diff";
 import {
   CLAIM_ORIGINS,
@@ -7,6 +7,8 @@ import {
   NODE_STATUSES,
   NODE_TYPES,
   type ActorType,
+  type AttributionConflictPair,
+  type MergeConflictConfirmation,
   type ClaimAttribution,
   type ClaimOrigin,
   type ConflictInfo,
@@ -728,9 +730,21 @@ export interface ApplyPatchContext {
   revisionSeq: number;
   newId: () => string;
   anchors?: readonly NodeSourceAnchor[];
+  /** The user's confirmations for this request, by the op they authorize. A stored `decision.attributionConfirmation` also counts. */
+  confirmations?: ReadonlyMap<string, MergeConflictConfirmation>;
+  /**
+   * Projections (preview, comparison, creation) show what an op would do once the user confirms it. Only the committing
+   * decision leaves this off, so it alone refuses an unconfirmed cross-perspective merge.
+   */
+  assumeConfirmed?: boolean;
 }
 
 export interface PatchMutationRecord {
+  /**
+   * Cross-perspective merges and attaches without a matching confirmation, judged on the state the earlier ops left.
+   * They are skipped; a committing caller must refuse the whole decision with 409 ATTRIBUTION_CONFLICT.
+   */
+  attributionConflicts: AttributionConflictPair[];
   /**
    * Operations that cannot apply on the state the earlier operations of this same patch produced. They are skipped
    * (nothing of theirs is in the result); a committing caller must refuse the whole decision.
@@ -828,6 +842,19 @@ export function applyPatch(
   const nodeRevisions: Array<{ node: ExplorationNode; actorType: ActorType }> = [];
   const events: PatchMutationRecord["events"] = [];
   const violations: PatchValidationError[] = [];
+  const attributionConflicts: AttributionConflictPair[] = [];
+  // Nodes whose perspective an earlier op of this request changed: a confirmation shown before that cannot be trusted.
+  const attributionTouched = new Set<string>();
+  /** True when the op may proceed: the perspectives agree, or a confirmation matches the state it would apply on. */
+  const perspectivesAllow = (item: PatchOperation, fromId: string, intoId: string, from: ClaimAttribution, into: ClaimAttribution): boolean => {
+    const pair = { fromId, intoId, opId: item.id, from: perspectiveOf(from), into: perspectiveOf(into) };
+    if (ctx.assumeConfirmed || !attributionConflict(pair.from, pair.into)) return true;
+    const confirmation = ctx.confirmations?.get(item.id) ?? item.decision?.attributionConfirmation;
+    if (confirmationMatches(confirmation, pair)) return true;
+    const touched = attributionTouched.has(fromId) || attributionTouched.has(intoId);
+    attributionConflicts.push({ ...pair, reason: touched ? "chained" : confirmation ? "stale" : "unconfirmed" });
+    return false;
+  };
 
   let ord = 0;
   const pushChange = (
@@ -915,6 +942,7 @@ export function applyPatch(
         if (textChanged && before.authorship === "ai") after.authorship = "mixed";
         nodes.set(op.nodeId, after);
         updatedNodes.set(op.nodeId, after);
+        if (op.set.claimAttribution !== undefined) attributionTouched.add(op.nodeId);
         nodeRevisions.push({ node: after, actorType: "human" });
         pushChange(item.id, "node", op.nodeId, "updated", before, after);
         events.push({ actorType: "human", eventType: "updated", entityType: "node", entityId: op.nodeId, before, after });
@@ -978,6 +1006,8 @@ export function applyPatch(
           violations.push({ opId: item.id, code: "ATTRIBUTION_NOT_ALLOWED", field: "claimAttribution", message: mergeViolation });
           break;
         }
+        if (!perspectivesAllow(item, op.fromId, op.intoId, from.claimAttribution, into.claimAttribution)) break;
+        attributionTouched.add(op.intoId);
 
         // Re-point or drop edges touching fromId
         const allCurrentEdges = [...edges.values()];
@@ -1073,6 +1103,9 @@ export function applyPatch(
       case "attach_source": {
         const before = nodes.get(op.nodeId);
         if (!before) break;
+        // The claim being attached, from the draft it came from when a merge candidate was rewritten into this op.
+        const attachedFrom = (item.decision?.editedFrom as { nodeId?: string } | undefined)?.nodeId ?? op.anchorId;
+        if (!perspectivesAllow(item, attachedFrom, op.nodeId, op.claimAttribution, before.claimAttribution)) break;
         const anchorRow: NodeSourceAnchor = {
           id: op.anchorId,
           nodeId: op.nodeId,
@@ -1175,6 +1208,7 @@ export function applyPatch(
 
   return {
     violations,
+    attributionConflicts,
     nextGraph: {
       nodes: [...nodes.values()],
       edges: [...edges.values()],
