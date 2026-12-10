@@ -241,6 +241,9 @@ describe("interchange HTTP API: restore", () => {
     expect(created.status).toBeLessThan(300);
     const after = (await (await call("/revisions?limit=1")).json()) as any[];
     expect(after[0]).toMatchObject({ seq: body.head.seq + 1, restored: false });
+    const fresh = (await (await call(`/revisions/${body.head.seq + 1}`)).json()) as any;
+    expect(fresh.restored).toBe(false);
+    expect(fresh).not.toHaveProperty("restoredFrom");
     const replay = await post(call, zip);
     expect(replay.status).toBe(200);
     expect(((await replay.json()) as any).replayed).toBe(true);

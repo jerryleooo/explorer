@@ -327,7 +327,9 @@ app.get("/revisions/:seq", async (c) => {
   const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
   const detail = await c.var.repo.getGraphRevision(seq);
   const restored = await restoredHistory(c);
-  return c.json(restored ? { ...detail, restored: seq <= restored.archiveHeadSeq, restoredFrom: restored } : detail);
+  if (!restored) return c.json(detail);
+  // The notice belongs to restored revisions only; a revision made here afterwards carries no restore label at all.
+  return c.json(seq <= restored.archiveHeadSeq ? { ...detail, restored: true, restoredFrom: restored } : { ...detail, restored: false });
 });
 
 app.get("/diff", async (c) => {

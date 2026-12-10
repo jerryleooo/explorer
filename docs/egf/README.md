@@ -249,9 +249,11 @@ into a newer schema, the workspace re-exports to the *same* digest when exported
 (`GET /api/interchange/archive?features=<list>`, `egf export archive --features <list>`; the list is recorded in
 `restored_from.features`, and the verification step uses exactly this projection). The default export of the newer
 database also carries the (empty) sets its tables allow, which is another archive of the same data with another digest.
+Leaving a feature out is only allowed while it holds no data in the same read snapshot (its tables, and its gated columns of
+core tables such as `proposals.turn_id`); otherwise the export is refused with `422 FEATURE_NOT_EMPTY`, never sealed as lossless.
 
 **Restored history is labelled.** Once a workspace has `origin = 'restored'`, `GET /api/revisions` adds `restored: true|false`
-to each revision, and `GET /api/revisions/:seq` adds `restored` and `restoredFrom { archiveDigest, restoredAt,
+to each revision, and `GET /api/revisions/:seq` adds `restored`, and for restored revisions only `restoredFrom { archiveDigest, restoredAt,
 archiveHeadSeq, notice }` ("History restored from archive <digest> on <date>; not independently verified"). Revisions up to the
 archive's head are restored; later ones were made in this workspace. Native workspaces get no extra fields. Showing the
 notice in the history panel is a UI-phase item.

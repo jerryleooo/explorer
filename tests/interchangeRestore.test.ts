@@ -612,6 +612,28 @@ describe("restore: an archive from an older schema", () => {
     expect(defaults.manifest.contentDigest).not.toBe(manifest.contentDigest);
     const recorded = JSON.parse((target.db.prepare(`SELECT restored_from FROM workspaces WHERE workspace_id = 'default'`).get() as { restored_from: string }).restored_from);
     expect(recorded.features).toEqual(manifest.features);
+    // Leaving a feature out is only allowed while it holds no data: a pinned placement would be lost, so the export is refused.
+    const mapped = await exportOf(target); // has map-placements
+    expect(mapped.manifest.features).toContain("map-placements");
+    const nodeId = (target.db.prepare(`SELECT id FROM nodes WHERE workspace_id = 'default' LIMIT 1`).get() as { id: string }).id;
+    target.db.prepare(`INSERT OR REPLACE INTO map_placements (workspace_id, view_id, node_id, x, y, pinned, updated_at) VALUES ('default', 'hybrid-map', ?, 10, 20, 1, '2026-12-10T00:00:00.000Z')`).run(nodeId);
+    const lossy = await exportArchiveFiles(
+      { db: target, workspaceId: "default", repo: new SqlGraphRepository(target), namespaces: new SqlNamespaceStore(target) },
+      { deterministic: true, features: [] },
+    ).catch((e) => e);
+    expect(lossy).toBeInstanceOf(UnprocessableError);
+    expect(lossy.code).toBe("FEATURE_NOT_EMPTY");
+    expect(lossy.details.omitted[0]).toContain("map-placements");
+    // A feature-gated column of a core table counts too (a proposal that came from a conversation turn).
+    target.db.prepare(`DELETE FROM map_placements WHERE workspace_id = 'default'`).run();
+    target.db.prepare(`INSERT INTO sources (id, workspace_id, kind, name, content, created_at) VALUES ('gs', 'default', 'text', 'g', 'g', '2026-12-10T00:00:00.000Z')`).run();
+    target.db.prepare(`INSERT INTO proposals (id, workspace_id, source_id, extractor, created_at, turn_id) VALUES ('gp', 'default', 'gs', 'x', '2026-12-10T00:00:00.000Z', 'some-turn')`).run();
+    const gated = await exportArchiveFiles(
+      { db: target, workspaceId: "default", repo: new SqlGraphRepository(target), namespaces: new SqlNamespaceStore(target) },
+      { deterministic: true, features: ["map-placements"] },
+    ).catch((e) => e);
+    expect(gated.code).toBe("FEATURE_NOT_EMPTY");
+    expect(gated.details.omitted).toEqual(["conversations (proposals.turn_id)"]);
     // A feature the database cannot export is refused, not skipped.
     await expect(exportArchiveFiles({ db: old, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(old) }, { features: ["conversations"] })).rejects.toBeInstanceOf(ValidationError);
   });

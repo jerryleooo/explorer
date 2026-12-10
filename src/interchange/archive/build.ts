@@ -105,6 +105,23 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
     statements.push({ sql: `SELECT ${columns.join(", ")} FROM ${spec.table} WHERE ${spec.scope ?? "workspace_id = ?"}`, params: [deps.workspaceId] });
   }
 
+  // A feature left out of the archive must be empty in this very snapshot, including the feature-gated columns of core
+  // tables: an archive that leaves data out must never be sealed as lossless.
+  const omittedChecks: Array<{ what: string; index: number }> = [];
+  const omitted = detected.features.filter((f) => !features.includes(f));
+  for (const spec of RECORD_SPECS) {
+    if (spec.feature !== "core" && omitted.includes(spec.feature as (typeof ARCHIVE_FEATURES)[number])) {
+      omittedChecks.push({ what: `${spec.feature} (${spec.table})`, index: statements.length });
+      statements.push({ sql: `SELECT 1 AS present FROM ${spec.table} WHERE ${spec.scope ?? "workspace_id = ?"} LIMIT 1`, params: [deps.workspaceId] });
+    } else if (spec.feature === "core") {
+      for (const col of spec.columns) {
+        if (!col.feature || !omitted.includes(col.feature as (typeof ARCHIVE_FEATURES)[number])) continue;
+        omittedChecks.push({ what: `${col.feature} (${spec.table}.${col.column})`, index: statements.length });
+        statements.push({ sql: `SELECT 1 AS present FROM ${spec.table} WHERE workspace_id = ? AND ${col.column} IS NOT NULL LIMIT 1`, params: [deps.workspaceId] });
+      }
+    }
+  }
+
   let results: Array<Array<Record<string, unknown>>>;
   try {
     results = await deps.db.readSnapshot(statements);
@@ -116,6 +133,10 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   }
   if (mark.locks >= 0 && results[mark.locks]!.length > 0) {
     throw new ConflictError("a conversation turn is still processing; an export now could not be restored. Retry when it has finished.", "TURN_IN_PROGRESS");
+  }
+  const lost = omittedChecks.filter((c) => results[c.index]!.length > 0).map((c) => c.what);
+  if (lost.length > 0) {
+    throw new UnprocessableError(`the requested feature selection would leave data out of the archive (${lost.join(", ")}); nothing was exported`, "FEATURE_NOT_EMPTY", { omitted: lost });
   }
   const namespace = params.staged ? params.staged.namespace : results[mark.namespace]![0]?.namespace;
   if (typeof namespace !== "string") throw new Error("workspace namespace is missing");
