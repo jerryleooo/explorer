@@ -1,3 +1,4 @@
+import type React from "react";
 import { Link } from "react-router";
 import type { ConversationMessage, ConversationTurn } from "../../src/conversation/types";
 import type { DiffSummary, SourceOrigin } from "../../src/domain/types";
@@ -17,6 +18,11 @@ interface SummaryPayload {
   semanticAnalysis?: boolean;
   refinement?: { supersedes: string; added: number; dropped: number };
   alreadyAccepted?: Array<{ nodeId: string; title: string }>;
+}
+
+/** New tab / window / download clicks keep the link's own behaviour. */
+export function isModified(e: React.MouseEvent): boolean {
+  return e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 }
 
 export interface TurnActions {
@@ -224,7 +230,7 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
                 className="btn primary small"
                 to={`/proposals/${proposal.id}`}
                 onClick={(e) => {
-                  if (!actions.review) return;
+                  if (!actions.review || isModified(e)) return;
                   e.preventDefault();
                   actions.review(proposal.id);
                 }}

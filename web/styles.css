@@ -1828,3 +1828,14 @@ ol.plain {
     grid-template-columns: 180px minmax(0, 1fr) 44px 240px;
   }
 }
+
+/* narrow Diff: the expanded conversation is a drawer over the inspector column, never over the canvas centre */
+.convo.convo-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(360px, 100vw);
+  z-index: 40;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+}

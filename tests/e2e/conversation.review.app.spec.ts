@@ -307,6 +307,15 @@ test("the Diff canvas keeps a usable width: full panel on a wide window, a rail 
     expect(await canvasWidth(p), `canvas at ${width}px`).toBeGreaterThanOrEqual(panel === "full" ? 400 : 280);
     if (panel === "rail") await expect(p.getByTestId("convo-expand")).toBeVisible();
     else await expect(p.getByTestId("convo-collapse")).toBeVisible();
+    if (panel === "rail") {
+      // The rail opens the conversation as a drawer: composer usable, canvas not squeezed further, closes again.
+      await p.getByTestId("convo-expand").click();
+      await expect(p.locator("#convo-text")).toBeVisible();
+      expect(await canvasWidth(p), `canvas with the drawer open at ${width}px`).toBeGreaterThanOrEqual(280);
+      if (width === 900) await p.screenshot({ path: `${out}/S2-narrow-900-drawer.png` });
+      await p.getByTestId("convo-collapse").click();
+      await expect(p.getByTestId("convo-expand")).toBeVisible();
+    }
     if (width === 900) await p.screenshot({ path: `${out}/S2-narrow-900.png` });
     await ctx.close();
   }
@@ -334,16 +343,62 @@ test("Review from the panel inside a focus-route Diff switches the input and kee
   await expect(rowFor(page, Qf).first()).toBeVisible();
 });
 
-test("every draft in the tray opens in Diff (the 3a drafts included)", async ({ page, request }) => {
-  const drafts = (await get(request, "/conversation")).pendingDrafts as Array<{ proposalId: string }>;
-  expect(drafts.length).toBeGreaterThan(1);
-  for (const d of drafts.slice(0, 4)) {
-    await page.goto(`/proposals/${d.proposalId}`);
-    await expect(page).toHaveURL(/view=diff/);
+test("tray links open each draft in Diff — the transcript/attachment drafts included — and survive a reload; a modified click keeps the link's own behaviour", async ({ page, request, context }) => {
+  const thread = await get(request, "/conversation");
+  const open = (thread.pendingDrafts as Array<{ proposalId: string; turnSeq: number }>).map((d) => ({
+    ...d,
+    attachments: thread.turns.find((t: any) => t.seq === d.turnSeq).messages.filter((m: any) => m.kind === "attachment").length,
+  }));
+  expect(open.filter((d) => d.attachments > 0).length, "drafts made from attachments (3a S5)").toBeGreaterThan(0);
+  // Every draft that came from attachments, plus a couple of others.
+  const chosen = [...open.filter((d) => d.attachments > 0), ...open.filter((d) => d.attachments === 0).slice(0, 2)];
+  await page.goto(`/map?view=diff&compare=input:${state.a}&layer=all&mode=diff`);
+  await page.getByTestId("conversation-panel").waitFor();
+  for (const d of chosen) {
+    await page.getByTestId("tray-item").filter({ hasText: new RegExp(`#${d.turnSeq}\\b`) }).first().getByRole("link", { name: "Review" }).click();
+    await expect.poll(() => decodeURIComponent(page.url())).toContain(`compare=input:${d.proposalId}`);
+    await inDiff(page);
+    await page.reload();
+    await inDiff(page);
     expect(decodeURIComponent(page.url())).toContain(`compare=input:${d.proposalId}`);
-    await expect(reviewBar(page)).toBeVisible();
     await expect(page.getByTestId("conversation-panel")).toBeVisible();
   }
+  // Cmd/Ctrl-click opens the link's own href in a new tab and leaves the current comparison alone.
+  const here = page.url();
+  const other = chosen[0]!;
+  const popup = context.waitForEvent("page");
+  await page.getByTestId("tray-item").filter({ hasText: new RegExp(`#${other.turnSeq}\\b`) }).first().getByRole("link", { name: "Review" }).click({ modifiers: ["ControlOrMeta"] });
+  const tab = await popup;
+  expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toContain(other.proposalId);
+  await tab.close();
+  expect(page.url()).toBe(here);
+});
+
+test("a slow connection still reaches the completed turn: polling never invalidates its own in-flight read", async ({ page, request }) => {
+  const Qp = `Does onboarding email timing matter? [${tag}p]`;
+  await openMap(page);
+  await sendTurn(page, `Question: ${Qp}`);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  let t0 = Number.POSITIVE_INFINITY;
+  await page.route(/\/api\/conversation(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    if (Date.now() - t0 < 1200) {
+      // The reads made while the page loads show the turn as still processing, so the panel starts polling.
+      const body = await response.json();
+      for (const t of body.turns) if (t.messages.some((m: any) => m.source?.preview?.includes(Qp))) t.status = "processing";
+      return route.fulfill({ status: response.status(), contentType: "application/json", body: JSON.stringify(body) });
+    }
+    await new Promise((r) => setTimeout(r, 2300)); // slower than the 2 s poll
+    return route.fulfill({ response });
+  });
+  t0 = Date.now();
+  await page.reload();
+  await page.getByTestId("conversation-panel").waitFor();
+  await expect(cardWith(page, Qp)).toHaveAttribute("data-status", "processing");
+  await expect(cardWith(page, Qp)).toHaveAttribute("data-status", "completed", { timeout: 15_000 });
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  void request;
 });
 
 /** A then B (repeated hypothesis + evidence) in one locale/theme: S2 on A's draft, S4 on B's diff with the existing hypothesis selected. */

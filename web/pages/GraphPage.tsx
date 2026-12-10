@@ -59,7 +59,9 @@ export function GraphPage() {
   const panel = usePanelLayout();
   // Below this width the Diff workspace keeps the canvas usable by showing the conversation as a rail.
   const narrow = useMediaQuery(`(max-width: ${DIFF_PANEL_MIN_VIEWPORT - 1}px)`);
-  const diffPanel = narrow ? { ...panel, collapsed: true } : panel;
+  // On a narrow window the panel is a rail that opens as a drawer; this choice is not the saved desktop layout.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const diffPanel = narrow ? { ...panel, collapsed: !drawerOpen, setCollapsed: (c: boolean | ((v: boolean) => boolean)) => setDrawerOpen(!(typeof c === "function" ? c(!drawerOpen) : c)) } : panel;
 
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<NodeType>("question");
@@ -260,8 +262,8 @@ export function GraphPage() {
         onOpen={openNode}
         runs={runs}
         runSources={runSources}
-        conversationWidth={diffPanel.collapsed ? 44 : panel.width}
-        conversation={(openInput) => <ConversationPanel layout={diffPanel} contextCandidate={contextCandidate} onReview={openInput} />}
+        conversationWidth={narrow || diffPanel.collapsed ? 44 : panel.width}
+        conversation={(openInput) => <ConversationPanel layout={diffPanel} contextCandidate={contextCandidate} drawer={narrow} onReview={(id) => { setDrawerOpen(false); openInput(id); }} />}
       />
     );
   }

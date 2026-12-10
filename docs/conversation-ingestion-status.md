@@ -63,11 +63,15 @@ with S2/S4 also in dark and S2/S4/S8 also in Chinese). The 3b spec runs against 
    operations are listed as blocked with the reason, and **Refresh & re-review** works (S7).
 6. After reload the thread card text is identical (S8) and the input's Diff (same change list and review bar) reopens.
 7. Review links in the card and tray switch the Diff's own input, so inside a focus-route Diff (`/graph/:id?view=diff`) the
-   route and Back to Context are kept. Every tray draft, including the 3a transcript/attachment drafts, opens in Diff.
+   route and Back to Context are kept; Cmd/Ctrl-click keeps the link's own behaviour (new tab). Tray links (the 3a
+   transcript/attachment drafts included) are clicked in the e2e, each reopens after a reload.
 8. An older thread read arriving after a review-bar decision cannot revert the displayed state (delayed-response test;
    fails without the sequence guard in `useConversation`).
 9. Layout: the Diff canvas keeps ≥ 400 px with the full panel from 1240 px; below that the panel is a 44 px rail
-   (1100/900/800 px checked, canvas ≥ 280 px; S2-narrow-900).
+   (1100/900/800 px checked, canvas ≥ 280 px; S2-narrow-900). The rail opens the conversation as a drawer over the
+   inspector column (S2-narrow-900-drawer), so thread, tray and composer stay reachable.
+10. Polling for a processing turn schedules each read after the previous one finishes; a 2.3 s response no longer
+    starves (e2e fails with the old fixed interval).
 
 ## Not verified here (blocked or out of scope)
 
