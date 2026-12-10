@@ -4,7 +4,7 @@
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) ("Graph First, Chat as Input, Diff as Feedback")
 - **Depends on (designs):** #6 [`spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (implemented, `15e073e`), #7 [`spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md), #8 [`spec-natural-exploration-map.md`](./spec-natural-exploration-map.md), #9 [`spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), #3 [`spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) / [`spec-attribution-completion.md`](./spec-attribution-completion.md), #16 [`spec-open-graph-format.md`](./spec-open-graph-format.md) (merged `af837cd`), #20 [`spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged `bce575d`), #21 [`spec-graph-tool-api-mcp.md`](./spec-graph-tool-api-mcp.md) (merged `9597023`), #26 [`spec-graph-agent-eval-env.md`](./spec-graph-agent-eval-env.md) (merged `7c21dc8`).
 - **Not blocking P0 (per issue):** #15, #17, #18, P1 embeddings.
-- **Status:** Design Review (Stage 1), draft 2 (addresses Codex review 6258404237 on PR #41).
+- **Status:** Design Review (Stage 1), draft 3 (addresses Codex reviews 6258404237 and 6271652710 on PR #41).
 
 ## 1. Product Boundary & Goal
 
@@ -176,26 +176,31 @@ One row per (product, task). Columns: `date`, `product version/plan`, `status` �
 
 ### 5.2 Metrics, observation windows and denominators
 
-- **Enrolment.** Day 0 = the UTC day of the tester's local consent (§5.3). The pilot asks for a report at day 7, 14, 28 and **36** (D30 needs day 30–36). Interviews stay at start, week 1 and week 4; the day-36 report is a report request only.
-- **Metrics:** first successful map; second meaningful import (§3.6); resume time (buckets, §3.6); weekly recurring research (≥ 1 input in ≥ 2 distinct ISO weeks of days 0–27); D7 retention (any active day in days 7–13); D30 retention (any active day in days 30–36); correction burden; cost per valid committed operation; stated willingness to pay (interview, never a payment flow).
-- **Per metric, every tester is in exactly one bucket**, and all buckets are reported:
+- **Enrolment and day windows.** Day 0 = the UTC day of the tester's local consent (§5.3); day *n* is the UTC day `day0 + n`. Every metric window is **half-open on UTC day boundaries**: D7 = `[day 7, day 14)`, D30 = `[day 30, day 37)`, recurring research = `[day 0, day 28)`. A window is **complete** only from 00:00 UTC of its end day (D30: day 37), because a tester can still act late on day 36.
+- **Reports.** Each `pilot:report` output carries `consent_day` and `covered_through` = the last *complete* UTC day before it was generated (a report generated during day 36 covers through day 35). The pilot asks for reports on day 7, 14, 28 and **37** (the final one, on or after day 37). Interviews stay at start, week 1 and week 4.
+- **Metrics:** first successful map; second meaningful import (§3.6); resume time (buckets, §3.6); weekly recurring research (≥ 1 input in ≥ 2 distinct ISO weeks of `[day 0, day 28)`); D7 retention (any active day in D7); D30 retention (any active day in D30); correction burden; cost per valid committed operation; stated willingness to pay (interview, never a payment flow).
+- **Cohort cutoff.** A cohort analysis is run at a stated cutoff `C` (a UTC day). Only reports received by `C` count; for each tester the **latest valid report** is the last one received by `C` from their current observation window.
+- **Per metric, every tester is in exactly one bucket**, taken in this order (the first rule that holds wins):
 
-  | Bucket | Meaning |
-  | --- | --- |
-  | `achieved` | Success event inside the metric's window |
-  | `not_achieved` | Window matured (report covers its last day) without the event |
-  | `immature` | Latest report does not cover the window's last day yet (e.g. a tester on day 20 for D30) |
-  | `withdrawn` | Consent withdrawn before the window matured |
-  | `no_report` | Enrolled, window should have matured, no report received |
+  | Order | Bucket | Rule |
+  | --- | --- | --- |
+  | 1 | `achieved` | A valid report received by `C`, generated before any withdrawal, shows the success event inside the window |
+  | 2 | `withdrawn` | Consent withdrawn before the window was complete |
+  | 3 | `not_achieved` | The latest valid report has `covered_through` ≥ the window's last day (D30: day 36) and shows no event |
+  | 4 | `immature` | The window is not complete at `C` (`C` < window end day; e.g. a tester on day 20 for D30) |
+  | 5 | `no_report` | The window is complete at `C` but no valid report covers its last day — including a tester whose last report is the day-28 one |
 
-  Rates are shown as `achieved / (achieved + not_achieved)` **and** with the full enrolled count, so immature, withdrawn and missing testers are never hidden.
+  Rates are shown as `achieved / (achieved + not_achieved)` **and** with the full enrolled count, so immature, withdrawn and missing testers are never hidden. A later report can only move a tester from `immature` or `no_report` to `achieved` or `not_achieved`; `achieved` never reverts.
 - **Cost.** Pilot cost comes only from the tester's own permitted usage record: the per-run cost their agentaab configuration reports for their AI inputs in the window, paired with the operations of those inputs that were committed. It is reported as total cost / committed operations, with runs that produced nothing committed included in the cost. #26 benchmark costs are a separate, labelled column and never mixed in.
 
 ### 5.3 Local-first measurement & consent
 
 - Each tester runs **their own instance** (self-host, §6) — no shared hosted service in P0 (a hosted pilot is **P-4**).
 - **Off by default, explicit local opt-in.** Measurement code writes **nothing** unless both hold: the instance was started with `PILOT_MEASUREMENT=on` (never set in production or in Jerry's own instance), **and** an open observation window exists, created only by the tester running `pnpm pilot:consent` (shows the consent text, records `started_at`). Without both, every measurement hook is a no-op; a test proves zero writes.
-- **Withdraw / reset.** `pnpm pilot:withdraw` closes the window (`ended_at`) and stops all writes immediately; `pnpm pilot:reset` deletes all measurement rows and windows. Neither touches knowledge tables.
+- **One open window.** At most one window has `ended_at IS NULL` (unique partial index, §9.2); `pilot:consent` while one is open is a no-op that reports the open window. The **current window** is that open one, or, after withdrawal, the most recently ended one until `pilot:reset`.
+- **Gated writes, not gated handlers.** A hook reads the open window ID once, but the write itself is a single statement that carries that ID and re-checks it in the same statement: `INSERT … SELECT … WHERE EXISTS (SELECT 1 FROM pilot_windows WHERE id = ? AND ended_at IS NULL)` (upsert for counters; the same guard on visit-state updates). A hook that read the window before a withdraw, reset or re-consent and writes afterwards therefore writes nothing: the old window is closed or gone, and a new window has a different ID, so it never receives events queued for the previous one.
+- **Withdraw / reset.** `pnpm pilot:withdraw` closes the window (`ended_at`) and deletes the visit state in one batch; from its commit on, every guarded write is a no-op. `pnpm pilot:reset` deletes all measurement rows and windows in one batch. Neither touches knowledge tables.
+- **Never archived, never inherited.** The pilot tables are excluded from the #16 workspace archive (§9.2): an export carries no consent state, window, counts or durations, and a restored instance starts with measurement off and no window, whatever the source instance had.
 - **What is stored** (§9.2): the window, content-free day counts (`activity_days`), coarse duration buckets (`pilot_durations`) and a single-row visit state (last activity time and current visit start, overwritten, used only to compute buckets). No titles, bodies, sources, prompts, IDs or graph structure.
 - **Report.** `pnpm pilot:report` reads **only the current window**: measurement rows written in it, and canonical records (revisions, review log, cursors) whose timestamps fall in `[started_at, ended_at or now]`. Activity before consent or before a reset/withdrawal is never included. It is read-only on every table. Output is an aggregate JSON (§5.2 buckets, counts, day-rounded dates) that the tester **reviews and sends manually**. Nothing is transmitted automatically; there is no analytics SDK and no cross-product sharing.
 - Consent form (plain language): what is measured, what is not, how to view/withdraw/delete (`pilot:report`, `pilot:withdraw`, `pilot:reset`), that interviews are notes not recordings unless separately agreed, retention of received reports (proposed: deleted 90 days after pilot end), contact for deletion. Wording and retention → **P-2**.
@@ -213,7 +218,7 @@ Target: complete OSS core + optional managed cloud/AI from **one codebase**; cor
 | --- | --- |
 | R1 Clean self-host setup | Fresh clone → `pnpm install` → local migrations → `pnpm dev` on macOS and Linux, timed, from `docs/self-host.md` only |
 | R2 Runs without AI | Full A0–A7 with `structural-import` |
-| R3 Export / restore | #16 archive export → restore into a fresh instance → canonical digest equal |
+| R3 Export / restore | #16 archive export → restore into a fresh instance → canonical digest equal; with pilot data collected, the archive contains no pilot table, path or row and the restored instance has measurement off and no window |
 | R4 Data ownership doc | Where data lives, how to back up/delete, what (nothing) leaves the instance |
 | R5 License & dependencies | Proposed license options with trade-offs for Jerry (**P-5**); `pnpm licenses list` audit; no incompatible dependency |
 | R6 Security | Secrets scan of history, no default credentials, Access middleware documented for any non-local deployment, dependency audit |
@@ -250,10 +255,10 @@ Production remains as decided: new `explorer` Worker + D1 behind Cloudflare Acce
 | 2 | #20 retrieval | Required for contextual A2 (no first-400 limit) and for R2 search without AI |
 | 3 | #16 export/restore | Required for A7, R3 |
 | 4 | #21 tools | Only for the agent "standard" profile in the provider smoke; not needed for the deterministic flow |
-| 5 | #26 | Supplies cost/quality numbers for the matrix's Explorer row and the pilot cost metric; trail reused as #26 seed |
+| 5 | #26 | Supplies benchmark cost/quality numbers for the matrix's Explorer row, reported as a separate labelled column (§5.2); never the pilot cost metric, which comes only from testers' own usage. Trail reused as #26 seed |
 | — | **#29 slice 1** | Trail fixture, empty state, demo mode, `docs/getting-started.md`, deterministic activation e2e (with what is on `main`; steps whose dependency is missing are marked pending, not faked) |
 | — | **#29 slice 2** | Competitive matrix: claims table + Explorer row + free-tier observed runs (by Jerry or after P-3) |
-| — | **#29 slice 3** | `pilot_measurement` migration (§9.2), opt-in hooks, `pilot:consent`/`pilot:withdraw`/`pilot:report`/`pilot:reset`, consent doc draft, self-host checklist R1–R9 evidence |
+| — | **#29 slice 3** | `pilot_measurement` migration (§9.2) with the four tables added to the #16 archive exclusion list, opt-in hooks with guarded writes, `pilot:consent`/`pilot:withdraw`/`pilot:report`/`pilot:reset`, consent doc draft, self-host checklist R1–R9 evidence |
 | — | **#29 slice 4 (gated)** | Provider smoke (P-1), pilot run (P-2), publication (P-5), hosted pilot (P-4) |
 
 ### 9.2 D1 migration
@@ -266,6 +271,8 @@ CREATE TABLE IF NOT EXISTS pilot_windows (
   started_at TEXT NOT NULL,          -- consent time (UTC)
   ended_at TEXT                      -- withdrawal time; NULL = open
 );
+-- At most one open window (§5.3). Indexes the expression, so all open rows collide.
+CREATE UNIQUE INDEX IF NOT EXISTS pilot_windows_one_open ON pilot_windows ((ended_at IS NULL)) WHERE ended_at IS NULL;
 CREATE TABLE IF NOT EXISTS activity_days (
   window_id TEXT NOT NULL REFERENCES pilot_windows (id) ON DELETE CASCADE,
   day TEXT NOT NULL,                 -- UTC date YYYY-MM-DD
@@ -290,7 +297,7 @@ CREATE TABLE IF NOT EXISTS pilot_visit_state (
 );
 ```
 
-Content-free by construction (only enums, counts, day strings and the window/visit timestamps). Writes happen only under the §5.3 opt-in; with `PILOT_MEASUREMENT` unset (production, Jerry's instance, CI) the tables stay empty. Deleting the rows (`pnpm pilot:reset`) has no effect on knowledge. No production data migration; rollback = stop writing (tables are ignorable).
+Content-free by construction (only enums, counts, day strings and the window/visit timestamps). The same slice adds `pilot_windows`, `activity_days`, `pilot_durations` and `pilot_visit_state` to `EXCLUDED_TABLES` in `src/interchange/archive/codec.ts` with the reason *local pilot measurement and consent state of this instance; never archived, so a restore never inherits opt-in*. The archive coverage test (every migrated table mapped or excluded) then passes, and the archive manifest's exclusion rationale lists them. The unique index is tested on both test drivers (node:sqlite and the D1 shim). Writes happen only under the §5.3 opt-in; with `PILOT_MEASUREMENT` unset (production, Jerry's instance, CI) the tables stay empty. Deleting the rows (`pnpm pilot:reset`) has no effect on knowledge. No production data migration; rollback = stop writing (tables are ignorable).
 
 ### 9.3 Release prerequisites
 
@@ -309,18 +316,18 @@ None beyond the existing plan. Production leaves `PILOT_MEASUREMENT` unset, so t
 | **AC1** Real browser demo from clean workspace, two related inputs, real diff/explicit review, evidence and manual edit, frontier resume after simulated revisit; first-run instructions and recording; provider-backed smoke separate; limitations disclosed | Activation e2e (§3.5) with V2a (structural, real input) and V2b (labelled contract fixture) + recording + `docs/getting-started.md`; limitations section. Provider smoke attached when P-1 is approved **and** #9's `propose-graph-patch` capability is released and configured; otherwise stated as blocked with the missing item, and the AC stays open for that half | P-1 + #9 capability for the provider half |
 | **AC2** Dated competitor matrix with observed / claimed / untested, completion/time, examples; UX changes derived from evidence | `docs/research/competitive-task-matrix.md` with §4.3 format; at minimum the claims table and the Explorer row observed; other products observed where free access allows; untested cells with reasons | P-3 for paid/account cells |
 | **AC3** Real pilot feedback, consent-aware metric definitions, observed denominators, retention/second-import, cost/quality; no invented users; if blocked, record status and keep gate open; positioning compared with users | Metric definitions (§3.6, §5.2) and consent draft in repo; `pilot:report` tested on synthetic data. **Real results only after P-2**; until then the PR records "pilot not started — awaiting P-2" and the AC stays open | P-2 |
-| **AC4** Self-host checklist with clean setup and export/restore evidence before OSS launch; hosted pilot and billing gated; no unapproved publication or paid infra; tests/build; prioritized next decisions | R1–R9 evidence (R3 needs #16 merged), `docs/self-host.md`, decision list (§8) | P-4/P-5 for launch |
+| **AC4** Self-host checklist with clean setup and export/restore evidence before OSS launch; hosted pilot and billing gated; no unapproved publication or paid infra; tests/build; prioritized next decisions | R1–R9 evidence (R3 needs #16 restore; its export half and the pilot-table exclusion are checked now by V5 (d)), `docs/self-host.md`, decision list (§8) | P-4/P-5 for launch |
 
 ### 10.3 Independent acceptance scenarios (pilot reviewer)
 
 | # | Steps | Pass |
 | --- | --- | --- |
 | V1 | Fresh clone, follow `docs/self-host.md` only, run `pnpm demo` | Banner visible; sample workspace separate from default DB |
-| V2a | Clean workspace (`structural-import`): import input-1, accept; import input-2 | Per-input diff shows pending `attach_source` on an input-1 node and a pending edge to an input-1 node, generated from the real input; nothing committed before explicit accept; after accept, change rows touch those pre-existing IDs |
+| V2a | Clean workspace (structural, no AI): import input-1, accept; import input-2. Input-2 repeats one input-1 hypothesis with the **same type, normalized title, body and claim attribution** (the match rule of `patchFromOutput` for conversation turns and `extractionToPatch`/`sameClaim` for batch import), and adds new evidence under it, giving a new acceptable edge to that node | Per-input diff shows pending `attach_source` on the input-1 node and a pending new edge to it, generated from the real input; nothing committed before explicit accept; after accept, change rows touch those pre-existing IDs |
 | V2b | Submit the labelled A2 contract fixture through the #6 typed-patch path and review | Pending `update_node` on the input-1 hypothesis, applied only after explicit accept; report labels it *contract fixture — not a model run*. Provider smoke listed as blocked until P-1 and #9's capability are in place |
 | V3 | Advance clock 3 weeks, import input-3, reopen | Since-last-visit shows only accepted changes after the cursor; cursor moves only on Mark as seen |
 | V4 | Export, restore into fresh instance | Digest equal; provenance and history present |
-| V5 | Synthetic pilot instance with injected clock | (a) `PILOT_MEASUREMENT` unset, or set but no consent: after a full V2–V3 run all `pilot_*` and `activity_days` tables are empty; (b) after `pilot:consent`, two same-day visits whose resume actions come 10 s and 8 h after visit start land in buckets `<1m` and `1-8h`; a tester at day 20 is `immature` for D30; activity before consent is absent from the report; (c) after `pilot:withdraw` no further rows are written, and after `pilot:reset` the tables are empty and the report is empty; knowledge-table hashes are unchanged by every pilot command; grep finds no node title or source text in any report |
+| V5 | Synthetic pilot instance with injected clock | (a) `PILOT_MEASUREMENT` unset, or set but no consent: after a full V2–V3 run all pilot tables are empty. (b) After `pilot:consent`: visit 1 resumes 10 s after its start → `<1m`; visit 2 the same UTC day has non-resume activity every 20 min for 8 h and then a resume action → one visit, bucket `1-8h`; activity before consent is absent from the report; a second `pilot:consent` leaves exactly one open window. (c) Barrier: a hook reads the open window, then `pilot:withdraw` (and separately `pilot:reset`, and withdraw → re-consent) commits, then the hook writes → zero new rows in the old window and none in the new one; after reset the tables and the report are empty; knowledge-table hashes are unchanged by every pilot command. (d) With pilot rows present, a #16 archive export contains no pilot table, path or row; grep finds no node title or source text in any report. (e) Denominators on a synthetic cohort with cutoff `C`: tester A sends a report during day 36 (covers through day 35, no D30 activity) → D30 `immature` at `C` = day 36; A is active late on day 36 and sends the day-37 report → `achieved`; tester B's last report is day 28 and `C` = day 40 → `no_report`, not `immature`; tester C on day 20 → `immature`; tester D withdraws on day 32 → `withdrawn` |
 
 ## 11. Authorization Limits
 
