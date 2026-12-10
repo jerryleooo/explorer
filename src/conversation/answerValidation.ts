@@ -82,7 +82,8 @@ function isHardBreak(text: string, index: number): boolean {
   if (!before.trim() || TERMINATOR_END.test(before)) return true;
   const nextEnd = text.indexOf("\n", index + 1);
   const next = text.slice(index + 1, nextEnd === -1 ? text.length : nextEnd);
-  if (!next.trim() || BLOCK_START.test(next) || BLOCK_START.test(before)) return true;
+  // A wrapped list item or quote continues on the next line; only a heading or a table row is complete on its own line.
+  if (!next.trim() || BLOCK_START.test(next) || /^\s*(?:#{1,6}\s|\|)/.test(before)) return true;
   return false;
 }
 
@@ -232,14 +233,33 @@ export function isRelevant(question: string, passage: string, nodeTitle: string)
 }
 
 const NEGATION_RE = /\b(?:not|no|never|none|nothing|without|cannot|lack(?:s|ed|ing)?|unknown|unmeasured|unavailable|unreported|n't)\b|n't\b|没有|未(?!来)|无法|不是|不能|不会|不曾|并非|从未|尚未|没能|没/i;
-const CAUSAL_RE = /\b(?:because|due to|owing to|since|as a result|caused?|causes|reasons?|therefore|thus|leads? to|led to|result(?:s|ed)? in|so that)\b|因为|由于|导致|原因|所以|因此|造成|引起/i;
+/** A stated reason. "Since" is not here: it is as often a time as a cause. */
+const CAUSAL_RE = /\b(?:because|due to|owing to|as a result|caused?|causes|reasons?|therefore|thus|leads? to|led to|result(?:s|ed)? in|so that)\b|因为|由于|导致|原因|所以|因此|造成|引起/i;
 const WHY_RE = /\bwhy\b|\bhow come\b|为什么|为何|怎么会|原因/i;
 const WHEN_RE = /\bwhen\b|什么时候|何时|哪一年|哪天/i;
+/** A question for a ratio: only a percentage or fraction states one. */
+const RATE_RE = /\b(?:percent(?:age)?|proportion|rate|share of)\b|比例|百分|率/i;
+/** A question for a count: a number counting the thing asked about. */
+const COUNT_RE = /\b(?:how many|number of|count)\b|多少|几个/i;
+const PERCENT_IN = /\d[\d,.]*\s*(?:%|％|‰|percent\b|per cent\b|percentage points?\b)|\b\d+\s*(?:\/|out of)\s*\d+\b|百分之|[一二三四五六七八九十]成/i;
+const DATE_IN = /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d|\bq[1-4]\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:day|week|month|year)s?\s+\d+|\d+\s*(?:年|月|日|号|天|周)/i;
+
+/** The numbers of a passage with the three words after each (what they count). */
+function countedThings(passage: string): Array<{ following: string[]; preceding: string }> {
+  const out: Array<{ following: string[]; preceding: string }> = [];
+  for (const m of passage.matchAll(/\d[\d,.]*%?|[一二三四五六七八九十百千万半]+/gu)) {
+    const rest = passage.slice((m.index ?? 0) + m[0].length);
+    out.push({ following: rest.split(/\s+/).filter(Boolean).slice(0, 3), preceding: passage.slice(0, m.index ?? 0).split(/\s+/).filter(Boolean).slice(-1)[0] ?? "" });
+  }
+  return out;
+}
 
 /**
  * Whether a relevant passage actually supplies what the question asks for. Words in common are enough to *show* a passage
  * (as related context) but not to say it answers: a passage that denies, or says something was not measured, never answers an
- * affirmative question; a "why" needs a stated reason; a quantity needs a number that is not just the year the question named.
+ * affirmative question; a "why" needs a stated reason; a ratio needs a percentage or fraction; a count needs a number that
+ * counts what was asked about; a "when" needs a date. A year the question named is not itself an answer. When this cannot be
+ * established the passage stays related context and the question keeps its Unknown.
  */
 export function supplies(question: string, passage: string, nodeTitle: string): boolean {
   if (!isRelevant(question, passage, nodeTitle).ok) return false;
@@ -247,8 +267,13 @@ export function supplies(question: string, passage: string, nodeTitle: string): 
   if (WHY_RE.test(question) && !CAUSAL_RE.test(passage)) return false;
   const years: string[] = question.match(YEAR_RE) ?? [];
   const withoutYears = years.reduce((acc, y) => acc.split(y).join(" "), passage);
-  if (QUANTITY_RE.test(question) && !HAS_QUANTITY.test(withoutYears)) return false;
-  if (WHEN_RE.test(question) && !HAS_QUANTITY.test(passage)) return false;
+  if (RATE_RE.test(question) && !PERCENT_IN.test(withoutYears)) return false;
+  if (COUNT_RE.test(question)) {
+    const asked = termSet(question);
+    const counts = countedThings(withoutYears).some((c) => c.following.some((w) => [...termSet(w)].some((t) => asked.has(t))) || [...termSet(c.preceding)].some((t) => asked.has(t)));
+    if (!counts) return false;
+  }
+  if (WHEN_RE.test(question) && !DATE_IN.test(passage)) return false;
   return true;
 }
 
