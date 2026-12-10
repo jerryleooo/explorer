@@ -1,6 +1,6 @@
 import { ConflictError, UnprocessableError } from "../domain/repository";
 import type { GraphRepository, NewPatchOpInput } from "../domain/repository";
-import type { ExplorationEdge, ExplorationNode, GraphDiff, NodeSourceAnchor, RevisionRef } from "../domain/types";
+import type { AttributionConflictPair, ExplorationEdge, MergeConflictConfirmation, ExplorationNode, GraphDiff, NodeSourceAnchor, RevisionRef } from "../domain/types";
 import { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { sourceLines } from "../import/extraction";
 import { quoteOfLines } from "./anchors";
@@ -48,8 +48,11 @@ export interface SubmitResult {
   /** Set when parsing failed (`invalid_schema`). */
   parseIssues: string[] | null;
   verdict: Verdict | null;
-  /** `stale_conflict` when #6 reported conflicts at test apply; no revision is added. */
-  applied: "applied" | "no_change" | "stale_conflict" | "not_applied";
+  /**
+   * `stale_conflict` when #6 reported conflicts at test apply; `needs_confirmation` when a cross-perspective merge/attach
+   * still needs a confirmation the reviewer could not give in one decision (chained). No revision is added either way.
+   */
+  applied: "applied" | "no_change" | "stale_conflict" | "needs_confirmation" | "not_applied";
   candidate: Candidate | null;
   /** Op ids as submitted to validation and test apply. */
   operations: NewPatchOpInput[];
@@ -386,7 +389,7 @@ export class GraphAgentEnv {
         producingClaimOrigin: run.producingClaimOrigin,
         producingSpeaker: run.producingSpeaker,
       });
-      if (created.proposal.status !== "no_change") await repo.decideOperations(created.proposal.id, { accept: "all" });
+      if (created.proposal.status !== "no_change") await this.decideAsReviewer(repo, created.proposal.id);
       const graph = await repo.getGraphAt((await repo.getHead()).seq);
       const nodes: MergeBaseline["nodes"] = new Map(graph.nodes.map((node) => [node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution }]));
       const anchors: MergeBaseline["anchors"] = graph.anchors
@@ -409,6 +412,33 @@ export class GraphAgentEnv {
    * not available on `main` yet (#16 Phase C); until then head must still equal S0, which `submit` guarantees by
    * rejecting interleave. #6's own conflict detection decides; the evaluator never refreshes, retries or edits ops.
    */
+  /**
+   * The review decision a human reviewer would make: accept everything and, where #6 asks for confirmation of a
+   * cross-perspective merge/attach (#3), confirm exactly the pairs it lists (only what the reviewer is shown, judged on the
+   * state the earlier operations left). Later operations can surface further pairs once earlier ones are confirmed, so this
+   * repeats (bounded) until #6 accepts. The confirmations are counted in `reviewerConfirmations`.
+   */
+  private async decideAsReviewer(repo: GraphRepository, proposalId: string): Promise<void> {
+    const confirmations = new Map<string, MergeConflictConfirmation>();
+    for (let round = 0; round < 32; round++) {
+      try {
+        await repo.decideOperations(proposalId, { accept: "all", ...(confirmations.size > 0 ? { confirmMergeConflicts: [...confirmations.values()] } : {}) });
+        this.reviewerConfirmations += confirmations.size;
+        return;
+      } catch (error) {
+        if (!(error instanceof ConflictError) || error.code !== "ATTRIBUTION_CONFLICT") throw error;
+        const pairs = (error.details?.pairs ?? []) as AttributionConflictPair[];
+        const fresh = pairs.filter((p) => p.opId !== undefined && !(JSON.stringify(confirmations.get(p.opId)?.from) === JSON.stringify(p.from) && JSON.stringify(confirmations.get(p.opId)?.into) === JSON.stringify(p.into)));
+        if (pairs.length === 0 || fresh.length === 0) throw error;
+        for (const { reason: _reason, ...pair } of fresh) confirmations.set(pair.opId!, pair);
+      }
+    }
+    throw new ConflictError("cross-perspective confirmations did not converge", "ATTRIBUTION_CONFLICT");
+  }
+
+  /** Cross-perspective confirmations the simulated reviewer gave during test apply (informational). */
+  reviewerConfirmations = 0;
+
   private async testApply(operations: NewPatchOpInput[], run: RunConfig): Promise<SubmitResult["applied"]> {
     const head = await this.repo.getHead();
     if (head.seq !== this.s0.seq) throw new EnvError(`head moved from S0 (${this.s0.seq}) to ${head.seq} before test apply`);
@@ -420,9 +450,13 @@ export class GraphAgentEnv {
     });
     if (created.proposal.status === "no_change") return "no_change";
     try {
-      await this.repo.decideOperations(created.proposal.id, { accept: "all" });
+      await this.decideAsReviewer(this.repo, created.proposal.id);
       return "applied";
     } catch (error) {
+      if (error instanceof ConflictError && error.code === "ATTRIBUTION_CONFLICT") {
+        await this.repo.discardProposal(created.proposal.id).catch(() => undefined);
+        return "needs_confirmation";
+      }
       if (error instanceof ConflictError) {
         await this.repo.discardProposal(created.proposal.id).catch(() => undefined);
         return "stale_conflict";

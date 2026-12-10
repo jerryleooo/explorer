@@ -243,6 +243,20 @@ describe("source binding and validation statuses", () => {
   });
 });
 
+describe("cross-perspective review (#3 S4)", () => {
+  it("test apply confirms the pairs the review lists, like a reviewer would, and counts them", async () => {
+    const loaded = byId("update-vs-new-node");
+    const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });
+    try {
+      const result = await env.submit(resolveRefs(loaded.golden!.oracle, env.refs), runConfigFor({ id: "t", kind: "scripted" }));
+      expect(result.applied).toBe("applied");
+      expect(env.reviewerConfirmations).toBeGreaterThan(0);
+    } finally {
+      await env.close();
+    }
+  });
+});
+
 describe("reports", () => {
   it("labels scripted results as grader tests and the rehearsal never claims to be the release decision", async () => {
     const trials = await runSuite({ suite, agent: oracle, driver: "node", seeds: [1] });
