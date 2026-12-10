@@ -7,6 +7,7 @@ import { NODE_TYPES, type NodeType } from "../../src/domain/types";
 import { filterView } from "../../src/domain/viewFilter";
 import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
+import { EmptyMapHint } from "../components/FirstRun";
 import { ImportPanel } from "../components/ImportPanel";
 import { MapSidebar } from "../components/MapSidebar";
 import { DIFF_PANEL_MIN_VIEWPORT, useMediaQuery, ConversationPanel, usePanelLayout } from "../conversation/ConversationPanel";
@@ -394,6 +395,7 @@ export function GraphPage() {
         }
         canvas={
           <>
+          {graph.nodes.length === 0 && <EmptyMapHint />}
           <GraphCanvas
             key={`${nodeId ? `focus-${nodeId}` : `map-${mapDomain ?? "all"}`}-${runs.restoreSeq}`}
             camera={runs.camera}

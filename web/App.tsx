@@ -1,4 +1,5 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from "react-router";
+import { DemoBanner } from "./components/FirstRun";
 import { SearchBox } from "./components/SearchBox";
 import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
@@ -27,6 +28,7 @@ export function App() {
               </a>
             </div>
           </header>
+          <DemoBanner />
           <Notice />
           <Routes>
             <Route path="/" element={<HomePage />} />

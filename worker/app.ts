@@ -140,7 +140,7 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer } = {}) {
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean } = {}) {
 const app = new Hono<AppEnv>().basePath("/api");
 
 // Identity first: an unauthenticated request never reaches the database.
@@ -204,10 +204,11 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
   return new AgentaabGraphExtractor(agentaab);
 }
 
+// `demo` is true only for the sample-workspace entry (worker/demo.ts, `pnpm demo`); the deployed entry never sets it (#29 §3.3).
 app.get("/capabilities", (c) => {
   const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
   const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
-  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch });
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true });
 });
 
 app.get("/interchange/capabilities", (c) =>

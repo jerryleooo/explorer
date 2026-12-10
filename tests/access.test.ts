@@ -147,13 +147,17 @@ describe("the deployed bundle cannot reach the dev entry", () => {
     expect(files).not.toContain("worker/dev.ts");
     expect(files).not.toContain("worker/auth/localIdentity.ts");
     expect(files).not.toContain("worker/devAi.ts");
+    expect(files).not.toContain("worker/demo.ts");
   });
 
   it("only the dev harness selects the dev entry", () => {
     expect(readFileSync(join(root, "wrangler.jsonc"), "utf8")).toMatch(/"main":\s*"worker\/index\.ts"/);
     expect(readFileSync(join(root, "wrangler.dev.jsonc"), "utf8")).toMatch(/"main":\s*"worker\/dev\.ts"/);
     const vite = readFileSync(join(root, "vite.config.ts"), "utf8");
-    expect(vite).toMatch(/command === "serve"\s*\?\s*\{\s*configPath:\s*"\.\/wrangler\.dev\.jsonc"/);
+    // Only `vite dev` picks a local entry (the plain dev entry, or the #29 sample-workspace entry); `vite build` never does.
+    expect(vite).toMatch(/command === "serve"\s*\?\s*\{\s*configPath:\s*devConfig\b/);
+    expect(vite).toMatch(/devConfig\s*=\s*process\.env\.EXPLORER_DEMO === "1"\s*\?\s*"\.\/wrangler\.demo\.jsonc"\s*:\s*"\.\/wrangler\.dev\.jsonc"/);
+    expect(readFileSync(join(root, "wrangler.demo.jsonc"), "utf8")).toMatch(/"main":\s*"worker\/demo\.ts"/);
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect(pkg.scripts.deploy).not.toContain("wrangler.dev");
     expect(pkg.scripts.build).not.toContain("dev");
