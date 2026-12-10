@@ -99,7 +99,8 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
   const ws = session.ws;
   const states = new NodeStates(session);
   const edgeStates = new Map<string, ExplorationEdge | null>();
-  let edgeDelta = new Map<string, ReturnType<Session["deltaOf"]>[number]>();
+  // Read when used, never copied early: every round that reads edges is judged against the delta known after that round.
+  const edgeDeltaNow = () => new Map(session.deltaOf("edge").map((c) => [c.entityId, c] as const));
   const refAnchors = new Map<string, NodeSourceAnchor | null>();
   const anchorRead = new Set<string>();
   const windows = new AnchorWindows(session);
@@ -143,8 +144,7 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
     });
   }
   await round1.run(session);
-  // The delta is only known once the round that reads the windows has also read the changes (same snapshot).
-  edgeDelta = new Map(session.deltaOf("edge").map((c) => [c.entityId, c] as const));
+  const edgeDelta = edgeDeltaNow(); // incident windows were read with the changes of this very round
 
   // Incident edges at r: live rows the delta did not touch, plus the delta's `before` states (§6.2 cutoff rule).
   const edges = new Map<string, ExplorationEdge>();
@@ -177,7 +177,7 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
   states.want(round2, endpoints);
   await round2.run(session);
   const direct = [...plan.nodeIds].filter((id) => states.get(id));
-  const induced = new Map<string, ExplorationEdge>();
+  const inducedRows: ExplorationEdge[] = [];
   const round3 = new Round();
   const chunks = chunkArray(direct, INDUCED_BLOCK);
   if (chunks.length * chunks.length > 16) throw new Unavailable("LIMIT_EXCEEDED", "the patch names too many nodes for the duplicate-edge check");
@@ -186,17 +186,16 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
       round3.add(inducedBlock(ws, s, t, LIMITS.edges + 1), (rows) => {
         if (!rows) return;
         if (rows.length > LIMITS.edges) throw new Unavailable("LIMIT_EXCEEDED", "too many edges among the referenced nodes");
-        for (const r of rows) {
-          const e = edgeFromRow(r);
-          if (!edgeDelta.has(e.id)) induced.set(e.id, e);
-        }
+        for (const r of rows) inducedRows.push(edgeFromRow(r));
       });
     }
   }
   await round3.run(session);
+  // This round's rows are judged against the changes known after this round (an edge written between rounds 1 and 3 shows up here).
+  const delta3 = edgeDeltaNow();
   const set = new Set(direct);
-  for (const e of induced.values()) edges.set(e.id, e);
-  for (const c of edgeDelta.values()) {
+  for (const e of inducedRows) if (!delta3.has(e.id)) edges.set(e.id, e);
+  for (const c of delta3.values()) {
     const before = c.before as ExplorationEdge | null;
     if (before && set.has(before.sourceId) && set.has(before.targetId)) edges.set(before.id, before);
   }
@@ -241,9 +240,21 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
   const terminal = new Map<string, number | null>();
   const a = new Round();
   for (const sourceId of new Set(todo.map((t) => t.sourceId))) {
-    a.add({ label: "source_terminal_block", sql: `SELECT MAX(block) AS m FROM graph_source_lines WHERE workspace_id = ? AND source_id = ?`, params: [ws, sourceId], reserve: 1 }, (rows) => {
-      if (rows) terminal.set(sourceId, ((rows[0] as { m: number | null } | undefined)?.m ?? null) as number | null);
-    });
+    // The last indexed row is only the end of the source if it says so: its offset must be the source's byte length + 1
+    // (a partial index write can lose the terminal row itself, which would otherwise read as "the source ends here").
+    a.add(
+      {
+        label: "source_terminal_block",
+        sql: `SELECT g.block AS m, g.byte_offset AS off, (SELECT LENGTH(CAST(content AS BLOB)) FROM sources WHERE id = ? AND workspace_id = ?) AS len FROM graph_source_lines g WHERE g.workspace_id = ? AND g.source_id = ? ORDER BY g.block DESC LIMIT 1`,
+        params: [sourceId, ws, ws, sourceId],
+        reserve: 1,
+      },
+      (rows) => {
+        if (!rows) return;
+        const r = rows[0] as { m: number; off: number; len: number | null } | undefined;
+        terminal.set(sourceId, r && r.len !== null && Number(r.off) === Number(r.len) + 1 ? Number(r.m) : null);
+      },
+    );
   }
   for (const it of todo) {
     const b0 = Math.floor((it.lineStart - 1) / LINES_PER_BLOCK);
@@ -256,7 +267,7 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
   for (const it of todo) {
     if (!terminal.has(it.sourceId) || !offsetsOf.has(it)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
     const top = terminal.get(it.sourceId);
-    if (top === null || top === undefined) throw new Unavailable("SOURCE_UNAVAILABLE", "the line index of a cited source cannot be read");
+    if (top === null || top === undefined) throw new Unavailable("SOURCE_UNAVAILABLE", "the line index of a cited source is missing or truncated");
     const b0 = Math.floor((it.lineStart - 1) / LINES_PER_BLOCK);
     const b1 = Math.floor((it.lineEnd - 1) / LINES_PER_BLOCK);
     if (b0 >= top) {

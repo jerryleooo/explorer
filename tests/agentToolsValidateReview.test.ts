@@ -198,3 +198,78 @@ describe("re-review of #56 (e18793c)", () => {
     expect(r.body.diagnostics.some((d: any) => d.code === "SOURCE_NOT_FOUND" && d.opId === "c2")).toBe(true);
   });
 });
+
+describe("re-review of #56 (2f82bc1): between-round writes and a lost terminal row", () => {
+  /** Runs the tool with `onRound(n)` called just before the n-th read batch, to write between the tool's own rounds. */
+  const withRoundHook = (db: Harness["db"], onRound: (n: number) => Promise<void>) => {
+    let n = 0;
+    return new Proxy(db, {
+      get(target, prop, recv) {
+        const v = Reflect.get(target, prop, recv);
+        if (prop !== "readBatch") return typeof v === "function" ? v.bind(target) : v;
+        return async (...args: unknown[]) => {
+          await onRound(++n);
+          return (v as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        };
+      },
+    });
+  };
+  const run = async (_g: Harness, grant: any, db: unknown, operations: unknown[]) => {
+    const { runValidatePatch } = await import("../src/agentTools/validatePatchTool");
+    return runValidatePatch(db as never, grant, { operations }, { toolCallId: null, deadlineMs: 5000, now: () => new Date("2026-12-10T00:00:00Z") });
+  };
+
+  it("an equivalent edge created between the tool's rounds is stale, with no base diagnostic", async () => {
+    const g = await toolsHarness();
+    const { grant } = await g.mintLocal(["graph_validate_patch"]);
+    const op = { opId: "ae", kind: "add_edge", edge: { sourceId: "probe-01", targetId: "probe-02", type: "supports" } };
+    let created = false;
+    const db = withRoundHook(g.db, async (n) => {
+      if (n === 3 && !created) {
+        created = true;
+        await g.repo.createEdge({ sourceId: "probe-01", targetId: "probe-02", type: "supports" } as never);
+      }
+    });
+    const r = await run(g, grant, db, [op]);
+    expect(created).toBe(true);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.status).toBe("stale");
+  });
+
+  it("a pre-pin equivalent edge deleted between the rounds is still part of the pinned verdict", async () => {
+    const g = await toolsHarness();
+    const { grant } = await g.mintLocal(["graph_validate_patch"]);
+    const edge = g.db.db.prepare("SELECT id, source_node_id s, target_node_id t, type FROM edges WHERE id = 'sim-contradicts'").get() as any;
+    const op = { opId: "dup", kind: "add_edge", edge: { sourceId: edge.s, targetId: edge.t, type: edge.type } };
+    expect((await run(g, grant, g.db, [op])).diagnostics.map((d) => d.code)).toContain("PRECONDITION_FAILED");
+    let removed = false;
+    const db = withRoundHook(g.db, async (n) => {
+      if (n === 3 && !removed) {
+        removed = true;
+        await g.repo.deleteEdge("sim-contradicts");
+      }
+    });
+    const r = await run(g, grant, db, [op]);
+    expect(removed).toBe(true);
+    expect(r.diagnostics.map((d) => d.code)).toContain("PRECONDITION_FAILED");
+  });
+
+  it("a lost terminal row of the line index is unavailable, not out of range", async () => {
+    const nodes = await json(await h.rest(token, "graph_get_nodes", { ids: ["exact-bytes-node"], evidencePerNode: 3 }));
+    const ev = nodes.data.nodes[0].evidence[0];
+    const sourceId = ev.ref.sourceId;
+    const g = await h.mintLocal(["graph_validate_patch"]);
+    const ops = [{ opId: "att", kind: "attach_source", nodeId: "hub", sourceId, anchor: { lineStart: ev.lineStart, lineEnd: ev.lineEnd, quote: ev.quote }, claimAttribution: { origin: "ai" } }];
+    const refs = [{ nodeId: "exact-bytes-node", anchorId: ev.ref.anchorId, sourceId }];
+    const rows = h.db.db.prepare("SELECT * FROM graph_source_lines WHERE source_id = ? ORDER BY block").all(sourceId) as any[];
+    const top = rows[rows.length - 1];
+    h.db.db.prepare("DELETE FROM graph_source_lines WHERE source_id = ? AND block = ?").run(sourceId, top.block);
+    try {
+      const r = await validate(ops, { sourceRefs: refs }, g.token);
+      expect([r.body.status, r.body.diagnostics[0].code]).toEqual(["unavailable", "SOURCE_UNAVAILABLE"]);
+    } finally {
+      h.db.db.prepare("INSERT INTO graph_source_lines (workspace_id, source_id, block, byte_offset) VALUES (?, ?, ?, ?)").run(top.workspace_id, top.source_id, top.block, top.byte_offset);
+    }
+    expect((await validate(ops, { sourceRefs: refs }, g.token)).body.status).toBe("valid");
+  });
+});
