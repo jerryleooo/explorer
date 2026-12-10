@@ -4,7 +4,7 @@
 - **Product PRD:** [jerryleooo/business#97](https://github.com/jerryleooo/business/issues/97) ("Graph First, Chat as Input, Diff as Feedback")
 - **Depends on (designs):** #6 [`spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (implemented, `15e073e`), #7 [`spec-graph-diff-workspace.md`](./spec-graph-diff-workspace.md), #8 [`spec-natural-exploration-map.md`](./spec-natural-exploration-map.md), #9 [`spec-conversation-map-ingestion.md`](./spec-conversation-map-ingestion.md), #3 [`spec-source-claim-attribution.md`](./spec-source-claim-attribution.md) / [`spec-attribution-completion.md`](./spec-attribution-completion.md), #16 [`spec-open-graph-format.md`](./spec-open-graph-format.md) (merged `af837cd`), #20 [`spec-graph-context-retrieval.md`](./spec-graph-context-retrieval.md) (merged `bce575d`), #21 [`spec-graph-tool-api-mcp.md`](./spec-graph-tool-api-mcp.md) (merged `9597023`), #26 [`spec-graph-agent-eval-env.md`](./spec-graph-agent-eval-env.md) (merged `7c21dc8`).
 - **Not blocking P0 (per issue):** #15, #17, #18, P1 embeddings.
-- **Status:** Design Review (Stage 1), draft 1.
+- **Status:** Design Review (Stage 1), draft 2 (addresses Codex review 6258404237 on PR #41).
 
 ## 1. Product Boundary & Goal
 
@@ -17,11 +17,11 @@ Explorer's proposition is a **living, user-owned knowledge map**: it keeps how r
 
 Whether any of this blocks first launch is **not decided here** (being asked of Jerry separately).
 
-### 1.1 Current state (checked 2026-12-09 against `main` @ `7c21dc8`)
+### 1.1 Current state (checked 2026-12-10 against `main` @ `73bb999`)
 
 - Import of pasted/dropped notes and AI conversations into a draft proposal, review, accept, frontier home, focused graph, perspective filter, export JSON (`README.md`).
-- In code on `main`: #6 revisions/diffs/last-seen cursor; #7 Graph Diff workspace on the map (PR #19, `1cba103`); #8 layout engine 8A (PR #30) and map presentation store 8B (PR #38, migration `0005_map_presentation.sql`); #3 S1+S2 (PR #31).
-- Merged designs without implementation: #9, #16, #20, #21, #26.
+- In code on `main`: #6 revisions/diffs/last-seen cursor; #7 Graph Diff workspace on the map (PR #19); #8 layout engine 8A (PR #30) and presentation store 8B (PR #38); #3 S1–S3 (PRs #31, #39); #9 conversation turns staging map proposals (PR #40; later #9 slices, incl. 3b, are with their owner); #16 Phase A1/A2 snapshot and archive export with validation (PRs #43, #45; restore = Phase B, not yet on `main`); #20 retrieval (PR #46). Migrations `0001`–`0009`.
+- Merged designs not yet implemented: #21 tool API, #26 evaluation environment.
 - Single workspace per database; no authentication in code yet (Access middleware specified in #9 §13.4).
 - No empty-state onboarding, no demo dataset, no product usage measurement, no license file, no self-host doc.
 
@@ -54,7 +54,7 @@ Separate graph implementation; fake AI demo; automatic review/acceptance; "uniqu
 | --- | --- | --- | --- |
 | A0 | Opens a **clean workspace**: friendly empty state with one-sentence value, "Paste a note or AI conversation", and an optional "Try the sample research trail" | — | Empty state, copy |
 | A1 | Pastes a note or AI transcript → first proposed map → reviews → accepts | #9 conversation input (or current import), #6 proposal/commit, #3 attribution | First-run hints only |
-| A2 | Imports a **related second source** → sees contextual additions, **updates to existing nodes**, links, and evidence attached to existing claims | #20 retrieval for context, #9 patch production, #6 typed ops | Hint pointing at "changed" vs "new" |
+| A2 | Imports a **related second source** → sees contextual additions, evidence attached to existing claims and links to existing nodes (A2-structural), and **field updates of existing nodes** (A2-semantic, AI path only) — §3.5 | #20 retrieval for context, #9 patch production, #6 typed ops | Hint pointing at "changed" vs "new" |
 | A3 | Reviews **selected** changes with evidence and attribution; rejects one; edits one | #7 Diff Workspace (per-input view), #3 | — |
 | A4 | Manually edits a node and adds a link (AI off works too) | existing manual editing, #6 manual revisions | — |
 | A5 | Finds an **unresolved frontier** and its next action | frontier home, #8 map | — |
@@ -89,19 +89,28 @@ A reproducible, synthetic-plus-public-links research trail on **"Agent Harness d
 
 ### 3.5 Recording and smoke
 
-- **Deterministic demo test** (Playwright, `tests/e2e/activation.spec.ts`): A0–A7 on a clean local instance with `structural-import`, simulated revisit by clock injection; asserts real revisions, per-input diff entries, last-seen cursor movement only on explicit ack, and export/restore digest equality (#16).
-- **Provider-backed smoke** (separately, gated by **P-1** in §8): the same flow with the real agentaab capability; records capability release, model, trace IDs, cost; reports limitations. Not run without approval.
+A2 has two different levels of evidence, verified separately:
+
+- **A2-structural (deterministic, no AI).** `structural-import` (or #9 `mode = structural`) produces additions, `attach_source` on an existing node with the same type and normalized title, and edges re-pointed to existing nodes (`src/import/extractionToPatch.ts`; #9 §4.1 step 3 states it never produces semantic updates). The trail's input-2 is written so that this path yields, from the real input text: ≥ 1 `attach_source` on a node created by input-1, and ≥ 1 new edge whose endpoint is a node created by input-1. The deterministic test asserts these ops are **pending** in the per-input diff, that nothing is committed before an explicit accept, and that after accept the change rows touch those pre-existing node IDs. This is what R2 ("runs without AI") requires; it does **not** claim field updates.
+- **A2-semantic (field update of the same node ID).** Only the #9 AI path (`propose-graph-patch`) produces `update_node` / `set_status` on an existing node. It is verified in one of two clearly labelled ways:
+  - **Contract fixture (local, no provider):** a recorded `propose-graph-patch` output for input-2 (an `update_node` on the input-1 hypothesis), committed under `evals/product-demo/agent-harness-trail/contract/` and labelled *contract fixture — not a model run*, is fed through #9's real output validation and the canonical proposal/review path. It proves the product path handles a semantic update; it proves nothing about model quality.
+  - **Provider-backed smoke (gate P-1):** the same flow with the real agentaab capability. It runs only after P-1 **and** after #9's `propose-graph-patch` capability is released and configured; until both hold, it is reported as **blocked** with the missing item. It records capability release, model, trace IDs and cost.
+- **Deterministic demo test** (Playwright, `tests/e2e/activation.spec.ts`): A0–A7 on a clean local instance with A2-structural plus the A2-semantic contract fixture (each step labelled), simulated revisit by clock injection; asserts real revisions, per-input diff entries, last-seen cursor movement only on explicit ack, and export/restore digest equality (#16). A step whose dependency is not on `main` is reported as **pending (issue/PR)**, never simulated.
 - **First-run instructions** in `docs/getting-started.md`; a screen **recording** of the deterministic run (local file, attached to the PR as an artifact only if it shows no private data; publication beyond the PR needs **P-5**).
 
 ### 3.6 Activation measures (definitions shared with §5)
 
-| Measure | Definition (from canonical data, no content) |
-| --- | --- |
-| Time to first value (TTFV) | Workspace created → first `proposal` revision committed with ≥ 1 accepted node |
-| Second meaningful import | A later input whose committed result includes ≥ 1 effect on an entity that existed before that input (update, link, attach_source, frontier/status change) — computed from #6 change rows, not node count |
-| Review engagement | Per input: operations accepted / rejected / edited (counts only) |
-| Correction burden | Edited + rejected operations per committed operation; manual edits within 24 h touching AI-created entities |
-| Resume time | Return visit → first action on a frontier or since-last-visit review |
+All measures are computed inside the tester's **observation window** (§5.3) only.
+
+| Measure | Success event (de-duplication) | Source |
+| --- | --- | --- |
+| Time to first value (TTFV) | Window start (first visit after consent) → first `proposal` revision committed with ≥ 1 accepted node; once per tester | Duration computed locally at the event (§5.3) and stored only as a bucket |
+| Second meaningful import | First later input whose committed result includes ≥ 1 effect on an entity that existed before that input (`attach_source`, edge to an existing node, `update_node`, frontier/status change); once per tester | #6 change rows within the window |
+| Review engagement | Per input: operations accepted / rejected / edited (counts only) | #6 review log within the window |
+| Correction burden | Edited + rejected operations per committed operation; manual edits within 24 h touching AI-created entities | #6 review log and revisions within the window |
+| Resume time | Per **visit** (a request after ≥ 30 min without activity starts a visit): visit start → first frontier action or since-last-visit review in that visit; at most one value per visit; visits without such an action are counted as "no resume action" | Visit start held in a single-row local state; duration computed at the event and stored only as a bucket |
+
+**Duration buckets** (the only persisted form): `<1m`, `1–5m`, `5–15m`, `15–60m`, `1–8h`, `>8h`. Timestamps of individual actions are never stored by the measurement code.
 
 ## 4. Competitive Task Benchmark
 
@@ -115,12 +124,12 @@ Only what each vendor's own page states. "Not stated" means the page did not say
 | kgdiff | [kgdiff.com](https://kgdiff.com/) | "git diff for knowledge graphs"; semantic visual diff incl. merge/split/rename/move; step through, replay, mark reviewed; export an invertible delta; RDF/OBO/JSON inputs; "Open source · MIT" | Map editing, provenance, claim typing, MCP, pricing |
 | InfraNodus | [infranodus.com](https://infranodus.com/) | Text → knowledge graph of topics; "content gaps"; passages behind a topic; live updates/scheduled imports (Advanced); MCP and API; plans Free / Basic / Advanced / Premium with listed prices | Version history/diff, claim typing, export formats |
 | MindGraph | [mindgraph.cloud/research](https://mindgraph.cloud/research) | "Governed company memory for people and agents"; answers link to source passages; extracted claims with statuses incl. "superseded"; time-based views ("known_on", compare waves); MCP server and SDKs | Editing personal maps, diff UI, gap analysis, export, prices on that page |
-| Arguma | [arguma.io](https://arguma.io/) | Reasoning maps with typed thoughts (question, hypothesis, fact, conclusion) and links (supports, contradicts, leads to, answered by); "Belief history"; fragility report / untested filter; export JSON / Markdown / PNG, Obsidian import/export; "Nothing in Arguma is written by AI"; Free and Plus plans with prices | Citations, diff view, MCP/API, self-host |
+| Arguma | [arguma.io](https://arguma.io/) (incl. `#features` and FAQ) | Reasoning maps with typed thoughts (question, hypothesis, fact, conclusion) and links (supports, contradicts, leads to, answered by); "Nothing in Arguma is written by AI". **Every account (free):** filters incl. untested hypotheses; export JSON / Markdown / PNG; Obsidian import/export. **Belief history:** "Every account records it; Plus shows the timeline." **Fragility report:** "Part of Plus, and open to try in the sandbox." Free: 5 maps (up to 1,000 thoughts); Plus: $6/month or $48/year | Citations, diff view, MCP/API, self-host |
 | Heptabase | [heptabase.com](https://www.heptabase.com/) | Visual knowledge base (whiteboards, cards); break sources into cards "by hand or with AI"; citations into PDFs/web/YouTube/Readwise/Zotero; MCP (`api.heptabase.com/mcp`) | Version history/diff, claim typing, gap analysis, export formats, prices on that page |
 | Recall | getrecall.ai (redirects to recall.it) | **Not fetched yet** — re-check at benchmark time | — |
 | MindTrellis | academic | Related academic work to read before the benchmark; **not cited until read** | — |
 
-Prices and plans are recorded with their date in the matrix; they change and are re-checked on each revisit.
+Prices and plans are recorded with their date in the matrix; they change and are re-checked on each revisit. **Plan tiers are kept as the vendor states them**: a Plus-only capability (e.g. Arguma's belief-history timeline or fragility report) is not scored in a free-tier task cell; it is either tested in the vendor's public sandbox (labelled as such) or marked *untested — paid tier (P-3)*.
 
 ### 4.2 Tasks (same materials for every product)
 
@@ -165,16 +174,31 @@ One row per (product, task). Columns: `date`, `product version/plan`, `status` �
   These are hypotheses to test, not targets; no threshold is claimed achieved without data.
 - Drop-outs and failures are included in every denominator; the pilot never pushes testers to accept changes.
 
-### 5.2 Metrics (cohort denominators always shown)
+### 5.2 Metrics, observation windows and denominators
 
-First successful map; second meaningful import (§3.6); time to resume topic; weekly recurring research (≥ 1 input in ≥ 2 distinct ISO weeks of the first 4); D7/D30 retention (any active day in day 7–13 / 30–36 after first activity, over all enrolled testers); correction burden; cost per valid committed operation (from agentaab trace when AI is used); stated willingness to pay (interview, never a payment flow).
+- **Enrolment.** Day 0 = the UTC day of the tester's local consent (§5.3). The pilot asks for a report at day 7, 14, 28 and **36** (D30 needs day 30–36). Interviews stay at start, week 1 and week 4; the day-36 report is a report request only.
+- **Metrics:** first successful map; second meaningful import (§3.6); resume time (buckets, §3.6); weekly recurring research (≥ 1 input in ≥ 2 distinct ISO weeks of days 0–27); D7 retention (any active day in days 7–13); D30 retention (any active day in days 30–36); correction burden; cost per valid committed operation; stated willingness to pay (interview, never a payment flow).
+- **Per metric, every tester is in exactly one bucket**, and all buckets are reported:
+
+  | Bucket | Meaning |
+  | --- | --- |
+  | `achieved` | Success event inside the metric's window |
+  | `not_achieved` | Window matured (report covers its last day) without the event |
+  | `immature` | Latest report does not cover the window's last day yet (e.g. a tester on day 20 for D30) |
+  | `withdrawn` | Consent withdrawn before the window matured |
+  | `no_report` | Enrolled, window should have matured, no report received |
+
+  Rates are shown as `achieved / (achieved + not_achieved)` **and** with the full enrolled count, so immature, withdrawn and missing testers are never hidden.
+- **Cost.** Pilot cost comes only from the tester's own permitted usage record: the per-run cost their agentaab configuration reports for their AI inputs in the window, paired with the operations of those inputs that were committed. It is reported as total cost / committed operations, with runs that produced nothing committed included in the cost. #26 benchmark costs are a separate, labelled column and never mixed in.
 
 ### 5.3 Local-first measurement & consent
 
 - Each tester runs **their own instance** (self-host, §6) — no shared hosted service in P0 (a hosted pilot is **P-4**).
-- Measurement uses canonical tables (revisions, proposals, operations decisions, cursors) plus one new **content-free** table `activity_days` (§9.2): day, coarse activity kinds, counts. No titles, bodies, sources, prompts or graph structure.
-- `pnpm pilot:report` produces an aggregate JSON (the metrics above, counts and timestamps rounded to day) that the tester **reviews and sends manually**. Nothing is transmitted automatically; there is no analytics SDK, no cross-product sharing.
-- Consent form (plain language): what is measured, what is not, how to view/delete the local record (`pnpm pilot:reset`), that interviews are notes not recordings unless separately agreed, retention of received reports (proposed: deleted 90 days after pilot end), contact for deletion. Wording and retention → **P-2**.
+- **Off by default, explicit local opt-in.** Measurement code writes **nothing** unless both hold: the instance was started with `PILOT_MEASUREMENT=on` (never set in production or in Jerry's own instance), **and** an open observation window exists, created only by the tester running `pnpm pilot:consent` (shows the consent text, records `started_at`). Without both, every measurement hook is a no-op; a test proves zero writes.
+- **Withdraw / reset.** `pnpm pilot:withdraw` closes the window (`ended_at`) and stops all writes immediately; `pnpm pilot:reset` deletes all measurement rows and windows. Neither touches knowledge tables.
+- **What is stored** (§9.2): the window, content-free day counts (`activity_days`), coarse duration buckets (`pilot_durations`) and a single-row visit state (last activity time and current visit start, overwritten, used only to compute buckets). No titles, bodies, sources, prompts, IDs or graph structure.
+- **Report.** `pnpm pilot:report` reads **only the current window**: measurement rows written in it, and canonical records (revisions, review log, cursors) whose timestamps fall in `[started_at, ended_at or now]`. Activity before consent or before a reset/withdrawal is never included. It is read-only on every table. Output is an aggregate JSON (§5.2 buckets, counts, day-rounded dates) that the tester **reviews and sends manually**. Nothing is transmitted automatically; there is no analytics SDK and no cross-product sharing.
+- Consent form (plain language): what is measured, what is not, how to view/withdraw/delete (`pilot:report`, `pilot:withdraw`, `pilot:reset`), that interviews are notes not recordings unless separately agreed, retention of received reports (proposed: deleted 90 days after pilot end), contact for deletion. Wording and retention → **P-2**.
 - Feedback and interview notes are stored in a private location chosen by Jerry; nothing about testers in this repo, PRs or issues.
 
 ### 5.4 Positioning test
@@ -229,27 +253,48 @@ Production remains as decided: new `explorer` Worker + D1 behind Cloudflare Acce
 | 5 | #26 | Supplies cost/quality numbers for the matrix's Explorer row and the pilot cost metric; trail reused as #26 seed |
 | — | **#29 slice 1** | Trail fixture, empty state, demo mode, `docs/getting-started.md`, deterministic activation e2e (with what is on `main`; steps whose dependency is missing are marked pending, not faked) |
 | — | **#29 slice 2** | Competitive matrix: claims table + Explorer row + free-tier observed runs (by Jerry or after P-3) |
-| — | **#29 slice 3** | `activity_days` migration, `pilot:report`/`pilot:reset`, consent doc draft, self-host checklist R1–R9 evidence |
+| — | **#29 slice 3** | `pilot_measurement` migration (§9.2), opt-in hooks, `pilot:consent`/`pilot:withdraw`/`pilot:report`/`pilot:reset`, consent doc draft, self-host checklist R1–R9 evidence |
 | — | **#29 slice 4 (gated)** | Provider smoke (P-1), pilot run (P-2), publication (P-5), hosted pilot (P-4) |
 
 ### 9.2 D1 migration
 
-**Required: yes (slice 3).** One additive file `migrations/00NN_activity_days.sql`, `NN` = next free number on `main` at implementation time, after every migration then present (including #3, #8, #9, #16, #20, #21 migrations). Renumbered before merge if needed; never edited after it has been applied.
+**Required: yes (slice 3).** One additive file `migrations/00NN_pilot_measurement.sql`, `NN` = next free number on `main` at implementation time (currently after `0009_graph_search_index.sql`, and after any migration #21 or others add first). Renumbered before merge if needed; never edited after it has been applied.
 
 ```sql
+CREATE TABLE IF NOT EXISTS pilot_windows (
+  id TEXT PRIMARY KEY,
+  started_at TEXT NOT NULL,          -- consent time (UTC)
+  ended_at TEXT                      -- withdrawal time; NULL = open
+);
 CREATE TABLE IF NOT EXISTS activity_days (
+  window_id TEXT NOT NULL REFERENCES pilot_windows (id) ON DELETE CASCADE,
   day TEXT NOT NULL,                 -- UTC date YYYY-MM-DD
   kind TEXT NOT NULL CHECK (kind IN ('visit','input','review','manual_edit','frontier_action','last_seen_ack','export')),
   count INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, kind)
+  PRIMARY KEY (window_id, day, kind)
+);
+CREATE TABLE IF NOT EXISTS pilot_durations (
+  window_id TEXT NOT NULL REFERENCES pilot_windows (id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('ttfv','resume')),
+  bucket TEXT NOT NULL CHECK (bucket IN ('<1m','1-5m','5-15m','15-60m','1-8h','>8h')),
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (window_id, day, kind, bucket)
+);
+CREATE TABLE IF NOT EXISTS pilot_visit_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  window_id TEXT NOT NULL REFERENCES pilot_windows (id) ON DELETE CASCADE,
+  last_activity_at TEXT NOT NULL,
+  visit_started_at TEXT NOT NULL,
+  resume_recorded INTEGER NOT NULL DEFAULT 0
 );
 ```
 
-Content-free by construction (no text columns besides the enum). Written by an upsert in the existing handlers; deleting the table's rows (`pnpm pilot:reset`) has no effect on knowledge. No production data migration; rollback = stop writing (table is ignorable).
+Content-free by construction (only enums, counts, day strings and the window/visit timestamps). Writes happen only under the §5.3 opt-in; with `PILOT_MEASUREMENT` unset (production, Jerry's instance, CI) the tables stay empty. Deleting the rows (`pnpm pilot:reset`) has no effect on knowledge. No production data migration; rollback = stop writing (tables are ignorable).
 
 ### 9.3 Release prerequisites
 
-None beyond the existing plan. The activity table is local to each instance; production (Jerry only) may write it but nothing reads it remotely.
+None beyond the existing plan. Production leaves `PILOT_MEASUREMENT` unset, so the tables exist but are never written there; nothing reads them remotely.
 
 ## 10. ACCEPTANCE CONTRACT
 
@@ -261,7 +306,7 @@ None beyond the existing plan. The activity table is local to each instance; pro
 
 | Issue AC | Evidence | Gate |
 | --- | --- | --- |
-| **AC1** Real browser demo from clean workspace, two related inputs, real diff/explicit review, evidence and manual edit, frontier resume after simulated revisit; first-run instructions and recording; provider-backed smoke separate; limitations disclosed | Activation e2e (§3.5) output + recording + `docs/getting-started.md`; limitations section. Provider smoke attached when P-1 approved; otherwise stated as blocked and the AC stays open for that half | P-1 for the provider half |
+| **AC1** Real browser demo from clean workspace, two related inputs, real diff/explicit review, evidence and manual edit, frontier resume after simulated revisit; first-run instructions and recording; provider-backed smoke separate; limitations disclosed | Activation e2e (§3.5) with V2a (structural, real input) and V2b (labelled contract fixture) + recording + `docs/getting-started.md`; limitations section. Provider smoke attached when P-1 is approved **and** #9's `propose-graph-patch` capability is released and configured; otherwise stated as blocked with the missing item, and the AC stays open for that half | P-1 + #9 capability for the provider half |
 | **AC2** Dated competitor matrix with observed / claimed / untested, completion/time, examples; UX changes derived from evidence | `docs/research/competitive-task-matrix.md` with §4.3 format; at minimum the claims table and the Explorer row observed; other products observed where free access allows; untested cells with reasons | P-3 for paid/account cells |
 | **AC3** Real pilot feedback, consent-aware metric definitions, observed denominators, retention/second-import, cost/quality; no invented users; if blocked, record status and keep gate open; positioning compared with users | Metric definitions (§3.6, §5.2) and consent draft in repo; `pilot:report` tested on synthetic data. **Real results only after P-2**; until then the PR records "pilot not started — awaiting P-2" and the AC stays open | P-2 |
 | **AC4** Self-host checklist with clean setup and export/restore evidence before OSS launch; hosted pilot and billing gated; no unapproved publication or paid infra; tests/build; prioritized next decisions | R1–R9 evidence (R3 needs #16 merged), `docs/self-host.md`, decision list (§8) | P-4/P-5 for launch |
@@ -271,10 +316,11 @@ None beyond the existing plan. The activity table is local to each instance; pro
 | # | Steps | Pass |
 | --- | --- | --- |
 | V1 | Fresh clone, follow `docs/self-host.md` only, run `pnpm demo` | Banner visible; sample workspace separate from default DB |
-| V2 | Clean workspace: import input-1, accept; import input-2 | Per-input diff shows ≥ 1 update/link on a pre-existing entity; nothing committed before explicit accept |
+| V2a | Clean workspace (`structural-import`): import input-1, accept; import input-2 | Per-input diff shows pending `attach_source` on an input-1 node and a pending edge to an input-1 node, generated from the real input; nothing committed before explicit accept; after accept, change rows touch those pre-existing IDs |
+| V2b | Feed the labelled A2 contract fixture through #9's output validation and review | Pending `update_node` on the input-1 hypothesis, applied only after explicit accept; report labels it *contract fixture — not a model run*. Provider smoke listed as blocked until P-1 and #9's capability are in place |
 | V3 | Advance clock 3 weeks, import input-3, reopen | Since-last-visit shows only accepted changes after the cursor; cursor moves only on Mark as seen |
 | V4 | Export, restore into fresh instance | Digest equal; provenance and history present |
-| V5 | `pnpm pilot:report` on the V2–V3 instance | Aggregate only; grep finds no node title or source text |
+| V5 | Synthetic pilot instance with injected clock | (a) `PILOT_MEASUREMENT` unset, or set but no consent: after a full V2–V3 run all `pilot_*` and `activity_days` tables are empty; (b) after `pilot:consent`, two same-day visits whose resume actions come 10 s and 8 h after visit start land in buckets `<1m` and `1-8h`; a tester at day 20 is `immature` for D30; activity before consent is absent from the report; (c) after `pilot:withdraw` no further rows are written, and after `pilot:reset` the tables are empty and the report is empty; knowledge-table hashes are unchanged by every pilot command; grep finds no node title or source text in any report |
 
 ## 11. Authorization Limits
 
