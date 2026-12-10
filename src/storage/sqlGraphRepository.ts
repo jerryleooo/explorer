@@ -279,6 +279,12 @@ export interface ProposalDraft {
   /** Accepted evidence at that same head. Read at the current head when omitted. */
   anchors?: NodeSourceAnchor[];
   proposalId?: string;
+  /**
+   * An explicit input/review base below `head` (#16 §7.4): `graph` and `anchors` are then the accepted state at that
+   * base, and `previewContext` carries what the review reads at the head, exactly as a proposal that waited there would.
+   */
+  baseSeq?: number;
+  previewContext?: { graph: Graph; anchors: NodeSourceAnchor[]; changes: GraphRevisionChange[] };
   ts: string;
   source: ProposalSource;
   domain: string;
@@ -1895,7 +1901,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     return this.withCreationKey(input.idempotencyKey, creationRequest(input), async (receipt) => {
       const head = await this.ensureBaseline();
       const ts = this.timestamp();
-      const graph = await this.getGraph();
+      let graph = await this.getGraph();
+      let explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> = {};
+      if (input.base !== undefined) {
+        if (!Number.isInteger(input.base) || input.base < 0 || input.base > head.seq) {
+          throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${head.seq})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: head.seq });
+        }
+        if (input.base < head.seq) {
+          const at = await this.snapshotAt(input.base);
+          explicit = {
+            baseSeq: input.base,
+            anchors: at.anchors,
+            previewContext: { graph, anchors: await this.loadAcceptedAnchors(), changes: await this.loadChangesInRange(input.base, head.seq) },
+          };
+          graph = at.graph;
+        }
+      }
 
       let source: ProposalSource;
       if (input.sourceId) {
@@ -1915,6 +1936,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       return this.persistProposal({
         head,
         graph,
+        ...explicit,
         ts,
         source,
         domain: input.domain ?? "",
@@ -1962,6 +1984,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   async prepareProposal(draft: ProposalDraft): Promise<PreparedProposal> {
     await this.hasLayoutSchema();
     const { head, graph: acceptedGraph, ts, source, domain, extractor } = draft;
+    const baseSeq = draft.baseSeq ?? head.seq;
     const sourceId = source.id;
     const turn = draft.turn;
     const session = await this.getActiveSession();
@@ -2209,7 +2232,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     const effect = applyPatch(acceptedGraph, allOps, draftNodes, draftEdges, {
       ts,
       revisionId: "",
-      revisionSeq: head.seq + 1,
+      revisionSeq: baseSeq + 1,
       assumeConfirmed: true,
       newId: () => "",
       anchors: acceptedAnchors,
@@ -2235,9 +2258,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       domain,
       extractor,
       mergeCandidates: status === "open" ? draft.mergeCandidates : [],
-      baseRevisionSeq: head.seq,
-      inputBaseRevisionSeq: head.seq,
-      reviewBaseRevisionSeq: head.seq,
+      baseRevisionSeq: baseSeq,
+      inputBaseRevisionSeq: baseSeq,
+      reviewBaseRevisionSeq: baseSeq,
       inputBaseKind: "recorded",
       inputPatchHash,
       inputKind: draft.inputKind,
@@ -2249,7 +2272,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     };
 
     const columns = ["id", "workspace_id", "source_id", "status", "domain", "extractor", "merge_candidates", "base_revision_seq", "input_base_revision_seq", "review_base_revision_seq", "input_base_kind", "input_patch_hash", "input_kind", "created_at", "resolved_at"];
-    const values: SqlValue[] = [proposalId, this.ws, sourceId, status, domain, JSON.stringify(extractor), JSON.stringify(proposal.mergeCandidates), head.seq, head.seq, head.seq, "recorded", inputPatchHash, draft.inputKind, ts, proposal.resolvedAt];
+    const values: SqlValue[] = [proposalId, this.ws, sourceId, status, domain, JSON.stringify(extractor), JSON.stringify(proposal.mergeCandidates), baseSeq, baseSeq, baseSeq, "recorded", inputPatchHash, draft.inputKind, ts, proposal.resolvedAt];
     if (turn) {
       columns.push("turn_id", "supersedes_proposal_id");
       values.push(turn.turnId, turn.supersedes?.proposalId ?? null);
@@ -2291,7 +2314,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       head,
       operations: allOps,
       reviewLogSeq: 0,
-      context: { graph: acceptedGraph, draftNodes, draftEdges, changes: [], anchors: acceptedAnchors, validSourceIds },
+      context: { ...(draft.previewContext ?? { graph: acceptedGraph, changes: [], anchors: acceptedAnchors }), draftNodes, draftEdges, validSourceIds },
     });
     return { proposal, operations: allOps, preview, header, rows };
   }

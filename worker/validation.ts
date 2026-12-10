@@ -525,6 +525,11 @@ export function parsePatchOpInput(raw: unknown): NewPatchOpInput {
   }
 }
 
+function baseSeq(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new ValidationError("base must be a non-negative integer");
+  return value;
+}
+
 export function parsePatchProposal(body: unknown): NewPatchProposal {
   const o = object(body);
   if (!Array.isArray(o.operations)) throw new ValidationError("operations must be an array");
@@ -546,6 +551,7 @@ export function parsePatchProposal(body: unknown): NewPatchProposal {
     inputKind: o.inputKind === undefined ? undefined : oneOf(["import", "explore_next", "patch"] as const, o.inputKind, "inputKind"),
     producingClaimOrigin: o.producingClaimOrigin === undefined ? undefined : oneOf(CLAIM_ORIGINS, o.producingClaimOrigin, "producingClaimOrigin"),
     producingSpeaker: o.producingSpeaker === undefined ? undefined : nullableStr(o.producingSpeaker, "producingSpeaker"),
+    base: o.base === undefined ? undefined : baseSeq(o.base),
     operations,
     idempotencyKey: requiredKey(o.idempotencyKey),
   };

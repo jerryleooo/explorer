@@ -194,6 +194,11 @@ export interface NewPatchProposal {
   /** Producing claim origin for conflict guard (e.g. external/ai cannot overwrite personal nodes). */
   producingClaimOrigin?: ClaimAttribution["origin"];
   producingSpeaker?: string | null;
+  /**
+   * The accepted revision the author's view was based on (#16 §7.4). The ops are validated against that revision and it is
+   * recorded as input and review base, so #6's (base, head] staleness and conflict rules apply. Defaults to the head.
+   */
+  base?: number;
   operations: NewPatchOpInput[];
   mergeCandidates?: MergeCandidate[];
   idempotencyKey?: string;
