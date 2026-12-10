@@ -277,7 +277,7 @@ export function scoreEffects(input: ScoreInput): ScoreResult {
   type Best = { groupIndex: number | null; evaluation: Evaluation; assignment: Map<string, string>; tuple: string; tried: number };
   let best: Best | null = null;
   let tried = 0;
-  const seen: Array<{ unmet: number; score: number; tuple: string }> = [];
+  const seen: Array<{ unmet: number; tp: number; score: number; tuple: string }> = [];
   for (const [groupIndex, group] of groups.entries()) {
     const required = [...expected.required, ...(group ?? [])];
     const slots = slotsOf([...required, ...permitted]);
@@ -285,12 +285,13 @@ export function scoreEffects(input: ScoreInput): ScoreResult {
       tried += 1;
       const ev = evaluate({ atoms, refs, assignment }, required, permitted);
       const tuple = JSON.stringify(slots.map((s) => keys.get(assignment.get(s.slot) ?? "") ?? ""));
-      seen.push({ unmet: ev.unmet.length, score: ev.score, tuple });
+      seen.push({ unmet: ev.unmet.length, tp: ev.consumedRequired, score: ev.score, tuple });
       const better =
         !best ||
         ev.unmet.length < best.evaluation.unmet.length ||
         (ev.unmet.length === best.evaluation.unmet.length &&
-          (ev.score > best.evaluation.score || (ev.score === best.evaluation.score && tuple < best.tuple)));
+          (ev.consumedRequired > best.evaluation.consumedRequired ||
+            (ev.consumedRequired === best.evaluation.consumedRequired && (ev.score > best.evaluation.score || (ev.score === best.evaluation.score && tuple < best.tuple)))));
       if (better) best = { groupIndex: group ? groupIndex : null, evaluation: ev, assignment, tuple, tried };
     }
   }
@@ -323,6 +324,6 @@ export function scoreEffects(input: ScoreInput): ScoreResult {
     recall,
     f1,
     duplicates,
-    ambiguousBest: new Set(seen.filter((x) => x.unmet === chosen.evaluation.unmet.length && x.score === chosen.evaluation.score).map((x) => x.tuple)).size,
+    ambiguousBest: new Set(seen.filter((x) => x.unmet === chosen.evaluation.unmet.length && x.tp === chosen.evaluation.consumedRequired && x.score === chosen.evaluation.score).map((x) => x.tuple)).size,
   };
 }

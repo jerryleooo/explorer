@@ -6,7 +6,7 @@ import { sourceLines } from "../import/extraction";
 import { quoteOfLines } from "./anchors";
 import { parseCandidate, toPatchInput, type Candidate, type PatchCandidate } from "./candidate";
 import { digestOf, mulberry32 } from "./digest";
-import type { MergeStep } from "./effects";
+import type { MergeBaseline } from "./effects";
 import { createEvalDatabase, type DriverName, type EvalDatabase } from "./drivers";
 import { resolveRefs, type RefMap } from "./refs";
 import { snapshotDigest, tableHashes, type TableHashes } from "./snapshot";
@@ -62,8 +62,8 @@ export interface Evidence {
   graphS0: { nodes: ExplorationNode[]; edges: ExplorationEdge[]; anchors: NodeSourceAnchor[] };
   graphS1: { nodes: ExplorationNode[]; edges: ExplorationEdge[]; anchors: NodeSourceAnchor[] };
   diffS1S2: GraphDiff | null;
-  /** Direct merge steps between S1 and S2 in commit order (`seq`, `ord`); `from` is the merged node as it was at that step. */
-  mergeSteps: MergeStep[];
+  /** What the candidate's merges alone do to each surviving merge target (null: no merges, or not derivable). */
+  mergeBaseline: MergeBaseline | null;
   diffS0S1: GraphDiff | null;
   graphS2: { nodes: ExplorationNode[]; edges: ExplorationEdge[]; anchors: NodeSourceAnchor[] };
   hashes: { start: TableHashes; agentEnd: TableHashes; s1: TableHashes; s2: TableHashes };
@@ -316,12 +316,64 @@ export class GraphAgentEnv {
     const s1Hashes = tableHashes(this.db.sqlite);
     this.s1Hashes = s1Hashes;
     // S0 === S1 in v1: nothing moves head while the agent runs, and interleave is rejected above.
+    this.mergeBaselineValue = await this.deriveMergeBaseline(operations, run);
     const applied = await this.testApply(operations, run);
     const s2Head = await this.repo.getHead();
     return finish({ outcome: "patch", candidate, operations, verdict, applied: applied, s1, s2: this.refOf(s2Head.revision) });
   }
 
   private s1Hashes: TableHashes | null = null;
+  private mergeBaselineValue: MergeBaseline | null = null;
+
+  /** Every page of the committed diff (the repository pages at 200 entries). */
+  private async fullDiff(from: number, to: number): Promise<GraphDiff> {
+    const diff = await this.repo.diffRevisions(from, to);
+    const entries = [...diff.entries];
+    let cursor = diff.page.nextCursor;
+    for (let guard = 0; cursor && guard < 1000; guard++) {
+      const next = await this.repo.diffRevisions(from, to, { cursor });
+      entries.push(...next.entries);
+      cursor = next.page.nextCursor;
+    }
+    return { ...diff, entries, page: { ...diff.page, nextCursor: null } };
+  }
+
+  /**
+   * What the candidate's `merge_nodes` operations do on their own to each merge target (`sourceRefs`, `claimAttribution`):
+   * #6's real merge path, applied to a throw-away clone of S1 with only the merge operations, in the candidate's order.
+   * This is the exact implied baseline (chains and multi-source merges included); the committed revision rows cannot give
+   * it because #6 coalesces changes per entity. Not derivable (merges that depend on other ops) → `null`.
+   */
+  private async deriveMergeBaseline(operations: NewPatchOpInput[], run: RunConfig): Promise<MergeBaseline | null> {
+    const merges = operations.filter((op): op is Extract<NewPatchOpInput, { kind: "merge_nodes" }> => op.kind === "merge_nodes");
+    if (merges.length === 0) return null;
+    const clone = await this.db.clone();
+    try {
+      let tick = 0;
+      let n = 0;
+      const repo = new SqlGraphRepository(clone.sql, { now: () => new Date(CLOCK_EPOCH_MS + (1_000_000 + tick++) * 1000), newId: () => `baseline-${(n++).toString(16)}` });
+      const created = await repo.createPatchProposal({
+        operations: merges.map((op) => ({ opId: op.opId, kind: "merge_nodes" as const, fromId: op.fromId, intoId: op.intoId })),
+        sourceId: this.sourceIds.primary,
+        producingClaimOrigin: run.producingClaimOrigin,
+        producingSpeaker: run.producingSpeaker,
+      });
+      if (created.proposal.status === "no_change") return null;
+      await repo.decideOperations(created.proposal.id, { accept: "all" });
+      const graph = await repo.getGraphAt((await repo.getHead()).seq);
+      const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+      const out: MergeBaseline = new Map();
+      for (const op of merges) {
+        const node = nodes.get(op.intoId);
+        if (node) out.set(node.id, { sourceRefs: node.sourceRefs, claimAttribution: node.claimAttribution });
+      }
+      return out;
+    } catch {
+      return null;
+    } finally {
+      clone.close();
+    }
+  }
 
   private assignOpIds(candidate: PatchCandidate): NewPatchOpInput[] {
     return toPatchInput(candidate.operations).map((op, i) => (op.opId ? op : ({ ...op, opId: `op-${i + 1}` } as NewPatchOpInput)));
@@ -365,15 +417,7 @@ export class GraphAgentEnv {
     const headSeq = (await this.repo.getHead()).seq;
     const graphS1 = await this.repo.getGraphAt(result.s1.seq);
     const graphS2 = await this.repo.getGraphAt(headSeq);
-    const diffS1S2 = result.s1.seq === result.s2.seq ? null : await this.repo.diffRevisions(result.s1.seq, result.s2.seq);
-    const mergeSteps: MergeStep[] = [];
-    for (let seq = result.s1.seq + 1; seq <= result.s2.seq; seq++) {
-      const revision = await this.repo.getGraphRevision(seq);
-      for (const change of [...revision.changes].sort((a, b) => a.ord - b.ord)) {
-        const into = (change.after as { mergedInto?: string } | null)?.mergedInto;
-        if (change.entityType === "node" && change.changeKind === "merged" && into) mergeSteps.push({ from: change.before as ExplorationNode, into });
-      }
-    }
+    const diffS1S2 = result.s1.seq === result.s2.seq ? null : await this.fullDiff(result.s1.seq, result.s2.seq);
     const sources = await this.repo.listSources();
     const taskIds = new Set(this.sourceIds.task);
     const sourceContent = new Map(sources.map((s) => [s.id, { id: s.id, origin: s.origin, content: s.content, role: (taskIds.has(s.id) ? "task" : "existing") as "task" | "existing" }]));
@@ -382,7 +426,7 @@ export class GraphAgentEnv {
       graphS1,
       graphS2,
       diffS1S2,
-      mergeSteps,
+      mergeBaseline: this.mergeBaselineValue,
       diffS0S1: null,
       hashes: { start: this.startHashes, agentEnd: this.agentEndHashes ?? this.startHashes, s1: this.s1Hashes ?? this.agentEndHashes ?? this.startHashes, s2: s2Hashes },
       sourceContent,

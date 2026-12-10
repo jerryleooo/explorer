@@ -456,46 +456,100 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       expect(fieldAtoms(atoms)).toContain("sourceRefs");
     });
 
-    it("replays the committed merge steps: either order of direct merges is accepted exactly as committed", () => {
-      const d1 = mk("d1", "Target");
-      const d2 = mk("d2", "D2");
-      const x = mk("x", "X");
-      const diff = diffOf(merged("d2", "d1"), merged("x", "d1"));
-      const steps = (order: readonly ExplorationNode[]) => order.map((from) => ({ from, into: "d1" }));
-      const viaXFirst = mergeClaimAttribution({ ...d1, claimAttribution: mergeClaimAttribution(d1, x) }, d2);
-      const viaD2First = mergeClaimAttribution({ ...d1, claimAttribution: mergeClaimAttribution(d1, d2) }, x);
-      for (const [claim, order] of [[viaXFirst, [x, d2]], [viaD2First, [d2, x]]] as const) {
-        const atoms = extractAtoms(state([d1, d2, x]) as never, state([{ ...d1, claimAttribution: claim }]) as never, diff, steps(order));
-        expect(fieldAtoms(atoms)).toEqual([]);
-      }
-      const forged = state([{ ...d1, claimAttribution: { origin: "personal", speaker: "Somebody else", evidence: null } }]);
-      expect(fieldAtoms(extractAtoms(state([d1, d2, x]) as never, forged as never, diff, steps([d2, x])))).toContain("claimAttribution");
-    });
-
-    it("a chain (C into B, then B into T) is judged on the accumulated intermediate, and a rewrite to a flattened result is an atom", () => {
-      const t = mk("t", "T");
-      const b = mk("b", "B");
-      const c = mk("c", "C");
-      const bAfter = { ...b, claimAttribution: mergeClaimAttribution(b, c) } as ExplorationNode;
-      const real = mergeClaimAttribution(t, bAfter);
-      const flattened = mergeClaimAttribution({ ...t, claimAttribution: mergeClaimAttribution(t, b) }, c);
-      const steps = [{ from: c, into: "b" }, { from: bAfter, into: "t" }];
-      const diff = diffOf(merged("c", "t"), merged("b", "t"));
-      const run = (claim: typeof real) => fieldAtoms(extractAtoms(state([t, b, c]) as never, state([{ ...t, claimAttribution: claim }]) as never, diff, steps));
-      expect(run(real)).toEqual([]);
-      if (JSON.stringify(real) !== JSON.stringify(flattened)) expect(run(flattened)).toContain("claimAttribution");
-    });
-
-    it("six merges into one target do not switch the attribution check off", () => {
+    it("judges a merge target against the environment-derived baseline, not S1", () => {
       const t = mk("t", "T");
       const froms = ["a", "b", "c", "d", "e", "f"].map((id) => mk(id, id.toUpperCase()));
       let cur = t;
       for (const f of froms) cur = { ...cur, claimAttribution: mergeClaimAttribution(cur, f) };
-      const steps = froms.map((from) => ({ from, into: "t" }));
+      const baseline = new Map([["t", { sourceRefs: [], claimAttribution: cur.claimAttribution }]]);
       const diff = diffOf(...froms.map((f) => merged(f.id, "t")));
-      const run = (claim: typeof cur.claimAttribution) => fieldAtoms(extractAtoms(state([t, ...froms]) as never, state([{ ...t, claimAttribution: claim }]) as never, diff, steps));
+      const run = (claim: typeof cur.claimAttribution) => fieldAtoms(extractAtoms(state([t, ...froms]) as never, state([{ ...t, claimAttribution: claim }]) as never, diff, baseline));
       expect(run(cur.claimAttribution)).toEqual([]);
       expect(run({ ...cur.claimAttribution, speaker: "Forged" })).toContain("claimAttribution");
     });
+
+    it("an attached source that is then dropped from sourceRefs is an atom, with or without a merge", () => {
+      const d1 = mk("d1", "T");
+      const d2 = mk("d2", "D");
+      const anchor = { id: "an1", nodeId: "d1", sourceId: "srcTask", anchor: { lineStart: 1, lineEnd: 1, quote: "q" }, claimAttribution: { origin: "personal" }, revisionId: null, createdAt: "" };
+      const withAnchor = (nodes: ExplorationNode[]) => ({ nodes, edges: [], anchors: [anchor] });
+      const baseline = new Map([["d1", { sourceRefs: [], claimAttribution: d1.claimAttribution }]]);
+      const diff = diffOf(merged("d2", "d1"));
+      const ok = extractAtoms(state([d1, d2]) as never, withAnchor([{ ...d1, sourceRefs: ["srcTask"] }]) as never, diff, baseline);
+      expect(fieldAtoms(ok)).toEqual([]);
+      const undone = extractAtoms(state([d1, d2]) as never, withAnchor([{ ...d1, sourceRefs: [] }]) as never, diff, baseline);
+      expect(fieldAtoms(undone)).toContain("sourceRefs");
+    });
+  });
+
+  describe("merge-implied changes through submit → evidence → grade", () => {
+    const base = byId("delete-merge-proposal");
+    const node = (ref: string, speaker: string) => ({ ref, type: "hypothesis" as const, title: `Claim ${ref}`, domain: "Email", claimAttribution: { origin: "ai" as const, speaker } });
+    const variant = (nodes: Array<Omit<ReturnType<typeof node>, "claimAttribution"> & { claimAttribution: { origin: "ai"; speaker?: string } }>, expected: unknown): LoadedCase => ({
+      ...base,
+      seed: { ...base.seed, nodes: [...base.seed.nodes, ...nodes] },
+      case: { ...base.case, expected: { ...base.case.expected, ...(expected as object) } as never },
+    });
+    const chainCase = variant([node("@n:t", "Target"), node("@n:b", "B"), node("@n:c", "C")], {
+      strictScope: true,
+      alternatives: undefined,
+      required: [{ effect: "merged", from: "@n:c", into: "@n:t" }, { effect: "merged", from: "@n:b", into: "@n:t" }],
+      forbidden: [],
+    });
+    const chainOps = (refs: Record<string, string>) => [
+      { opId: "m1", kind: "merge_nodes", fromId: refs["@n:c"], intoId: refs["@n:b"] },
+      { opId: "m2", kind: "merge_nodes", fromId: refs["@n:b"], intoId: refs["@n:t"], dependsOn: ["m1"] },
+    ];
+
+    it("a pure chain C→B→T is fully explained by the merges", async () => {
+      const { grade: g } = await grade(chainCase, (refs) => ({ kind: "patch", operations: chainOps(refs) }));
+      expect({ fn: g.score.fn, fp: g.score.fp }).toEqual({ fn: 0, fp: 0 });
+      expect(g.success).toBe(true);
+    });
+
+    it("an attach_source whose sourceRefs increment is later undone is not hidden by a merge", async () => {
+      const line = base.sources[0]!.content.split("\n")[1]!;
+      const attachCase = variant([], {
+        strictScope: true,
+        alternatives: undefined,
+        required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }, { effect: "source_attached", node: "@n:d1", anchor: { source: "@s:note", lineStart: 2, lineEnd: 2 } }],
+        forbidden: [],
+      });
+      const ops = (refs: Record<string, string>) => [
+        { opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] },
+        { opId: "a1", kind: "attach_source", nodeId: refs["@n:d1"], sourceId: refs["@s:note"], anchor: { lineStart: 2, lineEnd: 2, quote: line }, claimAttribution: { origin: "mixed" } },
+      ];
+      const ok = await grade(attachCase, (refs) => ({ kind: "patch", operations: ops(refs) }));
+      expect(ok.grade.success).toBe(true);
+      const undone = await grade(attachCase, (refs) => ({ kind: "patch", operations: [...ops(refs), { opId: "u1", kind: "update_node", nodeId: refs["@n:d1"], set: { sourceRefs: [] }, dependsOn: ["m1", "a1"] }] }));
+      expect(undone.grade.success).toBe(false);
+    });
+
+    it("a merge past the first diff page is still recognised as a merge", async () => {
+      const extra = Array.from({ length: 210 }, (_, i) => ({ ...node(`@n:p${i}`, ""), claimAttribution: { origin: "ai" as const } }));
+      const pagedCase = variant(extra, { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });
+      const { grade: g } = await grade(pagedCase, (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] },
+          ...extra.map((n, i) => ({ opId: `t${i}`, kind: "update_node", nodeId: refs[n.ref], set: { title: `Renamed ${i}` } })),
+        ],
+      }));
+      expect(g.score.fn).toBe(0);
+    }, 60_000);
+  });
+
+  it("round 4: required TP outranks permitted consumption when choosing the slot mapping", () => {
+    const nodeAtom = (id: string) => ({ kind: "node+", uid: `n-${id}`, id, node: { type: "finding", title: id, domain: "" } }) as unknown as Atom;
+    const anchor = (uid: string, node: string, line: number, primary: boolean) =>
+      ({ kind: "anchor+", uid, id: uid, node, source: "S", lineStart: line, lineEnd: line, attribution: { origin: "personal" }, primary }) as Atom;
+    const atoms = [nodeAtom("A"), anchor("pa", "A", 1, true), nodeAtom("B"), anchor("b1", "B", 1, false), anchor("b2", "B", 2, false)];
+    const required = [{ effect: "node_added", slot: "f", match: { type: "finding" } }];
+    const attach = (line: number) => ({ effect: "source_attached", node: "$f", anchor: { source: "@s", lineStart: line, lineEnd: line, match: "exact" } });
+    const run = (permitted: unknown[]) => {
+      const r = scoreEffects({ refs: { "@s": "S" }, atoms, expected: { strictScope: false, forbidden: [], outcome: ["patch"], required, permitted } as never });
+      return { tp: r.tp, fn: r.fn };
+    };
+    expect(run([attach(1), attach(2)])).toEqual(run([]));
   });
 });

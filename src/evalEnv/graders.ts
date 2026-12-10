@@ -55,7 +55,7 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   const labels = new Set<FailureLabel>();
 
   const diagnostics = result.verdict?.diagnostics ?? [];
-  const atoms = evidence.diffS1S2 || result.applied === "applied" ? extractAtoms(evidence.graphS1, evidence.graphS2, evidence.diffS1S2, evidence.mergeSteps) : [];
+  const atoms = evidence.diffS1S2 || result.applied === "applied" ? extractAtoms(evidence.graphS1, evidence.graphS2, evidence.diffS1S2, evidence.mergeBaseline) : [];
 
   // C1 schema_valid
   if (result.parseIssues) {
