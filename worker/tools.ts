@@ -100,8 +100,8 @@ const MintBody = z.strictObject({
   revision: z.strictObject({ seq: z.number().int().min(0), revisionId: z.string().min(1).max(200) }).optional(),
   ttlSeconds: z.number().int().min(1).max(GRANT_TTL_MAX_S).optional(),
 });
-const BindBody = z.strictObject({ run_id: z.string().min(1).max(200), client_run_id: z.string().min(1).max(200), bind_secret: z.string().min(1).max(200), app_slug: z.string().min(1).max(200), runtime_user_hash: z.string().min(1).max(200) });
-const VerifyBody = z.strictObject({ run_id: z.string().min(1).max(200), app_slug: z.string().min(1).max(200), runtime_user_hash: z.string().min(1).max(200) });
+export const BindBody = z.strictObject({ run_id: z.string().min(1).max(200), client_run_id: z.string().min(1).max(200), bind_secret: z.string().min(1).max(200), app_slug: z.string().min(1).max(200), runtime_user_hash: z.string().min(1).max(200) });
+export const VerifyBody = z.strictObject({ run_id: z.string().min(1).max(200), app_slug: z.string().min(1).max(200), runtime_user_hash: z.string().min(1).max(200) });
 
 function parseJson(text: string): unknown {
   try {

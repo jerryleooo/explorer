@@ -1,0 +1,26 @@
+{
+  "code": "CALL_TIMEOUT",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 504,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "the call exceeded its time limit",
+      "code": "CALL_TIMEOUT"
+    }
+  }
+}

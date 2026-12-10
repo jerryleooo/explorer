@@ -28,6 +28,8 @@ export interface ToolServiceOptions {
   /** Test hook: runs after admission and before settlement (e.g. to revoke the grant or "kill the Worker"). */
   betweenAdmitAndSettle?: (info: { callId: string }) => Promise<void> | void;
   perCallResponseBytes?: number;
+  /** Test hook: runs inside the call's time limit before the tool (e.g. to hold a call past `maxCallMs`). */
+  duringCall?: () => Promise<void> | void;
 }
 
 /** Runs one tool call through slot admission, the tool and atomic settlement (§7.2). */
@@ -68,7 +70,10 @@ export class ToolService {
     let body: string;
     try {
       if (input.argsError) throw input.argsError;
-      output = await this.withTimeout(grant, () => this.run(name, grant, input.args, input.toolCallId));
+      output = await this.withTimeout(grant, async () => {
+        await this.opts.duringCall?.();
+        return this.run(name, grant, input.args, input.toolCallId);
+      });
       body = input.render(output);
       const bytes = new TextEncoder().encode(body).byteLength;
       const cap = Math.min(this.opts.perCallResponseBytes ?? RESPONSE_BYTES_PER_CALL, LIMIT_HARD.maxResponseBytesTotal);
