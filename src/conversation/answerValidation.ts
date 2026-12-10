@@ -76,10 +76,27 @@ const TERMINATOR_END = /[.!?。！？]["'’”)\]]*\s*$/;
  * A break ends a block after a blank line, after a line that ends a sentence, or before a list item, heading, quote, table row
  * or speaker label.
  */
+/** A full stop at `i` (the run of closers ends at `end`) that does not end a sentence: an abbreviation, an initial, or a lowercase continuation. */
+function stopContinues(text: string, i: number, end: number): boolean {
+  const word = /([A-Za-z][A-Za-z.]*)$/.exec(text.slice(0, i))?.[1]?.toLowerCase() ?? "";
+  // Quote and list markers in front of the next line are not part of what follows.
+  const rest = text.slice(end).replace(/^(?:[\s>]|[-*+•]\s)+/, "");
+  return ABBREVIATIONS.has(word) || /^[A-Za-z]$/.test(word) || (rest !== "" && /^\p{Ll}/u.test(rest));
+}
+
 function isHardBreak(text: string, index: number): boolean {
   const lineStart = text.lastIndexOf("\n", index - 1) + 1;
   const before = text.slice(lineStart, index);
-  if (!before.trim() || TERMINATOR_END.test(before)) return true;
+  if (!before.trim()) return true;
+  if (TERMINATOR_END.test(before)) {
+    // The same decision as the punctuation path: "Dr." at the end of a line does not end the sentence.
+    const trimmed = before.trimEnd();
+    let runStart = trimmed.length;
+    while (runStart > 0 && ".!?。！？\"')]”’".includes(trimmed[runStart - 1]!)) runStart--;
+    const first = [...trimmed.slice(runStart)].findIndex((c) => ".!?。！？".includes(c));
+    const at = lineStart + runStart + first;
+    if (text[at] !== "." || !stopContinues(text, at, lineStart + trimmed.length)) return true;
+  }
   const nextEnd = text.indexOf("\n", index + 1);
   const next = text.slice(index + 1, nextEnd === -1 ? text.length : nextEnd);
   // A wrapped list item or quote continues on the next line; only a heading or a table row is complete on its own line.
@@ -120,13 +137,9 @@ export function sentenceSpans(text: string): string[] {
         i = end - 1;
         continue; // "10.5", "a.b", "v2.0": no boundary inside a token
       }
-      if (ch === ".") {
-        const word = /([A-Za-z][A-Za-z.]*)$/.exec(text.slice(0, i))?.[1]?.toLowerCase() ?? "";
-        const rest = text.slice(end).trimStart();
-        if (ABBREVIATIONS.has(word) || /^[A-Za-z]$/.test(word) || (rest && /^\p{Ll}/u.test(rest))) {
-          i = end - 1;
-          continue;
-        }
+      if (ch === "." && stopContinues(text, i, end)) {
+        i = end - 1;
+        continue;
       }
       push(end);
       i = end - 1;
@@ -250,15 +263,39 @@ const DATE_IN = /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sep
 
 const OF_FILLER = new Set(["the", "all", "our", "its", "their", "these", "those", "a", "an", "of", "total"]);
 
-/** A percentage or fraction that is a rate of the thing asked about: "12%", or "40% of new users" when new users are asked about, never "90% of cohorts". */
+/** Words that may sit between a measure and its number: "churn rate WAS 12%", "put the rate AT 12%", "fell TO 4%". */
+const LINKING = new Set(["was", "is", "were", "are", "be", "been", "at", "to", "of", "by", "from", "stood", "fell", "rose", "grew", "dropped", "hit", "around", "about", "roughly", "approximately", "nearly", "up", "down", "a", "an", "the", "remained", "increased", "decreased", "declined", "climbed", "totaled", "totalled", "as", "high", "low", "only", "just", "now", "currently"]);
+/** Words that may follow a rate without naming something else ("12% in 2025", "12% during onboarding"). */
+const AFTER_RATE = new Set(["in", "during", "for", "among", "across", "over", "after", "before", "at", "by", "from", "to", "on", "and", "but", "or", "with", "as", "versus", "vs", "than", "up", "down", "higher", "lower", "of", "per", "each", "every", "this", "last", "the", "a", "an", "is", "was", "were", "are"]);
+
+/**
+ * A percentage or fraction that is the rate of the thing asked about. The number must be tied to the requested measure: the word
+ * before it (skipping "was", "at", "fell to"…) names what is asked ("churn rate was 12%", "put the churn rate at 12%"), and what
+ * follows it does not name something else ("90% completion"). "40% of new users" counts when the new users are what was asked
+ * about; "90% of cohorts" and "the report reached 90%" never do.
+ */
 function statesRate(question: string, passage: string): boolean {
   const asked = termSet(question);
+  const names = (w: string) => [...termSet(w)].some((t) => asked.has(t)) || RATE_RE.test(w);
+  const clean = (w: string) => w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   for (const m of passage.matchAll(new RegExp(PERCENT_IN.source, "gi"))) {
-    const rest = passage.slice((m.index ?? 0) + m[0].length).trimStart();
-    const words = rest.split(/\s+/).filter(Boolean);
-    if (words[0]?.toLowerCase().replace(/[^a-z]/g, "") !== "of") return true;
-    const object = words.slice(1).filter((w) => !OF_FILLER.has(w.toLowerCase().replace(/[^a-z]/g, ""))).slice(0, 2);
-    if (object.some((w) => [...termSet(w)].some((t) => asked.has(t)))) return true;
+    const at = m.index ?? 0;
+    const after = passage.slice(at + m[0].length).trimStart().split(/\s+/).filter(Boolean);
+    if (clean(after[0] ?? "") === "of") {
+      const object = after.slice(1).filter((w) => !OF_FILLER.has(clean(w))).slice(0, 2);
+      if (object.some(names)) return true;
+      continue;
+    }
+    const next = clean(after[0] ?? "");
+    if (next && !/^\p{Script=Han}/u.test(next) && !AFTER_RATE.has(next) && !names(next)) continue;
+    const beforeText = passage.slice(0, at);
+    if (/\p{Script=Han}$/u.test(beforeText.trimEnd())) {
+      if (names(beforeText.slice(-8))) return true;
+      continue;
+    }
+    const before = beforeText.split(/\s+/).filter(Boolean).map(clean).filter(Boolean);
+    while (before.length && LINKING.has(before[before.length - 1]!)) before.pop();
+    if (before.length && names(before[before.length - 1]!)) return true;
   }
   return false;
 }

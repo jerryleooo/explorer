@@ -134,6 +134,24 @@ describe("answer validation (§5.2)", () => {
     expect(supplies("What share of new users skip the tour?", "40% of new users skip the product tour.", "Tour")).toBe(true);
   });
 
+  it("an abbreviation at the end of a wrapped line does not end the sentence, in a quote or a list; a percentage must be tied to the requested measure", () => {
+    for (const body of ["> It is false that Dr.\n> Smith found a 10.5% onboarding churn rate.", "- It is false that Dr.\n  Smith found a 10.5% onboarding churn rate.", "It is false that Dr.\nSmith found a 10.5% onboarding churn rate."]) {
+      const C = node("ab", "Churn note", { body });
+      const s = buildEvidenceSet([C], [], pack([C]));
+      for (const fragment of [body.split("\n")[1]!, body.split("\n")[1]!.trim()]) {
+        const v = validate("What was the onboarding churn rate?", output([fromMap("ab", "body", fragment)]), s);
+        expect(kinds(v.segments)).not.toContain("retrieved");
+      }
+    }
+    const q = "What was the onboarding churn rate in 2025?";
+    expect(supplies(q, "The 2025 onboarding churn report reached 90% completion.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn report reached 90%.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
+    expect(supplies(q, "The report put the onboarding churn rate at 12% in 2025.", "Report")).toBe(true);
+    expect(supplies("What was churn in 2024?", "Churn fell to 4% in 2024.", "Churn")).toBe(true);
+    expect(supplies("What was the onboarding churn rate in 2025?", "2025 年报告完成了 90%，新用户流失率尚未发布。", "流失")).toBe(false);
+  });
+
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report reviewed 3 cohorts and deferred publication of its churn rate.", "Report")).toBe(false);
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
