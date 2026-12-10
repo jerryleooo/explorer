@@ -771,11 +771,19 @@ function checkReferences(
       // with, and the drafts it depends on. With no endpoint recorded anywhere the loss cannot be explained or refuted, and
       // the result says so (`draft-edge-endpoints`) instead of claiming a full validation.
       if ((op.status === "pending" || op.status === "conflict") && targets.introduces.edge && !draftEdgeIds.has(targets.introduces.edge)) {
-        const endpoints = new Set<string>([...targets.nodes, ...(originalTargetsOf(op)?.nodes ?? [])]);
-        for (const dependency of idList(jsonField(op, "dependsOn"))) {
-          const dependent = ops.find((o) => o.id === dependency);
-          const introduced = dependent ? targetsOf(dependent).introduces.node : undefined;
-          if (introduced) endpoints.add(introduced);
+        // The operation's current payload is the authority on where the edge hangs now; an edit may have re-pointed it, so
+        // the original endpoints say nothing about it. They (and the drafts it depends on) are only a fallback for an
+        // operation that was never edited and so cannot have been re-pointed.
+        const current = targets.nodes.length === 2 ? targets.nodes : null;
+        const decision = jsonField(op, "decision");
+        const edited = isObject(decision) && decision.editedFrom !== undefined;
+        const endpoints = new Set<string>(current ?? (edited ? [] : (originalTargetsOf(op)?.nodes ?? [])));
+        if (!current && !edited) {
+          for (const dependency of idList(jsonField(op, "dependsOn"))) {
+            const dependent = ops.find((o) => o.id === dependency);
+            const introduced = dependent ? targetsOf(dependent).introduces.node : undefined;
+            if (introduced) endpoints.add(introduced);
+          }
         }
         if (endpoints.size === 0) {
           if (!unverified.includes("draft-edge-endpoints")) unverified.push("draft-edge-endpoints");

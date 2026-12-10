@@ -563,4 +563,26 @@ describe("deep validation accepts every state the real write paths reach (spec Â
     const states = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r, i) => (i % 3 === 0 ? setJson(setJson(r, "before", "text"), "after", [1]) : r)));
     expect((await validateArchiveFiles(states)).valid).toBe(false);
   });
+
+  it("a re-pointed draft edge is judged by its current endpoints: losing the original one explains nothing", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphA(repo);
+    const { proposal } = await repo.createPatchProposal(buildInputBPatch(seed));
+    // Created as Q -> E1, re-pointed to H -> E1; the original source Q goes away, both current endpoints stay.
+    await repo.editOperation(proposal.id, "op-edge-q-e1", { edge: { sourceId: seed.h.id, targetId: seed.e1.id }, idempotencyKey: "repoint" });
+    await repo.deleteNode(seed.q.id);
+    const diagnostics = async () => {
+      try {
+        const { files } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+        const checked = await validateArchiveFiles(files);
+        return { codes: checked.diagnostics.map((d) => d.code), deferred: checked.deferred };
+      } catch (e) {
+        return { codes: ((e as { details?: { diagnostics?: Array<{ code: string }> } }).details?.diagnostics ?? []).map((d) => d.code), deferred: [] as string[] };
+      }
+    };
+    expect(await diagnostics()).toEqual({ codes: [], deferred: [] });
+    db.db.prepare(`DELETE FROM edges WHERE id = 'edge-q-e1-stable' AND proposal_id = ?`).run(proposal.id);
+    expect((await diagnostics()).codes).toContain("PROPOSAL_INCONSISTENT");
+  });
 });
