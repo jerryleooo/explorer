@@ -1,3 +1,4 @@
+import { findRemovedReferences, type RemovedReference } from "../domain/removedReferences";
 import { assembleInputComparison, assembleRevisionComparison, parseCompare } from "../domain/comparisonView";
 import type { CompareSpec, ComparisonQuery, ComparisonView } from "../domain/comparisonView";
 import { snapshotHistory, type DiffProjection, type SnapshotHistory, type TimeResolution } from "../domain/canonicalDiff";
@@ -159,6 +160,7 @@ import {
   chunkArray,
   contentOf,
   extractorProvenance,
+  isForeignKeyError,
   isUniqueConstraintError,
   pick,
   serializePatchOp,
@@ -1901,7 +1903,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     return this.withCreationKey(input.idempotencyKey, creationRequest(input), async (receipt) => {
       const head = await this.ensureBaseline();
       const ts = this.timestamp();
-      let graph = await this.getGraph();
+      const headGraph = await this.getGraph();
+      let graph = headGraph;
+      let baseSeq = head.seq;
       let explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> = {};
       if (input.base !== undefined) {
         if (!Number.isInteger(input.base) || input.base < 0 || input.base > head.seq) {
@@ -1909,14 +1913,20 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
         }
         if (input.base < head.seq) {
           const at = await this.snapshotAt(input.base);
+          const changes = await this.loadChangesInRange(input.base, head.seq);
+          // Creating ops that point at a node removed since the base cannot be stored as draft rows: refuse before any write.
+          const removed = findRemovedReferences(input.operations, at.graph, headGraph, changes);
+          if (removed.length > 0) throw removedReferences(removed, input.base, head.seq);
+          baseSeq = input.base;
           explicit = {
             baseSeq: input.base,
             anchors: at.anchors,
-            previewContext: { graph, anchors: await this.loadAcceptedAnchors(), changes: await this.loadChangesInRange(input.base, head.seq) },
+            previewContext: { graph: headGraph, anchors: await this.loadAcceptedAnchors(), changes },
           };
           graph = at.graph;
         }
       }
+      const baseGraph = graph;
 
       let source: ProposalSource;
       if (input.sourceId) {
@@ -1933,23 +1943,43 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
         source = { id: resolved.sourceId, name: submitted.name, origin: normalizeSourceOrigin(submitted.origin), insert: resolved.insertStmt, lineStmts: resolved.lineStmts };
       }
 
-      return this.persistProposal({
-        head,
-        graph,
-        ...explicit,
-        ts,
-        source,
-        domain: input.domain ?? "",
-        extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
-        inputKind: input.inputKind ?? "patch",
-        operations: input.operations,
-        mergeCandidates: input.mergeCandidates ?? [],
-        producingClaimOrigin: input.producingClaimOrigin,
-        producingSpeaker: input.producingSpeaker,
-        receipt,
-        receiptBody: (result) => result,
-      });
+      try {
+        return await this.persistProposal({
+          head,
+          graph,
+          ...explicit,
+          ts,
+          source,
+          domain: input.domain ?? "",
+          extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
+          inputKind: input.inputKind ?? "patch",
+          operations: input.operations,
+          mergeCandidates: input.mergeCandidates ?? [],
+          producingClaimOrigin: input.producingClaimOrigin,
+          producingSpeaker: input.producingSpeaker,
+          receipt,
+          receiptBody: (result) => result,
+        });
+      } catch (err) {
+        if (isForeignKeyError(err)) return this.explainForeignKeyRace(input, baseGraph, baseSeq);
+        throw err;
+      }
     });
+  }
+
+  /**
+   * The head moved between the existence check and the creation batch and the batch rolled back on a foreign key: report why,
+   * from the head as it is now, never as a 500 (#17 §5.3). A removed reference is a 409 `REFERENCE_REMOVED_SINCE_BASE`;
+   * if every reference is still there the caller's view is simply out of date (`PREVIEW_STALE`).
+   */
+  private async explainForeignKeyRace(input: NewPatchProposal, baseGraph: Graph, baseSeq: number): Promise<never> {
+    const head = await this.getHead();
+    const [headGraph, changes] = await Promise.all([this.getGraph(), this.loadChangesInRange(baseSeq, head.seq)]);
+    const removed = findRemovedReferences(input.operations, baseGraph, headGraph, changes);
+    if (removed.length > 0) {
+      throw new ConflictError("a node this patch points at was removed while the proposal was being created", "REFERENCE_REMOVED_SINCE_BASE", removedDetails(removed, baseSeq, head.seq));
+    }
+    throw new ConflictError("the graph changed while the proposal was being created; preview again", "PREVIEW_STALE", { base: baseSeq, headSeq: head.seq });
   }
 
   /** The single creation batch for imports, explore-next and typed patches (§4.1). */
@@ -5214,6 +5244,19 @@ function recaptureExpect(op: PatchOp, acceptedGraph: Graph): PatchOp {
     default:
       return op;
   }
+}
+
+function removedDetails(removed: readonly RemovedReference[], base: number, headSeq: number): Record<string, unknown> {
+  return { base, headSeq, references: removed.map((r) => ({ opId: r.opId, index: r.index, role: r.role, id: r.id, changedInSeq: r.changedInSeq, ...(r.mergedInto ? { mergedInto: r.mergedInto } : {}) })) };
+}
+
+function removedReferences(removed: readonly RemovedReference[], base: number, headSeq: number): UnprocessableError {
+  const names = removed.map((r) => (r.mergedInto ? `${r.id} (merged into ${r.mergedInto})` : r.id)).join(", ");
+  return new UnprocessableError(
+    `the patch points at nodes removed since revision ${base}: ${names}; re-export, or point the reference at the node it was merged into`,
+    "REFERENCE_REMOVED_SINCE_BASE",
+    removedDetails(removed, base, headSeq),
+  );
 }
 
 function creationRequest(input: NewPatchProposal): unknown {

@@ -127,3 +127,131 @@ describe("explicit base on typed patches (#16 §7.4, #6 §4.1.1)", () => {
     expect(counts(shim)).toBe(before);
   });
 });
+
+describe("creating ops that point at a node removed since the base (#17 §5.3 applied to the JSON path)", () => {
+  const rowCounts = (shim: D1Shim) =>
+    JSON.stringify(
+      ["proposals", "proposal_operations", "nodes", "edges", "sources", "node_source_anchors", "graph_revisions", "graph_cursors", "interchange_jobs", "proposal_creation_requests"].map((t) =>
+        shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get(),
+      ),
+    );
+
+  async function seedWithLeaf() {
+    const h = harness();
+    const seed = await seedGraphA(h.repo);
+    const { node: leaf } = await h.repo.createNode({ type: "hypothesis", title: "A leaf the author saw", claimAttribution: { origin: "personal", speaker: null, evidence: null } });
+    const base = (await h.repo.getHead()).seq;
+    return { ...h, seed, leaf, base };
+  }
+
+  it("add_edge to a deleted node is refused as a whole, with zero writes", async () => {
+    const { repo, shim, seed, leaf, base } = await seedWithLeaf();
+    await repo.deleteNode(leaf.id);
+    const removedAt = (await repo.getHead()).seq;
+    const before = rowCounts(shim);
+    const patch = {
+      base,
+      operations: [
+        { opId: "ok", kind: "update_node" as const, nodeId: seed.q.id, set: { body: "an unrelated, valid edit" } },
+        { opId: "bad", kind: "add_edge" as const, edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" as const } },
+      ],
+    };
+    await expect(repo.createPatchProposal(patch)).rejects.toMatchObject({
+      code: "REFERENCE_REMOVED_SINCE_BASE",
+      details: { references: [{ opId: "bad", role: "edge.targetId", id: leaf.id, changedInSeq: removedAt }] },
+    });
+    expect(rowCounts(shim)).toBe(before);
+  });
+
+  it("over HTTP: 422 with the reference list; the same request with a key leaves no receipt", async () => {
+    const { repo, shim, post, seed, leaf, base } = await seedWithLeaf();
+    await repo.deleteNode(leaf.id);
+    const before = rowCounts(shim);
+    const res = await post("/patches", { base, idempotencyKey: "k-removed", operations: [{ kind: "add_edge", edge: { sourceId: leaf.id, targetId: seed.q.id, type: "led_to" } }] });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { code: string; references: Array<{ id: string; role: string }> };
+    expect(body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
+    expect(body.references).toMatchObject([{ id: leaf.id, role: "edge.sourceId" }]);
+    expect(rowCounts(shim)).toBe(before);
+  });
+
+  it("attach_source to a deleted node is refused the same way", async () => {
+    const { repo, shim, leaf, base } = await seedWithLeaf();
+    await repo.deleteNode(leaf.id);
+    const before = rowCounts(shim);
+    await expect(
+      repo.createPatchProposal({
+        base,
+        source: { kind: "markdown", origin: "external", name: "n.md", content: "> a quoted claim" },
+        operations: [{ kind: "attach_source", nodeId: leaf.id, anchor: { startLine: 1, endLine: 1, quote: "a quoted claim" } as never }],
+      }),
+    ).rejects.toMatchObject({ code: "REFERENCE_REMOVED_SINCE_BASE", details: { references: [{ role: "attach_source.nodeId", id: leaf.id }] } });
+    expect(rowCounts(shim)).toBe(before);
+  });
+
+  it("a merged node reports where it went, following a merge chain to a node still present", async () => {
+    const { repo, shim, seed, leaf, base } = await seedWithLeaf();
+    const { node: mid } = await repo.createNode({ type: "hypothesis", title: "middle", claimAttribution: { origin: "personal", speaker: null, evidence: null } });
+    const baseWithMid = (await repo.getHead()).seq;
+    await repo.mergeNodes(leaf.id, mid.id, { confirm: true } as never);
+    await repo.mergeNodes(mid.id, seed.h.id, { confirm: true } as never);
+    const before = rowCounts(shim);
+    void base;
+    await expect(repo.createPatchProposal({ base: baseWithMid, operations: [{ kind: "add_edge", edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" } }] })).rejects.toMatchObject({
+      code: "REFERENCE_REMOVED_SINCE_BASE",
+      details: { references: [{ id: leaf.id, mergedInto: seed.h.id }] },
+    });
+    expect(rowCounts(shim)).toBe(before);
+  });
+
+  it("a node created in the same patch, or still present, is never reported; modifying ops keep #6's conflict behaviour", async () => {
+    const { repo, seed, leaf, base } = await seedWithLeaf();
+    await repo.deleteNode(leaf.id);
+    const created = await repo.createPatchProposal({
+      base,
+      operations: [
+        { opId: "n", kind: "add_node", node: { id: "fresh", type: "hypothesis", title: "fresh" } },
+        { opId: "e", kind: "add_edge", edge: { sourceId: seed.q.id, targetId: "fresh", type: "led_to" }, dependsOn: ["n"] },
+        // Only modifies the removed node: no FK-bound draft row, so it is stored and #6 marks it stale.
+        { opId: "m", kind: "update_node", nodeId: leaf.id, set: { body: "edit of a node that is gone" } },
+      ],
+    });
+    expect(created.proposal.status).toBe("open");
+    expect(created.preview.blocked?.map((b) => b.opId)).toContain("m");
+    expect(created.preview.blocked?.map((b) => b.opId)).not.toContain("e");
+  });
+
+  it("race: the node is removed after the existence check and before the creation batch → 409, batch rolled back, no 500", async () => {
+    const { repo, shim, seed, leaf, base, post } = await seedWithLeaf();
+    await repo.updateNode(seed.q.id, { body: "head moves so base < head" });
+    const second = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()));
+    // The first write batch of the creation is the proposal batch; remove the node right before it, through the real write path.
+    shim.beforeBatch = async () => {
+      shim.beforeBatch = undefined;
+      await second.deleteNode(leaf.id);
+    };
+    const before = JSON.stringify(["proposals", "proposal_operations", "edges", "node_source_anchors"].map((t) => shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()));
+    const res = await post("/patches", { base, idempotencyKey: "k-race", operations: [{ kind: "add_edge", edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" } }] });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { code: string; references: Array<{ id: string }> };
+    expect(body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
+    expect(body.references[0]!.id).toBe(leaf.id);
+    const after = JSON.stringify(["proposals", "proposal_operations", "edges", "node_source_anchors"].map((t) => shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()));
+    expect(after).toBe(before);
+    expect(shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM proposal_creation_requests`).get()).toEqual({ n: 0 });
+  });
+
+  it("race: a foreign-key failure with every reference still present is 409 PREVIEW_STALE, zero writes", async () => {
+    const { shim, seed, leaf, base, post, repo } = await seedWithLeaf();
+    await repo.updateNode(seed.q.id, { body: "head moves so base < head" });
+    shim.beforeBatch = () => {
+      shim.beforeBatch = undefined;
+      throw new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT");
+    };
+    const before = rowCounts(shim);
+    const res = await post("/patches", { base, idempotencyKey: "k-stale", operations: [{ kind: "add_edge", edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" } }] });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("PREVIEW_STALE");
+    expect(rowCounts(shim)).toBe(before);
+  });
+});

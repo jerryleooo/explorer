@@ -294,6 +294,16 @@ export function isUniqueConstraintError(err: unknown): boolean {
   return false;
 }
 
+export function isForeignKeyError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current != null; depth++) {
+    const message = current instanceof Error ? current.message : typeof current === "string" ? current : null;
+    if (message && /FOREIGN KEY constraint failed|SQLITE_CONSTRAINT_FOREIGNKEY/i.test(message)) return true;
+    current = current instanceof Error ? current.cause : null;
+  }
+  return false;
+}
+
 /** A NOT NULL failure on the head barrier of `source_metadata_changes` (the graph head moved since the read). */
 export function isHeadBarrierError(err: unknown): boolean {
   let current: unknown = err;

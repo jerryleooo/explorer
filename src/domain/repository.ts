@@ -372,7 +372,7 @@ export class ConflictError extends Error {
     readonly code:
       | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
       | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "ATTRIBUTION_CONFLICT"
-      | "WORKSPACE_NOT_EMPTY" | "ID_COLLISION" | "JOB_IN_PROGRESS" | "JOB_LOST",
+      | "WORKSPACE_NOT_EMPTY" | "ID_COLLISION" | "JOB_IN_PROGRESS" | "JOB_LOST" | "REFERENCE_REMOVED_SINCE_BASE" | "PREVIEW_STALE",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);
