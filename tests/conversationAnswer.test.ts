@@ -199,6 +199,14 @@ describe("answer validation (§5.2)", () => {
     }
   });
 
+  it("a hypothetical or a target anywhere before the figure makes it not a level, not just in the last few words", () => {
+    const e = "What was the onboarding churn rate in 2025?";
+    for (const bad of ["If the 2025 onboarding churn rate was 12%, we would celebrate.", "The goal is for the 2025 onboarding churn rate to be 12%.", "We hope the 2025 onboarding churn rate is 12%."]) expect(supplies(e, bad, "Report"), bad).toBe(false);
+    expect(supplies(e, "In May the 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
+    const q = "2025 年新用户流失率是多少？";
+    for (const bad of ["2025 年新用户流失率的目标是在年底前达到 12%。", "如果 2025 年新用户流失率为 12%。", "假设 2025 年新用户流失率为 12%。"]) expect(supplies(q, bad, "流失"), bad).toBe(false);
+  });
+
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report reviewed 3 cohorts and deferred publication of its churn rate.", "Report")).toBe(false);
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);

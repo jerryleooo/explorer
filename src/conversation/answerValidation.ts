@@ -280,7 +280,7 @@ const PHRASE_BREAK = new Set(["found", "reported", "report", "reports", "showed"
 const RELATIVE_AFTER = new Set(["lower", "higher", "less", "more", "fewer", "greater", "smaller", "larger", "points", "point", "pp", "increase", "decrease", "drop", "rise", "growth", "change", "improvement", "reduction", "reduced", "increased", "decreased", "better", "worse", "below", "above"]);
 /** Before a figure: bounds, changes, targets and hypotheticals, which are not the measured level. */
 const CJK_NOT_A_LEVEL = /超过|超出|低于|高于|不到|不足|至少|最高|最低|最多|最少|下降|上升|增长|减少|提高|降低|同比|环比|目标|预计|预期|预测|计划|假设|如果|不超过|大于|小于/;
-const ENGLISH_NOT_A_LEVEL = /\b(?:target(?:s|ed|ing)?|goal|aims?|aimed|forecast|projected|expected|predicted|planned|budget(?:ed)?|would|could|should|might|may|if)\b/i;
+const ENGLISH_NOT_A_LEVEL = /\b(?:target(?:s|ed|ing)?|goal|aims?|aimed|forecast|projected|expected|predicted|planned|budget(?:ed)?|would|could|should|might|if|whether|hope[sd]?|wish(?:es|ed)?)\b/i;
 const RELATIVE_BEFORE = new Set(["over", "under", "above", "below", "least", "most", "than", "exceeding", "between", "by", "up", "down", "fell", "rose", "grew", "dropped", "increased", "decreased", "declined", "climbed", "improved", "reduced", "cut", "gained", "lost"]);
 
 function statesRate(question: string, passage: string): boolean {
@@ -327,10 +327,10 @@ function statesRate(question: string, passage: string): boolean {
       // A level is stated with "为/是/达到/占" right before it; bounds, changes, targets and hypotheticals are not the rate.
       const lead = beforeText.trimEnd().split(/[，。；,;]/).pop() ?? "";
       const tail = (afterText.split(/[，。；,;]/)[0] ?? "").replace(YEAR_RE, " ").replace(/[年月日（）()\s的时中]/g, "");
-      if (/(?:为|是|达到|达|占)$/.test(lead) && !CJK_NOT_A_LEVEL.test(lead.slice(-8)) && !/^(?:以上|以下|以内)/.test(afterText) && tail === "" && holdsAll(lead)) return true;
+      if (/(?:为|是|达到|达|占)$/.test(lead) && !CJK_NOT_A_LEVEL.test(beforeText) && !/^(?:以上|以下|以内)/.test(afterText) && tail === "" && holdsAll(lead)) return true;
       continue;
     }
-    if (/\bas\s+(?:high|low|much|many|great|large|small)\s+as\s*$/i.test(beforeText) || ENGLISH_NOT_A_LEVEL.test(beforeText.split(/\s+/).slice(-4).join(" "))) continue;
+    if (/\bas\s+(?:high|low|much|many|great|large|small)\s+as\s*$/i.test(beforeText) || ENGLISH_NOT_A_LEVEL.test(beforeText) || /\bmay\b/.test(beforeText)) continue;
     const raw = beforeText.split(/\s+/).filter(Boolean);
     if (raw.length && RELATIVE_BEFORE.has(clean(raw[raw.length - 1]!))) continue;
     if (raw.length > 1 && clean(raw[raw.length - 1]!) === "to" && clean(raw[raw.length - 2]!) === "up") continue;
