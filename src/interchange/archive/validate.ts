@@ -26,12 +26,14 @@ import {
   type RecordSpec,
 } from "./codec";
 import { ARCHIVE_FEATURES, archiveManifestSchema, entryDigest, manifestDigestOf, recordContentDigest, type ArchiveManifest } from "./manifest";
+import { deepValidate } from "./deep";
 import type { ArchiveFiles } from "./zip";
 
 export interface ArchiveValidationResult {
   valid: boolean;
-  level: "structural";
-  /** Checks §6.2 requires before a restore that this validation does not make. */
+  /** `full` once the deep checks of §6.2 ran (history replay, proposals, summaries, historical references). */
+  level: "structural" | "full";
+  /** Checks §6.2 requires before a restore that were not made (empty at level `full`). */
   deferred: string[];
   manifest?: ArchiveManifest;
   counts: Record<string, number>;
@@ -40,7 +42,7 @@ export interface ArchiveValidationResult {
   total?: number;
 }
 
-export const DEFERRED_CHECKS = ["history-replay", "proposal-consistency", "summaries", "historical-references"] as const;
+export const DEEP_CHECKS = ["history-replay", "proposal-consistency", "summaries", "historical-references"] as const;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -67,13 +69,14 @@ function decode(bytes: Uint8Array): string | null {
 export async function validateArchiveFiles(files: ArchiveFiles, options: { limits?: InterchangeLimits } = {}): Promise<ArchiveValidationResult> {
   const limits = options.limits ?? API_LIMITS;
   const out = new Collector();
+  let deep = false;
   const finish = (manifest?: ArchiveManifest, counts: Record<string, number> = {}): ArchiveValidationResult => {
     const valid = out.errors === 0;
     const bounded = out.list.slice(0, limits.diagnostics);
     return {
       valid,
-      level: "structural",
-      deferred: [...DEFERRED_CHECKS],
+      level: deep ? "full" : "structural",
+      deferred: deep ? [] : [...DEEP_CHECKS],
       ...(manifest ? { manifest } : {}),
       counts,
       diagnostics: bounded,
@@ -243,6 +246,12 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
   const expected = derivedCounts(parsedRecords);
   for (const [name, value] of Object.entries(expected)) {
     if (manifest.counts[name] !== value) out.add(diag("DIGEST_MISMATCH", `/counts/${name}`, `manifest says ${manifest.counts[name] ?? "nothing"}, the records have ${value}`));
+  }
+
+  // ---- 8. deep checks (spec §6.2): only on an archive whose structure is sound, so they never chase a broken reference
+  if (out.errors === 0) {
+    await deepValidate(parsedRecords, (d) => out.add(d), limits);
+    deep = true;
   }
   return finish(manifest, counts);
 }

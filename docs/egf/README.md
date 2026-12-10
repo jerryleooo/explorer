@@ -7,7 +7,7 @@ extensions are provisional.
 
 Implemented so far: the envelope, the **Snapshot** and **Patch** kinds, canonical serialization and digests,
 validation, the legacy `GraphExport v1` reader, snapshot export (API + CLI) and the lineage namespace (Phase A1), and
-the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2).
+the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2) and deep validation (Phase B1).
 Not yet implemented (later slices): restore, reviewed import, UI.
 
 ## Envelope
@@ -103,7 +103,7 @@ encodings with the same relative paths: a ZIP (`.egf.zip`, manifest first) and a
 
 ```
 GET  /api/interchange/archive?acknowledgeSensitive=1[&deterministic=1]     → application/zip
-POST /api/interchange/validate   (Content-Type: application/zip)           → structural validation, writes nothing
+POST /api/interchange/validate   (Content-Type: application/zip)           → full validation, writes nothing
 pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <file.egf.zip | new dir>
 pnpm egf validate <file.egf.zip | archive directory>
 ```
@@ -149,13 +149,34 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
   is neither mapped nor excluded, or a foreign key has no declared reference, so a new migration cannot silently make
   archives lossy.
 
-**Validation level: `structural`.** It checks the ZIP (path safety, entry set, compression/size limits enforced while
-inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked, per-entry and total
-ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry sha256/bytes/count,
-the record schemas, canonical form and sort order, duplicate keys, source text coverage, every declared reference
-(real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving inside the archive, and the dense revision chain with its head. It does
-**not** yet replay history, check proposal consistency, summaries or historical references (listed in `deferred` in
-every result), so a `valid: true` result is not a claim that the archive is restorable. Restore is not implemented.
+**Validation level: `full`.** Structural checks come first: the ZIP (path safety, entry set, compression/size limits
+enforced while inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked,
+per-entry and total ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry
+sha256/bytes/count, the record schemas, canonical form and sort order, duplicate keys, source text coverage, every
+declared reference (real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving
+inside the archive, and the dense revision chain with its head. Only an archive that passes them is checked in depth
+(spec §6.2), by recomputing what the application itself wrote, never trusting the archive:
+
+- **History replay** (`HISTORY_MISMATCH`). Every change sits in its revision at one `(seq, ord)` and is the one net change
+  of its entity in that revision; each `before` is the state the previous change of that entity left; replaying the whole
+  stream yields exactly the accepted nodes, edges and evidence rows of the head. Layout (`x`, `y`, `pinned`), the
+  frontier copy embedded in a node snapshot and a frontier's `lastExploredAt` are live views that are touched in place
+  without a change row, so they are not part of this comparison. `cause.opIds`, `cause.statusOpIds` (a subset of
+  `opIds`) and `opId` name operations of the proposal that produced the revision.
+- **Proposal consistency** (`PROPOSAL_INCONSISTENT`, `HASH_MISMATCH`). `inputPatchHash` is recomputed from the original
+  operations; an accepted operation has a decision and a commit in a revision of its proposal, nothing else has a
+  commit; decisions, revisions and review-log entries point at entries of the same proposal; a proposal that is not
+  open waits for no operation; every draft node and edge is introduced by an undecided or rejected `add_*` operation of
+  its proposal (rejected ones keep their drafts), and every undecided `add_*` operation has its draft.
+- **Summaries** (`SUMMARY_MISMATCH`). Each revision summary is recomputed with the diff engine from the replayed state
+  before the revision and the revision's own changes. The work is revisions × live graph size; above `replayWork`
+  (50 000 000 at the API, 5 000 000 000 in the CLI) the result is a `LIMIT_EXCEEDED` failure (HTTP 413), never a skipped check.
+- **Historical references** (`UNKNOWN_REFERENCE`, `REFERENCE_CYCLE`). Source references inside history snapshots resolve
+  to a source of the archive, operations named by changes exist, and `copiedFromTurnId` chains do not loop.
+
+A result of `valid: true, level: "full"` is a claim about the archive, not about a target database: restore (Phase B2)
+additionally refuses ID collisions and non-empty workspaces. When structural checks fail the deep checks are not run and
+the result reports `level: "structural"` with the unrun checks in `deferred`. Restore is not implemented yet.
 
 ## Legacy `GraphExport v1`
 
