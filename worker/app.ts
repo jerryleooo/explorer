@@ -66,6 +66,22 @@ export type Bindings = Env & AccessBindings & {
 export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase } };
 
 
+/**
+ * History that came from a restored archive is labelled (spec §6.6): revisions up to the archive's head were restored,
+ * not independently verified here; later ones were made in this workspace. Native workspaces get no extra fields.
+ */
+async function restoredHistory(c: Context<AppEnv>): Promise<{ archiveDigest: string; restoredAt: string | null; archiveHeadSeq: number; notice: string } | null> {
+  const row = await c.var.db.first<{ origin: string; restored_from: string | null }>(`SELECT origin, restored_from FROM workspaces WHERE workspace_id = ?`, [c.var.access.workspaceId]);
+  if (row?.origin !== "restored" || !row.restored_from) return null;
+  const from = JSON.parse(row.restored_from) as { contentDigest: string; restoredAt?: string; archiveHead: { seq: number } };
+  return {
+    archiveDigest: from.contentDigest,
+    restoredAt: from.restoredAt ?? null,
+    archiveHeadSeq: from.archiveHead.seq,
+    notice: `History restored from archive ${from.contentDigest}${from.restoredAt ? ` on ${from.restoredAt.slice(0, 10)}` : ""}; not independently verified`,
+  };
+}
+
 /** Reads a body with a hard byte cap, aborting as soon as it is exceeded (never buffers an oversized upload). */
 async function readCapped(request: Request, max: number): Promise<Uint8Array> {
   const declared = Number(request.headers.get("content-length"));
@@ -207,9 +223,11 @@ app.get("/interchange/archive", async (c) => {
   }
   const deterministic = c.req.query("deterministic");
   if (deterministic !== undefined && deterministic !== "0" && deterministic !== "1") throw new ValidationError("deterministic must be 0 or 1");
+  const featuresParam = c.req.query("features");
+  const features = featuresParam === undefined ? undefined : featuresParam.split(",").filter(Boolean);
   const { files, manifest } = await exportArchiveFiles(
     { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
-    { deterministic: deterministic === "1" },
+    { deterministic: deterministic === "1", ...(features ? { features } : {}) },
   );
   const zip = encodeZip(files, API_LIMITS);
   c.header("Content-Type", "application/zip");
@@ -296,7 +314,9 @@ app.get("/revisions", async (c) => {
   const limitRaw = c.req.query("limit");
   const beforeSeq = beforeSeqRaw !== undefined ? parseNonNegativeInt(beforeSeqRaw, "beforeSeq") : undefined;
   const limit = limitRaw !== undefined ? parseNonNegativeInt(limitRaw, "limit") : undefined;
-  return c.json(await c.var.repo.listGraphRevisions({ beforeSeq, limit }));
+  const revisions = await c.var.repo.listGraphRevisions({ beforeSeq, limit });
+  const restored = await restoredHistory(c);
+  return c.json(restored ? revisions.map((r) => ({ ...r, restored: r.seq <= restored.archiveHeadSeq })) : revisions);
 });
 app.get("/revisions/at", async (c) => {
   const time = c.req.query("time");
@@ -305,7 +325,9 @@ app.get("/revisions/at", async (c) => {
 });
 app.get("/revisions/:seq", async (c) => {
   const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
-  return c.json(await c.var.repo.getGraphRevision(seq));
+  const detail = await c.var.repo.getGraphRevision(seq);
+  const restored = await restoredHistory(c);
+  return c.json(restored ? { ...detail, restored: seq <= restored.archiveHeadSeq, restoredFrom: restored } : detail);
 });
 
 app.get("/diff", async (c) => {

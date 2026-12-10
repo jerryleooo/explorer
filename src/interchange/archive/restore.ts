@@ -526,7 +526,7 @@ async function publish(deps: RestoreDeps, batches: JobBatches, ctx: PublishConte
     {
       sql: `INSERT INTO workspaces (workspace_id, namespace, origin, restored_from, created_at) VALUES (?, ?, 'restored', ?, ?)
             ON CONFLICT (workspace_id) DO UPDATE SET namespace = excluded.namespace, origin = 'restored', restored_from = excluded.restored_from`,
-      params: [target, manifest.namespace, JSON.stringify({ jobId: batches.jobId, contentDigest: manifest.contentDigest, generator: manifest.generator, archiveHead: manifest.head }), nowIso],
+      params: [target, manifest.namespace, JSON.stringify({ jobId: batches.jobId, contentDigest: manifest.contentDigest, generator: manifest.generator, archiveHead: manifest.head, features: manifest.features, restoredAt: nowIso }), nowIso],
     },
     {
       sql: `UPDATE interchange_jobs SET status = 'published', lease_token = NULL, lease_until = NULL, finished_at = ?, report = ? WHERE id = ?`,

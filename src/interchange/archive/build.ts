@@ -3,7 +3,7 @@
  * through the codec registry, serialized as canonical JSONL, hashed, and sealed by a manifest. Nothing here reads the
  * database twice: a second read could pair rows of two different states.
  */
-import { ConflictError, UnprocessableError, type GraphRepository } from "../../domain/repository";
+import { ConflictError, UnprocessableError, ValidationError, type GraphRepository } from "../../domain/repository";
 import type { SqlDatabase, SqlStatement } from "../../storage/sql";
 import { canonicalize, contentHashOf } from "../canonical";
 import { boundDiagnostics, pureLimitFailure, type Diagnostic } from "../diagnostics";
@@ -41,6 +41,12 @@ export interface ArchiveExportDeps {
 export interface ArchiveExportParams {
   deterministic?: boolean;
   /**
+   * Only these optional features (default: every one this database has tables for). An archive restored from an older
+   * schema re-exports to its own digest with the feature set recorded in `restored_from.features`; the default export of
+   * a newer schema also carries the (empty) sets its tables allow, which is a different archive of the same data.
+   */
+  features?: readonly string[];
+  /**
    * Read-only re-export of a restore's staged copy (spec §6.5): writes nothing (no baseline, no namespace), carries only
    * the given features, and skips the self-validation (the archive being restored was validated; the digest comparison is
    * the check on the copy).
@@ -76,7 +82,12 @@ export async function exportArchiveFiles(deps: ArchiveExportDeps, params: Archiv
   const tableRows = await deps.db.all<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table'`);
   const tables = new Set(tableRows.map((r) => r.name));
   const detected = detectFeatures(tables);
-  const features = params.staged ? detected.features.filter((f) => params.staged!.features.includes(f)) : detected.features;
+  const wanted = params.features ?? params.staged?.features;
+  if (params.features) {
+    const missing = params.features.filter((f) => !(detected.features as readonly string[]).includes(f));
+    if (missing.length > 0) throw new ValidationError(`feature ${missing.join(", ")} is not available in this database`);
+  }
+  const features = wanted ? detected.features.filter((f) => wanted.includes(f)) : detected.features;
   const unavailable = detected.unavailable;
   const active = RECORD_SPECS.filter((s) => s.feature === "core" || features.includes(s.feature as (typeof ARCHIVE_FEATURES)[number]));
   const featureSet = new Set<ArchiveFeature>(["core", ...features]);

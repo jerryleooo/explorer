@@ -230,6 +230,17 @@ describe("interchange HTTP API: restore", () => {
     expect(shim.sqlite.prepare(`SELECT origin FROM workspaces WHERE workspace_id = 'default'`).get()).toEqual({ origin: "restored" });
 
     expect(((await (await call("/interchange/workspace")).json()) as any)).toMatchObject({ workspaceId: "default", namespace: manifest.namespace, origin: "restored", restoredFrom: { jobId: body.jobId, contentDigest: body.contentDigest } });
+    // Revision responses label the restored history; a revision made afterwards in this workspace is not labelled.
+    const labelled = (await (await call("/revisions")).json()) as any[];
+    expect(labelled.length).toBeGreaterThan(1);
+    expect(labelled.every((r) => r.restored === true)).toBe(true);
+    const detail = (await (await call(`/revisions/${labelled[0].seq}`)).json()) as any;
+    expect(detail).toMatchObject({ restored: true, restoredFrom: { archiveDigest: body.contentDigest, archiveHeadSeq: body.head.seq } });
+    expect(detail.restoredFrom.notice).toMatch(/^History restored from archive sha256:.* on \d{4}-\d{2}-\d{2}; not independently verified$/);
+    const created = await call("/nodes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "question", title: "after the restore", domain: "x" }) });
+    expect(created.status).toBeLessThan(300);
+    const after = (await (await call("/revisions?limit=1")).json()) as any[];
+    expect(after[0]).toMatchObject({ seq: body.head.seq + 1, restored: false });
     const replay = await post(call, zip);
     expect(replay.status).toBe(200);
     expect(((await replay.json()) as any).replayed).toBe(true);
@@ -241,6 +252,8 @@ describe("interchange HTTP API: restore", () => {
   it("reports a workspace that was never restored as native, without minting anything", async () => {
     const { call, shim } = harness();
     expect(((await (await call("/interchange/workspace")).json()) as any)).toEqual({ workspaceId: "default", namespace: null, origin: "native", restoredFrom: null });
+    const plain = (await (await call("/revisions")).json()) as any[];
+    expect(plain.every((r) => !("restored" in r))).toBe(true);
     expect(shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM workspaces`).get()).toEqual({ n: 0 });
   });
 

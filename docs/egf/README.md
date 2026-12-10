@@ -244,6 +244,18 @@ search index (#20) is not restored: the restored workspace starts with an uninit
 Restored approvals, decisions and review history are historical record; open proposals stay `pending`/`conflict` and
 need new decisions.
 
+**Across schema levels.** An archive carries the optional feature sets its source database had (`manifest.features`). Restored
+into a newer schema, the workspace re-exports to the *same* digest when exported with that feature set
+(`GET /api/interchange/archive?features=<list>`, `egf export archive --features <list>`; the list is recorded in
+`restored_from.features`, and the verification step uses exactly this projection). The default export of the newer
+database also carries the (empty) sets its tables allow, which is another archive of the same data with another digest.
+
+**Restored history is labelled.** Once a workspace has `origin = 'restored'`, `GET /api/revisions` adds `restored: true|false`
+to each revision, and `GET /api/revisions/:seq` adds `restored` and `restoredFrom { archiveDigest, restoredAt,
+archiveHeadSeq, notice }` ("History restored from archive <digest> on <date>; not independently verified"). Revisions up to the
+archive's head are restored; later ones were made in this workspace. Native workspaces get no extra fields. Showing the
+notice in the history panel is a UI-phase item.
+
 **Idempotency and cleanup.** The same key with the same archive replays the finished job (`200`, `replayed: true`); the
 same key with a different archive (the manifest digest tells them apart, so a different namespace or head counts) is
 `422 IDEMPOTENCY_KEY_REUSED`; while a job is running it is `409 JOB_IN_PROGRESS`. A job that never finishes (a crashed

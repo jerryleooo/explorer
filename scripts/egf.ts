@@ -56,7 +56,7 @@ const USAGE = `usage:
   egf validate <file | archive.egf.zip | archive directory> [--json]
   egf export snapshot --db <sqlite file> [--workspace <id>] [--revision <n|head>] [--root <id>] [--depth <0-5>]
                       [--domain <name>] [--layout] [--deterministic] [-o <path>]
-  egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] -o <archive.egf.zip | new directory>
+  egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] [--features <a,b>] -o <archive.egf.zip | new directory>
   egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace <id>] --confirm restore-into-empty-workspace
               [--idempotency-key <key>]
   egf cleanup --db <sqlite file>
@@ -112,7 +112,7 @@ export async function main(args: string[]): Promise<number> {
         const workspaceId = flag("workspace") ?? "default";
         const { files, manifest } = await exportArchiveFiles(
           { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS },
-          { deterministic: flags.has("deterministic") },
+          { deterministic: flags.has("deterministic"), ...(flag("features") !== undefined ? { features: flag("features")!.split(",").filter(Boolean) } : {}) },
         );
         if (output.endsWith(".zip")) writeFileSync(output, encodeZip(files, CLI_LIMITS));
         else writeArchiveDir(output, files);

@@ -1,4 +1,6 @@
-import type { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { TurnService } from "../src/conversation/turnService";
 import { MAX_AI_INPUT_CHARS } from "../src/conversation/types";
@@ -574,5 +576,43 @@ describe("restore: table coverage", () => {
       expect(archived.has(name) || handled.has(name), `${name} has a workspace_id and restore does not know it`).toBe(true);
     }
     for (const table of handled) if (table !== "workspaces") expect(EXCLUDED_TABLES[table], table).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------- across schema levels
+
+describe("restore: an archive from an older schema", () => {
+  /** A database migrated only up to `last` (e.g. 0007: before the conversation and index migrations). */
+  const migratedThrough = (last: string) => {
+    const raw = new DatabaseSync(":memory:");
+    raw.exec("PRAGMA foreign_keys = ON");
+    const dir = join(import.meta.dirname, "..", "migrations");
+    for (const file of readdirSync(dir).sort()) if (file.slice(0, 4) <= last) raw.exec(readFileSync(join(dir, file), "utf8"));
+    return new NodeSqliteDatabase(raw);
+  };
+
+  it("restores into a newer schema and re-exports to its own digest with the feature set it was written with", async () => {
+    const old = migratedThrough("0007");
+    const repo = new SqlGraphRepository(old);
+    await repo.createNode({ type: "question", title: "Written before conversations existed", domain: "x" } as never);
+    const { files, manifest } = await exportOf(old);
+    expect(manifest.features).not.toContain("conversations");
+
+    const target = new NodeSqliteDatabase(); // 0001-0009
+    await restoreArchive({ db: target, workspaceId: "default" }, request(files));
+    // The same data, projected onto the features the archive had, is the archive again (and the job proved it).
+    const same = await exportArchiveFiles(
+      { db: target, workspaceId: "default", repo: new SqlGraphRepository(target), namespaces: new SqlNamespaceStore(target) },
+      { deterministic: true, features: manifest.features },
+    );
+    expect(same.manifest.contentDigest).toBe(manifest.contentDigest);
+    // The default export of the newer schema also carries the sets its tables allow: another archive of the same data.
+    const defaults = await exportOf(target);
+    expect(defaults.manifest.features).toContain("conversations");
+    expect(defaults.manifest.contentDigest).not.toBe(manifest.contentDigest);
+    const recorded = JSON.parse((target.db.prepare(`SELECT restored_from FROM workspaces WHERE workspace_id = 'default'`).get() as { restored_from: string }).restored_from);
+    expect(recorded.features).toEqual(manifest.features);
+    // A feature the database cannot export is refused, not skipped.
+    await expect(exportArchiveFiles({ db: old, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(old) }, { features: ["conversations"] })).rejects.toBeInstanceOf(ValidationError);
   });
 });
