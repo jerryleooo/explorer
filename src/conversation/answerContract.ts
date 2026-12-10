@@ -7,6 +7,8 @@ import { z } from "zod";
  * The capability only *proposes* an answer. Nothing it returns is shown as "from your map" until `answerValidation.ts`
  * has resolved every citation against the turn's server-verified evidence set and found its passage verbatim.
  */
+/** The input/output schema version of this contract; recorded on every ask turn and checked against what the runtime reports. */
+export const ANSWER_SCHEMA_VERSION = "1";
 export const ANSWER_CAPABILITY_ID = "answer-from-graph";
 
 export const ANSWER_SEGMENT_KINDS = ["from_map", "inference", "unknown"] as const;
@@ -90,7 +92,7 @@ export const ANSWER_LIMITS = { timeout_ms: 120000, max_output_tokens: 8000, max_
 export function answerCapabilityDefinition() {
   return {
     kind: "single_agent",
-    version: 1,
+    version: Number(ANSWER_SCHEMA_VERSION),
     interaction_mode: "completion",
     instructions: { system: ANSWER_INSTRUCTIONS, user_template: ANSWER_USER_TEMPLATE },
     tools: [],

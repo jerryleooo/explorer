@@ -1,0 +1,118 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "empty-graph-first-map-zh",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "zh"
+  ],
+  "tags": [
+    "empty-graph",
+    "first-map",
+    "zh"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "empty"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "流失笔记",
+      "file": "note-zh.md"
+    }
+  ],
+  "task": {
+    "instruction": "把这份研究笔记整理成第一张图：观点、证据、待解问题以及它们的关系。",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_added",
+        "slot": "h",
+        "match": {
+          "type": "hypothesis",
+          "titleRegex": "^(?=.*引导)(?=.*流失)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 3,
+            "lineEnd": 3
+          }
+        ],
+        "attribution": {
+          "origin": "personal"
+        }
+      },
+      {
+        "effect": "node_added",
+        "slot": "e",
+        "match": {
+          "type": "evidence",
+          "titleRegex": "^(?=.*62)(?=.*41)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 4,
+            "lineEnd": 4
+          }
+        ]
+      },
+      {
+        "effect": "node_added",
+        "slot": "q",
+        "match": {
+          "type": "question",
+          "titleRegex": "^(?=.*团队账户)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 5,
+            "lineEnd": 5
+          }
+        ]
+      },
+      {
+        "effect": "edge_added",
+        "from": "$e",
+        "to": "$h",
+        "type": "supports"
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

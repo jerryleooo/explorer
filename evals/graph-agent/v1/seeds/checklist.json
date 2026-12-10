@@ -1,0 +1,15 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "An onboarding checklist improves activation",
+      "domain": "Onboarding",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    }
+  ],
+  "edges": []
+}

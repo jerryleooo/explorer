@@ -1,0 +1,16 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "14 天免费试用能最大化转化",
+      "domain": "定价",
+      "confidence": 0.4,
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

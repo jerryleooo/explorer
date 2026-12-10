@@ -85,4 +85,32 @@ describe("egf CLI", () => {
     expect(await main(["validate", linked, "--json"])).toBe(1);
     expect(vi.mocked(console.log).mock.calls.at(-1)![0]).toContain("UNSAFE_PATH");
   });
+
+  it("restores an archive into a fresh migrated database, replays the key, and cleans up expired jobs", async () => {
+    const archive = join(dir, "source.egf.zip");
+    expect(await main(["export", "archive", "--db", dbPath, "--deterministic", "-o", archive])).toBe(0);
+    const fresh = join(dir, "fresh.sqlite");
+    const raw = new DatabaseSync(fresh);
+    const migrations = join(import.meta.dirname, "..", "migrations");
+    for (const file of readdirSync(migrations).sort()) raw.exec(readFileSync(join(migrations, file), "utf8"));
+    raw.close();
+
+    // Without the confirmation it is a usage error and nothing is written.
+    expect(await main(["restore", archive, "--db", fresh])).toBe(2);
+    const args = ["restore", archive, "--db", fresh, "--confirm", "restore-into-empty-workspace", "--idempotency-key", "cli-1"];
+    expect(await main(args)).toBe(0);
+    expect(await main(args)).toBe(0); // replay
+    const check = new FileSqliteDatabase(fresh);
+    expect(await check.first(`SELECT COUNT(*) AS n FROM interchange_jobs`)).toEqual({ n: 1 });
+    check.close();
+
+    // Re-exporting the restored database gives the archive back.
+    const again = join(dir, "again.egf.zip");
+    expect(await main(["export", "archive", "--db", fresh, "--deterministic", "-o", again])).toBe(0);
+    expect(readFileSync(again).equals(readFileSync(archive))).toBe(true);
+    // Into the database it came from, restore is refused (the workspace has data).
+    expect(await main(["restore", archive, "--db", dbPath, "--confirm", "restore-into-empty-workspace"])).toBe(1);
+    expect(await main(["cleanup", "--db", fresh])).toBe(0);
+    expect(await main(["cleanup"])).toBe(2);
+  });
 });

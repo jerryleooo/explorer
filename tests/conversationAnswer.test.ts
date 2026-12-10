@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentaabAnswerer, type AiAnswerer, type AnswerRequest } from "../src/conversation/aiAnswerer";
-import { answerCapabilityDefinition, type AnswerOutput } from "../src/conversation/answerContract";
+import { AnswerInputSchema, answerCapabilityDefinition, type AnswerOutput } from "../src/conversation/answerContract";
 import {
   buildEvidenceSet,
   isRelevant,
@@ -493,17 +493,19 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
 // ------------------------------------------------------------------ the agentaab answerer
 
 
-const CONFIG = { apiUrl: "https://api.agentaab.com/api", businessSlug: "graph-answer", runtimeToken: "eu_rt_abc" };
+const CONFIG = { apiUrl: "https://api.agentaab.com/api", businessSlug: "graph-answer", runtimeToken: "eu_rt_abc", release: "rel-1" };
 
-function fakeRuntime(answer: unknown, extra: { release?: string; status?: number } = {}) {
+function fakeRuntime(answer: unknown, extra: { release?: string; status?: number; unreported?: boolean; discoveryRelease?: string; schemaVersion?: string } = {}) {
   const sent: Array<Record<string, string>> = [];
+  const release = extra.release ?? "rel-1";
+  const properties = Object.fromEntries(Object.keys(AnswerInputSchema.shape).map((k) => [k, {}]));
   const fetchImpl = (async (url: URL, init?: RequestInit) => {
     if (String(url).endsWith("/runtime-config")) {
-      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-answer/completion-messages" }, ...(extra.release ? { release_id: extra.release } : {}) });
+      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-answer/completion-messages" }, input_schema: { properties }, release_id: extra.discoveryRelease ?? release, ...(extra.schemaVersion ? { schema_version: extra.schemaVersion } : {}) });
     }
     sent.push((JSON.parse(String(init!.body)) as { inputs: Record<string, string> }).inputs);
     if (extra.status) return Response.json({ code: "x" }, { status: extra.status });
-    return Response.json({ id: "run_1", answer: JSON.stringify(answer), metadata: { model: "m-1", ...(extra.release ? { release_id: extra.release } : {}) } });
+    return Response.json({ id: "run_1", answer: JSON.stringify(answer), metadata: { model: "m-1", ...(extra.unreported ? {} : { release_id: release }) } });
   }) as typeof fetch;
   return { sent, fetchImpl };
 }
@@ -548,9 +550,63 @@ describe.each(DRIVERS)("[%s] ask turns through the agentaab answerer", (_name, f
   });
 
   it("a release other than the pinned one fails with CAPABILITY_RELEASE_MISMATCH", async () => {
-    const { ask } = await setup(fakeRuntime({ coverage: "none", segments: [], gaps: [] }, { release: "rel-2" }), { ...CONFIG, release: "rel-1" });
+    const { ask } = await setup(fakeRuntime({ coverage: "none", segments: [], gaps: [] }, { release: "rel-2" }));
     const { turn } = await ask("Is onboarding too long?");
     expect(turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", retryable: false });
+  });
+
+  it("a completion that reports no release, or another one than discovery, is not accepted; an unpinned deployment sends nothing", async () => {
+    const silent = fakeRuntime({ coverage: "none", segments: [], gaps: [] }, { unreported: true });
+    const a = await (await setup(silent)).ask("Is onboarding too long?");
+    expect(a.turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", chargedPossibly: true });
+    const republished = fakeRuntime({ coverage: "none", segments: [], gaps: [] }, { discoveryRelease: "rel-1", release: "rel-2" });
+    const b = await (await setup(republished)).ask("Is onboarding too long?");
+    expect(b.turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", chargedPossibly: true });
+    const unpinned = fakeRuntime({});
+    const c = await (await setup(unpinned, { ...CONFIG, release: undefined })).ask("Is onboarding too long?");
+    expect(c.turn.error).toMatchObject({ code: "invalid_configuration", chargedPossibly: false });
+    expect(unpinned.sent).toHaveLength(0);
+  });
+
+  it("an AI ask retry answers from the revision its first attempt pinned and on the release it started on", async () => {
+    let fail = true;
+    const runtime = fakeRuntime({ coverage: "none", segments: [], gaps: [] });
+    const flaky = (async (url: URL, init?: RequestInit) => {
+      if (fail && !String(url).endsWith("/runtime-config")) return Response.json({ code: "busy" }, { status: 429 });
+      return runtime.fetchImpl(url, init);
+    }) as typeof fetch;
+    const { db } = factory();
+    const { repo } = makeRepo(db);
+    const service = new TurnService(repo, { answerer: new AgentaabAnswerer(CONFIG as never, flaky) });
+    const seed = await service.submit({ clientTurnId: "seed-0001", intent: "organize", mode: "structural", text: SEED, textOrigin: "personal" });
+    await repo.decideOperations(seed.turn.proposal!.id, { accept: "all", idempotencyKey: "seed-accept" });
+    const first = (await service.submit({ clientTurnId: "ask-retry-1", intent: "ask", mode: "ai", text: "Is onboarding too long?" })).turn;
+    expect(first.status).toBe("failed");
+    const pinned = first.baseRevisionSeq!;
+    expect(first.producer).toMatchObject({ capabilityVersion: "rel-1", schemaVersion: "1" });
+    const other = await service.submit({ clientTurnId: "org-other-1", intent: "organize", mode: "structural", text: "Question: Something unrelated entirely?", textOrigin: "personal" });
+    await repo.decideOperations(other.turn.proposal!.id, { accept: "all", idempotencyKey: "accept-other" });
+    expect((await repo.getHead()).seq).toBeGreaterThan(pinned);
+    fail = false;
+    const retried = (await service.retry(first.id, first.attempt)).turn;
+    expect(retried.baseRevisionSeq).toBe(pinned);
+    expect(retried.contextManifest).toMatchObject({ revisionServed: pinned });
+
+    // A deployment that moved to another release does not take over the same turn.
+    fail = true;
+    const second = (await service.submit({ clientTurnId: "ask-retry-2", intent: "ask", mode: "ai", text: "Is onboarding too long?" })).turn;
+    fail = false;
+    const moved = new TurnService(repo, { answerer: new AgentaabAnswerer({ ...CONFIG, release: "rel-2" } as never, fakeRuntime({}, { release: "rel-2" }).fetchImpl) });
+    const refused = (await moved.retry(second.id, second.attempt)).turn;
+    expect(refused.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", retryable: false, chargedPossibly: false });
+  });
+
+  it("a discovery that reports another schema version is refused before anything is sent", async () => {
+    const runtime = fakeRuntime({ coverage: "none", segments: [], gaps: [] }, { schemaVersion: "2" });
+    const { turn } = await (await setup(runtime)).ask("Is onboarding too long?");
+    expect(turn.error).toMatchObject({ code: "CAPABILITY_RELEASE_MISMATCH", chargedPossibly: false });
+    expect(runtime.sent).toHaveLength(0);
+    expect(turn.producer).toMatchObject({ capabilityId: "answer-from-graph", capabilityVersion: "rel-1", schemaVersion: "1" });
   });
 
   it("a rate limit is retryable and a bad token fails this turn, never leaking the token", async () => {

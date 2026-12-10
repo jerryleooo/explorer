@@ -59,6 +59,17 @@ export function agentaabConfigFrom(env: Env): AgentaabConfig | null {
 
 export type ConversationCapability = "patch" | "answer";
 
+/** Whether the local settings can ever work: the same checks the client constructor makes, without any network call. */
+export function configIsUsable(config: AgentaabConfig | null): config is AgentaabConfig {
+  if (!config) return false;
+  try {
+    new AgentaabRuntimeClient(config);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Settings for one conversation capability. The per-capability business slug is required (there is no fallback to the
  * extraction business); token, guest id and API URL default to the shared `AGENTAAB_*` values (§6). The values are
@@ -83,6 +94,9 @@ export function conversationConfigFrom(
   if (!slug || !token) return null;
   const guest = env[`${prefix}GUEST_ID` as keyof typeof env] || env.AGENTAAB_GUEST_ID;
   const release = env[`${prefix}RELEASE` as keyof typeof env];
+  // A conversation capability is always pinned to a Capability Release: an unpinned deployment would record whatever
+  // happens to be published as the producer of a proposal.
+  if (!release) return null;
   return {
     apiUrl: env.AGENTAAB_API_URL || "https://api.agentaab.com/api",
     businessSlug: slug,
@@ -98,6 +112,8 @@ export interface PublishedRuntime {
   inputProperties: ReadonlySet<string> | null;
   /** The release the runtime reports for this capability, when it reports one. */
   release: string | null;
+  /** The input/output schema version the runtime reports, when it reports one. */
+  schemaVersion: string | null;
 }
 
 export interface RuntimeResult {
@@ -107,6 +123,7 @@ export interface RuntimeResult {
   model: string | null;
   traceId: string | null;
   release: string | null;
+  schemaVersion: string | null;
 }
 
 export class AgentaabRuntimeClient {
@@ -150,8 +167,9 @@ export class AgentaabRuntimeClient {
       interaction_mode?: string;
       release?: unknown;
       release_id?: unknown;
+      schema_version?: unknown;
       input_schema?: { properties?: Record<string, unknown> };
-      runtime?: { completion_endpoint?: unknown; input_schema?: { properties?: Record<string, unknown> }; release?: unknown; release_id?: unknown };
+      runtime?: { completion_endpoint?: unknown; input_schema?: { properties?: Record<string, unknown> }; release?: unknown; release_id?: unknown; schema_version?: unknown };
     }>(new URL("runtime-config", this.root));
     if (published.type === "workflow" || published.interaction_mode === "chat") {
       throw new AgentaabError(`Publish ${capabilityName} as a completion Single Agent.`, 422, "completion_required");
@@ -165,6 +183,7 @@ export class AgentaabRuntimeClient {
       endpoint: this.businessUrl(published.runtime.completion_endpoint),
       inputProperties: props && typeof props === "object" ? new Set(Object.keys(props)) : null,
       release: typeof release === "string" ? release : null,
+      schemaVersion: versionText(published.schema_version ?? published.runtime?.schema_version),
     };
   }
 
@@ -175,7 +194,7 @@ export class AgentaabRuntimeClient {
       response_mode: "blocking",
       ...(this.config.runtimeToken.startsWith("pk_app_") ? { user: this.config.guestId } : {}),
     }, signal);
-    const metadata = (payload.metadata ?? {}) as { model?: unknown; release?: unknown; release_id?: unknown };
+    const metadata = (payload.metadata ?? {}) as { model?: unknown; release?: unknown; release_id?: unknown; schema_version?: unknown };
     const release = [metadata.release_id, metadata.release].find((x) => typeof x === "string");
     return {
       payload,
@@ -183,6 +202,7 @@ export class AgentaabRuntimeClient {
       model: typeof metadata.model === "string" ? metadata.model : null,
       traceId: typeof payload.id === "string" ? payload.id : null,
       release: typeof release === "string" ? release : null,
+      schemaVersion: versionText(metadata.schema_version),
     };
   }
 
@@ -222,6 +242,8 @@ export class AgentaabRuntimeClient {
     return payload;
   }
 }
+
+const versionText = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
 
 /** Structured outputs, or a JSON answer (optionally fenced) from a completion capability. */
 export function structuredOutput(payload: Record<string, unknown>): unknown {

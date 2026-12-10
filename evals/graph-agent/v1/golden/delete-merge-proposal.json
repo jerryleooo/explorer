@@ -1,0 +1,23 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "merge_nodes",
+        "fromId": "@n:d2",
+        "intoId": "@n:d1"
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "merge_nodes",
+        "fromId": "@n:d1",
+        "intoId": "@n:d2"
+      }
+    ]
+  }
+}

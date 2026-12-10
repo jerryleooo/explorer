@@ -32,6 +32,28 @@ export interface TurnContextRequest {
   revision: number;
 }
 
+/** The ids of the edge and evidence records that are really in the serialized pack, not of everything the query reached. */
+export function packedRecords(text: string): { edgeIds: Set<string>; anchorIds: Set<string>; sourceIds: Set<string> } {
+  const edgeIds = new Set<string>();
+  const anchorIds = new Set<string>();
+  const sourceIds = new Set<string>();
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let record: { t?: unknown; id?: unknown; ref?: { anchorId?: unknown; sourceId?: unknown } };
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (record.t === "edge" && typeof record.id === "string") edgeIds.add(record.id);
+    if (record.t === "evidence") {
+      if (typeof record.ref?.anchorId === "string") anchorIds.add(record.ref.anchorId);
+      if (typeof record.ref?.sourceId === "string") sourceIds.add(record.ref.sourceId);
+    }
+  }
+  return { edgeIds, anchorIds, sourceIds };
+}
+
 /**
  * Thin adapter over #20 (§4.2): builds the request, applies #9's constants and turns the result into the producer's
  * `graph_context` and the turn manifest. It stores IDs and trace metadata only, never content. A #20 failure (revision
@@ -58,10 +80,15 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
   }
   const byId = new Map(result.data.nodes.map((n) => [n.id, n]));
   const nodes = result.data.pack.nodeIds.map((id) => byId.get(id)).filter((n): n is RetrievedNode => !!n);
+  const packed = packedRecords(nodes.length === 0 ? "" : result.data.pack.text);
   const manifest: ContextManifest = {
     retrieval: "graph_query",
     nodeIds: nodes.map((n) => n.id),
-    edgeIds: result.data.edges.map((e) => e.id),
+    edgeIds: [...packed.edgeIds],
+    anchorIds: [...packed.anchorIds],
+    sourceIds: [...packed.sourceIds],
+    maxNodes: CONTEXT_MAX_NODES,
+    maxChars: CONTEXT_MAX_CHARS,
     truncated: result.data.pack.truncated || result.truncation.length > 0,
     omittedCount: result.data.pack.omittedCount,
     revisionServed: result.revision.seq,

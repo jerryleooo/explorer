@@ -1,0 +1,30 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "引导式首次使用可以降低早期流失",
+      "domain": "留存",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    },
+    {
+      "ref": "@n:e",
+      "type": "evidence",
+      "title": "试点组第30天留存62%，对照组41%",
+      "domain": "留存",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "@n:e",
+      "to": "@n:h",
+      "type": "supports"
+    }
+  ]
+}

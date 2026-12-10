@@ -8,6 +8,7 @@ import { retrievalAnswerOutput, selectDraftSnapshot, buildEvidenceSet, draftCont
 import { readTurnContext } from "./context";
 import { ConversationError, ProducerError } from "./errors";
 import { patchFromOutput, type ProducerOutput, type TurnSourceFacts } from "./patchFromOutput";
+import { NotFoundError, UnprocessableError } from "../domain/repository";
 import type { TurnSource } from "./repository";
 import { STRUCTURAL_INFO, StructuralPatcher } from "./structuralPatcher";
 
@@ -65,10 +66,16 @@ export interface AiProducerRequest {
   baseRevisionSeq: number;
   refinesProposalId: string | null;
   signal: AbortSignal;
+  /** On a retry, the capability release the turn's first attempt was started on; the retry must run on exactly it (§6.1). */
+  expectedRelease?: string;
+  /** Likewise the schema version it was started on. */
+  expectedSchemaVersion?: string;
 }
 
 /** Port: the agentaab-backed patcher plugs in here once #20/#21 exist. Without one, `mode: "ai"` is refused. */
 export interface AiProducer {
+  /** The capability and release this producer will invoke, when it has one; recorded on the turn before the first call. */
+  readonly capability?: { id: string; release: string | null; schemaVersion?: string };
   produce(request: AiProducerRequest): Promise<AiProduction>;
 }
 
@@ -294,6 +301,12 @@ export class TurnService {
     if (err instanceof ConversationError) {
       return { code: err.code, message: err.message, retryable: false, chargedPossibly: turn.mode === "ai", ...(err.details ? { details: err.details } : {}) };
     }
+    if (err instanceof UnprocessableError && err.code === "INVALID_PATCH") {
+      // The producer's final artifact did not make a valid patch: for the AI that is a contract mismatch, and a retry may succeed.
+      return turn.mode === "ai"
+        ? { code: "report_contract_mismatch", message: "The AI service returned a patch that could not be applied. Nothing was saved; you can retry.", retryable: true, chargedPossibly: true }
+        : { code: "PATCH_INVALID", message: err.message, retryable: false, chargedPossibly: false };
+    }
     console.error(err);
     const message = err instanceof Error ? err.message : "unexpected error";
     const invalid = /invalid patch|INVALID_PATCH/i.test(message);
@@ -325,12 +338,25 @@ export class TurnService {
       if (!this.ai) throw new ProducerError("AI organizing is not configured.", "AI_NOT_CONFIGURED", false, false);
     }
 
-    const base = await conv.readAcceptedBase();
+    // An AI retry works on the revision the first attempt pinned, so a later accepted edit cannot change its context,
+    // targets or `expect` values underneath the user (§6.1). If that revision can no longer be served, the retry fails.
+    let base: Awaited<ReturnType<typeof conv.readAcceptedBase>>;
+    if (turn.mode === "ai" && turn.baseRevisionSeq != null) {
+      try {
+        base = await conv.readAcceptedBase(turn.baseRevisionSeq);
+      } catch (err) {
+        // Only a revision that no longer exists ends the turn; a storage hiccup is an outage and can be retried (§4.2).
+        if (err instanceof NotFoundError) throw new ProducerError("The map could not be read at this turn's revision. Your input was kept.", "CONTEXT_UNAVAILABLE", false, false);
+        throw new ProducerError("The map could not be read for this turn right now. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
+      }
+    } else {
+      base = await conv.readAcceptedBase();
+    }
     const snapshot = turn.refinesProposalId ? await conv.readTurnSnapshot(turn.id) : null;
     await conv.recordTurnProgress(turn.id, turn.attempt, {
       baseRevisionSeq: base.head.seq,
       manifest: { retrieval: "not_used" },
-      producer: turn.mode === "ai" ? {} : STRUCTURAL_INFO,
+      producer: turn.mode === "ai" ? this.intendedProducer(turn) : STRUCTURAL_INFO,
     });
 
     let output: ProducerOutput;
@@ -347,7 +373,7 @@ export class TurnService {
     }
 
     const facts = new Map<string, TurnSourceFacts>();
-    for (const s of sources) facts.set(s.id, { id: s.id, name: s.name, content: s.content, hash: await hashSourceContent(s.content) });
+    for (const s of sources) facts.set(s.id, { id: s.id, name: s.name, origin: s.origin, content: s.content, hash: await hashSourceContent(s.content) });
 
     let carry: { nodes: Map<string, import("../domain/types").ExplorationNode>; edges: Map<string, import("../domain/types").ExplorationEdge> } | undefined;
     let domain = focusDomain || output.domain.trim();
@@ -398,8 +424,33 @@ export class TurnService {
     return outcome.turn;
   }
 
+  /** The capability identity written on the turn before anything is invoked; a retry keeps the one its first attempt recorded. */
+  private intendedProducer(turn: ConversationTurn): Partial<ExtractorInfo> {
+    if (turn.producer.capabilityVersion) return turn.producer;
+    const cap = this.ai?.capability;
+    return cap?.release ? { capabilityId: cap.id, capabilityVersion: cap.release, ...(cap.schemaVersion ? { schemaVersion: cap.schemaVersion } : {}) } : {};
+  }
+
+  private intendedAnswerer(turn: ConversationTurn): Partial<ExtractorInfo> {
+    if (turn.producer.capabilityVersion) return turn.producer;
+    const cap = this.answerer?.capability;
+    return cap?.release ? { capabilityId: cap.id, capabilityVersion: cap.release, ...(cap.schemaVersion ? { schemaVersion: cap.schemaVersion } : {}) } : {};
+  }
+
   private runAi(turn: ConversationTurn, sources: TurnSource[], baseRevisionSeq: number): Promise<AiProduction> {
-    return this.withTimeout((signal) => this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal }), "The AI service did not answer in time. Your input was kept; you can retry.");
+    return this.withTimeout(
+      (signal) =>
+        this.ai!.produce({
+          sources,
+          focus: turn.focus,
+          baseRevisionSeq,
+          refinesProposalId: turn.refinesProposalId,
+          signal,
+          ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}),
+          ...(turn.producer.schemaVersion ? { expectedSchemaVersion: turn.producer.schemaVersion } : {}),
+        }),
+      "The AI service did not answer in time. Your input was kept; you can retry.",
+    );
   }
 
   /** Runs one AI call under the turn's timeout; a late result is abandoned, never applied (§4.0). */
@@ -435,8 +486,23 @@ export class TurnService {
     const ai = turn.mode === "ai";
     if (ai && !this.answerer) throw new ProducerError("AI answers are not configured.", "AI_NOT_CONFIGURED", false, false);
 
-    const head = await this.repo.getHead();
-    await conv.recordTurnProgress(turn.id, turn.attempt, { baseRevisionSeq: head.seq, manifest: { retrieval: "not_used" }, producer: ai ? {} : STRUCTURAL_ASK_INFO });
+    // A retry answers from the revision the first attempt pinned, so an accepted edit cannot change what it is grounded on (§6.1).
+    let head: { seq: number };
+    if (ai && turn.baseRevisionSeq != null) {
+      try {
+        head = { seq: (await conv.readAcceptedBase(turn.baseRevisionSeq)).head.seq };
+      } catch (err) {
+        if (err instanceof NotFoundError) throw new ProducerError("The map could not be read at this turn's revision. Your question was kept.", "CONTEXT_UNAVAILABLE", false, false);
+        throw new ProducerError("The map could not be read for this turn right now. Your question was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
+      }
+    } else {
+      head = await this.repo.getHead();
+    }
+    await conv.recordTurnProgress(turn.id, turn.attempt, {
+      baseRevisionSeq: head.seq,
+      manifest: { retrieval: "not_used" },
+      producer: ai ? this.intendedAnswerer(turn) : STRUCTURAL_ASK_INFO,
+    });
     const context = await readTurnContext(this.repo, { purpose: "qa", query: question, ...(turn.focus.nodeIds?.length || turn.focus.domain ? { focus: turn.focus } : {}), revision: head.seq });
     const set = buildEvidenceSet(context.nodes, context.edges, context.packText);
     const drafts = turn.includeDrafts ? await this.draftSnapshot(question, new Set(context.manifest.nodeIds ?? [])) : [];
@@ -449,7 +515,15 @@ export class TurnService {
     if (aiCalled) {
       const result = await this.withTimeout(
         (signal) =>
-          this.answerer!.answer({ question, graphContext: context.graphContext, draftContext: draftContextText(drafts), language: languageOf(question), signal }),
+          this.answerer!.answer({
+            question,
+            graphContext: context.graphContext,
+            draftContext: draftContextText(drafts),
+            language: languageOf(question),
+            signal,
+            ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}),
+            ...(turn.producer.schemaVersion ? { expectedSchemaVersion: turn.producer.schemaVersion } : {}),
+          }),
         "The AI service did not answer in time. Your question was kept; you can retry.",
       );
       output = result.output;

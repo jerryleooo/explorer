@@ -1,0 +1,39 @@
+{
+  "schema": "explorer-validator-entry/v1",
+  "id": "anchor-quote-mismatch",
+  "case": "anchor-citation-validation",
+  "description": "An anchor whose quote differs from the cited lines.",
+  "candidate": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-f",
+          "type": "finding",
+          "title": "Validating connection age cut timeouts",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 3,
+            "lineEnd": 4,
+            "quote": "Fix: the client now validates connection age before every charge."
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "parse": "ok",
+    "status": "invalid",
+    "diagnostics": [
+      {
+        "opId": "n1",
+        "code": "ANCHOR_QUOTE_MISMATCH"
+      }
+    ]
+  }
+}

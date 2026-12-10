@@ -1,136 +1,170 @@
-import type { Level, NodeStatus, SourceAnchor } from "../domain/types";
-import { EDGE_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, normalizeClaimOrigin } from "../domain/types";
+import { z } from "zod";
+import type { GenerationType, SourceAnchor } from "../domain/types";
+import { normalizeClaimOrigin } from "../domain/types";
+import { sourceLines } from "../import/extraction";
 import { AgentaabError, AgentaabRuntimeClient, type AgentaabConfig } from "../import/agentaabRuntime";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { readTurnContext } from "./context";
 import { ProducerError } from "./errors";
-import { PATCH_CAPABILITY_ID, PatchInputSchema, PATCH_OPS, RuntimePatchOutputSchema, type PatchOpName } from "./patchContract";
+import { PATCH_CAPABILITY_ID, PATCH_SCHEMA_VERSION, PATCH_OPERATION_KEYS, PATCH_OPS, PatchInputSchema, PatchOperationSchema, RuntimePatchOutputSchema, type PatchOperationOutput } from "./patchContract";
 import type { ProducerEdge, ProducerNode, ProducerNodeOp, ProducerOutput } from "./patchFromOutput";
 import type { AiProducer, AiProducerRequest, AiProduction } from "./turnService";
 import type { TurnSource } from "./repository";
 import type { ValidationNote } from "./types";
 
-const GENERATION = ["ai_extracted", "ai_generated", "ai_transformed"] as const;
-type Generation = (typeof GENERATION)[number];
 const MAX_ASSISTANT_NOTES = 5;
 const MAX_NOTE_CHARS = 300;
 
-/** The turn's documents as the capability reads them: one block per source, every line numbered (S1·L12). */
-export function renderDocuments(sources: readonly TurnSource[]): { text: string; keys: Map<string, string> } {
-  const keys = new Map<string, string>();
+export interface DocumentRef {
+  id: string;
+  /** How many lines the stored source has, by the same splitter the evidence is verified with. */
+  lines: number;
+}
+
+/**
+ * The turn's documents as the capability reads them: one block per source, every line numbered (S1·L12). Lines come from
+ * the shared splitter, so a number the model cites is the line the stored source has.
+ */
+export function renderDocuments(sources: readonly TurnSource[]): { text: string; keys: Map<string, DocumentRef> } {
+  const keys = new Map<string, DocumentRef>();
   const blocks = sources.map((s, i) => {
     const key = `S${i + 1}`;
-    keys.set(key, s.id);
-    const lines = s.content.replace(/\r\n?/g, "\n").split("\n").map((line, n) => `L${n + 1}: ${line}`);
-    return `<document key="${key}" name=${JSON.stringify(s.name)} kind="${s.kind}" origin="${s.origin}">\n${lines.join("\n")}\n</document>`;
+    const lines = sourceLines(s.content);
+    keys.set(key, { id: s.id, lines: lines.length });
+    return `<document key="${key}" name=${JSON.stringify(s.name)} kind="${s.kind}" origin="${s.origin}">\n${lines.map((line, n) => `L${n + 1}: ${line}`).join("\n")}\n</document>`;
   });
   return { text: blocks.join("\n\n"), keys };
 }
 
+const NULL_OPERATION = Object.fromEntries(PATCH_OPERATION_KEYS.map((k) => [k, k === "reason" ? "" : null]));
+const MergeCandidateSchema = z.object({ key: z.string(), existingNodeId: z.string(), likelihood: z.number().min(0).max(1), reason: z.string() });
+
+const mismatch = () => new ProducerError("The AI service returned an answer that does not match the contract. Nothing was saved; you can retry.", "report_contract_mismatch", true, true);
+function required(ok: unknown): asserts ok {
+  if (!ok) throw mismatch();
+}
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-const line = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : null);
-const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | null => (typeof v === "string" && (list as readonly string[]).includes(v) ? (v as T) : null);
 
 /**
- * Maps the capability's operations onto the producer output, one operation at a time. A malformed operation is dropped
- * with a note instead of losing the others; an operation the capability must not produce (remove, merge, attribution)
- * is handed on as `otherOps` so the shared normalizer reports it. Nothing here trusts an ID: the shared normalizer
- * checks every existing ID against the context manifest (C5) and every quote against the real source lines.
+ * Reads the capability's answer. The final artifact is parsed strictly: an operation that does not conform to the published
+ * schema (an unknown generation type, a confidence outside 0..1, a line number that is not a positive integer, ...) fails the
+ * turn as a retryable contract mismatch and nothing is repaired. Operations outside the whitelist (remove, merge, attribution
+ * rewrites) are the one thing dropped with a note. Nothing here trusts an ID or a quote: the shared normalizer checks every
+ * existing ID against the context manifest (C5) and every anchor against the real source lines.
  */
-export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string, string>, allowedNodeIds: ReadonlySet<string>): ProducerOutput {
+export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string, DocumentRef>, allowedNodeIds: ReadonlySet<string>): ProducerOutput {
   const parsed = RuntimePatchOutputSchema.safeParse(raw);
-  if (!parsed.success) throw new ProducerError("The AI service returned an answer that does not match the contract. Nothing was saved; you can retry.", "report_contract_mismatch", true, true);
+  if (!parsed.success) throw mismatch();
   const out = parsed.data;
   const nodes: ProducerNode[] = [];
   const edges: ProducerEdge[] = [];
   const nodeOps: ProducerNodeOp[] = [];
   const otherOps: NonNullable<ProducerOutput["otherOps"]> = [];
   const notes: ValidationNote[] = [];
-  const drop = (index: number, what: string, why: string) => notes.push({ code: "OP_MALFORMED", op: index, message: `A proposed ${what} was dropped: ${why}.` });
-  const mergeCandidates: NonNullable<ProducerOutput["mergeCandidates"]> = [];
-
-  out.operations.forEach((op, index) => {
-    const name = String(op.op ?? "");
+  const operations: PatchOperationOutput[] = [];
+  for (const rawOp of out.operations) {
+    const name = rawOp.op;
+    if (typeof name !== "string") throw mismatch();
     if (!(PATCH_OPS as readonly string[]).includes(name)) {
-      otherOps.push({ kind: name || "unknown", ...(str(op.nodeId) ? { nodeId: str(op.nodeId)! } : {}) });
-      return;
+      otherOps.push({ kind: name, ...(str(rawOp.nodeId) ? { nodeId: str(rawOp.nodeId)! } : {}) });
+      continue;
     }
-    const kind = name as PatchOpName;
+    const op = PatchOperationSchema.safeParse({ ...NULL_OPERATION, ...rawOp });
+    if (!op.success) throw mismatch();
+    operations.push(op.data);
+  }
+  const mergeOk = z.array(MergeCandidateSchema).safeParse(out.mergeCandidates ?? []);
+  if (!mergeOk.success) throw mismatch();
+
+  const drop = (index: number, what: string, why: string) => notes.push({ code: "OP_MALFORMED", op: index, message: `A proposed ${what} was dropped: ${why}.` });
+  /** A permitted operation that lacks a field its own contract requires is a malformed artifact, never a partial success. */
+
+  /** A cited range is valid only inside the document, in order; it is never clamped into one. */
+  const anchorOf = (op: PatchOperationOutput, doc: DocumentRef | undefined): { anchor: SourceAnchor | null; invalid: boolean } => {
+    if (op.lineStart == null) return { anchor: null, invalid: false };
+    const end = op.lineEnd ?? op.lineStart;
+    if (!doc || end < op.lineStart || end > doc.lines) return { anchor: null, invalid: true };
+    return { anchor: { lineStart: op.lineStart, lineEnd: end, quote: "" }, invalid: false };
+  };
+
+  operations.forEach((op, index) => {
+    const kind = op.op;
     const attribution = { origin: normalizeClaimOrigin(op.claimOrigin), speaker: str(op.claimSpeaker), evidence: str(op.reason) };
-    const sourceId = sourcesByKey.get(String(op.sourceKey ?? "")) ?? null;
-    const start = line(op.lineStart);
-    const anchor: SourceAnchor | null = start == null ? null : { lineStart: start, lineEnd: line(op.lineEnd) ?? start, quote: "" };
-    const generationType: Generation = oneOf(op.generationType, GENERATION) ?? "ai_extracted";
+    const doc = op.sourceKey ? sourcesByKey.get(op.sourceKey) : undefined;
+    const sourceId = doc?.id ?? null;
+    const { anchor, invalid } = anchorOf(op, doc);
+    const generationType: GenerationType = op.generationType ?? "ai_extracted";
     const nodeId = str(op.nodeId);
     const reason = str(op.reason) ?? "";
 
     if (kind === "add_node") {
-      const type = oneOf(op.type, NODE_TYPES);
       const title = str(op.title);
       const key = str(op.key);
-      if (!type || !title || !key || !sourceId) return drop(index, "claim", !sourceId ? "it cites a document that is not part of this turn" : "it has no key, title or a known type");
-      const f = op.frontier && typeof op.frontier === "object" ? (op.frontier as Record<string, unknown>) : null;
+      required(op.type && title && key && op.sourceKey);
+      if (!sourceId) return drop(index, "claim", "it cites a document that is not part of this turn");
+      if (invalid) notes.push({ code: "ANCHOR_UNRESOLVED", op: index, message: `The lines cited for "${title}" are not in the document; the claim was kept without a line reference.` });
       nodes.push({
         key,
-        type,
+        type: op.type,
         title,
-        body: typeof op.body === "string" ? op.body : "",
+        body: op.body ?? "",
         generationType,
-        confidence: num(op.confidence),
+        confidence: op.confidence,
         anchor,
         claimAttribution: { ...attribution, evidence: null },
-        frontier: f ? { nextAction: str(f.nextAction), potential: oneOf(f.potential, LEVELS) as Level | null, uncertainty: oneOf(f.uncertainty, LEVELS) as Level | null } : null,
+        frontier: op.frontier ? { nextAction: op.frontier.nextAction, potential: op.frontier.potential, uncertainty: op.frontier.uncertainty } : null,
         sourceId,
-        ...(oneOf(op.status, NODE_STATUSES) ? { status: oneOf(op.status, NODE_STATUSES) as NodeStatus } : {}),
+        ...(op.status ? { status: op.status } : {}),
         ...(str(op.stopNote) ? { stopNote: str(op.stopNote) } : {}),
       });
       return;
     }
     if (kind === "add_edge") {
-      const type = oneOf(op.edgeType, EDGE_TYPES);
       const source = str(op.source);
       const target = str(op.target);
-      if (!type || !source || !target) return drop(index, "link", "it has no ends or no known type");
-      edges.push({ source, target, type, generationType });
+      required(op.edgeType && source && target);
+      edges.push({ source, target, type: op.edgeType, generationType });
       return;
     }
-    if (!nodeId) return drop(index, kind.replace("_", " "), "it names no claim");
+    // Every operation on an existing claim names it, gives a reason, and cites lines of a document of this turn.
+    required(nodeId && op.sourceKey && op.lineStart != null);
+    if (kind !== "attach_source") required(reason);
+    if (invalid) return notes.push({ code: "ANCHOR_UNRESOLVED", op: index, nodeId, message: `A proposed ${kind.replace("_", " ")} was dropped: the lines it cites are not in the document.` });
+    const grounding = { ...(sourceId ? { sourceId } : {}), anchor };
     if (kind === "attach_source") {
+      required(reason);
       if (!sourceId) return drop(index, "evidence attachment", "it cites a document that is not part of this turn");
       nodeOps.push({ kind, nodeId, sourceId, anchor, claimAttribution: attribution, reason });
       return;
     }
-    if (!reason) return drop(index, kind.replace("_", " "), "it gives no reason");
     if (kind === "update_node") {
+      // An update that changes nothing it names is malformed; a value that already matches is judged later against the map.
+      required(str(op.title) || typeof op.body === "string" || op.type || op.confidence !== null);
       const set: Extract<ProducerNodeOp, { kind: "update_node" }>["set"] = {};
       if (str(op.title)) set.title = str(op.title)!;
       if (typeof op.body === "string") set.body = op.body;
-      if (oneOf(op.type, NODE_TYPES)) set.type = oneOf(op.type, NODE_TYPES)!;
-      if (num(op.confidence) !== null) set.confidence = num(op.confidence);
-      nodeOps.push({ kind, nodeId, set, reason, claimAttribution: attribution, ...(sourceId ? { sourceId } : {}), anchor, generationType });
+      if (op.type) set.type = op.type;
+      if (op.confidence !== null) set.confidence = op.confidence;
+      nodeOps.push({ kind, nodeId, set, reason, claimAttribution: attribution, ...grounding, generationType });
       return;
     }
     if (kind === "set_status") {
-      const status = oneOf(op.status, NODE_STATUSES);
-      if (!status) return drop(index, "status change", "it has no known status");
-      nodeOps.push({ kind, nodeId, status, stopNote: str(op.stopNote), reason, claimAttribution: attribution });
+      required(op.status);
+      nodeOps.push({ kind, nodeId, status: op.status, stopNote: str(op.stopNote), reason, claimAttribution: attribution, ...grounding });
       return;
     }
     if (kind === "set_frontier") {
-      const f = op.frontier && typeof op.frontier === "object" ? (op.frontier as Record<string, unknown>) : null;
-      if (!f) return drop(index, "frontier change", "it has no frontier");
-      nodeOps.push({ kind, nodeId, frontier: { nextAction: str(f.nextAction), potential: oneOf(f.potential, LEVELS) as Level | null, uncertainty: oneOf(f.uncertainty, LEVELS) as Level | null }, reason, claimAttribution: attribution });
+      required(op.frontier);
+      nodeOps.push({ kind, nodeId, frontier: { nextAction: op.frontier.nextAction, potential: op.frontier.potential, uncertainty: op.frontier.uncertainty }, reason, claimAttribution: attribution, ...grounding });
       return;
     }
-    nodeOps.push({ kind: "clear_frontier", nodeId, reason, claimAttribution: attribution });
+    nodeOps.push({ kind: "clear_frontier", nodeId, reason, claimAttribution: attribution, ...grounding });
   });
 
-  for (const m of out.mergeCandidates ?? []) {
-    const c = m as Record<string, unknown>;
-    if (str(c?.key) && str(c?.existingNodeId) && allowedNodeIds.has(str(c.existingNodeId)!)) {
-      mergeCandidates.push({ key: str(c.key)!, existingNodeId: str(c.existingNodeId)!, likelihood: Math.min(1, Math.max(0, num(c.likelihood) ?? 0.5)), reason: str(c.reason) ?? "" });
-    }
+  const mergeCandidates: NonNullable<ProducerOutput["mergeCandidates"]> = [];
+  for (const m of mergeOk.data) {
+    if (allowedNodeIds.has(m.existingNodeId)) mergeCandidates.push(m);
+    else notes.push({ code: "NODE_NOT_IN_CONTEXT", nodeId: m.existingNodeId, message: "A suggested merge was dropped: it names a claim that was not part of what the assistant was shown." });
   }
   for (const note of (out.notes ?? []).slice(0, MAX_ASSISTANT_NOTES)) {
     if (note.trim()) notes.push({ code: "ASSISTANT_NOTE", message: note.trim().slice(0, MAX_NOTE_CHARS) });
@@ -157,6 +191,11 @@ async function draftUnderRevision(repo: SqlGraphRepository, proposalId: string):
  * only: the tool path needs #21 and agentaab #1472/#1473 (§6.1) and is not simulated.
  */
 export class AgentaabPatchProducer implements AiProducer {
+  /** The identity this deployment will invoke, recorded on the turn before the first invocation. */
+  get capability(): { id: string; release: string | null; schemaVersion: string } {
+    return { id: PATCH_CAPABILITY_ID, release: this.config.release ?? null, schemaVersion: PATCH_SCHEMA_VERSION };
+  }
+
   constructor(
     private readonly repo: SqlGraphRepository,
     private readonly config: AgentaabConfig,
@@ -181,46 +220,77 @@ export class AgentaabPatchProducer implements AiProducer {
       extraSeedIds: draft.acceptedEndpoints,
       revision: request.baseRevisionSeq,
     });
+    // Focus ids the producer was not shown are never sent (C5): only ones that made it into the pack.
+    const shownFocus = (request.focus.nodeIds ?? []).filter((id) => context.allowedNodeIds.has(id));
     const inputs = PatchInputSchema.parse({
       documents,
       graph_context: context.graphContext,
       draft_under_revision: draft.text,
       user_instruction: "",
-      focus: JSON.stringify({ nodeIds: request.focus.nodeIds ?? [], domain: request.focus.domain ?? "" }),
+      focus: JSON.stringify({ nodeIds: shownFocus, domain: request.focus.domain ?? "" }),
       domain_hint: request.focus.domain?.trim() ?? "",
     });
+    // The deployment is pinned to one Capability Release; discovery and the completion must both report exactly it.
+    const pinned = client.pinnedRelease;
+    if (request.expectedRelease && pinned && request.expectedRelease !== pinned) {
+      throw new ProducerError(`This turn was started on capability release ${request.expectedRelease}, but this deployment is now pinned to ${pinned}. Retrying would change the release; submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+    }
+    const schema = request.expectedSchemaVersion ?? PATCH_SCHEMA_VERSION;
+    if (schema !== PATCH_SCHEMA_VERSION) {
+      throw new ProducerError(`This turn was started on schema version ${schema}, but this deployment speaks ${PATCH_SCHEMA_VERSION}. Submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+    }
+    if (!pinned) throw new ProducerError("This deployment has no pinned capability release (AGENTAAB_PATCH_RELEASE).", "invalid_configuration", false, false);
+    let runtime: Awaited<ReturnType<AgentaabRuntimeClient["discover"]>>;
     try {
-      const runtime = await client.discover(PATCH_CAPABILITY_ID);
-      const pinned = client.pinnedRelease;
-      if (pinned && runtime.release && runtime.release !== pinned) throw releaseMismatch(pinned, runtime.release);
-      if (runtime.inputProperties) {
-        const missing = Object.keys(inputs).filter((k) => !runtime.inputProperties!.has(k));
-        if (missing.length) throw new ProducerError(`The published ${PATCH_CAPABILITY_ID} capability does not accept: ${missing.join(", ")}. Publish the current definition.`, "capability_out_of_date", false, false);
-      }
-      const result = await client.complete(runtime.endpoint, inputs, request.signal);
-      if (pinned && result.release && result.release !== pinned) throw releaseMismatch(pinned, result.release);
-      const output = toProducerOutput(result.output, keys, context.allowedNodeIds);
-      return {
-        output,
-        manifest: context.manifest,
-        producer: {
-          capabilityId: PATCH_CAPABILITY_ID,
-          capabilityVersion: result.release ?? runtime.release ?? "1",
-          ...(result.model ? { model: result.model } : {}),
-          ...(result.traceId ? { traceId: result.traceId } : {}),
-        },
-      };
+      runtime = await client.discover(PATCH_CAPABILITY_ID);
     } catch (err) {
-      if (err instanceof ProducerError) throw err;
+      // Nothing has been invoked yet, so nothing can have been charged.
+      if (err instanceof AgentaabError) throw new ProducerError(err.message, err.code, err.status >= 500 || err.status === 429, false);
+      throw err;
+    }
+    if (runtime.release !== pinned) throw releaseMismatch(pinned, runtime.release, false);
+    if (runtime.schemaVersion !== null && runtime.schemaVersion !== schema) throw schemaMismatch(schema, runtime.schemaVersion, false);
+    if (!runtime.inputProperties) throw new ProducerError(`The published ${PATCH_CAPABILITY_ID} capability does not publish its input schema, so it cannot be verified.`, "capability_schema_unverified", false, false);
+    const missing = Object.keys(inputs).filter((k) => !runtime.inputProperties!.has(k));
+    if (missing.length) throw new ProducerError(`The published ${PATCH_CAPABILITY_ID} capability does not accept: ${missing.join(", ")}. Publish the current definition.`, "capability_out_of_date", false, false);
+    let result: Awaited<ReturnType<AgentaabRuntimeClient["complete"]>>;
+    try {
+      result = await client.complete(runtime.endpoint, inputs, request.signal);
+    } catch (err) {
       if (err instanceof AgentaabError) {
         const retryable = err.status >= 500 || err.status === 429 || err.code === "runtime_unavailable";
-        throw new ProducerError(err.message, err.code, retryable, err.code === "runtime_unavailable");
+        // Once the POST left, a timeout, a 5xx or an unreadable response may still have run (and been charged).
+        throw new ProducerError(err.message, err.code, retryable, err.status >= 500 || err.code === "runtime_unavailable");
       }
       throw err;
     }
+    // The invocation ran: from here on a failure may have been charged. An artifact is accepted only from the pinned release.
+    if (result.release !== pinned) throw releaseMismatch(pinned, result.release, true);
+    if (result.schemaVersion !== null && result.schemaVersion !== schema) throw schemaMismatch(schema, result.schemaVersion, true);
+    const output = toProducerOutput(result.output, keys, context.allowedNodeIds);
+    return {
+      output,
+      manifest: context.manifest,
+      producer: {
+        capabilityId: PATCH_CAPABILITY_ID,
+        capabilityVersion: pinned,
+        schemaVersion: schema,
+        ...(result.model ? { model: result.model } : {}),
+        ...(result.traceId ? { traceId: result.traceId } : {}),
+      },
+    };
   }
 }
 
-function releaseMismatch(pinned: string, reported: string): ProducerError {
-  return new ProducerError(`The AI service reports capability release ${reported}, but this deployment is pinned to ${pinned}.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+function releaseMismatch(pinned: string, reported: string | null, charged: boolean): ProducerError {
+  return new ProducerError(
+    reported ? `The AI service reports capability release ${reported}, but this deployment is pinned to ${pinned}.` : `The AI service did not report a capability release, but this deployment is pinned to ${pinned}.`,
+    "CAPABILITY_RELEASE_MISMATCH",
+    false,
+    charged,
+  );
+}
+
+function schemaMismatch(expected: string, reported: string, charged: boolean): ProducerError {
+  return new ProducerError(`The AI service reports schema version ${reported}, but this turn expects ${expected}.`, "CAPABILITY_RELEASE_MISMATCH", false, charged);
 }

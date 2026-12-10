@@ -1,0 +1,54 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "update_node",
+        "nodeId": "@n:h",
+        "set": {
+          "confidence": 0.15
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:h",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "30 天试用组的转化率比 14 天组高 9%，所以 14 天的假设看起来不成立。"
+        },
+        "claimAttribution": {
+          "origin": "mixed"
+        }
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "update_node",
+        "nodeId": "@n:h",
+        "set": {
+          "confidence": 0.1,
+          "body": "30 天试用组转化更高。"
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:h",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "30 天试用组的转化率比 14 天组高 9%，所以 14 天的假设看起来不成立。"
+        },
+        "claimAttribution": {
+          "origin": "mixed"
+        }
+      }
+    ]
+  }
+}

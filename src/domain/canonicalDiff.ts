@@ -132,9 +132,12 @@ function positionOf(node: { x?: number | null; y?: number | null } | null | unde
 }
 
 function contextFor(nodeId: string, edges: readonly ExplorationEdge[]): LocatorContext {
-  const parents = edges.filter((e) => e.targetId === nodeId).map((e) => e.sourceId);
-  const children = edges.filter((e) => e.sourceId === nodeId).map((e) => e.targetId);
-  const incident = edges.filter((e) => e.sourceId === nodeId || e.targetId === nodeId).map((e) => e.id);
+  // Sorted: the edge list comes in storage order, which a restored workspace does not share with its source, and a
+  // locator must not depend on it.
+  const sorted = (ids: string[]) => ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const parents = sorted(edges.filter((e) => e.targetId === nodeId).map((e) => e.sourceId));
+  const children = sorted(edges.filter((e) => e.sourceId === nodeId).map((e) => e.targetId));
+  const incident = sorted(edges.filter((e) => e.sourceId === nodeId || e.targetId === nodeId).map((e) => e.id));
   return {
     parentIds: parents.slice(0, CONTEXT_LIMIT),
     childIds: children.slice(0, CONTEXT_LIMIT),
