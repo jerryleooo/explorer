@@ -274,12 +274,31 @@ const AFTER_RATE = new Set(["in", "during", "for", "among", "across", "over", "a
  * follows it does not name something else ("90% completion"). "40% of new users" counts when the new users are what was asked
  * about; "90% of cohorts" and "the report reached 90%" never do.
  */
+const CLAUSE_CUT = /[,;，；]/;
+
 function statesRate(question: string, passage: string): boolean {
   const asked = termSet(question);
+  // What distinguishes the requested metric or event: everything asked except the year and the generic word for a ratio
+  // ("churn" in "churn rate", not "rate"). Each must appear next to the number, or a conversion rate would answer a churn question.
+  const distinct = [
+    ...termSet(
+      question
+        .replace(YEAR_RE, " ")
+        .replace(/是多少|多少|是什么|什么|为什么|为何|占比|占|的|年/g, " ")
+        .replace(new RegExp(RATE_RE.source, "gi"), " ")
+        .replace(/\b(?:was|were|is|are|did|does|do|has|have|had|been|be|what|which|how|much|many)\b/gi, " "),
+    ),
+  ];
+  const local = (before: string, after: string): Set<string> => {
+    const a = after.split(CLAUSE_CUT)[0] ?? "";
+    return termSet(`${before} ${a}`);
+  };
   const names = (w: string) => [...termSet(w)].some((t) => asked.has(t)) || RATE_RE.test(w);
   const clean = (w: string) => w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   for (const m of passage.matchAll(new RegExp(PERCENT_IN.source, "gi"))) {
     const at = m.index ?? 0;
+    const near = local(passage.slice(0, at), passage.slice(at + m[0].length));
+    if (!distinct.every((t) => near.has(t))) continue;
     const after = passage.slice(at + m[0].length).trimStart().split(/\s+/).filter(Boolean);
     if (clean(after[0] ?? "") === "of") {
       const object = after.slice(1).filter((w) => !OF_FILLER.has(clean(w))).slice(0, 2);
@@ -295,7 +314,9 @@ function statesRate(question: string, passage: string): boolean {
     }
     const before = beforeText.split(/\s+/).filter(Boolean).map(clean).filter(Boolean);
     while (before.length && LINKING.has(before[before.length - 1]!)) before.pop();
-    if (before.length && names(before[before.length - 1]!)) return true;
+    // The measure named right before the number must itself carry what was asked ("the churn rate", not "the conversion rate").
+    const phrase = before.slice(-3).join(" ");
+    if (before.length && names(before[before.length - 1]!) && distinct.some((t) => termSet(phrase).has(t))) return true;
   }
   return false;
 }

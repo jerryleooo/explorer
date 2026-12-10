@@ -152,6 +152,17 @@ describe("answer validation (§5.2)", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "2025 年报告完成了 90%，新用户流失率尚未发布。", "流失")).toBe(false);
   });
 
+  it("a percentage for a different outcome is not the requested one: a conversion rate is not a churn rate, completing onboarding is not churning", () => {
+    const q = "What was the onboarding churn rate in 2025?";
+    expect(supplies(q, "The 2025 onboarding conversion rate was 90%.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn report reached 90% completion and the conversion rate was 12%.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn rate was 12%, up from 9%.", "Report")).toBe(true);
+    const s = "What share of new users churn during onboarding?";
+    expect(supplies(s, "90% of new users completed onboarding.", "Onboarding")).toBe(false);
+    expect(supplies(s, "40% of new users churn during onboarding.", "Onboarding")).toBe(true);
+    expect(supplies("2025 年新用户流失率是多少？", "2025 年新用户转化率为 90%。", "转化")).toBe(false);
+  });
+
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report reviewed 3 cohorts and deferred publication of its churn rate.", "Report")).toBe(false);
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
