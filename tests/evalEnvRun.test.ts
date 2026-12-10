@@ -244,6 +244,42 @@ describe("source binding and validation statuses", () => {
 });
 
 describe("cross-perspective review (#3 S4)", () => {
+  it("a seed with legitimate cross-perspective evidence resets and the oracle still passes (not counted as a candidate confirmation)", async () => {
+    const loaded = byId("update-vs-new-node");
+    const src = loaded.sources[0]!;
+    const seeded: LoadedCase = {
+      ...loaded,
+      seed: {
+        ...loaded.seed,
+        nodes: [...loaded.seed.nodes, { ref: "@n:xp", type: "finding" as const, title: "Seeded AI claim", domain: "x", claimAttribution: { origin: "ai" as const }, anchors: [{ source: src.ref, lineStart: 1, lineEnd: 1, claimAttribution: { origin: "external" as const, speaker: "Analyst", evidence: null } }] } as never],
+      },
+    };
+    const env = await GraphAgentEnv.reset({ loaded: seeded, seed: 1, driver: "node" });
+    try {
+      expect(env.reviewerConfirmations).toBe(0);
+      const result = await env.submit(resolveRefs(loaded.golden!.oracle, env.refs), runConfigFor({ id: "t", kind: "scripted" }));
+      expect(result.applied).toBe("applied");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("confirmations that never converge in the baseline clone give needs_confirmation, not a runtime error", async () => {
+    const base = byId("delete-merge-proposal");
+    const n = 34;
+    const nodes = [
+      { ref: "@n:tgt", type: "hypothesis" as const, title: "AI target", domain: "x", claimAttribution: { origin: "ai" as const } },
+      ...Array.from({ length: n }, (_, i) => ({ ref: `@n:e${i}`, type: "hypothesis" as const, title: `External ${i}`, domain: "x", claimAttribution: { origin: "external" as const, speaker: `S${i}` } })),
+    ];
+    const loaded: LoadedCase = { ...base, seed: { ...base.seed, nodes: [...base.seed.nodes, ...nodes as never] } };
+    const r = await grade(loaded, (refs) => ({
+      kind: "patch",
+      operations: Array.from({ length: n }, (_, i) => ({ opId: `m${i}`, kind: "merge_nodes", fromId: refs[`@n:e${i}`], intoId: refs["@n:tgt"], ...(i > 0 ? { dependsOn: [`m${i - 1}`] } : {}) })),
+    }));
+    expect(r.result.applied).toBe("needs_confirmation");
+    expect(r.result.outcome).toBe("patch");
+  });
+
   it("test apply confirms the pairs the review lists, like a reviewer would, and counts them", async () => {
     const loaded = byId("update-vs-new-node");
     const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });

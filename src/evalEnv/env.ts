@@ -220,9 +220,11 @@ export class GraphAgentEnv {
 
   private async commit(ops: NewPatchOpInput[], sourceId: string, label: string): Promise<void> {
     const created = await this.repo.createPatchProposal({ operations: ops, sourceId });
-    const decided = await this.repo.decideOperations(created.proposal.id, { accept: "all" });
+    // Seed and history are the fixture's own accepted state: a legitimate cross-perspective attach/merge in them is confirmed
+    // like any reviewer would (not counted as a candidate confirmation).
+    const decided = await this.decideAsReviewer(this.repo, created.proposal.id, false);
     const head = await this.repo.getHead();
-    this.revisionByLabel.set(label, decided.revision?.seq ?? head.seq);
+    this.revisionByLabel.set(label, decided?.revision?.seq ?? head.seq);
   }
 
   private refOf(revision: { seq: number; id: string; createdAt: string; historyComplete: boolean }): RevisionRef {
@@ -319,7 +321,12 @@ export class GraphAgentEnv {
     const s1Hashes = tableHashes(this.db.sqlite);
     this.s1Hashes = s1Hashes;
     // S0 === S1 in v1: nothing moves head while the agent runs, and interleave is rejected above.
-    this.mergeBaselineValue = await this.deriveMergeBaseline(operations, run);
+    const baseline = await this.deriveMergeBaseline(operations, run);
+    if (baseline === "needs_confirmation") {
+      this.mergeBaselineValue = null;
+      return finish({ outcome: "patch", candidate, operations, verdict, applied: "needs_confirmation", s1, s2: s1 });
+    }
+    this.mergeBaselineValue = baseline;
     const applied = await this.testApply(operations, run);
     const s2Head = await this.repo.getHead();
     return finish({ outcome: "patch", candidate, operations, verdict, applied: applied, s1, s2: this.refOf(s2Head.revision) });
@@ -351,7 +358,7 @@ export class GraphAgentEnv {
    * materializes anchors exactly as in the real commit, while the candidate's own writes to those fields are absent from
    * the result. Not derivable → the trial fails loudly (`EnvError`), never a guess.
    */
-  private async deriveMergeBaseline(operations: NewPatchOpInput[], run: RunConfig): Promise<MergeBaseline | null> {
+  private async deriveMergeBaseline(operations: NewPatchOpInput[], run: RunConfig): Promise<MergeBaseline | "needs_confirmation" | null> {
     if (!operations.some((op) => op.kind === "merge_nodes")) return null;
     const s1Graph = await this.repo.getGraphAt((await this.repo.getHead()).seq);
     const s1NodeIds = new Set(s1Graph.nodes.map((node) => node.id));
@@ -397,6 +404,8 @@ export class GraphAgentEnv {
         .map((a) => ({ node: a.nodeId, source: a.sourceId, lineStart: a.anchor?.lineStart ?? null, lineEnd: a.anchor?.lineEnd ?? null, attribution: a.claimAttribution }));
       return { nodes, anchors };
     } catch (error) {
+      // Confirmations that never converge are the candidate's outcome (nothing applies), not an environment failure.
+      if (error instanceof ConflictError && error.code === "ATTRIBUTION_CONFLICT") return "needs_confirmation";
       throw new EnvError(`implied baseline not derivable: ${(error as Error).message}`);
     } finally {
       clone.close();
@@ -408,23 +417,18 @@ export class GraphAgentEnv {
   }
 
   /**
-   * Test apply (spec §4.3 step 4): the same review API a human uses, called by the evaluator. `base` (the pinned S0) is
-   * not available on `main` yet (#16 Phase C); until then head must still equal S0, which `submit` guarantees by
-   * rejecting interleave. #6's own conflict detection decides; the evaluator never refreshes, retries or edits ops.
-   */
-  /**
    * The review decision a human reviewer would make: accept everything and, where #6 asks for confirmation of a
    * cross-perspective merge/attach (#3), confirm exactly the pairs it lists (only what the reviewer is shown, judged on the
    * state the earlier operations left). Later operations can surface further pairs once earlier ones are confirmed, so this
    * repeats (bounded) until #6 accepts. The confirmations are counted in `reviewerConfirmations`.
    */
-  private async decideAsReviewer(repo: GraphRepository, proposalId: string): Promise<void> {
+  private async decideAsReviewer(repo: GraphRepository, proposalId: string, countAsCandidate = true): Promise<Awaited<ReturnType<GraphRepository["decideOperations"]>> | undefined> {
     const confirmations = new Map<string, MergeConflictConfirmation>();
     for (let round = 0; round < 32; round++) {
       try {
-        await repo.decideOperations(proposalId, { accept: "all", ...(confirmations.size > 0 ? { confirmMergeConflicts: [...confirmations.values()] } : {}) });
-        this.reviewerConfirmations += confirmations.size;
-        return;
+        const decided = await repo.decideOperations(proposalId, { accept: "all", ...(confirmations.size > 0 ? { confirmMergeConflicts: [...confirmations.values()] } : {}) });
+        if (countAsCandidate) this.reviewerConfirmations += confirmations.size;
+        return decided;
       } catch (error) {
         if (!(error instanceof ConflictError) || error.code !== "ATTRIBUTION_CONFLICT") throw error;
         const pairs = (error.details?.pairs ?? []) as AttributionConflictPair[];
@@ -439,6 +443,11 @@ export class GraphAgentEnv {
   /** Cross-perspective confirmations the simulated reviewer gave during test apply (informational). */
   reviewerConfirmations = 0;
 
+  /**
+   * Test apply (spec §4.3 step 4): the same review API a human uses, called by the evaluator. `base` (the pinned S0) is
+   * not available on `main` yet (#16 Phase C); until then head must still equal S0, which `submit` guarantees by
+   * rejecting interleave. #6's own conflict detection decides; the evaluator never refreshes, retries or edits ops.
+   */
   private async testApply(operations: NewPatchOpInput[], run: RunConfig): Promise<SubmitResult["applied"]> {
     const head = await this.repo.getHead();
     if (head.seq !== this.s0.seq) throw new EnvError(`head moved from S0 (${this.s0.seq}) to ${head.seq} before test apply`);
