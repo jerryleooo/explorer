@@ -7,6 +7,8 @@ import { canonicalize } from "../src/interchange/canonical";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
+import { HeuristicExtractor } from "../src/import/heuristicExtractor";
+import { importSource } from "../src/import/importSource";
 import { completionFor, textPlan } from "./conversationHelpers";
 import { seedGraphF } from "./fixtures/graphF";
 import { NodeSqliteDatabase } from "./nodeSqlite";
@@ -61,7 +63,8 @@ async function setup() {
       { opId: "m-3", kind: "add_edge", edge: { id: "m-edge-1", sourceId: "m-node-1", targetId: "m-node-2", type: "led_to" }, dependsOn: ["m-1", "m-2"] },
     ],
   });
-  await repo.decideOperations(mixed.proposal.id, { accept: ["m-1"], reject: ["m-2", "m-3"], idempotencyKey: "mixed-1" });
+  await repo.decideOperations(mixed.proposal.id, { accept: ["m-1"], idempotencyKey: "mixed-1" });
+  await repo.decideOperations(mixed.proposal.id, { reject: ["m-2", "m-3"], idempotencyKey: "mixed-2" });
   const gone = await repo.createPatchProposal({
     source: { kind: "text", origin: "personal", name: "gone.txt", content: "to discard" },
     domain: "chips",
@@ -69,12 +72,20 @@ async function setup() {
     operations: [{ opId: "g-1", kind: "add_node", node: { id: "g-node-1", type: "question", title: "Never", domain: "chips", generationType: "human" } }],
   });
   await repo.discardProposal(gone.proposal.id, { idempotencyKey: "gone-1" });
+  // A draft grown by hand (#6): operations added after the proposal was created are not part of its input hash.
+  const handmade = await repo.createPatchProposal({
+    source: { kind: "text", origin: "personal", name: "hand.txt", content: "draft to extend" },
+    domain: "chips",
+    inputKind: "patch",
+    operations: [{ opId: "h-1", kind: "add_node", node: { id: "h-node-1", type: "question", title: "Draft root", domain: "chips", generationType: "human" } }],
+  });
+  await repo.createNode({ type: "question", title: "Hand-added child", domain: "chips", parent: { nodeId: "h-node-1", edgeType: "led_to" } } as any);
   const admitted = await repo.conversation.admitTurn(textPlan("c1", "Hypothesis: onboarding is too long"));
   const head = await repo.getHead();
   await repo.conversation.completeTurnWithProposal(completionFor(admitted.turn.id, 1, admitted.sources[0]!.id, head.seq, ["Onboarding is too long"]));
   const deps = { db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) };
   const { files } = await exportArchiveFiles(deps, { deterministic: true });
-  return { db, repo, seed, deps, files, mixed };
+  return { db, repo, seed, deps, files, mixed, handmade };
 }
 
 describe("deep archive validation (spec §6.2)", () => {
@@ -206,5 +217,130 @@ describe("deep archive validation (spec §6.2)", () => {
     expect(result.valid).toBe(false);
     expect(result.diagnostics.map((d) => d.code)).toEqual(["LIMIT_EXCEEDED"]);
     expect(result.diagnostics[0]!.limit).toEqual({ name: "replayWork", max: 10 });
+    expect(result.deferred).toEqual(["summaries"]);
+  });
+
+  it("hashes only the operations a proposal was created with: a draft grown by hand is valid", async () => {
+    const { files, handmade } = await setup();
+    const ops = jsonl(files, "proposals/operations.jsonl").filter((o) => o.proposalId === handmade.proposal.id);
+    expect(ops.some((o) => o.originalKind === "hand")).toBe(true);
+    expect((await validateArchiveFiles(files)).diagnostics).toEqual([]);
+    // Operations recorded with a hash but a hash that is missing is only legitimate without operations.
+    const unhashed = await edited(files, "proposals/proposals.jsonl", (l) => l.map((r) => (r.id === handmade.proposal.id ? { ...r, inputPatchHash: null } : r)));
+    expect(codes(await validateArchiveFiles(unhashed))).toEqual(["HASH_MISMATCH"]);
+  });
+
+  it("accepts the attribution basis that migration 0006 backfilled without touching history, and nothing else", async () => {
+    const { files } = await setup();
+    const structural = { generationType: "import", sourceId: jsonl(files, "sources/sources.jsonl")[0]!.id, capabilityId: "structural-import" };
+    const claim = { origin: "personal", speaker: null, evidence: "Inherited from personal source" };
+    // The history as it stood before 0006: structural import provenance, no `basis`; only the row carries the backfill.
+    const target = jsonl(files, "graph/nodes.jsonl").find((n) => n.proposalId === null)!;
+    const retrofit = async (basis: string): Promise<ArchiveFiles> => {
+      const asSnapshot = (state: Rec | null) => (state && state.id === target.id ? { ...state, authorship: "human", provenance: structural, claimAttribution: claim } : state);
+      const history = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r) => (r.entityType === "node" && r.entityId === target.id ? setJson(setJson(r, "before", asSnapshot(r.before)), "after", asSnapshot(r.after)) : r)));
+      return edited(history, "graph/nodes.jsonl", (l) => l.map((r) => (r.id === target.id ? { ...setJson(r, "provenance", structural), authorship: "human", claimOrigin: "personal", claimSpeaker: null, claimEvidence: claim.evidence, claimBasis: basis } : r)));
+    };
+    expect((await validateArchiveFiles(await retrofit("source"))).diagnostics).toEqual([]);
+    // A basis the node's own evidence does not support is a change of attribution, not a backfill.
+    expect(codes(await validateArchiveFiles(await retrofit("merge")))).toEqual(["HISTORY_MISMATCH"]);
+  });
+
+  it("pairs operations, decisions, revisions and review-log entries in both directions", async () => {
+    const { files, mixed } = await setup();
+    const log = jsonl(files, "proposals/review-log.jsonl");
+    const ops = jsonl(files, "proposals/operations.jsonl");
+    const revisions = jsonl(files, "history/revisions.jsonl");
+    // An accepted operation whose decision is another entry of the same proposal.
+    const decide = log.filter((e) => e.proposalId === mixed.proposal.id);
+    const swapped = await edited(files, "proposals/operations.jsonl", (l) =>
+      l.map((r) => (r.proposalId === mixed.proposal.id && r.status === "accepted" ? setJson(r, "decision", { ...r.decision, reviewLogId: decide.find((e) => e.id !== r.decision.reviewLogId)?.id ?? "zzz" }) : r)),
+    );
+    expect(codes(await validateArchiveFiles(swapped))).toEqual(expect.arrayContaining(["PROPOSAL_INCONSISTENT"]));
+    // A revision that its review-log entry does not name back.
+    const target = revisions.find((r) => r.kind === "proposal" && r.proposalId === mixed.proposal.id)!;
+    const orphan = await edited(files, "proposals/review-log.jsonl", (l) => l.map((e) => (e.id === target.reviewLogId ? { ...e, revisionId: null } : e)));
+    expect(codes(await validateArchiveFiles(orphan))).toContain("PROPOSAL_INCONSISTENT");
+    // Two revisions claiming one decision.
+    const other = revisions.find((r) => r.kind === "proposal" && r.id !== target.id)!;
+    const shared = await edited(files, "history/revisions.jsonl", (l) => l.map((r) => (r.id === other.id ? { ...r, reviewLogId: target.reviewLogId, proposalId: target.proposalId } : r)));
+    expect(codes(await validateArchiveFiles(shared))).toContain("PROPOSAL_INCONSISTENT");
+    // A change attributed to an operation that was rejected, or committed elsewhere.
+    const rejected = ops.find((o) => o.status === "rejected" && o.proposalId === mixed.proposal.id)!;
+    const blamed = await edited(files, "history/revision-changes.jsonl", (l) => {
+      const change = l.find((r) => r.revisionId === target.id)!;
+      return l.map((r) => (r === change ? { ...r, opId: rejected.id } : r));
+    });
+    expect(codes(await validateArchiveFiles(blamed))).toContain("HISTORY_MISMATCH");
+    // Review slots without a gap.
+    const gap = await edited(files, "proposals/review-log.jsonl", (l) => l.map((e) => (e.id === decide[decide.length - 1]!.id ? { ...e, seq: e.seq + 5 } : e)));
+    expect(codes(await validateArchiveFiles(gap))).toContain("PROPOSAL_INCONSISTENT");
+  });
+
+  it("types every change and its cause before replaying it", async () => {
+    const { files } = await setup();
+    const bogus = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r, i) => (i === l.length - 1 ? { ...r, entityType: "bogus" } : r)));
+    expect(codes(await validateArchiveFiles(bogus))).toEqual(["HISTORY_MISMATCH"]);
+    const wrongKind = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r, i) => (i === l.length - 1 ? setJson({ ...r, changeKind: "deleted" }, "after", r.after ?? {}) : r)));
+    expect(codes(await validateArchiveFiles(wrongKind))).toContain("HISTORY_MISMATCH");
+    const badCause = await edited(files, "history/revision-changes.jsonl", (l) => {
+      const target = l.find((r) => r.opId === "f-e1" && r.entityType === "edge") ?? l.find((r) => r.opId === "f-e1")!;
+      return l.map((r) => (r === target ? setJson(r, "cause", { opIds: "f-e1" }) : r));
+    });
+    expect(codes(await validateArchiveFiles(badCause))).toContain("HISTORY_MISMATCH");
+    const statusOnEdge = await edited(files, "history/revision-changes.jsonl", (l) => {
+      const target = l.find((r) => r.opId === "f-e1-edge")!;
+      return l.map((r) => (r === target ? setJson(r, "cause", { opIds: ["f-e1-edge", "f-e1"], statusOpIds: ["f-e1"] }) : r));
+    });
+    expect(codes(await validateArchiveFiles(statusOnEdge))).toContain("HISTORY_MISMATCH");
+  });
+
+  it("resolves what operations target against the history: never-existing and not-yet-existing targets are refused", async () => {
+    const { files, seed } = await setup();
+    const ghost = await edited(files, "proposals/operations.jsonl", (l) => l.map((r) => (r.kind === "update_node" && r.status === "pending" ? setJson(r, "payload", { ...r.payload, nodeId: "zzz-never-existed" }) : r)));
+    expect(codes(await validateArchiveFiles(ghost))).toContain("UNKNOWN_REFERENCE");
+    // An accepted operation cannot target a node that only came into being after its commit.
+    const ops = jsonl(files, "proposals/operations.jsonl");
+    const accepted = ops.find((o) => o.status === "accepted" && o.kind === "attach_source")!;
+    const later = await edited(files, "proposals/operations.jsonl", (l) => l.map((r) => (r.id === accepted.id ? setJson(r, "payload", { ...r.payload, nodeId: "m-node-1" }) : r)));
+    expect(codes(await validateArchiveFiles(later))).toContain("UNKNOWN_REFERENCE");
+    void seed;
+  });
+
+  it("validates the shape of a recorded summary", async () => {
+    const { files } = await setup();
+    const none = await edited(files, "history/revisions.jsonl", (l) => l.map((r) => (r.seq === 1 ? setJson(r, "summary", [1]) : r)));
+    expect(codes(await validateArchiveFiles(none))).toContain("SUMMARY_MISMATCH");
+    const odd = await edited(files, "history/revisions.jsonl", (l) => l.map((r) => (r.seq === 1 ? setJson(r, "summary", { ...r.summary, nodesAdded: "1", extra: 1 }) : r)));
+    const result = await validateArchiveFiles(odd);
+    expect(codes(result)).toEqual(["SUMMARY_MISMATCH"]);
+    expect(result.diagnostics.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("counts the real replay work, including churn on a small graph, and keeps the unrun check in `deferred`", async () => {
+    const { files } = await setup();
+    const changes = jsonl(files, "history/revision-changes.jsonl").length;
+    const result = await validateArchiveFiles(files, { limits: { ...API_LIMITS, replayWork: changes } });
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["LIMIT_EXCEEDED"]);
+    expect(result.level).toBe("structural");
+    expect(result.deferred).toEqual(["summaries"]);
+  });
+
+  it("a database upgraded through 0006: real structural-import history without `basis`, rows backfilled, stays valid after an edit", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const proposal = await importSource(repo, new HeuristicExtractor(), { kind: "markdown", name: "notes.md", content: "# Topic\nQ: Is it real?\n- Hypothesis: thin liquidity\n  - Evidence: spreads widen at night" });
+    await repo.decideOperations(proposal.id, { accept: "all", idempotencyKey: "import-1" });
+    // The state 0006 leaves behind: no #6 snapshot knows `basis`, the rows carry the backfilled value.
+    const strip = (column: string) => `UPDATE graph_revision_changes SET ${column} = json_remove(${column}, '$.claimAttribution.basis') WHERE entity_type = 'node' AND ${column} IS NOT NULL`;
+    db.db.exec(`${strip("before")}; ${strip("after")}; UPDATE nodes SET claim_basis = 'source' WHERE json_extract(provenance, '$.generationType') = 'import'`);
+    const backfilled = db.db.prepare(`SELECT COUNT(*) AS n FROM nodes WHERE claim_basis = 'source'`).get() as { n: number };
+    expect(backfilled.n).toBeGreaterThan(0);
+    const deps = { db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) };
+    expect((await validateArchiveFiles((await exportArchiveFiles(deps, { deterministic: true })).files)).diagnostics).toEqual([]);
+    // After the first edit the new snapshot carries the basis; the chain stays explainable.
+    const node = (await repo.getGraph()).nodes.find((n) => n.claimAttribution.basis === "source")!;
+    await repo.updateNode(node.id, { body: "edited after the upgrade" });
+    expect((await validateArchiveFiles((await exportArchiveFiles(deps, { deterministic: true })).files)).diagnostics).toEqual([]);
   });
 });

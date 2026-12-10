@@ -70,6 +70,48 @@ const frontierState = (frontier: unknown): unknown => {
   return rest;
 };
 
+/**
+ * What migration 0006 (#3) backfilled into `claim_basis` without touching any #6 snapshot, derived from the same facts
+ * it used. A snapshot taken before the migration has no `basis`; the row after it has `source` or `merge`. Only that
+ * transition, and only where the node's own evidence supports it, is not a change of attribution.
+ */
+const STRUCTURAL_EVIDENCE = new Set(["Inherited from personal source", "Inherited from external source", "Quoted line in external source", "Unattributed blockquote"]);
+function backfilledBasis(node: Record<string, unknown>): "source" | "merge" | null {
+  const provenance = (node.provenance ?? {}) as Record<string, unknown>;
+  const claim = (node.claimAttribution ?? {}) as Record<string, unknown>;
+  if (Number(provenance.mergedCount ?? 0) > 0) return "merge";
+  const capability = provenance.capabilityId ?? "structural-import";
+  const structural =
+    provenance.generationType === "import" &&
+    typeof provenance.sourceId === "string" &&
+    node.authorship === "human" &&
+    capability === "structural-import" &&
+    ((typeof claim.evidence === "string" && STRUCTURAL_EVIDENCE.has(claim.evidence)) || (claim.origin === "unknown" && (claim.evidence ?? null) === null));
+  return structural ? "source" : null;
+}
+const basisOf = (node: Record<string, unknown>): string | null => {
+  const basis = (node.claimAttribution as Record<string, unknown> | undefined)?.basis;
+  return typeof basis === "string" && basis !== "legacy" ? basis : null;
+};
+const withoutBasis = (node: Record<string, unknown>): Record<string, unknown> => {
+  const { basis: _basis, ...claim } = (node.claimAttribution ?? {}) as Record<string, unknown>;
+  return { ...node, claimAttribution: claim };
+};
+
+/** Two node states are the same history state: layout and the frontier copy aside, and a 0006 backfill is not a change. */
+function sameNodeState(a: unknown, b: unknown): boolean {
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return same(a, b);
+  const x = withoutLayout(a as Record<string, unknown>);
+  const y = withoutLayout(b as Record<string, unknown>);
+  const bx = basisOf(x);
+  const by = basisOf(y);
+  if (bx === by) return same(x, y);
+  const legacy = bx === null ? x : by === null ? y : null;
+  const other = bx === null ? by : bx;
+  if (legacy && other !== null && backfilledBasis(legacy) === other) return same(withoutBasis(x), withoutBasis(y));
+  return false;
+}
+
 const same = (a: unknown, b: unknown): boolean => {
   try {
     return canonicalize(a) === canonicalize(b);
@@ -100,13 +142,22 @@ function toChange(record: ArchiveRecord, seq: number): GraphRevisionChange {
   };
 }
 
-/** Runs every deep check. Reports through `add`; returns nothing. */
-export async function deepValidate(records: Records, add: Add, limits: Pick<InterchangeLimits, "replayWork">): Promise<void> {
+const CHANGE_ENTITIES = ["node", "edge", "frontier", "anchor"] as const;
+const CHANGE_KINDS = ["baseline", "created", "updated", "deleted", "merged"] as const;
+
+export interface DeepResult {
+  /** Checks that could not be made (a bounded check that hit its limit); empty when every deep check ran. */
+  unrun: string[];
+}
+
+/** Runs every deep check. Reports through `add`. */
+export async function deepValidate(records: Records, add: Add, limits: Pick<InterchangeLimits, "replayWork">): Promise<DeepResult> {
   const list = (name: string): ArchiveRecord[] => records.get(name) ?? [];
   const revisions = list("revision");
   const revisionById = new Map(revisions.map((r) => [String(r.id), r]));
   const proposals = new Map(list("proposal").map((p) => [String(p.id), p]));
   const operations = list("operation");
+  const opIndex = new Map(operations.map((o, i) => [o, i]));
   const opsByProposal = new Map<string, ArchiveRecord[]>();
   for (const op of operations) {
     const group = opsByProposal.get(String(op.proposalId)) ?? [];
@@ -116,65 +167,123 @@ export async function deepValidate(records: Records, add: Add, limits: Pick<Inte
   const opById = new Map(operations.map((o) => [String(o.id), o]));
   const reviewLog = list("review-log");
   const reviewById = new Map(reviewLog.map((r) => [String(r.id), r]));
+  const unrun: string[] = [];
 
-  const changes = checkChangeStream(list("revision-change"), revisionById, opById, add);
-  const replayed = checkReplay(records, changes, add);
-  if (replayed.ok) checkSummaries(revisions, changes, add, limits);
-  await checkProposals(records, opsByProposal, reviewById, reviewLog, revisionById, add);
-  checkRevisionLinks(revisions, proposals, reviewById, add);
-  checkReferences(records, proposals, opsByProposal, changes, add);
+  const stream = checkChangeStream(list("revision-change"), revisionById, opById, add);
+  const replayed = stream.ok ? checkReplay(records, stream.changes, add) : { ok: false };
+  if (replayed.ok) {
+    if (!checkSummaries(revisions, stream.changes, add, limits)) unrun.push("summaries");
+  }
+  await checkProposals(records, opsByProposal, opIndex, reviewById, reviewLog, revisionById, add);
+  checkRevisionLinks(revisions, proposals, reviewById, reviewLog, add);
+  checkReferences(records, opsByProposal, opIndex, revisionById, stream.changes, add);
   checkCycles(list("turn"), add);
+  return { unrun };
 }
 
 // ---------------------------------------------------------------- history: the change stream
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function checkChangeStream(
   rows: ArchiveRecord[],
   revisionById: Map<string, ArchiveRecord>,
   opById: Map<string, ArchiveRecord>,
   add: Add,
-): ChangeRef[] {
+): { changes: ChangeRef[]; ok: boolean } {
   const out: ChangeRef[] = [];
   const slots = new Set<string>();
   const entities = new Set<string>();
+  let ok = true;
+  const fail = (d: Diagnostic) => {
+    ok = false;
+    add(d);
+  };
   rows.forEach((row, index) => {
     const path = pathOf("revision-change", index);
     const revision = revisionById.get(String(row.revisionId));
-    if (!revision) return; // an unknown revision is already a closure failure
+    if (!revision) {
+      ok = false; // an unknown revision is already a closure failure
+      return;
+    }
     if (revision.seq !== row.seq) {
-      add(diag("HISTORY_MISMATCH", `${path}/seq`, `the change carries seq ${String(row.seq)} but its revision is at seq ${String(revision.seq)}`, { entity: { type: "revision", id: String(revision.id) } }));
+      fail(diag("HISTORY_MISMATCH", `${path}/seq`, `the change carries seq ${String(row.seq)} but its revision is at seq ${String(revision.seq)}`, { entity: { type: "revision", id: String(revision.id) } }));
       return;
     }
     const slot = `${String(row.seq)}:${String(row.ord)}`;
-    if (slots.has(slot)) add(diag("HISTORY_MISMATCH", `${path}/ord`, `two changes of revision ${String(row.seq)} share ord ${String(row.ord)}`));
+    if (slots.has(slot)) fail(diag("HISTORY_MISMATCH", `${path}/ord`, `two changes of revision ${String(row.seq)} share ord ${String(row.ord)}`));
     slots.add(slot);
     const entity = `${String(row.seq)}:${String(row.entityType)}:${String(row.entityId)}`;
-    if (entities.has(entity)) add(diag("HISTORY_MISMATCH", path, `revision ${String(row.seq)} has more than one net change for ${String(row.entityType)} ${excerpt(row.entityId)}`));
+    if (entities.has(entity)) fail(diag("HISTORY_MISMATCH", path, `revision ${String(row.seq)} has more than one net change for ${String(row.entityType)} ${excerpt(row.entityId)}`));
     entities.add(entity);
-    // The operation that caused a change is an operation of the proposal that produced the revision.
+
+    // Type and shape: replay only consumes what it recognizes, so what it would ignore is rejected here.
+    const entityType = String(row.entityType);
+    const kind = String(row.changeKind);
+    const before = jsonField(row, "before") ?? null;
+    const after = jsonField(row, "after") ?? null;
+    const shape = (message: string) => fail(diag("HISTORY_MISMATCH", path, message, { entity: { type: entityType as "node", id: String(row.entityId) } }));
+    if (!(CHANGE_ENTITIES as readonly string[]).includes(entityType)) shape(`unknown entity type ${excerpt(entityType)}`);
+    else if (!(CHANGE_KINDS as readonly string[]).includes(kind)) shape(`unknown change kind ${excerpt(kind)}`);
+    else {
+      if ((kind === "baseline") !== (Number(row.seq) === 0)) shape("baseline changes belong to revision 0 and only there");
+      if ((kind === "baseline" || kind === "created") && (before !== null || after === null)) shape(`a ${kind} change has no before-state and has an after-state`);
+      if (kind === "updated" && (before === null || after === null)) shape("an updated change has both a before- and an after-state");
+      if (kind === "deleted" && (before === null || after !== null)) shape("a deleted change has a before-state and no after-state");
+      if (kind === "merged") {
+        if (entityType !== "node" || before === null || !isObject(after) || typeof after.mergedInto !== "string") shape("only a node can be merged, into a named node");
+      }
+      for (const [side, state] of [["before", before], ["after", after]] as const) {
+        if (state === null || (kind === "merged" && side === "after")) continue;
+        if (!isObject(state)) {
+          shape(`${side} is not an object`);
+          continue;
+        }
+        if (entityType !== "frontier" && state.id !== row.entityId) shape(`${side} describes ${excerpt(state.id)}, not ${excerpt(row.entityId)}`);
+        if ((entityType === "node" || entityType === "edge") && state.proposalId !== null) shape(`${side} is a draft, not part of the accepted history`);
+        if (entityType === "edge" && (typeof state.sourceId !== "string" || typeof state.targetId !== "string")) shape(`${side} is not an edge`);
+      }
+    }
+
+    // The operation behind a change: an accepted operation of the proposal, committed in this very revision.
     const causeOps = new Set<string>();
     if (typeof row.opId === "string") causeOps.add(row.opId);
-    const cause = jsonField(row, "cause") as { opIds?: unknown; statusOpIds?: unknown } | null;
-    const listed = Array.isArray(cause?.opIds) ? (cause!.opIds as unknown[]) : null;
-    const statusListed = Array.isArray(cause?.statusOpIds) ? (cause!.statusOpIds as unknown[]) : null;
-    for (const id of listed ?? []) if (typeof id === "string") causeOps.add(id);
-    if (statusListed) {
-      if (!listed) add(diag("HISTORY_MISMATCH", `${path}/cause`, "cause.statusOpIds is present without cause.opIds"));
-      else for (const id of statusListed) if (!listed.includes(id)) add(diag("HISTORY_MISMATCH", `${path}/cause/statusOpIds`, "cause.statusOpIds must be a subset of cause.opIds"));
+    const cause = jsonField(row, "cause");
+    if (cause !== null && !isObject(cause)) shape("cause is not an object");
+    if (isObject(cause)) {
+      const textIds = (field: "opIds" | "statusOpIds"): string[] | null => {
+        const value = cause[field];
+        if (value === undefined) return null;
+        if (!Array.isArray(value) || value.some((v) => typeof v !== "string" || v === "")) {
+          shape(`cause.${field} must be a list of operation IDs`);
+          return null;
+        }
+        return value as string[];
+      };
+      const listed = textIds("opIds");
+      const statusListed = textIds("statusOpIds");
+      for (const id of listed ?? []) causeOps.add(id);
+      if (statusListed) {
+        if (!listed || listed.length < 2 || entityType !== "node") shape("cause.statusOpIds belongs only to a node change that several operations wrote");
+        else for (const id of statusListed) if (!listed.includes(id)) fail(diag("HISTORY_MISMATCH", `${path}/cause/statusOpIds`, "cause.statusOpIds must be a subset of cause.opIds"));
+      }
     }
+    if (revision.proposalId === null && causeOps.size > 0) shape("a manual revision has no operations");
     for (const id of causeOps) {
       const op = opById.get(id);
       if (!op) {
-        add(diag("UNKNOWN_REFERENCE", `${path}/opId`, `the change names operation ${excerpt(id)}, which is not in the archive`));
+        fail(diag("UNKNOWN_REFERENCE", `${path}/opId`, `the change names operation ${excerpt(id)}, which is not in the archive`));
       } else if (revision.proposalId === null || op.proposalId !== revision.proposalId) {
-        add(diag("HISTORY_MISMATCH", `${path}/opId`, `operation ${excerpt(id)} does not belong to the proposal that produced revision ${String(revision.seq)}`));
+        fail(diag("HISTORY_MISMATCH", `${path}/opId`, `operation ${excerpt(id)} does not belong to the proposal that produced revision ${String(revision.seq)}`));
+      } else if (op.status !== "accepted" || op.committedRevisionId !== revision.id) {
+        fail(diag("HISTORY_MISMATCH", `${path}/opId`, `operation ${excerpt(id)} is not an accepted operation committed in revision ${String(revision.seq)}`));
       }
     }
     out.push({ change: toChange(row, Number(row.seq)), index });
   });
   // Replay order: revision, then ord. (The stream is sorted so already; the sort guards a reader that is not.)
   out.sort((a, b) => (a.change.revisionSeq ?? 0) - (b.change.revisionSeq ?? 0) || a.change.ord - b.change.ord);
-  return out;
+  return { changes: out, ok };
 }
 
 interface Replay {
@@ -188,12 +297,19 @@ function checkReplay(records: Records, stream: ChangeRef[], add: Add): Replay {
   for (const { change, index } of stream) {
     const key = `${change.entityType}:${change.entityId}`;
     const path = pathOf("revision-change", index);
-    const has = before.has(key);
-    const expected = has ? before.get(key) : null;
+    const expected = before.has(key) ? before.get(key) : null;
     const actual = change.before ?? null;
-    const comparable = (v: unknown) =>
-      change.entityType === "node" && v && typeof v === "object" ? withoutLayout(v as Record<string, unknown>) : change.entityType === "frontier" ? frontierState(v) : v;
-    if (change.changeKind === "baseline" ? actual !== null : !same(comparable(expected), comparable(actual))) {
+    const unchanged =
+      change.changeKind === "baseline"
+        ? actual === null
+        : change.entityType === "node"
+          ? expected === null || actual === null
+            ? expected === actual
+            : sameNodeState(expected, actual)
+          : change.entityType === "frontier"
+            ? same(frontierState(expected), frontierState(actual))
+            : same(expected, actual);
+    if (!unchanged) {
       add(diag("HISTORY_MISMATCH", `${path}/before`, `the recorded before-state of ${change.entityType} ${excerpt(change.entityId)} is not the state the previous change left`, { entity: { type: change.entityType, id: change.entityId } }));
       ok = false;
     }
@@ -204,7 +320,7 @@ function checkReplay(records: Records, stream: ChangeRef[], add: Add): Replay {
 
   const replay = reconstructGraphFromChanges(stream.map((s) => s.change));
   const replayAnchors = reconstructAnchorsFromChanges(stream.map((s) => s.change));
-  const frontiers = new Map(( records.get("frontier") ?? []).map((f) => [String(f.nodeId), f]));
+  const frontiers = new Map((records.get("frontier") ?? []).map((f) => [String(f.nodeId), f]));
   const accepted = <T extends ArchiveRecord>(rows: T[] | undefined): T[] => (rows ?? []).filter((r) => r.proposalId === null);
 
   const nodes = new Map<string, ExplorationNode>();
@@ -216,8 +332,8 @@ function checkReplay(records: Records, stream: ChangeRef[], add: Add): Replay {
     if (!have || !want) {
       add(diag("HISTORY_MISMATCH", "graph/nodes.jsonl", have ? `node ${excerpt(id)} is not produced by replaying the history` : `node ${excerpt(id)} is produced by the history but is not in the archive`, { entity: { type: "node", id } }));
       ok = false;
-    } else if (!same(withoutLayout(have), withoutLayout(want)) || !same(frontierState(have.frontier), frontierState(want.frontier))) {
-        add(diag("HISTORY_MISMATCH", "graph/nodes.jsonl", `node ${excerpt(id)} differs from the state its history produces`, { entity: { type: "node", id } }));
+    } else if (!sameNodeState(have, want) || !same(frontierState(have.frontier), frontierState(want.frontier))) {
+      add(diag("HISTORY_MISMATCH", "graph/nodes.jsonl", `node ${excerpt(id)} differs from the state its history produces`, { entity: { type: "node", id } }));
       ok = false;
     }
   }
@@ -248,86 +364,136 @@ function checkReplay(records: Records, stream: ChangeRef[], add: Add): Replay {
 
 // ---------------------------------------------------------------- summaries
 
-/** A summary is computed from the replayed state, so it is only checked once the replay itself holds. */
-function checkSummaries(revisions: ArchiveRecord[], stream: ChangeRef[], add: Add, limits: Pick<InterchangeLimits, "replayWork">): void {
-  // Each revision's summary needs the graph as it stood before it: work is revisions × live graph size. Bound it up front.
-  let live = 0;
-  let work = 0;
-  const perRevision = new Map<number, number>();
-  const present = new Set<string>();
-  for (const { change } of stream) {
-    if (change.entityType !== "node" && change.entityType !== "edge") continue;
-    const key = `${change.entityType}:${change.entityId}`;
+/** The accepted state, advanced one revision at a time: the work of a step is the revision's own changes. */
+class RunningState {
+  readonly nodes = new Map<string, ExplorationNode>();
+  readonly edges = new Map<string, ExplorationEdge>();
+  readonly frontiers = new Map<string, unknown>();
+  readonly anchors = new Map<string, NodeSourceAnchor>();
+  apply(change: GraphRevisionChange): void {
     const gone = change.changeKind === "deleted" || change.changeKind === "merged" || change.after == null;
-    if (gone ? present.delete(key) : !present.has(key) && present.add(key)) live += gone ? -1 : 1;
-    perRevision.set(change.revisionSeq ?? 0, live);
+    if (change.entityType === "node") {
+      if (gone) this.nodes.delete(change.entityId);
+      else this.nodes.set(change.entityId, change.after as ExplorationNode);
+    } else if (change.entityType === "edge") {
+      if (gone) this.edges.delete(change.entityId);
+      else this.edges.set(change.entityId, change.after as ExplorationEdge);
+    } else if (change.entityType === "frontier") {
+      if (gone) this.frontiers.delete(change.entityId);
+      else this.frontiers.set(change.entityId, change.after);
+    } else if (gone) this.anchors.delete(change.entityId);
+    else this.anchors.set(change.entityId, change.after as NodeSourceAnchor);
   }
-  let carried = 0;
-  for (const revision of revisions) {
-    carried = perRevision.get(Number(revision.seq)) ?? carried;
-    work += carried;
+  get size(): number {
+    return this.nodes.size + this.edges.size + this.anchors.size;
   }
-  if (work > limits.replayWork) {
-    add(limitDiag("history/revisions.jsonl", `recomputing the revision summaries takes about ${work} steps; the limit is ${limits.replayWork}`, "replayWork", limits.replayWork));
-    return;
+  graph() {
+    return {
+      nodes: [...this.nodes.values()].map((n) => ({ ...n, frontier: (this.frontiers.get(n.id) as ExplorationNode["frontier"]) ?? null })),
+      edges: [...this.edges.values()],
+    };
   }
+}
+
+const SUMMARY_KEYS = Object.keys(emptyDiffSummary());
+
+/**
+ * Each revision's summary is recomputed from the state before it and its own changes. The work is, per revision, the
+ * size of that state plus its changes, counted before any of it is done. Returns false when the limit stopped it.
+ */
+function checkSummaries(revisions: ArchiveRecord[], stream: ChangeRef[], add: Add, limits: Pick<InterchangeLimits, "replayWork">): boolean {
   const bySeq = new Map<number, GraphRevisionChange[]>();
   for (const { change } of stream) {
     const group = bySeq.get(change.revisionSeq ?? 0) ?? [];
     group.push(change);
     bySeq.set(change.revisionSeq ?? 0, group);
   }
-  const sofar: GraphRevisionChange[] = [];
+  let work = stream.length;
+  const counting = new RunningState();
+  for (const revision of revisions) {
+    const own = bySeq.get(Number(revision.seq)) ?? [];
+    work += counting.size + own.length;
+    if (work > limits.replayWork) {
+      add(limitDiag("history/revisions.jsonl", `recomputing the revision summaries takes more than ${limits.replayWork} steps; the limit is ${limits.replayWork}`, "replayWork", limits.replayWork));
+      return false;
+    }
+    for (const change of own) counting.apply(change);
+  }
+
+  const state = new RunningState();
   revisions.forEach((revision, index) => {
     const seq = Number(revision.seq);
     const own = bySeq.get(seq) ?? [];
     let expected = emptyDiffSummary();
     if (seq > 0) {
-      const head = revisions[index - 1]!;
+      const previous = revisions[index - 1]!;
       expected = computeGraphDiff({
-        from: { kind: "revision", seq: Number(head.seq), revisionId: String(head.id), createdAt: String(head.createdAt), historyComplete: head.historyComplete === true },
+        from: { kind: "revision", seq: Number(previous.seq), revisionId: String(previous.id), createdAt: String(previous.createdAt), historyComplete: previous.historyComplete === true },
         to: { kind: "revision", seq, revisionId: String(revision.id), createdAt: String(revision.createdAt), historyComplete: true },
         label: `Rev ${seq}`,
-        stateAtFrom: reconstructGraphFromChanges(sofar),
-        anchorsAtFrom: reconstructAnchorsFromChanges(sofar),
+        stateAtFrom: state.graph(),
+        anchorsAtFrom: [...state.anchors.values()],
         changes: own,
       }).summary;
     }
-    sofar.push(...own);
-    const recorded = jsonField(revision, "summary") as Record<string, unknown> | null;
-    const merged = { ...emptyDiffSummary(), ...(recorded && typeof recorded === "object" ? recorded : {}) } as Record<string, unknown>;
+    for (const change of own) state.apply(change);
+    const path = `${pathOf("revision", index)}/summary`;
+    const entity = { type: "revision" as const, id: String(revision.id) };
+    const recorded = jsonField(revision, "summary");
+    if (!isObject(recorded)) {
+      add(diag("SUMMARY_MISMATCH", path, `revision ${seq} has no summary object`, { entity }));
+      return;
+    }
+    for (const key of Object.keys(recorded)) {
+      if (!SUMMARY_KEYS.includes(key)) add(diag("SUMMARY_MISMATCH", `${path}/${key}`, `revision ${seq} records a summary field this format does not define`, { entity }));
+    }
     for (const [key, value] of Object.entries(expected)) {
-      if ((merged[key] ?? 0) !== value) {
-        add(diag("SUMMARY_MISMATCH", `${pathOf("revision", index)}/summary/${key}`, `revision ${seq} records ${key} = ${String(merged[key] ?? 0)}, its changes give ${String(value)}`, { entity: { type: "revision", id: String(revision.id) } }));
+      const have = recorded[key];
+      // A field a revision written before it existed does not carry is zero; anything present must be a count.
+      if (have !== undefined && (typeof have !== "number" || !Number.isSafeInteger(have) || have < 0)) {
+        add(diag("SUMMARY_MISMATCH", `${path}/${key}`, `revision ${seq} records ${key} as something other than a count`, { entity }));
+      } else if ((have ?? 0) !== value) {
+        add(diag("SUMMARY_MISMATCH", `${path}/${key}`, `revision ${seq} records ${key} = ${String(have ?? 0)}, its changes give ${String(value)}`, { entity }));
       }
     }
   });
+  return true;
 }
 
 // ---------------------------------------------------------------- proposals
 
+/** The hash covers the operations the proposal was created with; operations added by hand later are not part of the input. */
+const HAND = "hand";
+
 async function checkProposals(
   records: Records,
   opsByProposal: Map<string, ArchiveRecord[]>,
+  opIndex: Map<ArchiveRecord, number>,
   reviewById: Map<string, ArchiveRecord>,
   reviewLog: ArchiveRecord[],
   revisionById: Map<string, ArchiveRecord>,
   add: Add,
 ): Promise<void> {
-  const logSeqs = new Map<string, Set<number>>();
+  // Review slots are taken one after another from 1: no gap, no repeat.
+  const logSeqs = new Map<string, number[]>();
   reviewLog.forEach((entry, index) => {
     const proposal = String(entry.proposalId);
-    const seen = logSeqs.get(proposal) ?? new Set<number>();
-    if (seen.has(Number(entry.seq))) add(diag("PROPOSAL_INCONSISTENT", `${pathOf("review-log", index)}/seq`, `proposal ${excerpt(proposal)} has two review-log entries at seq ${String(entry.seq)}`, { entity: { type: "proposal", id: proposal } }));
-    seen.add(Number(entry.seq));
-    logSeqs.set(proposal, seen);
+    const seqs = logSeqs.get(proposal) ?? [];
+    seqs.push(Number(entry.seq));
+    logSeqs.set(proposal, seqs);
     if (typeof entry.revisionId === "string") {
       const revision = revisionById.get(entry.revisionId);
       if (revision && revision.proposalId !== entry.proposalId) {
         add(diag("PROPOSAL_INCONSISTENT", `${pathOf("review-log", index)}/revisionId`, "the review-log entry points at a revision of another proposal", { entity: { type: "proposal", id: proposal } }));
+      } else if (revision && revision.reviewLogId !== entry.id) {
+        add(diag("PROPOSAL_INCONSISTENT", `${pathOf("review-log", index)}/revisionId`, "the revision the review-log entry produced does not name that entry", { entity: { type: "proposal", id: proposal } }));
       }
     }
   });
+  for (const [proposal, seqs] of logSeqs) {
+    const sorted = [...seqs].sort((a, b) => a - b);
+    if (sorted.some((seq, i) => seq !== i + 1)) add(diag("PROPOSAL_INCONSISTENT", "proposals/review-log.jsonl", `the review-log entries of proposal ${excerpt(proposal)} are not numbered 1..${sorted.length} without gaps or repeats`, { entity: { type: "proposal", id: proposal } }));
+  }
 
   const list = records.get("proposal") ?? [];
   for (const [index, proposal] of list.entries()) {
@@ -340,27 +506,28 @@ async function checkProposals(
       if (ords.has(Number(op.ord))) add(diag("PROPOSAL_INCONSISTENT", path, `proposal ${excerpt(id)} has two operations at ord ${String(op.ord)}`, { entity }));
       ords.add(Number(op.ord));
     }
-    // #3: the input patch hash is the digest of the original operations; recomputed, never trusted.
+    // #3: the input patch hash is the digest of the operations the proposal was created with, in their original order.
+    const original = ops.filter((op) => op.originalKind !== HAND);
     if (typeof proposal.inputPatchHash === "string") {
       const recomputed = await inputPatchHashOf(
-        ops.map((op) => ({ id: String(op.id), ord: Number(op.ord), originalKind: String(op.originalKind), originalPayload: jsonField(op, "originalPayload") })),
+        original.map((op) => ({ id: String(op.id), ord: Number(op.ord), originalKind: String(op.originalKind), originalPayload: jsonField(op, "originalPayload") })),
       );
       if (recomputed !== proposal.inputPatchHash) {
         add(diag("HASH_MISMATCH", `${path}/inputPatchHash`, "inputPatchHash is not the digest of the proposal's original operations", { entity }));
       }
+    } else if (original.length > 0) {
+      // Only a proposal from before operations existed has no hash, and then it has no operations either.
+      add(diag("HASH_MISMATCH", `${path}/inputPatchHash`, "a proposal with operations must record the hash of its original input", { entity }));
     }
-    // Decisions: an accepted operation has a decision, a commit and a revision of this proposal; nothing else has a commit.
-    ops.forEach((op) => {
-      const opIndex = (records.get("operation") ?? []).indexOf(op);
-      const opPath = pathOf("operation", opIndex);
+    // Decisions: an accepted operation has a decision, and commit and review-log entry agree with each other.
+    for (const op of ops) {
+      const opPath = pathOf("operation", opIndex.get(op) ?? 0);
       const status = String(op.status);
       const decision = jsonField(op, "decision") as { reviewLogId?: unknown; legacy?: unknown } | null;
       const committed = op.committedRevisionId;
+      const revision = typeof committed === "string" ? revisionById.get(committed) : undefined;
       if (status === "accepted") {
-        if (typeof committed === "string") {
-          const revision = revisionById.get(committed);
-          if (revision && revision.proposalId !== proposal.id) add(diag("PROPOSAL_INCONSISTENT", `${opPath}/committedRevisionId`, "an accepted operation is committed in a revision of another proposal", { entity }));
-        }
+        if (typeof committed === "string" && revision && revision.proposalId !== proposal.id) add(diag("PROPOSAL_INCONSISTENT", `${opPath}/committedRevisionId`, "an accepted operation is committed in a revision of another proposal", { entity }));
         if (decision === null) add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision`, "an accepted operation has no decision", { entity }));
       } else if (committed !== null) {
         add(diag("PROPOSAL_INCONSISTENT", `${opPath}/committedRevisionId`, `a ${status} operation cannot be committed in a revision`, { entity }));
@@ -370,8 +537,14 @@ async function checkProposals(
         const entry = reviewById.get(decision.reviewLogId);
         if (!entry) add(diag("UNKNOWN_REFERENCE", `${opPath}/decision/reviewLogId`, "the decision names a review-log entry that is not in the archive", { entity }));
         else if (entry.proposalId !== proposal.id) add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision/reviewLogId`, "the decision names a review-log entry of another proposal", { entity }));
+        else if (status === "accepted" && decision.legacy !== true) {
+          // An accepted operation's decision is the review-log entry that wrote its revision; one with no effect has an entry with none.
+          if (typeof committed === "string" ? entry.revisionId !== committed : entry.revisionId !== null) {
+            add(diag("PROPOSAL_INCONSISTENT", `${opPath}/decision/reviewLogId`, "the decision's review-log entry and the operation's committed revision disagree", { entity }));
+          }
+        }
       }
-    });
+    }
     // A proposal that is no longer open has no operation still waiting for a decision.
     if (proposal.status !== "open") {
       for (const op of ops) {
@@ -384,20 +557,30 @@ async function checkProposals(
   }
 }
 
-/** A revision of kind `proposal` names the proposal, its review-log entry and the base it was reviewed against. */
-function checkRevisionLinks(revisions: ArchiveRecord[], proposals: Map<string, ArchiveRecord>, reviewById: Map<string, ArchiveRecord>, add: Add): void {
+/** A revision of kind `proposal` is the product of exactly one decision of its proposal, which names it back. */
+function checkRevisionLinks(revisions: ArchiveRecord[], proposals: Map<string, ArchiveRecord>, reviewById: Map<string, ArchiveRecord>, reviewLog: ArchiveRecord[], add: Add): void {
+  const decided = new Map<string, number>();
+  for (const entry of reviewLog) if (typeof entry.revisionId === "string") decided.set(entry.revisionId, (decided.get(entry.revisionId) ?? 0) + 1);
+  const claimed = new Map<string, string>();
   revisions.forEach((revision, index) => {
     const path = pathOf("revision", index);
     const entity = { type: "revision" as const, id: String(revision.id) };
     if (revision.kind === "proposal") {
       if (revision.proposalId === null || !proposals.has(String(revision.proposalId))) add(diag("PROPOSAL_INCONSISTENT", `${path}/proposalId`, "a proposal revision must name its proposal", { entity }));
+      if (typeof revision.reviewLogId !== "string") add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "a proposal revision must name the decision that wrote it", { entity }));
     } else if (revision.proposalId !== null && revision.kind === "baseline") {
       add(diag("PROPOSAL_INCONSISTENT", `${path}/proposalId`, "a baseline revision has no proposal", { entity }));
     }
     if (typeof revision.reviewLogId === "string") {
       const entry = reviewById.get(revision.reviewLogId);
       if (!entry) add(diag("UNKNOWN_REFERENCE", `${path}/reviewLogId`, "the revision names a review-log entry that is not in the archive", { entity }));
-      else if (entry.proposalId !== revision.proposalId) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "the revision's review-log entry belongs to another proposal", { entity }));
+      else {
+        if (entry.proposalId !== revision.proposalId) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "the revision's review-log entry belongs to another proposal", { entity }));
+        if (entry.revisionId !== revision.id) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, "the revision's review-log entry does not name the revision back", { entity }));
+        const other = claimed.get(String(entry.id));
+        if (other) add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewLogId`, `two revisions (${excerpt(other)}) claim the same decision`, { entity }));
+        claimed.set(String(entry.id), String(revision.id));
+      }
     }
     if (typeof revision.reviewBaseSeq === "number" && revision.reviewBaseSeq >= Number(revision.seq)) {
       add(diag("PROPOSAL_INCONSISTENT", `${path}/reviewBaseSeq`, "a revision cannot be reviewed against itself or a later head", { entity }));
@@ -407,17 +590,68 @@ function checkRevisionLinks(revisions: ArchiveRecord[], proposals: Map<string, A
 
 // ---------------------------------------------------------------- historical references
 
-/** References the closure check cannot declare as columns: ones that live inside JSON, and the draft-row links. */
+type Interval = [from: number, to: number];
+
+/** Revisions during which an entity was part of the accepted graph: alive after revision s when from <= s < to. */
+function lifetimes(stream: ChangeRef[], entityType: "node" | "edge"): Map<string, Interval[]> {
+  const out = new Map<string, Interval[]>();
+  for (const { change } of stream) {
+    if (change.entityType !== entityType) continue;
+    const seq = change.revisionSeq ?? 0;
+    const gone = change.changeKind === "deleted" || change.changeKind === "merged" || change.after == null;
+    const list = out.get(change.entityId) ?? [];
+    const open = list.length > 0 && list[list.length - 1]![1] === Infinity;
+    if (gone) {
+      if (open) list[list.length - 1]![1] = seq;
+    } else if (!open) list.push([seq, Infinity]);
+    out.set(change.entityId, list);
+  }
+  return out;
+}
+const aliveAt = (intervals: Interval[] | undefined, seq: number): boolean => (intervals ?? []).some(([from, to]) => from <= seq && seq < to);
+
+/** The entity references an operation carries in its payload, by what they must resolve to. */
+function targetsOf(op: ArchiveRecord): { nodes: string[]; edges: string[]; sources: string[]; introduces: { node?: string; edge?: string } } {
+  const payload = jsonField(op, "payload");
+  const p = isObject(payload) ? payload : {};
+  const str = (v: unknown): string[] => (typeof v === "string" ? [v] : []);
+  switch (op.kind) {
+    case "update_node":
+    case "remove_node":
+    case "set_frontier":
+    case "clear_frontier":
+    case "set_status":
+      return { nodes: str(p.nodeId), edges: [], sources: [], introduces: {} };
+    case "update_edge":
+    case "remove_edge":
+      return { nodes: [], edges: str(p.edgeId), sources: [], introduces: {} };
+    case "merge_nodes":
+      return { nodes: [...str(p.fromId), ...str(p.intoId)], edges: [], sources: [], introduces: {} };
+    case "attach_source":
+      return { nodes: str(p.nodeId), edges: [], sources: str(p.sourceId), introduces: {} };
+    case "add_node":
+      return { nodes: isObject(p.possibleDuplicateOf) ? str(p.possibleDuplicateOf.nodeId) : [], edges: [], sources: [], introduces: { node: typeof p.nodeId === "string" ? p.nodeId : undefined } };
+    case "add_edge":
+      return { nodes: [], edges: [], sources: [], introduces: { edge: typeof p.edgeId === "string" ? p.edgeId : undefined } };
+    default:
+      return { nodes: [], edges: [], sources: [], introduces: {} };
+  }
+}
+
+/**
+ * Historical references: snapshots and operations resolve against the history. An accepted operation's targets existed
+ * in the revision before its commit (or are introduced by the same proposal); a deletion later on does not matter.
+ * Draft rows are the add_* operations of their proposal that were not accepted.
+ */
 function checkReferences(
   records: Records,
-  proposals: Map<string, ArchiveRecord>,
   opsByProposal: Map<string, ArchiveRecord[]>,
+  opIndex: Map<ArchiveRecord, number>,
+  revisionById: Map<string, ArchiveRecord>,
   stream: ChangeRef[],
   add: Add,
 ): void {
   const sourceIds = new Set((records.get("source") ?? []).map((s) => String(s.id)));
-
-  // Source references inside history snapshots resolve to a source of the archive (a node snapshot's `sourceRefs`, an edge/node `provenance.sourceId`, an anchor's `sourceId`).
   const unknownSource = (value: unknown, path: string, what: string, entity?: { type: "node" | "edge" | "anchor"; id: string }) => {
     if (typeof value === "string" && !sourceIds.has(value)) add({ ...diag("UNKNOWN_REFERENCE", path, `${what} names a source that is not in the archive`), ...(entity ? { entity } : {}) });
   };
@@ -433,45 +667,67 @@ function checkReferences(
       if (provenance && typeof provenance === "object") unknownSource(provenance.sourceId, `${path}/provenance/sourceId`, "a snapshot's provenance", entity);
     }
   }
-  // Draft rows (nodes and edges still owned by a proposal) are the materialized add_* operations of that proposal that
-  // were not accepted: rejected ones keep their draft rows, so a resolved proposal may still own some.
+
+  const nodeLife = lifetimes(stream, "node");
+  const edgeLife = lifetimes(stream, "edge");
   const draftNodes = new Map<string, ArchiveRecord[]>();
   for (const node of records.get("node") ?? []) {
     if (node.proposalId === null) continue;
-    const group = draftNodes.get(String(node.proposalId)) ?? [];
-    group.push(node);
-    draftNodes.set(String(node.proposalId), group);
+    draftNodes.set(String(node.proposalId), [...(draftNodes.get(String(node.proposalId)) ?? []), node]);
   }
   const draftEdges = new Map<string, ArchiveRecord[]>();
   for (const edge of records.get("edge") ?? []) {
     if (edge.proposalId === null) continue;
-    const group = draftEdges.get(String(edge.proposalId)) ?? [];
-    group.push(edge);
-    draftEdges.set(String(edge.proposalId), group);
+    draftEdges.set(String(edge.proposalId), [...(draftEdges.get(String(edge.proposalId)) ?? []), edge]);
   }
-  for (const proposalId of proposals.keys()) {
-    const ops = opsByProposal.get(proposalId) ?? [];
-    const nodeOps = new Set<string>();
-    const edgeOps = new Set<string>();
+
+  for (const [proposalId, ops] of opsByProposal) {
+    const entity = { type: "proposal" as const, id: proposalId };
+    const introducedNodes = new Set<string>();
+    const introducedEdges = new Set<string>();
+    const draftNodeIds = new Set((draftNodes.get(proposalId) ?? []).map((n) => String(n.id)));
+    const draftEdgeIds = new Set((draftEdges.get(proposalId) ?? []).map((e) => String(e.id)));
     for (const op of ops) {
-      const payload = jsonField(op, "payload") as Record<string, unknown> | null;
-      if (op.status === "accepted") continue; // an accepted draft was promoted; it is an accepted row now
-      if (op.kind === "add_node" && payload && typeof payload.nodeId === "string") nodeOps.add(payload.nodeId);
-      if (op.kind === "add_edge" && payload && typeof payload.edgeId === "string") edgeOps.add(payload.edgeId);
+      const { introduces } = targetsOf(op);
+      if (introduces.node) introducedNodes.add(introduces.node);
+      if (introduces.edge) introducedEdges.add(introduces.edge);
+    }
+    // Draft rows <-> the add_* operations that were not accepted (rejected ones keep their drafts; an accepted one was promoted).
+    const open = new Set<string>();
+    const openEdges = new Set<string>();
+    for (const op of ops) {
+      if (op.status === "accepted") continue;
+      const { introduces } = targetsOf(op);
+      if (introduces.node) open.add(introduces.node);
+      if (introduces.edge) openEdges.add(introduces.edge);
     }
     for (const node of draftNodes.get(proposalId) ?? []) {
-      if (!nodeOps.has(String(node.id))) add(diag("PROPOSAL_INCONSISTENT", "graph/nodes.jsonl", `draft node ${excerpt(node.id)} is not introduced by an undecided or rejected add_node operation of its proposal`, { entity: { type: "node", id: String(node.id) } }));
+      if (!open.has(String(node.id))) add(diag("PROPOSAL_INCONSISTENT", "graph/nodes.jsonl", `draft node ${excerpt(node.id)} is not introduced by an undecided or rejected add_node operation of its proposal`, { entity: { type: "node", id: String(node.id) } }));
     }
     for (const edge of draftEdges.get(proposalId) ?? []) {
-      if (!edgeOps.has(String(edge.id))) add(diag("PROPOSAL_INCONSISTENT", "graph/edges.jsonl", `draft edge ${excerpt(edge.id)} is not introduced by an undecided or rejected add_edge operation of its proposal`, { entity: { type: "edge", id: String(edge.id) } }));
+      if (!openEdges.has(String(edge.id))) add(diag("PROPOSAL_INCONSISTENT", "graph/edges.jsonl", `draft edge ${excerpt(edge.id)} is not introduced by an undecided or rejected add_edge operation of its proposal`, { entity: { type: "edge", id: String(edge.id) } }));
     }
     for (const op of ops) {
-      if (op.status !== "pending" && op.status !== "conflict") continue;
-      const payload = jsonField(op, "payload") as Record<string, unknown> | null;
-      const owned = (draftNodes.get(proposalId) ?? []).some((n) => payload && n.id === payload.nodeId);
-      const ownedEdge = (draftEdges.get(proposalId) ?? []).some((e) => payload && e.id === payload.edgeId);
-      if (op.kind === "add_node" && !owned) add(diag("PROPOSAL_INCONSISTENT", pathOf("operation", (records.get("operation") ?? []).indexOf(op)), "a pending add_node operation has no draft node row", { entity: { type: "proposal", id: proposalId } }));
-      if (op.kind === "add_edge" && !ownedEdge) add(diag("PROPOSAL_INCONSISTENT", pathOf("operation", (records.get("operation") ?? []).indexOf(op)), "a pending add_edge operation has no draft edge row", { entity: { type: "proposal", id: proposalId } }));
+      const path = pathOf("operation", opIndex.get(op) ?? 0);
+      const targets = targetsOf(op);
+      if ((op.status === "pending" || op.status === "conflict") && targets.introduces.node && !draftNodeIds.has(targets.introduces.node)) add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_node operation has no draft node row", { entity }));
+      if ((op.status === "pending" || op.status === "conflict") && targets.introduces.edge && !draftEdgeIds.has(targets.introduces.edge)) add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_edge operation has no draft edge row", { entity }));
+      for (const source of targets.sources) if (!sourceIds.has(source)) add(diag("UNKNOWN_REFERENCE", `${path}/payload/sourceId`, "the operation names a source that is not in the archive", { entity }));
+      const revision = typeof op.committedRevisionId === "string" ? revisionById.get(op.committedRevisionId) : undefined;
+      const seq = revision ? Number(revision.seq) : null;
+      for (const [targetsOfKind, life, introduced, drafts, label] of [
+        [targets.nodes, nodeLife, introducedNodes, draftNodeIds, "node"],
+        [targets.edges, edgeLife, introducedEdges, draftEdgeIds, "edge"],
+      ] as const) {
+        for (const target of targetsOfKind) {
+          if (introduced.has(target) && (op.status !== "accepted" || seq === null || (life.get(target)?.[0]?.[0] ?? Infinity) <= seq)) continue;
+          const ok =
+            op.status === "accepted" && seq !== null
+              ? aliveAt(life.get(target), seq - 1)
+              : life.has(target) || drafts.has(target) || introduced.has(target);
+          if (!ok) add(diag("UNKNOWN_REFERENCE", `${path}/payload`, `the operation targets ${label} ${excerpt(target)}, which ${op.status === "accepted" ? "did not exist in the revision before its commit" : "never existed"}`, { entity }));
+        }
+      }
     }
   }
 }

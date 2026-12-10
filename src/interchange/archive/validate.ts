@@ -70,13 +70,14 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
   const limits = options.limits ?? API_LIMITS;
   const out = new Collector();
   let deep = false;
+  let unrun: string[] = [];
   const finish = (manifest?: ArchiveManifest, counts: Record<string, number> = {}): ArchiveValidationResult => {
     const valid = out.errors === 0;
     const bounded = out.list.slice(0, limits.diagnostics);
     return {
       valid,
-      level: deep ? "full" : "structural",
-      deferred: deep ? [] : [...DEEP_CHECKS],
+      level: deep && unrun.length === 0 ? "full" : "structural",
+      deferred: deep ? unrun : [...DEEP_CHECKS],
       ...(manifest ? { manifest } : {}),
       counts,
       diagnostics: bounded,
@@ -250,8 +251,9 @@ export async function validateArchiveFiles(files: ArchiveFiles, options: { limit
 
   // ---- 8. deep checks (spec §6.2): only on an archive whose structure is sound, so they never chase a broken reference
   if (out.errors === 0) {
-    await deepValidate(parsedRecords, (d) => out.add(d), limits);
+    const result = await deepValidate(parsedRecords, (d) => out.add(d), limits);
     deep = true;
+    unrun = result.unrun;
   }
   return finish(manifest, counts);
 }
