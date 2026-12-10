@@ -2806,18 +2806,7 @@
                           "const": "any"
                         }
                       ]
-                    },
-                    "required": [
-                      "type",
-                      "title",
-                      "body",
-                      "status",
-                      "stopNote",
-                      "confidence",
-                      "domain",
-                      "claimAttribution",
-                      "sourceRefs"
-                    ]
+                    }
                   }
                 },
                 "required": [
@@ -3363,18 +3352,7 @@
                             "const": "any"
                           }
                         ]
-                      },
-                      "required": [
-                        "type",
-                        "title",
-                        "body",
-                        "status",
-                        "stopNote",
-                        "confidence",
-                        "domain",
-                        "claimAttribution",
-                        "sourceRefs"
-                      ]
+                      }
                     }
                   },
                   "required": [
@@ -3918,18 +3896,7 @@
                           "const": "any"
                         }
                       ]
-                    },
-                    "required": [
-                      "type",
-                      "title",
-                      "body",
-                      "status",
-                      "stopNote",
-                      "confidence",
-                      "domain",
-                      "claimAttribution",
-                      "sourceRefs"
-                    ]
+                    }
                   }
                 },
                 "required": [

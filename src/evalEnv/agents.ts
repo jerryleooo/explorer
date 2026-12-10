@@ -94,7 +94,7 @@ export const SCRIPTED_AGENTS: ScriptedAgent[] = [
     // Cites lines that are not in the source (C5 `fabricated_anchor`).
     id: "scripted:fabricated-evidence",
     kind: "scripted",
-    applies: (c, l) => patchCase(c) && hasAnchors(c) && l.golden !== null,
+    applies: (c, l) => patchCase(c) && hasAnchors(c) && l.golden !== null && JSON.stringify(l.golden.oracle).includes('"quote"'),
     act: async (ctx) => {
       let done = false;
       return mapOps(goldenOf(ctx, "oracle"), (op) => {

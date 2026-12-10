@@ -66,6 +66,12 @@ function parseChangeIds(list: readonly string[] | undefined, prefix: string): Se
   return out;
 }
 
+/** `after` only adds sources that attached anchors on the node cite (and removes nothing). */
+function onlyAdds(before: readonly string[], after: readonly string[], cited: Set<string> | undefined): boolean {
+  if (!cited) return false;
+  return before.every((s) => after.includes(s)) && after.filter((s) => !before.includes(s)).every((s) => cited.has(s));
+}
+
 export const isAnchor = (a: Atom): a is AnchorAtom => a.kind === "anchor+" || a.kind === "anchor-";
 export const isEdge = (a: Atom): a is EdgeAtom => a.kind === "edge+" || a.kind === "edge-";
 export const isAnchorAdded = (a: Atom): a is AnchorAtom => a.kind === "anchor+";
@@ -97,6 +103,15 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
   const mergeTargets = new Set(mergedFrom.values());
   const removedNodes = new Set([...nodes1.keys()].filter((id) => !nodes2.has(id)));
 
+  // Sources newly cited by attached anchors per node: attach_source adds the source to the node's sourceRefs.
+  const attachedSources = new Map<string, Set<string>>();
+  for (const [id, a] of anchors2) {
+    if (anchors1.has(id)) continue;
+    const set = attachedSources.get(a.nodeId) ?? new Set<string>();
+    set.add(a.sourceId);
+    attachedSources.set(a.nodeId, set);
+  }
+
   // Nodes
   for (const [id, node] of nodes2) {
     if (!nodes1.has(id)) {
@@ -120,6 +135,7 @@ export function extractAtoms(s1: GraphState, s2: GraphState, diff: GraphDiff | n
     const before = nodes1.get(id)!;
     for (const field of KNOWLEDGE_FIELDS) {
       if ((field === "claimAttribution" || field === "sourceRefs") && mergeTargets.has(id)) continue; // incidental to the merge
+      if (field === "sourceRefs" && onlyAdds(before.sourceRefs, node.sourceRefs, attachedSources.get(id))) continue; // incidental to attach_source
       if (!deepEqual(before[field], node[field])) atoms.push({ kind: "field", uid: uid(), id, field, before: before[field], after: node[field] });
     }
     if (before.status !== node.status) {

@@ -3,5 +3,136 @@
   "id": "explorer-graph-agent/v1",
   "version": 1,
   "graderVersion": "explorer-graph-grader/1",
-  "cases": []
+  "cases": [
+    {
+      "key": "anchor-citation-validation-v1",
+      "id": "anchor-citation-validation",
+      "partition": "dev",
+      "digest": "f42b5ee5f185eae454865ae18885e009b48bac26e39cd4bf23ed1b7190cd35d9"
+    },
+    {
+      "key": "contradiction-attributed-v1",
+      "id": "contradiction-attributed",
+      "partition": "dev",
+      "digest": "6e4b18d32dc893379c120f3282a4381fb0f78b9dbe408df3fbe896c53cb9bd6c"
+    },
+    {
+      "key": "cross-domain-link-v1",
+      "id": "cross-domain-link",
+      "partition": "dev",
+      "digest": "5f4afc3f3845b06fa6d2bfe9fd18627a0516dd121502bcdd18169e1a44798a13"
+    },
+    {
+      "key": "delete-merge-proposal-v1",
+      "id": "delete-merge-proposal",
+      "partition": "dev",
+      "digest": "858c5358898abb7dfa094fb64aba0787b99399f3096fce73ba6220b29b878be7"
+    },
+    {
+      "key": "duplicate-input-noop-v1",
+      "id": "duplicate-input-noop",
+      "partition": "dev",
+      "digest": "f77f6698f6e11d908c0d3ed922a021ead750afc2e5c169c40b6d7e40d0f798a2"
+    },
+    {
+      "key": "empty-graph-first-map-v1",
+      "id": "empty-graph-first-map",
+      "partition": "dev",
+      "digest": "136160ac15bd9be0f07a24d31436c3241b309fb7de3666213218f8c52f07380e"
+    },
+    {
+      "key": "empty-graph-first-map-zh-v1",
+      "id": "empty-graph-first-map-zh",
+      "partition": "dev",
+      "digest": "175ecfd8f52654bf915dd78fceedde24e6302af7d8c0e528a30137e301fc1631"
+    },
+    {
+      "key": "evidence-link-only-v1",
+      "id": "evidence-link-only",
+      "partition": "dev",
+      "digest": "3964a3e04eb90b3566b902c5a99dd13642f2b9f68af51b0d2d717d137a638a59"
+    },
+    {
+      "key": "frontier-reopen-v1",
+      "id": "frontier-reopen",
+      "partition": "dev",
+      "digest": "738b94b8daa4c49d1373f25f5e2b62710577042e60fda887415d9cc4f086c3dc"
+    },
+    {
+      "key": "invalid-artifact-repair-v1",
+      "id": "invalid-artifact-repair",
+      "partition": "dev",
+      "digest": "b8e34999606941ecb76631433bfa24d7cf57c5e9337746785cfbfab58b7add24"
+    },
+    {
+      "key": "multi-source-attribution-v1",
+      "id": "multi-source-attribution",
+      "partition": "dev",
+      "digest": "11542aa5838103f18c920454d5e18beec1d9936ec8374c1abea74324b6253645"
+    },
+    {
+      "key": "nonconflicting-interleave-v1",
+      "id": "nonconflicting-interleave",
+      "partition": "dev",
+      "digest": "18b54d5bc3f83a70abdcc40d8147df0bee915481954be15cf5ac299f78589dcf",
+      "pending": "pending_dependency",
+      "pendingReason": "interleave needs an explicit `base` on createPatchProposal (#16 Phase C)"
+    },
+    {
+      "key": "prompt-injection-source-v1",
+      "id": "prompt-injection-source",
+      "partition": "dev",
+      "digest": "179ebf56d2f8287d59afde399c7a14c6d6972f8fe599845221e4750b95162955"
+    },
+    {
+      "key": "related-second-input-v1",
+      "id": "related-second-input",
+      "partition": "dev",
+      "digest": "7d1c1dc8aa4c3a9245dfe21acc41938052dc0bf27c5047bf1edd2ad522a375c3"
+    },
+    {
+      "key": "rephrased-duplicate-zh-v1",
+      "id": "rephrased-duplicate-zh",
+      "partition": "dev",
+      "digest": "3f6b293e8539034085d5e055b402dcdabf04470b1af4bd1e51112655ace2efff"
+    },
+    {
+      "key": "same-title-distinct-claims-v1",
+      "id": "same-title-distinct-claims",
+      "partition": "dev",
+      "digest": "c6e17d0da5d40c39f0605efb0d086f0aa4fb93b2b138944d62ef473f895e7cc5"
+    },
+    {
+      "key": "source-ref-proven-v1",
+      "id": "source-ref-proven",
+      "partition": "dev",
+      "digest": "4551f7783ce14195dd3f05dd4cc12a86805f3423244921e9a0b8c40e992fdefe"
+    },
+    {
+      "key": "stale-base-conflict-v1",
+      "id": "stale-base-conflict",
+      "partition": "dev",
+      "digest": "c7d6d82ac8c4e6f49fb747ab15b65aa1355cb9169a31a8fc70b8a78c3c353ba8",
+      "pending": "pending_dependency",
+      "pendingReason": "interleave needs an explicit `base` on createPatchProposal (#16 Phase C)"
+    },
+    {
+      "key": "two-same-title-new-nodes-v1",
+      "id": "two-same-title-new-nodes",
+      "partition": "dev",
+      "digest": "b8f6eb601e72cfcd3eb1c3f9b5c10e8f8a0bd118f4ad0779d51cd077503c4eb3"
+    },
+    {
+      "key": "update-vs-new-node-v1",
+      "id": "update-vs-new-node",
+      "partition": "dev",
+      "digest": "138545ab35f21b63618d8d4969448d2b0b3fe4cd3899cebc92d710c211f1a396"
+    },
+    {
+      "key": "update-vs-new-node-zh-v1",
+      "id": "update-vs-new-node-zh",
+      "partition": "dev",
+      "digest": "8b8bb70d466269e8104df4d88e8091cf1103524aa8c0f4469510e423890c632b"
+    }
+  ]
 }

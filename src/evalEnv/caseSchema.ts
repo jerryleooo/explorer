@@ -51,7 +51,7 @@ export const attributionSelSchema = z
   .strict();
 
 const nodeFieldKeys = ["type", "title", "body", "status", "stopNote", "confidence", "domain", "claimAttribution", "sourceRefs"] as const;
-const fieldsSchema = z.record(z.enum(nodeFieldKeys), valueMatchSchema);
+const fieldsSchema = z.partialRecord(z.enum(nodeFieldKeys), valueMatchSchema);
 
 export const effectSpecSchema = z.discriminatedUnion("effect", [
   z

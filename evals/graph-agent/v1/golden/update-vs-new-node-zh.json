@@ -20,7 +20,7 @@
           "quote": "30 天试用组的转化率比 14 天组高 9%，所以 14 天的假设看起来不成立。"
         },
         "claimAttribution": {
-          "origin": "personal"
+          "origin": "mixed"
         }
       }
     ]
@@ -46,7 +46,7 @@
           "quote": "30 天试用组的转化率比 14 天组高 9%，所以 14 天的假设看起来不成立。"
         },
         "claimAttribution": {
-          "origin": "personal"
+          "origin": "mixed"
         }
       }
     ]

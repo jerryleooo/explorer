@@ -20,10 +20,21 @@ export const COMMIT_PATH_TABLES: ReadonlySet<string> = new Set([
   "graph_cursors",
   "session_events",
   "exploration_sessions",
+  // Derived retrieval index (#20) maintained by the commit path.
+  "graph_search_terms",
+  "graph_search_index_state",
+  "graph_search_index_fence",
+  "graph_source_lines",
 ]);
 
 /** Tables that hold graph knowledge: they must be byte-identical for qa / noop outcomes (C3). */
 export const KNOWLEDGE_TABLES: ReadonlySet<string> = new Set(["nodes", "edges", "frontiers", "node_source_anchors", "graph_revisions", "graph_revision_changes"]);
+
+/**
+ * Columns stamped from the wall clock by migration defaults (#20's index-state row is inserted at migration time), which no
+ * injected clock can reach. Excluded so the digest stays a function of (case, seed) alone.
+ */
+const WALL_CLOCK_COLUMNS: Record<string, readonly string[]> = { graph_search_index_state: ["updated_at"] };
 
 export type TableHashes = Record<string, string>;
 
@@ -39,7 +50,8 @@ export function tableHashes(db: DatabaseSync): TableHashes {
     const info = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string; pk: number }>;
     const pk = info.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => `"${c.name}"`);
     const order = pk.length > 0 ? pk.join(", ") : "rowid";
-    const rows = db.prepare(`SELECT * FROM "${table}" ORDER BY ${order}`).all();
+    const drop = new Set(WALL_CLOCK_COLUMNS[table] ?? []);
+    const rows = (db.prepare(`SELECT * FROM "${table}" ORDER BY ${order}`).all() as Array<Record<string, unknown>>).map((r) => (drop.size === 0 ? r : Object.fromEntries(Object.entries(r).filter(([k]) => !drop.has(k)))));
     out[table] = sha256(canonicalJson(rows));
   }
   return out;
