@@ -698,9 +698,11 @@ function checkReferences(
   const nodeLife = lifetimes(stream, "node");
   const edgeLife = lifetimes(stream, "edge");
   // An edge or an evidence anchor in a snapshot hangs on nodes that are part of the graph at that revision.
-  const anchorsBySeq = new Map<string, Record<string, unknown>>();
+  const anchorsBySeq = new Map<string, GraphRevisionChange>();
+  const mergedAt = new Map<string, string>();
   for (const { change, index } of stream) {
     const state = change.after as Record<string, unknown> | null;
+    if (change.entityType === "node" && change.changeKind === "merged" && isObject(state)) mergedAt.set(`${change.revisionSeq ?? 0}:${change.entityId}`, String(state.mergedInto));
     if (!state || change.changeKind === "deleted" || change.changeKind === "merged" || typeof state !== "object") continue;
     const seq = change.revisionSeq ?? 0;
     const path = `${pathOf("revision-change", index)}/after`;
@@ -708,7 +710,7 @@ function checkReferences(
     for (const end of ends) {
       if (typeof end !== "string" || !aliveAt(nodeLife.get(end), seq)) add(diag("UNKNOWN_REFERENCE", path, `${change.entityType} ${excerpt(change.entityId)} hangs on node ${excerpt(end)}, which is not part of the graph at revision ${seq}`, { entity: { type: change.entityType as "edge", id: change.entityId } }));
     }
-    if (change.entityType === "anchor") anchorsBySeq.set(`${seq}:${change.entityId}`, state);
+    if (change.entityType === "anchor") anchorsBySeq.set(`${seq}:${change.entityId}`, change);
   }
   const currentNodeIds = new Set((records.get("node") ?? []).map((n) => String(n.id)));
   const draftAnchorIds = new Set((records.get("anchor") ?? []).filter((a) => a.proposalId !== null).map((a) => `${String(a.proposalId)}:${String(a.id)}`));
@@ -759,7 +761,24 @@ function checkReferences(
       const path = pathOf("operation", opIndex.get(op) ?? 0);
       const targets = targetsOf(op);
       if ((op.status === "pending" || op.status === "conflict") && targets.introduces.node && !draftNodeIds.has(targets.introduces.node)) add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_node operation has no draft node row", { entity }));
-      // A pending add_edge may have lost its draft row: deleting a node takes the draft edges on it away and leaves the operation to be refreshed into a conflict.
+      // A pending add_edge may have lost its draft row only because deleting a node took the draft edges on it away (the
+      // operation waits to be refreshed into a conflict). That needs evidence: an endpoint it was created with or depends
+      // on is no longer in the archive. An edited operation's current endpoints are not recorded anywhere but the lost draft
+      // row, so for those the check has no evidence to ask for (documented boundary).
+      if ((op.status === "pending" || op.status === "conflict") && targets.introduces.edge && !draftEdgeIds.has(targets.introduces.edge)) {
+        const original = originalTargetsOf(op);
+        const dependencies = (jsonField(op, "dependsOn") as unknown[] | null) ?? [];
+        const endpoints = new Set<string>(original?.nodes ?? []);
+        for (const dependency of dependencies) {
+          const dependent = typeof dependency === "string" ? ops.find((o) => o.id === dependency) : undefined;
+          const introduced = dependent ? targetsOf(dependent).introduces.node : undefined;
+          if (introduced) endpoints.add(introduced);
+        }
+        const edited = isObject(jsonField(op, "decision")) && (jsonField(op, "decision") as Record<string, unknown>).editedFrom !== undefined;
+        if (!edited && ![...endpoints].some((id) => !currentNodeIds.has(id))) {
+          add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_edge operation has no draft edge row, and none of its endpoints is gone", { entity }));
+        }
+      }
       for (const source of targets.sources) if (!sourceIds.has(source)) add(diag("UNKNOWN_REFERENCE", `${path}/payload/sourceId`, "the operation names a source that is not in the archive", { entity }));
       const revision = typeof op.committedRevisionId === "string" ? revisionById.get(op.committedRevisionId) : undefined;
       const seq = revision ? Number(revision.seq) : null;
@@ -774,7 +793,11 @@ function checkReferences(
             const nodeId = String(payload.nodeId);
             const tookEffect = seq !== null && aliveAt(nodeLife.get(nodeId), seq);
             const written = seq === null ? undefined : anchorsBySeq.get(`${seq}:${anchorId}`);
-            found = !tookEffect || (written !== undefined && written.sourceId === payload.sourceId);
+            const after = written?.after as { sourceId?: unknown; nodeId?: unknown } | null | undefined;
+            const attributed = written !== undefined && (written.opId === op.id || ((written.cause as { opIds?: unknown } | undefined)?.opIds as unknown[] | undefined)?.includes(op.id) === true);
+            // The anchor sits on the node the operation named, or on the node that absorbed it in the same revision.
+            const onNode = after !== null && after !== undefined && (after.nodeId === nodeId || (seq !== null && mergedAt.get(`${seq}:${nodeId}`) === after.nodeId));
+            found = !tookEffect || (written !== undefined && written.changeKind === "created" && attributed && after?.sourceId === payload.sourceId && onNode);
           } else {
             const targetPresent = currentNodeIds.has(String(payload.nodeId));
             found = !targetPresent || draftAnchorIds.has(`${proposalId}:${anchorId}`);

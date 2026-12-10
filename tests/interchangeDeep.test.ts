@@ -489,4 +489,39 @@ describe("deep validation accepts every state the real write paths reach (spec Â
     expect((await repo.getProposal(proposal.id)).operations.map((o) => o.status)).toEqual(["conflict"]);
     expect((await exportAndValidate(db, repo)).diagnostics).toEqual([]);
   });
+
+  it("requires the anchor of an effective attach to be created by that operation, not merely present in the revision", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphF(repo);
+    void seed;
+    const { files } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+    const change = jsonl(files, "history/revision-changes.jsonl").find((c) => c.entityType === "anchor" && c.opId === "s-attach")!;
+    expect(change.changeKind).toBe("created");
+    const unattributed = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r) => (r.id === change.id ? { ...r, opId: null } : r)));
+    expect(result(await validateArchiveFiles(unattributed))).toContain("UNKNOWN_REFERENCE");
+    const otherOp = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r) => (r.id === change.id ? { ...r, opId: "s-e2" } : r)));
+    expect(result(await validateArchiveFiles(otherOp))).toContain("UNKNOWN_REFERENCE");
+    const updated = await edited(files, "history/revision-changes.jsonl", (l) => l.map((r) => (r.id === change.id ? setJson({ ...r, changeKind: "updated" }, "before", r.after) : r)));
+    expect(result(await validateArchiveFiles(updated))).toContain("UNKNOWN_REFERENCE");
+  });
+
+  it("a pending add_edge may only be missing its draft row when one of its endpoints is gone", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphA(repo);
+    const { proposal } = await repo.createPatchProposal(buildInputBPatch(seed));
+    const refused = async () => {
+      try {
+        const { files } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+        return (await validateArchiveFiles(files)).diagnostics.map((d) => d.code);
+      } catch (e) {
+        return ((e as { details?: { diagnostics?: Array<{ code: string }> } }).details?.diagnostics ?? []).map((d) => d.code);
+      }
+    };
+    expect(await refused()).toEqual([]);
+    // Both endpoints (Q and E1) still exist, yet the draft edge row is gone: nothing explains it.
+    db.db.prepare(`DELETE FROM edges WHERE id = 'edge-q-e1-stable' AND proposal_id = ?`).run(proposal.id);
+    expect(await refused()).toContain("PROPOSAL_INCONSISTENT");
+  });
 });
