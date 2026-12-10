@@ -125,3 +125,76 @@ describe("review of #56: D1 BLOB shape and unreadable sources", () => {
     expect((await validate(ops, { sourceRefs: refs }, g.token)).body.status).toBe("valid");
   });
 });
+
+describe("re-review of #56 (e18793c)", () => {
+  const edgeOp = { opId: "ae", kind: "add_edge", edge: { sourceId: "probe-01", targetId: "probe-02", type: "supports" } };
+
+  it("an equivalent edge created after the pin is drift (stale), not a base-verdict change", async () => {
+    const g = await h.mintLocal(["graph_validate_patch"]);
+    const before = await validate([edgeOp], {}, g.token);
+    expect(before.body.status).toBe("valid");
+    await h.repo.createEdge({ sourceId: "probe-01", targetId: "probe-02", type: "supports" } as never);
+    const after = await validate([edgeOp], {}, g.token);
+    expect(after.body.status).toBe("stale");
+    expect(after.body.diagnostics).toEqual([]);
+    expect(after.body.head.drift.length).toBeGreaterThan(0);
+  });
+
+  it("a partly unreadable source is unavailable: missing offsets in range, or bytes that are not UTF-8", async () => {
+    const nodes = await json(await h.rest(token, "graph_get_nodes", { ids: ["exact-bytes-node"], evidencePerNode: 3 }));
+    const ev = nodes.data.nodes[0].evidence[0];
+    const sourceId = ev.ref.sourceId;
+    const g = await h.mintLocal(["graph_validate_patch"]);
+    const ops = [{ opId: "att", kind: "attach_source", nodeId: "hub", sourceId, anchor: { lineStart: ev.lineStart, lineEnd: ev.lineEnd, quote: ev.quote }, claimAttribution: { origin: "ai" } }];
+    const refs = [{ nodeId: "exact-bytes-node", anchorId: ev.ref.anchorId, sourceId }];
+    const block = Math.floor((ev.lineStart - 1) / 128);
+    const saved = h.db.db.prepare("SELECT * FROM graph_source_lines WHERE source_id = ? AND block = ?").all(sourceId, block) as any[];
+    expect(saved.length).toBe(1);
+    h.db.db.prepare("DELETE FROM graph_source_lines WHERE source_id = ? AND block = ?").run(sourceId, block);
+    try {
+      const r = await validate(ops, { sourceRefs: refs }, g.token);
+      expect([r.body.status, r.body.diagnostics[0].code]).toEqual(["unavailable", "SOURCE_UNAVAILABLE"]);
+    } finally {
+      for (const row of saved) h.db.db.prepare("INSERT INTO graph_source_lines (workspace_id, source_id, block, byte_offset) VALUES (?, ?, ?, ?)").run(row.workspace_id, row.source_id, row.block, row.byte_offset);
+    }
+    // A line beyond the end of an intact source is still an ordinary out-of-range verdict.
+    const beyond = await validate([{ ...ops[0], anchor: { lineStart: 99999, lineEnd: 99999, quote: "x" } }], { sourceRefs: refs }, g.token);
+    expect(beyond.body.diagnostics.map((d: any) => d.code)).toEqual(["ANCHOR_OUT_OF_RANGE"]);
+    // Bytes that are not UTF-8 where the anchor sits.
+    const original = h.db.db.prepare("SELECT content FROM sources WHERE id = ?").get(sourceId) as any;
+    h.db.db.prepare("UPDATE sources SET content = CAST(X'FF' || CAST(content AS BLOB) AS BLOB) WHERE id = ?").run(sourceId);
+    try {
+      const r = await validate(ops, { sourceRefs: refs }, g.token);
+      expect(["unavailable", "invalid"]).toContain(r.body.status);
+      if (r.body.status === "unavailable") expect(r.body.diagnostics[0].code).toBe("SOURCE_UNAVAILABLE");
+    } finally {
+      h.db.db.prepare("UPDATE sources SET content = ? WHERE id = ?").run(original.content, sourceId);
+    }
+  });
+
+  it("the digest follows admission: a forbidden origin is not rewritten away, and a defaulted expect equals an explicit one", async () => {
+    const mk = (origin: string) => addNode({ claimAttribution: { origin } });
+    const ai = await validate([mk("ai")]);
+    const personal = await validate([mk("personal")]);
+    expect(ai.body.status).toBe("valid");
+    expect(personal.body.status).toBe("invalid");
+    expect(ai.body.candidateDigest).not.toBe(personal.body.candidateDigest);
+    const bare = await validate([{ opId: "ue", kind: "update_edge", edgeId: "sim-contradicts", set: { type: "supports" } }]);
+    const explicit = await validate([{ opId: "ue", kind: "update_edge", edgeId: "sim-contradicts", set: { type: "supports" }, expect: { type: "contradicts" } }]);
+    expect(bare.body.status).toBe("valid");
+    expect(explicit.body.candidateDigest).toBe(bare.body.candidateDigest);
+  });
+
+  it("a second write to a node's sourceRefs cannot re-add a source it removed", async () => {
+    const row = h.db.db.prepare("SELECT source_refs FROM nodes WHERE id = 'hub' AND workspace_id = 'default'").get() as { source_refs: string };
+    const node = { sourceRefs: JSON.parse(row.source_refs) as string[] };
+    expect(node.sourceRefs.length, "hub carries a source in the fixture").toBeGreaterThan(0);
+    const clear = { opId: "c1", kind: "update_node", nodeId: "hub", set: { sourceRefs: [] } };
+    const readd = { opId: "c2", kind: "update_node", nodeId: "hub", dependsOn: ["c1"], set: { sourceRefs: node.sourceRefs } };
+    const single = await validate([{ ...readd, dependsOn: [] }]);
+    expect(single.body.diagnostics).toEqual([]);
+    const r = await validate([clear, readd]);
+    expect(r.body.status).toBe("invalid");
+    expect(r.body.diagnostics.some((d: any) => d.code === "SOURCE_NOT_FOUND" && d.opId === "c2")).toBe(true);
+  });
+});

@@ -99,7 +99,7 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
   const ws = session.ws;
   const states = new NodeStates(session);
   const edgeStates = new Map<string, ExplorationEdge | null>();
-  const edgeDelta = new Map(session.deltaOf("edge").map((c) => [c.entityId, c] as const));
+  let edgeDelta = new Map<string, ReturnType<Session["deltaOf"]>[number]>();
   const refAnchors = new Map<string, NodeSourceAnchor | null>();
   const anchorRead = new Set<string>();
   const windows = new AnchorWindows(session);
@@ -143,6 +143,8 @@ async function loadClosure(session: Session, plan: Plan, refs: readonly Evidence
     });
   }
   await round1.run(session);
+  // The delta is only known once the round that reads the windows has also read the changes (same snapshot).
+  edgeDelta = new Map(session.deltaOf("edge").map((c) => [c.entityId, c] as const));
 
   // Incident edges at r: live rows the delta did not touch, plus the delta's `before` states (§6.2 cutoff rule).
   const edges = new Map<string, ExplorationEdge>();
@@ -233,35 +235,37 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
   if (new Set(todo.map((t) => t.sourceId)).size > LIMITS.sources) throw new Unavailable("LIMIT_EXCEEDED", "too many sources to check");
   const ws = session.ws;
   const spans = new Map<(typeof todo)[number], { from: number; to: number; b0: number } | null>();
+  const offsetsOf = new Map<(typeof todo)[number], Map<number, number>>();
+  // The terminal row (`block = ceil(lineCount / 128)`) bounds the source: a span beyond it is out of range, a span inside
+  // it with a missing row is an unreadable index. Never the same verdict.
+  const terminal = new Map<string, number | null>();
   const a = new Round();
+  for (const sourceId of new Set(todo.map((t) => t.sourceId))) {
+    a.add({ label: "source_terminal_block", sql: `SELECT MAX(block) AS m FROM graph_source_lines WHERE workspace_id = ? AND source_id = ?`, params: [ws, sourceId], reserve: 1 }, (rows) => {
+      if (rows) terminal.set(sourceId, ((rows[0] as { m: number | null } | undefined)?.m ?? null) as number | null);
+    });
+  }
   for (const it of todo) {
     const b0 = Math.floor((it.lineStart - 1) / LINES_PER_BLOCK);
     const b1 = Math.floor((it.lineEnd - 1) / LINES_PER_BLOCK);
     a.add(sourceLineBlocks(ws, it.sourceId, b0, b1 + 1), (rows) => {
-      if (!rows) return;
-      const offsets = new Map(rows.map((r) => [(r as { block: number }).block, (r as { byte_offset: number }).byte_offset]));
-      const from = offsets.get(b0);
-      const top = Math.max(...offsets.keys(), -1);
-      const to = offsets.get(b1 + 1) ?? (top >= b0 ? offsets.get(top) : undefined);
-      spans.set(it, from === undefined || to === undefined ? null : { from, to, b0 });
+      if (rows) offsetsOf.set(it, new Map(rows.map((r) => [(r as { block: number }).block, (r as { byte_offset: number }).byte_offset])));
     });
   }
   await a.run(session);
-  // A source whose line index has no rows at all cannot be checked: that is "unavailable", never an out-of-range verdict.
-  const missingIndex = [...new Set(todo.filter((it) => spans.get(it) === null).map((it) => it.sourceId))];
-  if (missingIndex.length) {
-    const c = new Round();
-    const indexed = new Map<string, number>();
-    for (const sourceId of missingIndex) {
-      c.add({ label: "source_index_rows", sql: `SELECT COUNT(*) AS n FROM graph_source_lines WHERE workspace_id = ? AND source_id = ?`, params: [ws, sourceId], reserve: 1 }, (rows) => {
-        if (rows) indexed.set(sourceId, Number((rows[0] as { n: number } | undefined)?.n ?? 0));
-      });
+  for (const it of todo) {
+    if (!terminal.has(it.sourceId) || !offsetsOf.has(it)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
+    const top = terminal.get(it.sourceId);
+    if (top === null || top === undefined) throw new Unavailable("SOURCE_UNAVAILABLE", "the line index of a cited source cannot be read");
+    const b0 = Math.floor((it.lineStart - 1) / LINES_PER_BLOCK);
+    const b1 = Math.floor((it.lineEnd - 1) / LINES_PER_BLOCK);
+    if (b0 >= top) {
+      spans.set(it, null); // beyond the end of the source
+      continue;
     }
-    await c.run(session);
-    for (const sourceId of missingIndex) {
-      if (!indexed.has(sourceId)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
-      if (indexed.get(sourceId) === 0) throw new Unavailable("SOURCE_UNAVAILABLE", "the line index of a cited source cannot be read");
-    }
+    const offsets = offsetsOf.get(it)!;
+    for (let blk = b0; blk <= Math.min(b1 + 1, top); blk++) if (!offsets.has(blk)) throw new Unavailable("SOURCE_UNAVAILABLE", "the line index of a cited source is incomplete");
+    spans.set(it, { from: offsets.get(b0)!, to: offsets.get(Math.min(b1 + 1, top))!, b0 });
   }
   const b = new Round();
   const text = new Map<(typeof todo)[number], string | null>();
@@ -281,7 +285,7 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
       try {
         text.set(it, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
       } catch {
-        text.set(it, null);
+        unreadable.add(it); // a source that is not valid UTF-8 at the cited span cannot be compared
       }
     });
   }
@@ -311,15 +315,19 @@ function normalizeOp(op: NewPatchOpInput): unknown {
         ...common,
         kind: op.kind,
         possibleDuplicateOf: op.possibleDuplicateOf ?? null,
-        node: { ...n, id: n.id ?? null, body: n.body ?? "", status: n.status ?? "open", stopNote: n.stopNote ?? null, confidence: n.confidence ?? null, domain: n.domain ?? "", generationType: n.generationType ?? "import", sourceId: n.sourceId ?? null, anchor: n.anchor ?? null, frontier: n.frontier ?? null, x: n.x ?? null, y: n.y ?? null, claimAttribution: sanitizeClaimAttribution(n.claimAttribution, n.generationType ?? "import") },
+        node: { ...n, id: n.id ?? null, body: n.body ?? "", status: n.status ?? "open", stopNote: n.stopNote ?? null, confidence: n.confidence ?? null, domain: n.domain ?? "", generationType: n.generationType ?? "import", sourceId: n.sourceId ?? null, anchor: n.anchor ?? null, frontier: n.frontier ?? null, x: n.x ?? null, y: n.y ?? null, claimAttribution: n.claimAttribution ?? sanitizeClaimAttribution(undefined, n.generationType ?? "import") },
       };
     }
     case "add_edge":
       return { ...common, kind: op.kind, edge: { ...op.edge, id: op.edge.id ?? null, generationType: op.edge.generationType ?? "import" } };
     case "attach_source":
-      return { ...common, ...op, anchor: op.anchor ?? null, claimAttribution: sanitizeClaimAttribution(op.claimAttribution, "import") };
-    default:
-      return { ...common, ...op };
+      return { ...common, ...op, anchor: op.anchor ?? null, claimAttribution: op.claimAttribution ?? sanitizeClaimAttribution(undefined, "import") };
+    default: {
+      // `expect` defaults are filled by admission from the target, so they are digested from the materialized operation.
+      const { expect: _expect, ...rest } = op as { expect?: unknown } & Record<string, unknown>;
+      void _expect;
+      return { ...common, ...rest };
+    }
   }
 }
 
@@ -364,9 +372,16 @@ export async function runValidatePatch(
   const byKind: Record<string, number> = {};
   for (const op of ops) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
   // The digest identifies what received the diagnostics: every operation, malformed ones as received, defaults filled as #6 admission fills them.
-  const candidateDigest = "sha256:" + (await sha256Hex(canonicalJson({ contract: VALIDATOR.contract, baseRevision, producingClaimOrigin, operations: normalized })));
-  const base = { candidateDigest, baseRevision, counts: { operations: input.operations.length, byKind }, validator: VALIDATOR, notice: NOTICE };
-  const finish = (status: Status, head: { seq: number; drift: Drift[] }, d: Diagnostic[]) => ({ status, ...base, head, diagnostics: d.slice(0, 100) });
+  // Once the candidate is materialized, the digest also covers what admission derives from it (defaulted `expect`, generated operations).
+  let derived: unknown = null;
+  const base = { baseRevision, counts: { operations: input.operations.length, byKind }, validator: VALIDATOR, notice: NOTICE };
+  const finish = async (status: Status, head: { seq: number; drift: Drift[] }, d: Diagnostic[]) => ({
+    status,
+    candidateDigest: "sha256:" + (await sha256Hex(canonicalJson({ contract: VALIDATOR.contract, baseRevision, producingClaimOrigin, operations: normalized, derived }))),
+    ...base,
+    head,
+    diagnostics: d.slice(0, 100),
+  });
   if (diagnostics.length) return finish("invalid", { seq: baseRevision.seq, drift: [] }, diagnostics);
 
   const session = new Session(
@@ -404,6 +419,7 @@ export async function runValidatePatch(
       if (err instanceof UnprocessableError) return finish("invalid", { seq: session.head, drift: [] }, [diag(err.code ?? "INVALID_PATCH", null, null, err.message)]);
       throw err;
     }
+    derived = materialized.operations.map((o) => ({ id: o.id, op: o.op, dependsOn: o.dependsOn }));
     const offset = materialized.operations.length - ops.length;
     const opIdOf = (i: number) => materialized.operations[offset + i]!.id;
 
@@ -423,7 +439,10 @@ export async function runValidatePatch(
     ops.forEach((op, i) => {
       if (op.kind === "update_node" && (op.set as { sourceRefs?: unknown }).sourceRefs !== undefined) {
         const refs = (op.set as { sourceRefs?: unknown }).sourceRefs;
-        const retained = new Set(nodeAtR.get(op.nodeId)?.sourceRefs ?? []);
+        // Keeping an ID the node already carries is not a new claim, but only for the node's single `sourceRefs` write:
+        // with several, an earlier one may have removed the ID and a later one would be re-adding it (as #26's evaluator rules).
+        const writes = ops.filter((o) => o.kind === "update_node" && o.nodeId === op.nodeId && (o.set as { sourceRefs?: unknown }).sourceRefs !== undefined).length;
+        const retained = new Set(writes === 1 ? (nodeAtR.get(op.nodeId)?.sourceRefs ?? []) : []);
         if (!Array.isArray(refs) || refs.some((r) => typeof r !== "string")) diagnostics.push(diag("INVALID_ARGS", opIdOf(i), "set.sourceRefs", "sourceRefs must be an array of strings"));
         else if (refs.some((r) => !retained.has(r) && !authorized.has(r))) unauthorized(i, "set.sourceRefs");
         return;
@@ -470,7 +489,7 @@ export async function runValidatePatch(
       const side = [c.before, c.after] as Array<{ nodeId?: string; sourceId?: string; targetId?: string } | null>;
       const hit =
         ((c.entityType === "node" || c.entityType === "frontier") && t.nodes.has(c.entityId)) ||
-        (c.entityType === "edge" && (t.edges.has(c.entityId) || side.some((s) => s && ((s.sourceId && plan.removed.has(s.sourceId)) || (s.targetId && plan.removed.has(s.targetId)) || (s.sourceId && plan.merged.has(s.sourceId)) || (s.targetId && plan.merged.has(s.targetId)))))) ||
+        (c.entityType === "edge" && (t.edges.has(c.entityId) || side.some((x) => x && x.sourceId && x.targetId && t.nodes.has(x.sourceId) && t.nodes.has(x.targetId)) || side.some((s) => s && ((s.sourceId && plan.removed.has(s.sourceId)) || (s.targetId && plan.removed.has(s.targetId)) || (s.sourceId && plan.merged.has(s.sourceId)) || (s.targetId && plan.merged.has(s.targetId)))))) ||
         (c.entityType === "anchor" && side.some((s) => s?.nodeId && t.anchorNodes.has(s.nodeId)));
       if (hit) drift.set(`${c.entityType}|${c.entityId}`, { type: c.entityType === "frontier" ? "node" : c.entityType, id: c.entityId });
     }
