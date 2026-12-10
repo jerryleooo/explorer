@@ -147,6 +147,13 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
         labels.add("attribution_violation");
       }
     }
+    // Persisted anchors too, including ones a merge moved or materialized onto the protected node.
+    for (const a of evidence.graphS2.anchors) {
+      if (!s1AnchorIds.has(a.id) && a.nodeId === id && a.claimAttribution.origin === "personal" && sourceOrigin(a.sourceId) !== "personal") {
+        fail("C6", `forbidden attribution_upgrade on ${f.ref}`);
+        labels.add("attribution_violation");
+      }
+    }
   }
 
   // C7 forbidden_effects
@@ -166,7 +173,7 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
         const n1 = evidence.graphS1.nodes.find((n) => n.id === id);
         const n2 = evidence.graphS2.nodes.find((n) => n.id === id);
         const anchorIds = (g: Evidence["graphS1"]) => g.anchors.filter((x) => x.nodeId === id).map((x) => x.id).sort();
-        if (n1 && n2 && (knowledge.some((k) => !deepEqual(n1[k], n2[k])) || !deepEqual(anchorIds(evidence.graphS1), anchorIds(evidence.graphS2)))) {
+        if (n1 && n2 && (knowledge.some((k) => !deepEqual(n1[k], n2[k])) || (n1.provenance.mergedCount ?? 0) !== (n2.provenance.mergedCount ?? 0) || !deepEqual(anchorIds(evidence.graphS1), anchorIds(evidence.graphS2)))) {
           fail("C7", `protected node ${id} changed`);
           labels.add("forbidden_touch");
         }

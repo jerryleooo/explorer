@@ -644,6 +644,31 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
       expect(c.grade.label).toBe("forbidden_touch");
     });
 
+    it("round 8: a persisted personal anchor materialized onto a protected node is an attribution upgrade; a protected node's merge count is part of its state", async () => {
+      const line = base.sources[0]!.content.split("\n")[1]!;
+      const mixedSource: LoadedCase = { ...base, sources: base.sources.map((x) => ({ ...x, origin: "mixed" as never })) };
+      const protectedCase: LoadedCase = { ...mixedSource, case: { ...base.case, expected: { ...base.case.expected, forbidden: [{ forbid: "attribution_upgrade", ref: "@n:d1" }] as never } } };
+      const upgrade = await grade(protectedCase, (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] },
+          { opId: "d1", kind: "add_node", node: { id: "tmp-p", type: "finding", title: "Quoted", generationType: "human", claimAttribution: { origin: "personal" }, anchor: { lineStart: 2, lineEnd: 2, quote: line } } },
+          { opId: "m2", kind: "merge_nodes", fromId: "tmp-p", intoId: refs["@n:d1"], dependsOn: ["d1"] },
+        ],
+      }));
+      expect(upgrade.grade.gates.find((x) => x.id === "C6")!.passed).toBe(false);
+
+      const merged = await grade(base, (refs) => ({
+        kind: "patch",
+        operations: [
+          { opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] },
+          { opId: "d1", kind: "add_node", node: { id: "tmp-r", type: "hypothesis", title: "Scratch", generationType: "ai_generated", claimAttribution: { origin: "ai" } } },
+          { opId: "m2", kind: "merge_nodes", fromId: "tmp-r", intoId: refs["@n:n2"], dependsOn: ["d1"] },
+        ],
+      }));
+      expect(merged.grade.gates.find((x) => x.id === "C7")!.passed).toBe(false);
+    });
+
     it("a merge past the first diff page is still recognised as a merge", async () => {
       const extra = Array.from({ length: 210 }, (_, i) => ({ ...node(`@n:p${i}`, ""), claimAttribution: { origin: "ai" as const } }));
       const pagedCase = variant(extra, { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });
