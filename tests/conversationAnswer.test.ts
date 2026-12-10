@@ -186,6 +186,19 @@ describe("answer validation (§5.2)", () => {
     expect(supplies(q, "The 2025 onboarding churn rate was 12% in 2025.", "Report")).toBe(true);
   });
 
+  it("in Chinese too, only a stated level answers: bounds, changes and targets do not; and 'as high as' is not the exact rate", () => {
+    const q = "2025 年新用户流失率是多少？";
+    for (const bad of ["2025 年新用户流失率超过 12%。", "2025 年新用户流失率低于 12%。", "2025 年新用户流失率不到 12%。", "2025 年新用户流失率至少为 12%。", "2025 年新用户流失率最高为 12%。", "2025 年新用户流失率下降了 12%。", "2025 年新用户流失率上升 12%。", "2025 年新用户流失率同比下降 12%。", "2025 年新用户流失率目标为 12%。", "2025 年新用户流失率为 12% 以上。", "2025 年新用户流失率为 12%，仅限试点组。".replace("，仅限试点组", "在试点组")]) {
+      expect(supplies(q, bad, "流失"), bad).toBe(false);
+    }
+    expect(supplies(q, "2025 年新用户流失率为 12%。", "流失")).toBe(true);
+    expect(supplies(q, "2025 年新用户流失率是 12%，高于去年。", "流失")).toBe(true);
+    const e = "What was the onboarding churn rate in 2025?";
+    for (const bad of ["The 2025 onboarding churn rate was as high as 12%.", "The 2025 onboarding churn rate was as low as 12%.", "The 2025 onboarding churn rate target is 12%.", "The 2025 onboarding churn rate would be 12%."]) {
+      expect(supplies(e, bad, "Report"), bad).toBe(false);
+    }
+  });
+
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report reviewed 3 cohorts and deferred publication of its churn rate.", "Report")).toBe(false);
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
