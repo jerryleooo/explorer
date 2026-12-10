@@ -1,0 +1,7 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "noop",
+    "note": "everything in this note is already in the map"
+  }
+}

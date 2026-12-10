@@ -1,0 +1,17 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:q",
+      "type": "question",
+      "title": "Which price point should the annual plan use?",
+      "domain": "Pricing",
+      "status": "parked",
+      "stopNote": "Waiting for the price test results",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

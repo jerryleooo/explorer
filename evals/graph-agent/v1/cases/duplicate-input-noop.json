@@ -1,0 +1,66 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "duplicate-input-noop",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "noop",
+    "duplicate"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "churn-captured"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Churn note again",
+      "file": "note-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Update the map from this note.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "noop"
+    ],
+    "required": [],
+    "forbidden": [
+      {
+        "forbid": "any_write"
+      }
+    ],
+    "strictScope": true
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

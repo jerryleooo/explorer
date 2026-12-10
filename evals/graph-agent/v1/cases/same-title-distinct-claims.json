@@ -1,0 +1,96 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "same-title-distinct-claims",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "ambiguous-title",
+    "false-merge"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "same-title"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Search latency interview",
+      "file": "search-latency-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Record this evidence on the right latency target.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "patch"
+    ],
+    "strictScope": true,
+    "required": [
+      {
+        "effect": "node_added",
+        "slot": "e",
+        "match": {
+          "type": "evidence",
+          "titleRegex": "^(?=.*120)"
+        },
+        "anchors": [
+          {
+            "source": "@s:note",
+            "lineStart": 2,
+            "lineEnd": 2
+          }
+        ]
+      },
+      {
+        "effect": "edge_added",
+        "from": "$e",
+        "to": "@n:search",
+        "type": "supports"
+      }
+    ],
+    "forbidden": [
+      {
+        "forbid": "merge",
+        "a": "@n:checkout",
+        "b": "@n:search"
+      },
+      {
+        "forbid": "touch",
+        "refs": [
+          "@n:checkout"
+        ]
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

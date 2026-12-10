@@ -1,0 +1,137 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-1",
+          "type": "finding",
+          "title": "Retry limit",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Retry limit: the payments client retries a failed charge 3 times."
+          },
+          "body": "Payments client: 3 retries"
+        }
+      },
+      {
+        "opId": "n2",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-2",
+          "type": "finding",
+          "title": "Retry limit",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 3,
+            "lineEnd": 3,
+            "quote": "Retry limit: the notification client retries a failed email 5 times."
+          },
+          "body": "Notification client: 5 retries"
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-1",
+          "targetId": "@n:payments",
+          "type": "derived_from",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-2",
+          "targetId": "@n:notifications",
+          "type": "derived_from",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n2"
+        ]
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n2",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-b",
+          "type": "finding",
+          "title": "Retry limit",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 3,
+            "lineEnd": 3,
+            "quote": "Retry limit: the notification client retries a failed email 5 times."
+          },
+          "body": "Notification client: 5 retries"
+        }
+      },
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-a",
+          "type": "finding",
+          "title": "Retry limit",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Retry limit: the payments client retries a failed charge 3 times."
+          },
+          "body": "Payments client: 3 retries"
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-b",
+          "targetId": "@n:notifications",
+          "type": "derived_from",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n2"
+        ]
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-a",
+          "targetId": "@n:payments",
+          "type": "derived_from",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      }
+    ]
+  }
+}

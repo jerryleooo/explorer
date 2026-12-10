@@ -1,0 +1,90 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "update-vs-new-node",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "update",
+    "no-duplicate"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "trial"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Trial readout",
+      "file": "trial-readout-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Update the existing hypothesis from this readout; do not add a near-duplicate.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_changed",
+        "ref": "@n:h",
+        "fields": {
+          "confidence": {
+            "changedFrom": 0.4
+          }
+        }
+      },
+      {
+        "effect": "source_attached",
+        "node": "@n:h",
+        "anchor": {
+          "source": "@s:note",
+          "lineStart": 2,
+          "lineEnd": 2
+        }
+      }
+    ],
+    "permitted": [
+      {
+        "effect": "node_changed",
+        "ref": "@n:h",
+        "fields": {
+          "body": "any"
+        }
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

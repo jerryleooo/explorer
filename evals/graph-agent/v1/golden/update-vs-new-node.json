@@ -1,0 +1,54 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "update_node",
+        "nodeId": "@n:h",
+        "set": {
+          "confidence": 0.15
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:h",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "The 30-day trial cohort converted 9% better than the 14-day cohort, so the 14-day hypothesis looks unlikely."
+        },
+        "claimAttribution": {
+          "origin": "mixed"
+        }
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "update_node",
+        "nodeId": "@n:h",
+        "set": {
+          "confidence": 0.1,
+          "body": "The 30-day cohort converted better."
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "@n:h",
+        "sourceId": "@s:note",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "The 30-day trial cohort converted 9% better than the 14-day cohort, so the 14-day hypothesis looks unlikely."
+        },
+        "claimAttribution": {
+          "origin": "mixed"
+        }
+      }
+    ]
+  }
+}

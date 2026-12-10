@@ -1,0 +1,26 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:checkout",
+      "type": "hypothesis",
+      "title": "Latency target",
+      "body": "p95 under 300 ms for the payment step",
+      "domain": "Checkout",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    },
+    {
+      "ref": "@n:search",
+      "type": "hypothesis",
+      "title": "Latency target",
+      "body": "p95 under 120 ms for query results",
+      "domain": "Search",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    }
+  ],
+  "edges": []
+}

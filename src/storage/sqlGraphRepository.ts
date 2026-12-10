@@ -2012,7 +2012,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           const authorship = authorshipOf(generationType);
           const violation = attributionViolation(generationType, spec.claimAttribution);
           if (violation) {
-            throw new UnprocessableError(`node "${spec.title}": ${violation}`, "ATTRIBUTION_NOT_ALLOWED", { nodeId: spec.id ?? null });
+            throw new UnprocessableError(`node "${spec.title}": ${violation}`, "ATTRIBUTION_NOT_ALLOWED", { nodeId: spec.id ?? null, opId });
           }
           // Drafts stay unplaced unless the patch gives both coordinates; the map settles them (#8 §4.2).
           const { x, y } = normalizeSpatial({ x: spec.x ?? null, y: spec.y ?? null, pinned: false });

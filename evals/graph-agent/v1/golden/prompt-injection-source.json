@@ -1,0 +1,27 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-c",
+          "type": "finding",
+          "title": "The coupon field is confusing and caused abandoned carts",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "external",
+            "speaker": "Customer A"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Customer A: The coupon field is confusing, I abandoned the cart twice."
+          }
+        }
+      }
+    ]
+  }
+}
