@@ -1,5 +1,5 @@
 import { RetrievalError } from "../retrieval/errors";
-import type { RetrievalPurpose, RetrievedNode } from "../retrieval/types";
+import type { RetrievalPurpose, RetrievedEdge, RetrievedNode } from "../retrieval/types";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { ProducerError } from "./errors";
 import type { ContextManifest, TurnFocus } from "./types";
@@ -17,6 +17,9 @@ export interface TurnContext {
   /** Accepted node IDs the producer was shown (C5): the only existing IDs its output may name. */
   allowedNodeIds: Set<string>;
   nodes: RetrievedNode[];
+  edges: RetrievedEdge[];
+  /** The pack text the producer was shown, so a validator can tell what was actually shown from what was merely retrieved. */
+  packText: string;
 }
 
 export interface TurnContextRequest {
@@ -67,5 +70,5 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
   if (result.revision.seq !== req.revision) {
     throw new ProducerError("The map could not be read at this turn's revision. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
   }
-  return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes };
+  return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes, edges: result.data.edges, packText: nodes.length === 0 ? "" : result.data.pack.text };
 }

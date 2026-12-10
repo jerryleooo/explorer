@@ -48,6 +48,8 @@ export interface ContextManifest {
   omittedCount?: number;
   revisionServed?: number;
   traceId?: string;
+  /** Ask turns with `includeDrafts`: the draft snapshot the answer was validated against (§5.2). */
+  draftEvidence?: Array<{ proposalId: string; reviewSeq: number; opId: string; draftId: string; digest: string }>;
 }
 
 export interface SourceMeta {
@@ -167,7 +169,9 @@ export type AdmissionInput =
       /** The earlier occurrence this is a verbatim copy of (refinement carry-forward, structural conversion). */
       copyOf?: string;
     }
-  | { type: "notice"; messageKind: "unsupported" | "notice"; body: string; payload: Record<string, unknown> };
+  | { type: "notice"; messageKind: "unsupported" | "notice"; body: string; payload: Record<string, unknown> }
+  /** An ask turn's question: a user message with no source row (§5.1). */
+  | { type: "question"; body: string };
 
 /** P1 as the user saw it when refining; pinned to admission and again to completion (§7.2). */
 export interface RefinementSnapshot {

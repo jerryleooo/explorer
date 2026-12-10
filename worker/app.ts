@@ -12,6 +12,7 @@ import { ConversationError } from "../src/conversation/errors";
 import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
+import { AgentaabAnswerer, type AiAnswerer } from "../src/conversation/aiAnswerer";
 import { AgentaabPatchProducer } from "../src/conversation/aiPatcher";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
 import { conversationConfigFrom } from "../src/import/agentaabRuntime";
@@ -122,7 +123,7 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer } = {}) {
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer } = {}) {
 const app = new Hono<AppEnv>().basePath("/api");
 
 // Identity first: an unauthenticated request never reaches the database.
@@ -188,7 +189,8 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 
 app.get("/capabilities", (c) => {
   const aiPatch = options.ai !== undefined || conversationConfigFrom(c.env, "patch") !== null;
-  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiConversation: aiPatch });
+  const aiAnswer = options.answerer !== undefined || conversationConfigFrom(c.env, "answer") !== null;
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch });
 });
 
 app.get("/interchange/capabilities", (c) =>
@@ -424,7 +426,12 @@ function aiProducerFor(c: Context<AppEnv>): AiProducer | undefined {
   const config = conversationConfigFrom(c.env, "patch");
   return config ? new AgentaabPatchProducer(c.var.repo, config) : undefined;
 }
-const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: aiProducerFor(c) });
+function answererFor(c: Context<AppEnv>): AiAnswerer | undefined {
+  if (options.answerer) return options.answerer;
+  const config = conversationConfigFrom(c.env, "answer");
+  return config ? new AgentaabAnswerer(config) : undefined;
+}
+const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: aiProducerFor(c), answerer: answererFor(c) });
 
 app.get("/conversation", async (c) => {
   const beforeSeq = c.req.query("beforeSeq");

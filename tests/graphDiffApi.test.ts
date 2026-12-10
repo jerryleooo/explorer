@@ -250,7 +250,7 @@ describe("Graph Diff HTTP API (Hono + D1Shim)", () => {
 
   it("Direct editing: every hand edit with AI disabled is one attributed revision, and no-ops and layout are none", async () => {
     const { req, shim } = makeApiHarness();
-    expect((await req("GET", "/capabilities")).body).toEqual({ aiExtraction: false, aiPatch: false, aiConversation: false });
+    expect((await req("GET", "/capabilities")).body).toEqual({ aiExtraction: false, aiPatch: false, aiAnswer: false, aiConversation: false });
     const head = async () => (await req("GET", "/revisions/head")).body.seq as number;
 
     /** Runs one edit and returns the entries of the single revision it created. */

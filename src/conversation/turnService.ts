@@ -2,10 +2,16 @@ import { guessSourceKind } from "../domain/guessSourceKind";
 import type { ExtractorInfo, SourceKind, SourceOrigin } from "../domain/types";
 import { hashSourceContent } from "../import/extractionToPatch";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
+import type { AiAnswerer } from "./aiAnswerer";
+import { languageOf } from "./aiAnswerer";
+import { retrievalAnswerOutput, selectDraftSnapshot, buildEvidenceSet, draftContextText, validateAnswer, type DraftCandidate, type DraftEvidenceItem } from "./answerValidation";
+import { readTurnContext } from "./context";
 import { ConversationError, ProducerError } from "./errors";
 import { patchFromOutput, type ProducerOutput, type TurnSourceFacts } from "./patchFromOutput";
 import type { TurnSource } from "./repository";
 import { STRUCTURAL_INFO, StructuralPatcher } from "./structuralPatcher";
+
+const STRUCTURAL_ASK_INFO = { capabilityId: "retrieval-answer", capabilityVersion: "1" } as const;
 import { buildOutcomeMessage } from "./summary";
 import {
   MAX_AI_INPUT_CHARS,
@@ -68,10 +74,14 @@ export interface AiProducer {
 
 export interface TurnServiceOptions {
   ai?: AiProducer;
+  /** The `answer-from-graph` answerer. Without one an AI ask turn is refused; a structural ask never needs it. */
+  answerer?: AiAnswerer;
   timeoutMs?: number;
 }
 
 const URL_RE = /https?:\/\/\S+/i;
+/** A question is short by nature; this keeps the retrieval query and the model prompt bounded (§5.1). */
+export const MAX_QUESTION_CHARS = 4000;
 
 async function requestHash(body: SubmitTurnBody): Promise<string> {
   const { clientTurnId: _id, ...rest } = body;
@@ -87,6 +97,7 @@ async function requestHash(body: SubmitTurnBody): Promise<string> {
 export class TurnService {
   private readonly structural = new StructuralPatcher();
   private readonly ai?: AiProducer;
+  private readonly answerer?: AiAnswerer;
   private readonly timeoutMs: number;
 
   constructor(
@@ -94,6 +105,7 @@ export class TurnService {
     options: TurnServiceOptions = {},
   ) {
     this.ai = options.ai;
+    this.answerer = options.answerer;
     this.timeoutMs = options.timeoutMs ?? PRODUCER_TIMEOUT_MS;
   }
 
@@ -118,9 +130,11 @@ export class TurnService {
   async submit(body: SubmitTurnBody): Promise<SubmitResult> {
     const conv = this.repo.conversation;
     if (body.intent === "ask") {
-      throw new ConversationError("Asking questions about the map needs the graph context service, which is not available yet.", 422, "ASK_UNAVAILABLE");
+      this.checkAsk(body);
+    } else if (body.includeDrafts) {
+      throw new ConversationError("Only a question can include drafts.", 422, "INCLUDE_DRAFTS_ASK_ONLY");
     }
-    if (body.mode === "ai" && !this.ai) {
+    if (body.intent === "organize" && body.mode === "ai" && !this.ai) {
       throw new ConversationError("AI organizing is not configured. Send this as a structural turn, or configure the capability.", 422, "AI_NOT_CONFIGURED");
     }
     const hash = await requestHash(body);
@@ -164,6 +178,9 @@ export class TurnService {
       return { ...this.basePlan(body, requestHash, inputs), focus: turn.focus, conversion: { fromTurnId: turn.id } };
     }
 
+    if (body.intent === "ask") {
+      return { ...this.basePlan(body, requestHash, [{ type: "question", body: (body.text ?? "").trim() }]) };
+    }
     const fresh = this.inputsFrom(body);
     const inputs: AdmissionInput[] = [];
     let refinement: AdmissionPlan["refinement"];
@@ -213,6 +230,21 @@ export class TurnService {
       inputs.push({ type: "notice", messageKind: "unsupported", body: `Not read: ${name}${u.reason ? ` — ${u.reason}` : ""}`, payload: { code: "unsupported_file", name } });
     }
     return inputs;
+  }
+
+  /** An ask turn is one question, answered from the map; it never takes files, a refinement target or a conversion (§5.1). */
+  private checkAsk(body: SubmitTurnBody): void {
+    const question = (body.text ?? "").trim();
+    if (body.attachments?.length || body.unsupported?.length || body.refinesProposalId || body.copyFromTurnId) {
+      throw new ConversationError("A question takes text only.", 422, "UNSUPPORTED_COMBINATION");
+    }
+    if (!question) throw new ConversationError("Type a question first.", 422, "NOTHING_READABLE");
+    if (question.length > MAX_QUESTION_CHARS) {
+      throw new ConversationError("This question is over the size limit. Nothing was saved.", 413, "INPUT_TOO_LARGE", { items: [{ name: "(question)", reason: "too_long", limit: MAX_QUESTION_CHARS }] });
+    }
+    if (body.mode === "ai" && !this.answerer) {
+      throw new ConversationError("AI answers are not configured. Ask without AI to get matching items from your map, or configure the capability.", 422, "AI_NOT_CONFIGURED");
+    }
   }
 
   /** All-or-nothing bounds: one violation rejects the whole turn and writes nothing. */
@@ -267,13 +299,14 @@ export class TurnService {
     const invalid = /invalid patch|INVALID_PATCH/i.test(message);
     return {
       code: invalid ? "PATCH_INVALID" : "INTERNAL",
-      message: invalid ? message : "Something went wrong while organizing this input. Your input was kept; you can retry.",
+      message: invalid ? message : turn.intent === "ask" ? "Something went wrong while answering this question. Your question was kept; you can retry." : "Something went wrong while organizing this input. Your input was kept; you can retry.",
       retryable: !invalid,
       chargedPossibly: turn.mode === "ai",
     };
   }
 
   private async produce(turn: ConversationTurn): Promise<ConversationTurn> {
+    if (turn.intent === "ask") return this.answerTurn(turn);
     const conv = this.repo.conversation;
     const sources = await conv.listTurnSources(turn.id);
     if (sources.length === 0) throw new ConversationError("This turn has no readable input.", 422, "NOTHING_READABLE");
@@ -365,25 +398,128 @@ export class TurnService {
     return outcome.turn;
   }
 
-  private async runAi(turn: ConversationTurn, sources: TurnSource[], baseRevisionSeq: number): Promise<AiProduction> {
+  private runAi(turn: ConversationTurn, sources: TurnSource[], baseRevisionSeq: number): Promise<AiProduction> {
+    return this.withTimeout((signal) => this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal }), "The AI service did not answer in time. Your input was kept; you can retry.");
+  }
+
+  /** Runs one AI call under the turn's timeout; a late result is abandoned, never applied (§4.0). */
+  private async withTimeout<T>(call: (signal: AbortSignal) => Promise<T>, timeoutMessage: string): Promise<T> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new ProducerError("The AI service did not answer in time. Your input was kept; you can retry.", "timed_out", true, true));
+        reject(new ProducerError(timeoutMessage, "timed_out", true, true));
       }, this.timeoutMs);
     });
     try {
-      return await Promise.race([
-        this.ai!.produce({ sources, focus: turn.focus, baseRevisionSeq, refinesProposalId: turn.refinesProposalId, signal: controller.signal }),
-        timeout,
-      ]);
+      return await Promise.race([call(controller.signal), timeout]);
     } catch (err) {
       if (err instanceof ProducerError) throw err;
       throw new ProducerError(err instanceof Error ? err.message : "The AI service failed.", "runtime_unavailable", true, true);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
+  }
+
+  // ---------------------------------------------------------------- ask turns (§5)
+
+  /**
+   * One ask turn: pins the accepted head, reads #20 context (`qa`), takes the draft snapshot when asked, runs the answerer
+   * and validates the answer against what was actually served. No source, proposal or revision is written.
+   */
+  private async answerTurn(turn: ConversationTurn): Promise<ConversationTurn> {
+    const conv = this.repo.conversation;
+    const question = turn.messages.find((m) => m.role === "user" && m.kind === "text")?.body.trim() ?? "";
+    if (!question) throw new ConversationError("This turn has no question.", 422, "NOTHING_READABLE");
+    const ai = turn.mode === "ai";
+    if (ai && !this.answerer) throw new ProducerError("AI answers are not configured.", "AI_NOT_CONFIGURED", false, false);
+
+    const head = await this.repo.getHead();
+    await conv.recordTurnProgress(turn.id, turn.attempt, { baseRevisionSeq: head.seq, manifest: { retrieval: "not_used" }, producer: ai ? {} : STRUCTURAL_ASK_INFO });
+    const context = await readTurnContext(this.repo, { purpose: "qa", query: question, ...(turn.focus.nodeIds?.length || turn.focus.domain ? { focus: turn.focus } : {}), revision: head.seq });
+    const set = buildEvidenceSet(context.nodes, context.edges, context.packText);
+    const drafts = turn.includeDrafts ? await this.draftSnapshot(question, new Set(context.manifest.nodeIds ?? [])) : [];
+    const manifest = { ...context.manifest, ...(drafts.length ? { draftEvidence: drafts.map((d) => ({ proposalId: d.proposalId, reviewSeq: d.reviewSeq, opId: d.opId, draftId: d.draftId, digest: d.digest })) } : {}) };
+
+    let producer: Partial<ExtractorInfo> = ai ? {} : STRUCTURAL_ASK_INFO;
+    let output;
+    // With nothing on the map that could be cited there is nothing for a model to say; skip the call (and its cost).
+    const aiCalled = ai && (set.units.size > 0 || drafts.length > 0);
+    if (aiCalled) {
+      const result = await this.withTimeout(
+        (signal) =>
+          this.answerer!.answer({ question, graphContext: context.graphContext, draftContext: draftContextText(drafts), language: languageOf(question), signal }),
+        "The AI service did not answer in time. Your question was kept; you can retry.",
+      );
+      output = result.output;
+      producer = result.producer;
+    } else {
+      output = ai ? { coverage: "none" as const, segments: [], gaps: [] } : retrievalAnswerOutput(question, set, drafts, manifest.nodeIds ?? []);
+      if (ai) producer = { capabilityId: "none", capabilityVersion: "1" };
+    }
+
+    const answer = validateAnswer({ question, output, set, drafts, includeDrafts: turn.includeDrafts, answerer: ai ? "ai" : "retrieval" });
+    const text = answer.segments.map((seg) => ("quote" in seg ? seg.quote.text : seg.text)).join("\n");
+    const outcome = await conv.completeTurnWithAnswer({
+      turnId: turn.id,
+      attempt: turn.attempt,
+      baseSeq: head.seq,
+      producer,
+      manifest,
+      message: {
+        kind: "answer",
+        body: text,
+        payload: {
+          question,
+          includeDrafts: turn.includeDrafts,
+          answerer: answer.answerer,
+          label: answer.label,
+          coverage: answer.coverage,
+          segments: answer.segments,
+          conflicts: answer.conflicts,
+          report: answer.report,
+          capability: producer.capabilityId ?? "unknown",
+          aiCalled,
+          contextTruncated: manifest.truncated === true,
+        },
+      },
+    });
+    return outcome.turn;
+  }
+
+  /** Pending drafts that match the question or sit on an accepted claim it is about, as they stand now (§5.2). */
+  private async draftSnapshot(question: string, acceptedIds: ReadonlySet<string>): Promise<DraftEvidenceItem[]> {
+    const pending = (await this.repo.conversation.getThread({ limit: 1 })).pendingDrafts.slice(0, 30);
+    const candidates: DraftCandidate[] = [];
+    const related = new Set<string>();
+    for (const draft of pending) {
+      const view = await this.repo.getProposal(draft.proposalId).catch(() => null);
+      if (!view || view.proposal.status !== "open") continue;
+      // The review sequence is read before and after the content: a draft edited in between is skipped, never half-read.
+      const rows = await this.repo.draftRows(draft.proposalId);
+      const after = (await this.repo.conversation.getThread({ limit: 1 })).pendingDrafts.find((p) => p.proposalId === draft.proposalId);
+      if (!after || after.reviewSeq !== draft.reviewSeq) continue;
+      for (const edge of rows.edges.values()) {
+        if (acceptedIds.has(edge.sourceId) && rows.nodes.has(edge.targetId)) related.add(edge.targetId);
+        if (acceptedIds.has(edge.targetId) && rows.nodes.has(edge.sourceId)) related.add(edge.sourceId);
+      }
+      for (const op of view.operations) {
+        if ((op.status !== "pending" && op.status !== "conflict") || op.op.kind !== "add_node") continue;
+        const node = rows.nodes.get(op.op.nodeId);
+        if (!node) continue;
+        candidates.push({
+          proposalId: draft.proposalId,
+          reviewSeq: draft.reviewSeq,
+          opId: op.id,
+          draftId: node.id,
+          type: node.type,
+          title: node.title,
+          body: node.body,
+          claim: { origin: node.claimAttribution.origin, speaker: node.claimAttribution.speaker },
+        });
+      }
+    }
+    return selectDraftSnapshot(question, candidates, acceptedIds, related);
   }
 }
