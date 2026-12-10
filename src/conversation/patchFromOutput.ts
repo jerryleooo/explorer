@@ -8,6 +8,7 @@ import type {
   ExtractedMerge,
   ExtractedNode,
   GenerationType,
+  Level,
   MergeCandidate,
   NodeSourceAnchor,
   NodeStatus,
@@ -37,12 +38,40 @@ export interface ProducerEdge {
   generationType: GenerationType;
 }
 
-/** What any producer hands back: structural today, the AI capability once #20/#21 land (slices 4–5). */
+/** An operation on an existing accepted node (AI producers only; §4.3). */
+export type ProducerNodeOp =
+  | {
+      kind: "update_node";
+      nodeId: string;
+      set: { title?: string; body?: string; type?: ExplorationNode["type"]; confidence?: number | null };
+      reason: string;
+      /** Who the producer says expressed the revised claim; decides between an update and an attributed new claim. */
+      claimAttribution: ClaimAttribution;
+      /** Where the revised claim is grounded, used when the update becomes a new attributed claim. */
+      sourceId?: string;
+      anchor?: SourceAnchor | null;
+      generationType: GenerationType;
+    }
+  | { kind: "attach_source"; nodeId: string; sourceId: string; anchor: SourceAnchor | null; claimAttribution: ClaimAttribution; reason: string }
+  | { kind: "set_status"; nodeId: string; status: NodeStatus; stopNote: string | null; reason: string; claimAttribution: ClaimAttribution }
+  | { kind: "set_frontier"; nodeId: string; frontier: { nextAction: string | null; potential: Level | null; uncertainty: Level | null }; reason: string; claimAttribution: ClaimAttribution }
+  | { kind: "clear_frontier"; nodeId: string; reason: string; claimAttribution: ClaimAttribution };
+
+/** What any producer hands back: the structural importer, or the AI capability (slice 4). */
 export interface ProducerOutput {
   domain: string;
   nodes: ProducerNode[];
   edges: ProducerEdge[];
   mergeCandidates?: ExtractedMerge[];
+  /** Operations on existing nodes (update, attach, status, frontier). The structural producer never sets this. */
+  nodeOps?: ProducerNodeOp[];
+  /**
+   * Existing node IDs the producer was allowed to reference: the turn's context manifest (C5). When set, a node
+   * operation or edge endpoint naming an accepted node outside it is dropped, even if the node exists.
+   */
+  allowedNodeIds?: ReadonlySet<string>;
+  /** Notes the producer's own adapter raised while reading its output (a malformed operation it dropped, ...). */
+  notes?: ValidationNote[];
   /** Operations a producer asked for beyond additions; each is dropped with a note (§4.3). */
   otherOps?: Array<{ kind: string; nodeId?: string }>;
 }
@@ -123,6 +152,7 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
   const hashes = new Map<string, string>(base.sourceHashes);
   for (const s of ctx.sources.values()) hashes.set(s.id, s.hash);
 
+  notes.push(...(output.notes ?? []));
   for (const other of output.otherOps ?? []) {
     notes.push(
       OPS_NEVER_ALLOWED.has(other.kind)
@@ -130,6 +160,10 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
         : { code: "OP_NOT_SUPPORTED", message: `A "${other.kind}" operation is not supported in this mode; it was dropped.`, ...(other.nodeId ? { nodeId: other.nodeId } : {}) },
     );
   }
+
+  // C5: an existing node may be referenced only if the producer was shown it (when the producer declares its scope).
+  const allowed = (id: string): boolean => !output.allowedNodeIds || output.allowedNodeIds.has(id);
+  const acceptedById = new Map(base.graph.nodes.map((n) => [n.id, n]));
 
   const acceptedByTitle = new Map<string, ExplorationNode[]>();
   for (const n of base.graph.nodes) {
@@ -225,12 +259,128 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
     });
   });
 
+  // Operations on existing accepted nodes (AI producers). Each needs a node the producer was shown and that is still live.
+  const unusable = (op: ProducerNodeOp, index: number): ExplorationNode | null => {
+    const node = acceptedById.get(op.nodeId);
+    if (!node || !base.liveNodeIds.has(op.nodeId) || !allowed(op.nodeId)) {
+      notes.push({ code: "NODE_NOT_IN_CONTEXT", op: index, nodeId: op.nodeId, message: `A proposed ${op.kind.replace("_", " ")} was dropped: it names a claim that was not part of what the assistant was shown.` });
+      return null;
+    }
+    return node;
+  };
+  (output.nodeOps ?? []).forEach((op, index) => {
+    const node = unusable(op, index);
+    if (!node) return;
+    const title = node.title;
+    if (op.kind === "attach_source") {
+      const source = ctx.sources.get(op.sourceId);
+      if (!source) {
+        notes.push({ code: "ATTACH_DROPPED", op: index, nodeId: node.id, message: "A proposed evidence attachment was dropped: it cites a source that is not part of this turn." });
+        return;
+      }
+      const anchor = op.anchor ? resolveAnchor(op.anchor, sourceLines(source.content)) : null;
+      if (op.anchor && !anchor) notes.push({ code: "ANCHOR_UNRESOLVED", op: index, nodeId: node.id, message: `The quote for the evidence on "${title}" could not be found in ${source.name}; it was attached without a line reference.` });
+      const attribution = sanitizeClaimAttribution(op.claimAttribution, "ai_extracted");
+      if (evidencePresent(node, base.anchors, hashes, { hash: source.hash, anchor, attribution })) {
+        notes.push({ code: "ALREADY_ACCEPTED", op: index, nodeId: node.id, message: `"${title}" already has this evidence.` });
+        return;
+      }
+      operations.push({ opId: ctx.newId(), kind: "attach_source", nodeId: node.id, sourceId: source.id, anchor, claimAttribution: attribution });
+      return;
+    }
+    const producing = sanitizeClaimAttribution(op.claimAttribution, "ai_extracted");
+    const sameVoice = node.claimAttribution.origin !== "personal" || sameAttribution(node.claimAttribution, producing);
+    if (op.kind === "update_node") {
+      const set: Partial<Pick<ExplorationNode, "title" | "body" | "type" | "confidence">> = {};
+      const expect: Partial<Pick<ExplorationNode, "title" | "body" | "type" | "confidence">> = {};
+      for (const key of ["title", "body", "type", "confidence"] as const) {
+        const next = op.set[key];
+        if (next === undefined || (key === "title" && !String(next).trim())) continue;
+        if ((node[key] ?? null) === (next ?? null)) continue;
+        (set as Record<string, unknown>)[key] = typeof next === "string" ? next.trim() : next;
+        (expect as Record<string, unknown>)[key] = node[key];
+      }
+      if (Object.keys(set).length === 0) {
+        notes.push({ code: "ALREADY_CURRENT", op: index, nodeId: node.id, message: `"${title}" already says this; no update was proposed.` });
+        return;
+      }
+      if (!sameVoice || !sameAttribution(node.claimAttribution, producing)) {
+        // §4.3: never overwrite another perspective. The revision becomes its own attributed claim, linked to the original.
+        const source = op.sourceId ? ctx.sources.get(op.sourceId) : undefined;
+        if (!source) {
+          notes.push({ code: "UPDATE_DROPPED", op: index, nodeId: node.id, message: `A proposed change to "${title}" was dropped: it came from a different voice and has no source to attribute it to.` });
+          return;
+        }
+        const anchor = op.anchor ? resolveAnchor(op.anchor, sourceLines(source.content)) : null;
+        const nodeId = ctx.newId();
+        const opId = ctx.newId();
+        draftOpByNodeId.set(nodeId, opId);
+        operations.push({
+          opId,
+          kind: "add_node",
+          node: {
+            id: nodeId,
+            sourceId: source.id,
+            type: set.type ?? node.type,
+            title: set.title ?? node.title,
+            body: set.body ?? node.body,
+            domain: ctx.domain,
+            confidence: set.confidence ?? node.confidence,
+            generationType: op.generationType,
+            anchor,
+            claimAttribution: producing,
+            frontier: null,
+          },
+        });
+        operations.push({ opId: ctx.newId(), kind: "add_edge", edge: { id: ctx.newId(), sourceId: nodeId, targetId: node.id, type: "contradicts", generationType: op.generationType }, dependsOn: [opId] });
+        notes.push({ code: "UPDATE_REWRITTEN", op: index, nodeId: node.id, message: `"${title}" was expressed by someone else, so the change is proposed as a separate attributed claim linked to it instead of an edit.` });
+        return;
+      }
+      operations.push({ opId: ctx.newId(), kind: "update_node", nodeId: node.id, set, expect });
+      return;
+    }
+    if (!sameVoice) {
+      notes.push({ code: "TRANSITION_NOT_ALLOWED", op: index, nodeId: node.id, message: `A proposed ${op.kind.replace("_", " ")} on your own claim "${title}" was dropped: it did not come from you.` });
+      return;
+    }
+    if (op.kind === "set_status") {
+      if (node.status === op.status && (node.stopNote ?? null) === (op.stopNote ?? null)) {
+        notes.push({ code: "ALREADY_CURRENT", op: index, nodeId: node.id, message: `"${title}" is already ${op.status}.` });
+        return;
+      }
+      operations.push({ opId: ctx.newId(), kind: "set_status", nodeId: node.id, status: op.status, stopNote: op.stopNote, expect: { status: node.status } });
+      return;
+    }
+    if (op.kind === "clear_frontier") {
+      if (!node.frontier) {
+        notes.push({ code: "ALREADY_CURRENT", op: index, nodeId: node.id, message: `"${title}" has no frontier to clear.` });
+        return;
+      }
+      const f = node.frontier;
+      operations.push({ opId: ctx.newId(), kind: "clear_frontier", nodeId: node.id, expect: { potential: f.potential, uncertainty: f.uncertainty, nextAction: f.nextAction, blockedBy: f.blockedBy, reopenCondition: f.reopenCondition } });
+      return;
+    }
+    const f = node.frontier;
+    const set = { potential: op.frontier.potential, uncertainty: op.frontier.uncertainty, nextAction: op.frontier.nextAction, blockedBy: f?.blockedBy ?? null, reopenCondition: f?.reopenCondition ?? null };
+    if (f && f.potential === set.potential && f.uncertainty === set.uncertainty && f.nextAction === set.nextAction) {
+      notes.push({ code: "ALREADY_CURRENT", op: index, nodeId: node.id, message: `"${title}" already has this frontier.` });
+      return;
+    }
+    operations.push({
+      opId: ctx.newId(),
+      kind: "set_frontier",
+      nodeId: node.id,
+      set,
+      expect: f ? { potential: f.potential, uncertainty: f.uncertainty, nextAction: f.nextAction, blockedBy: f.blockedBy, reopenCondition: f.reopenCondition } : null,
+    });
+  });
+
   // Edges: endpoints are temp keys of this output or existing accepted nodes; anything already present is dropped.
   const plannedEdges = new Set(base.graph.edges.map(edgeKey));
   const carriedEdgeByKey = new Map<string, ExplorationEdge>();
   for (const e of ctx.carry?.edges.values() ?? []) carriedEdgeByKey.set(edgeKey(e), e);
   output.edges.forEach((raw, index) => {
-    const resolve = (ref: string): string | null => keyToNodeId.get(ref) ?? (base.liveNodeIds.has(ref) ? ref : null);
+    const resolve = (ref: string): string | null => keyToNodeId.get(ref) ?? (base.liveNodeIds.has(ref) && allowed(ref) ? ref : null);
     const sourceId = resolve(raw.source);
     const targetId = resolve(raw.target);
     if (!sourceId || !targetId || sourceId === targetId || !EDGE_TYPES.includes(raw.type)) {
