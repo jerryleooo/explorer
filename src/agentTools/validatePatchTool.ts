@@ -1,7 +1,402 @@
+import { applyPatch, validatePatch } from "../domain/patch";
+import { materializePatchInputs } from "../domain/patchAdmission";
+import { UnprocessableError, type NewPatchOpInput } from "../domain/repository";
+import type { ExplorationEdge, ExplorationNode, Graph, NodeSourceAnchor } from "../domain/types";
+import { quoteOfLines, sanitizeClaimAttribution } from "../import/extraction";
+import { RetrievalError } from "../retrieval/errors";
+import { AnchorWindows, NodeStates, Round } from "../retrieval/reader";
+import { Session, type Planned } from "../retrieval/session";
+import { LINES_PER_BLOCK, splitLines } from "../retrieval/sourceLines";
+import { ACCEPTED_EDGE, anchorFromRow, anchorsByIds, edgeFromRow, idChunk, inducedBlock, INDUCED_BLOCK, sourceLineBlocks, sourceSpan } from "../retrieval/statements";
+import { DEFAULT_LIMITS, type EvidenceRef } from "../retrieval/types";
 import type { SqlDatabase } from "../storage/sql";
-import { ToolError } from "./errors";
+import { chunkArray, extractorProvenance } from "../storage/sqlHelpers";
+import { parsePatchOpInput } from "../../worker/validation";
+import { canonicalJson, sha256Hex } from "./canonical";
+import { parseToolInput } from "./schemas";
 import type { ToolGrant } from "./types";
 
-export async function runValidatePatch(_db: SqlDatabase, _grant: ToolGrant, _args: unknown, _opts: { toolCallId: string | null; deadlineMs: number; now: () => Date; log?: (l: Record<string, unknown>) => void }): Promise<unknown> {
-  throw new ToolError("TOOL_NOT_AVAILABLE", "graph_validate_patch lands in slice 2");
+export const VALIDATOR = { contract: "explorer-patch/v1" as const, version: "1" };
+export const NOTICE = "Structural validation only. Not an approval, not a commit, not a statement that the content is true.";
+const CANDIDATE_SOURCE = "src_candidate";
+const LIMITS = { incidentEdgesPerOp: 500, nodes: 1_000, edges: 2_000, anchors: 400, sources: 50, sourceBytes: 1024 * 1024, anchorLines: 200 };
+
+type Status = "valid" | "invalid" | "stale" | "unavailable";
+interface Diagnostic { code: string; opId: string | null; path: string | null; message: string; repairable: boolean }
+type Drift = { type: string; id: string };
+
+const diag = (code: string, opId: string | null, path: string | null, message: string, repairable = true): Diagnostic => ({ code, opId, path, message: message.replace(/"[^"]*"/g, '"…"').slice(0, 300), repairable });
+
+class Unavailable extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
+function edgesByIds(ws: string, ids: string[]): Planned[] {
+  return chunkArray(ids, idChunk(1)).map((chunk) => ({ label: "edges_by_id", sql: `SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND id IN (${marks(chunk.length)})`, params: [ws, ...chunk], reserve: chunk.length }));
+}
+function incident(ws: string, nodeId: string, dir: "out" | "in", limit: number): Planned {
+  const col = dir === "out" ? "source_node_id" : "target_node_id";
+  // `ORDER BY type, id` follows idx_edges_acc_{src,tgt}_type, so a hub's window stops early instead of sorting every edge.
+  return { label: `incident_${dir}`, sql: `SELECT * FROM edges WHERE ${ACCEPTED_EDGE} AND ${col} = ? ORDER BY type, id LIMIT ?`, params: [ws, nodeId, limit], reserve: limit };
+}
+
+interface Plan {
+  nodeIds: Set<string>;
+  edgeIds: Set<string>;
+  removed: Set<string>;
+  merged: Set<string>;
+}
+
+function planOf(ops: readonly NewPatchOpInput[]): Plan {
+  const p: Plan = { nodeIds: new Set(), edgeIds: new Set(), removed: new Set(), merged: new Set() };
+  for (const op of ops) {
+    switch (op.kind) {
+      case "add_node":
+        if (op.possibleDuplicateOf) p.nodeIds.add(op.possibleDuplicateOf.nodeId);
+        break;
+      case "add_edge":
+        p.nodeIds.add(op.edge.sourceId);
+        p.nodeIds.add(op.edge.targetId);
+        break;
+      case "update_edge":
+      case "remove_edge":
+        p.edgeIds.add(op.edgeId);
+        break;
+      case "merge_nodes":
+        p.nodeIds.add(op.fromId);
+        p.nodeIds.add(op.intoId);
+        p.merged.add(op.fromId);
+        p.merged.add(op.intoId);
+        break;
+      case "remove_node":
+        p.nodeIds.add(op.nodeId);
+        p.removed.add(op.nodeId);
+        break;
+      default:
+        p.nodeIds.add(op.nodeId);
+    }
+  }
+  return p;
+}
+
+interface Closure {
+  graph: Graph;
+  anchors: NodeSourceAnchor[];
+  touched: { nodes: Set<string>; edges: Set<string>; anchorNodes: Set<string> };
+  proven: Set<string>;
+  untriedRefs: number[];
+}
+
+/** Bounded read of exactly what #6's validator needs, at r, with #20's overlay reads (§5.5 step 2). */
+async function loadClosure(session: Session, plan: Plan, refs: readonly EvidenceRef[]): Promise<Closure> {
+  const ws = session.ws;
+  const states = new NodeStates(session);
+  const edgeStates = new Map<string, ExplorationEdge | null>();
+  const edgeDelta = new Map(session.deltaOf("edge").map((c) => [c.entityId, c] as const));
+  const refAnchors = new Map<string, NodeSourceAnchor | null>();
+  const anchorRead = new Set<string>();
+  const windows = new AnchorWindows(session);
+  const incidentNodes = [...new Set([...plan.removed, ...plan.merged])];
+  const anchorNodes = new Set([...plan.removed, ...[...plan.merged].filter((id) => id !== undefined)]);
+
+  const round1 = new Round();
+  states.want(round1, [...plan.nodeIds, ...refs.map((r) => r.nodeId)]);
+  for (const stmt of edgesByIds(ws, [...plan.edgeIds])) {
+    const ids = stmt.params.slice(1) as string[];
+    round1.add(stmt, (rows) => {
+      if (!rows) return;
+      const live = new Map(rows.map((r) => edgeFromRow(r)).map((e) => [e.id, e] as const));
+      for (const id of ids) edgeStates.set(id, session.stateOf<ExplorationEdge>("edge", id, live.get(id) ?? null));
+    });
+  }
+  const live = new Map<string, ExplorationEdge[]>();
+  for (const nodeId of incidentNodes) {
+    for (const dir of ["out", "in"] as const) {
+      round1.add(incident(ws, nodeId, dir, LIMITS.incidentEdgesPerOp + 1), (rows) => {
+        if (!rows) return;
+        const list = rows.map((r) => edgeFromRow(r));
+        if (list.length > LIMITS.incidentEdgesPerOp) throw new Unavailable("LIMIT_EXCEEDED", `node ${nodeId} has more than ${LIMITS.incidentEdgesPerOp} incident edges`);
+        live.set(`${nodeId}|${dir}`, list);
+      });
+    }
+  }
+  for (const nodeId of anchorNodes) windows.want(round1, nodeId, LIMITS.anchors / 2);
+  const refAnchorIds = [...new Set(refs.flatMap((r) => (r.anchorId ? [r.anchorId] : [])))];
+  for (const stmt of anchorsByIds(ws, refAnchorIds)) {
+    const ids = stmt.params.slice(1) as string[];
+    round1.add(stmt, (rows) => {
+      if (!rows) return;
+      const found = new Map(rows.map((r) => anchorFromRow(r)).map((a) => [a.id, a] as const));
+      for (const id of ids) {
+        refAnchors.set(id, session.stateOf<NodeSourceAnchor>("anchor", id, found.get(id) ?? null));
+        anchorRead.add(id);
+      }
+    });
+  }
+  await round1.run(session);
+
+  // Incident edges at r: live rows the delta did not touch, plus the delta's `before` states (§6.2 cutoff rule).
+  const edges = new Map<string, ExplorationEdge>();
+  for (const [id, e] of edgeStates) if (e) edges.set(id, e);
+  for (const nodeId of incidentNodes) {
+    for (const dir of ["out", "in"] as const) {
+      for (const e of live.get(`${nodeId}|${dir}`) ?? []) if (!edgeDelta.has(e.id)) edges.set(e.id, e);
+    }
+    for (const c of edgeDelta.values()) {
+      const before = c.before as ExplorationEdge | null;
+      if (before && (before.sourceId === nodeId || before.targetId === nodeId)) edges.set(before.id, before);
+    }
+  }
+  const anchors: NodeSourceAnchor[] = [];
+  for (const nodeId of anchorNodes) {
+    const w = windows.result.get(nodeId);
+    if (w && !w.exact) throw new Unavailable("LIMIT_EXCEEDED", `node ${nodeId} has too many anchors`);
+    anchors.push(...(w?.items ?? []));
+  }
+
+  // Round 2: the other endpoints, and the edges among the nodes the patch names (duplicate checks).
+  const round2 = new Round();
+  const endpoints = [...edges.values()].flatMap((e) => [e.sourceId, e.targetId]);
+  states.want(round2, endpoints);
+  await round2.run(session);
+  const direct = [...plan.nodeIds].filter((id) => states.get(id));
+  const induced = new Map<string, ExplorationEdge>();
+  const round3 = new Round();
+  const chunks = chunkArray(direct, INDUCED_BLOCK);
+  if (chunks.length * chunks.length > 16) throw new Unavailable("LIMIT_EXCEEDED", "the patch names too many nodes for the duplicate-edge check");
+  for (const s of chunks) {
+    for (const t of chunks) {
+      round3.add(inducedBlock(ws, s, t, LIMITS.edges + 1), (rows) => {
+        if (!rows) return;
+        if (rows.length > LIMITS.edges) throw new Unavailable("LIMIT_EXCEEDED", "too many edges among the referenced nodes");
+        for (const r of rows) {
+          const e = edgeFromRow(r);
+          if (!edgeDelta.has(e.id)) induced.set(e.id, e);
+        }
+      });
+    }
+  }
+  await round3.run(session);
+  const set = new Set(direct);
+  for (const e of induced.values()) edges.set(e.id, e);
+  for (const c of edgeDelta.values()) {
+    const before = c.before as ExplorationEdge | null;
+    if (before && set.has(before.sourceId) && set.has(before.targetId)) edges.set(before.id, before);
+  }
+
+  const nodes = [...states.states.values()].filter((n): n is ExplorationNode => n !== null).filter((n) => plan.nodeIds.has(n.id) || endpoints.includes(n.id));
+  if (nodes.length > LIMITS.nodes) throw new Unavailable("LIMIT_EXCEEDED", "closure node limit");
+  if (edges.size > LIMITS.edges) throw new Unavailable("LIMIT_EXCEEDED", "closure edge limit");
+  if (anchors.length > LIMITS.anchors) throw new Unavailable("LIMIT_EXCEEDED", "closure anchor limit");
+
+  // Evidence refs (§5.5): resolved from the association visible at r, never from source bytes.
+  const proven = new Set<string>();
+  const untriedRefs: number[] = [];
+  refs.forEach((ref, i) => {
+    if (states.unknown.has(ref.nodeId) || (ref.anchorId && !anchorRead.has(ref.anchorId))) return void untriedRefs.push(i);
+    const node = states.get(ref.nodeId);
+    if (!node) return;
+    if (ref.anchorId) {
+      const a = refAnchors.get(ref.anchorId);
+      if (a && a.nodeId === ref.nodeId && a.sourceId === ref.sourceId && a.anchor) proven.add(ref.sourceId);
+    } else if (node.provenance.sourceId === ref.sourceId && node.provenance.anchor) proven.add(ref.sourceId);
+  });
+
+  const touchedEdges = new Set([...plan.edgeIds, ...[...edges.keys()]]);
+  return { graph: { nodes, edges: [...edges.values()] }, anchors, touched: { nodes: new Set([...plan.nodeIds]), edges: touchedEdges, anchorNodes }, proven, untriedRefs };
+}
+
+/** Exact anchor check (§5.5 step 4): lines and quote of every cited span on an authorized source, in UTF-8 bytes. */
+async function checkAnchors(session: Session, items: Array<{ opId: string; sourceId: string; lineStart: number; lineEnd: number; quote: string }>): Promise<Diagnostic[]> {
+  const out: Diagnostic[] = [];
+  const todo: typeof items = [];
+  for (const it of items) {
+    const n = it.lineEnd - it.lineStart + 1;
+    if (!Number.isInteger(it.lineStart) || !Number.isInteger(it.lineEnd) || it.lineStart < 1 || it.lineEnd < it.lineStart || n > LIMITS.anchorLines) out.push(diag("ANCHOR_OUT_OF_RANGE", it.opId, "anchor", "anchor lines are out of range or span more than 200 lines"));
+    else todo.push(it);
+  }
+  if (new Set(todo.map((t) => t.sourceId)).size > LIMITS.sources) throw new Unavailable("LIMIT_EXCEEDED", "too many sources to check");
+  const ws = session.ws;
+  const spans = new Map<(typeof todo)[number], { from: number; to: number; b0: number } | null>();
+  const a = new Round();
+  for (const it of todo) {
+    const b0 = Math.floor((it.lineStart - 1) / LINES_PER_BLOCK);
+    const b1 = Math.floor((it.lineEnd - 1) / LINES_PER_BLOCK);
+    a.add(sourceLineBlocks(ws, it.sourceId, b0, b1 + 1), (rows) => {
+      if (!rows) return;
+      const offsets = new Map(rows.map((r) => [(r as { block: number }).block, (r as { byte_offset: number }).byte_offset]));
+      const from = offsets.get(b0);
+      const top = Math.max(...offsets.keys(), -1);
+      const to = offsets.get(b1 + 1) ?? (top >= b0 ? offsets.get(top) : undefined);
+      spans.set(it, from === undefined || to === undefined ? null : { from, to, b0 });
+    });
+  }
+  await a.run(session);
+  const b = new Round();
+  const text = new Map<(typeof todo)[number], string | null>();
+  for (const it of todo) {
+    const sp = spans.get(it);
+    if (!sp || sp.to <= sp.from) {
+      if (!spans.has(it)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
+      out.push(diag("ANCHOR_OUT_OF_RANGE", it.opId, "anchor", "anchor lines are outside the source"));
+      continue;
+    }
+    b.add(sourceSpan(ws, it.sourceId, sp.from, sp.to - sp.from), (rows) => {
+      if (!rows) return;
+      const chunk = (rows[0] as { chunk: unknown } | undefined)?.chunk;
+      const bytes = chunk instanceof Uint8Array ? chunk : chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : typeof chunk === "string" ? new TextEncoder().encode(chunk) : null;
+      try {
+        text.set(it, bytes ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) : null);
+      } catch {
+        text.set(it, null);
+      }
+    });
+  }
+  if (b.size) await b.run(session);
+  for (const it of todo) {
+    const sp = spans.get(it);
+    if (!sp || sp.to <= sp.from) continue;
+    if (!text.has(it)) throw new Unavailable("LIMIT_EXCEEDED", "source reads were skipped by the work caps");
+    const body = text.get(it);
+    const count = it.lineEnd - it.lineStart + 1;
+    const skip = it.lineStart - (sp.b0 * LINES_PER_BLOCK + 1);
+    const lines = body === null || body === undefined ? [] : splitLines(body).slice(skip, skip + count);
+    if (body !== null && body !== undefined && lines.length < count) out.push(diag("ANCHOR_OUT_OF_RANGE", it.opId, "anchor", "anchor lines are outside the source"));
+    else if (body === null || body === undefined || quoteOfLines(lines) !== it.quote) out.push(diag("ANCHOR_QUOTE_MISMATCH", it.opId, "anchor.quote", "the quote is not the text of the cited lines"));
+  }
+  return out;
+}
+
+export async function runValidatePatch(
+  db: SqlDatabase,
+  grant: ToolGrant,
+  args: unknown,
+  opts: { toolCallId: string | null; deadlineMs: number; now: () => Date; log?: (l: Record<string, unknown>) => void },
+) {
+  const input = parseToolInput("graph_validate_patch", args);
+  if (input.revision && (input.revision.seq !== grant.revision.seq || input.revision.revisionId !== grant.revision.revisionId)) {
+    const { ToolError } = await import("./errors");
+    throw new ToolError("REVISION_NOT_GRANTED");
+  }
+  const baseRevision = { seq: grant.revision.seq, revisionId: grant.revision.revisionId };
+  const producingClaimOrigin = grant.producingClaimOrigin;
+
+  // Schema and normalization: the parser `POST /api/patches` uses. Failures are diagnostics, not exceptions.
+  const diagnostics: Diagnostic[] = [];
+  const ops: NewPatchOpInput[] = [];
+  input.operations.forEach((raw, i) => {
+    try {
+      const op = parsePatchOpInput(raw);
+      if (op.kind === "attach_source" && !op.sourceId) diagnostics.push(diag("INVALID_ARGS", op.opId ?? null, `operations[${i}].sourceId`, "attach_source requires an explicit sourceId"));
+      ops.push(op);
+    } catch (err) {
+      diagnostics.push(diag("SCHEMA_INVALID", null, `operations[${i}]`, err instanceof Error ? err.message : "invalid operation"));
+    }
+  });
+  const byKind: Record<string, number> = {};
+  for (const op of ops) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
+  const candidateDigest = "sha256:" + (await sha256Hex(canonicalJson({ contract: VALIDATOR.contract, baseRevision, producingClaimOrigin, operations: ops })));
+  const base = { candidateDigest, baseRevision, counts: { operations: input.operations.length, byKind }, validator: VALIDATOR, notice: NOTICE };
+  const finish = (status: Status, head: { seq: number; drift: Drift[] }, d: Diagnostic[]) => ({ status, ...base, head, diagnostics: d.slice(0, 100) });
+  if (diagnostics.length) return finish("invalid", { seq: baseRevision.seq, drift: [] }, diagnostics);
+
+  const session = new Session(
+    db,
+    { workspaceId: grant.workspaceId, principal: { kind: "agent_grant", id: grant.principalId }, pinnedRevision: baseRevision },
+    { ...DEFAULT_LIMITS, deadlineMs: opts.deadlineMs, maxSourceBytes: LIMITS.sourceBytes },
+    { seq: baseRevision.seq, revisionId: baseRevision.revisionId, fromCursor: false },
+    { useIndex: false, now: () => Date.now(), queryId: opts.toolCallId ?? "validate" },
+  );
+  const unavailable = (code: string, message: string) => finish("unavailable", { seq: Math.max(session.head, baseRevision.seq), drift: [] }, [diag(code, null, null, message, false)]);
+  try {
+    const plan = planOf(ops);
+    const closure = await loadClosure(session, plan, input.sourceRefs ?? []);
+    if (closure.untriedRefs.length || session.partial.size) {
+      return finish("unavailable", { seq: session.head, drift: [] }, [diag("LIMIT_EXCEEDED", null, "sourceRefs", `evidence refs not resolved (work cap): ${closure.untriedRefs.join(", ") || "closure"}`, false)]);
+    }
+    const authorized = new Set([...closure.proven, ...grant.turnSourceIds]);
+
+    let counter = 0;
+    let materialized;
+    try {
+      materialized = materializePatchInputs(ops, {
+        acceptedNodes: new Map(closure.graph.nodes.map((n) => [n.id, n])),
+        acceptedEdges: closure.graph.edges,
+        newId: () => `tmp_${++counter}`,
+        ts: opts.now().toISOString(),
+        proposalId: "tool_candidate",
+        sourceId: CANDIDATE_SOURCE,
+        domain: "",
+        extractorProvenance: extractorProvenance({ capabilityId: "typed-patch", capabilityVersion: "1" }),
+        sessionId: null,
+        sanitizeClaimAttribution,
+      });
+    } catch (err) {
+      if (err instanceof UnprocessableError) return finish("invalid", { seq: session.head, drift: [] }, [diag(err.code ?? "INVALID_PATCH", null, null, err.message)]);
+      throw err;
+    }
+    const offset = materialized.operations.length - ops.length;
+    const opIdOf = (i: number) => materialized.operations[offset + i]!.id;
+
+    const validation = validatePatch(materialized.operations, closure.graph, materialized.draftNodes, materialized.draftEdges, {
+      validSourceIds: new Set([...authorized, CANDIDATE_SOURCE]),
+      producingClaimOrigin,
+      producingSpeaker: null,
+    });
+    const unauthorizedOps = new Set<string>();
+    const anchorItems: Array<{ opId: string; sourceId: string; lineStart: number; lineEnd: number; quote: string }> = [];
+    ops.forEach((op, i) => {
+      const sourceId = op.kind === "attach_source" ? op.sourceId : op.kind === "add_node" ? op.node.sourceId : undefined;
+      if (!sourceId) return;
+      if (!authorized.has(sourceId)) {
+        unauthorizedOps.add(opIdOf(i));
+        // The same code and message whether the source is draft-only, foreign, newer than r or unknown: no existence leak.
+        diagnostics.push(diag("SOURCE_NOT_FOUND", opIdOf(i), "sourceId", "the source is not authorized for this grant"));
+        return;
+      }
+      const anchor = op.kind === "attach_source" ? op.anchor : op.kind === "add_node" ? op.node.anchor : null;
+      if (anchor) anchorItems.push({ opId: opIdOf(i), sourceId, lineStart: anchor.lineStart, lineEnd: anchor.lineEnd, quote: anchor.quote });
+    });
+    for (const e of validation.errors) {
+      if (e.code === "DANGLING_REFERENCE" && unauthorizedOps.has(e.opId) && e.message.startsWith("source ")) continue;
+      diagnostics.push(diag(e.code, e.opId, e.field ?? null, e.message));
+    }
+    if (validation.valid) {
+      const effect = applyPatch(closure.graph, materialized.operations, materialized.draftNodes, materialized.draftEdges, {
+        ts: opts.now().toISOString(),
+        revisionId: "",
+        revisionSeq: baseRevision.seq + 1,
+        newId: () => "",
+        anchors: closure.anchors,
+      });
+      for (const v of effect.violations) diagnostics.push(diag(v.code, v.opId, v.field ?? null, v.message));
+    }
+    if (anchorItems.length) diagnostics.push(...(await checkAnchors(session, anchorItems)));
+    if (session.partial.size) return unavailable("LIMIT_EXCEEDED", "a read was skipped by the work caps");
+
+    // Head drift: changes after r to anything the patch reads or writes (#20 delta rule).
+    const drift = new Map<string, Drift>();
+    const t = closure.touched;
+    for (const c of session.changes) {
+      if (c.seq <= baseRevision.seq) continue;
+      const side = [c.before, c.after] as Array<{ nodeId?: string; sourceId?: string; targetId?: string } | null>;
+      const hit =
+        ((c.entityType === "node" || c.entityType === "frontier") && t.nodes.has(c.entityId)) ||
+        (c.entityType === "edge" && (t.edges.has(c.entityId) || side.some((s) => s && ((s.sourceId && plan.removed.has(s.sourceId)) || (s.targetId && plan.removed.has(s.targetId)) || (s.sourceId && plan.merged.has(s.sourceId)) || (s.targetId && plan.merged.has(s.targetId)))))) ||
+        (c.entityType === "anchor" && side.some((s) => s?.nodeId && t.anchorNodes.has(s.nodeId)));
+      if (hit) drift.set(`${c.entityType}|${c.entityId}`, { type: c.entityType === "frontier" ? "node" : c.entityType, id: c.entityId });
+    }
+    const driftList = [...drift.values()].sort((a, b) => (a.type + a.id < b.type + b.id ? -1 : 1));
+    const status: Status = diagnostics.length ? "invalid" : driftList.length ? "stale" : "valid";
+    opts.log?.({ op: "validate_patch", status, diagnostics: diagnostics.length, statements: session.statements });
+    return finish(status, { seq: session.head, drift: driftList }, diagnostics);
+  } catch (err) {
+    if (err instanceof Unavailable) return unavailable(err.code, err.message);
+    if (err instanceof RetrievalError && err.code === "HISTORICAL_DELTA_TOO_LARGE") return unavailable("LIMIT_EXCEEDED", "the pinned revision is too far behind head to validate");
+    if (err instanceof RetrievalError && (err.code === "REVISION_NOT_FOUND" || err.code === "REVISION_HISTORY_UNINITIALIZED")) return unavailable("REVISION_UNAVAILABLE", "the pinned revision can no longer be served");
+    throw err;
+  }
 }

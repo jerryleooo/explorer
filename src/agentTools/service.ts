@@ -108,7 +108,7 @@ export class ToolService {
     }
   }
 
-  private run(name: ToolName, grant: ToolGrant, args: unknown, toolCallId: string | null) {
+  private run(name: ToolName, grant: ToolGrant, args: unknown, toolCallId: string | null): Promise<unknown> {
     const deadlineMs = Math.max(100, Math.floor(grant.limits.maxCallMs * 0.8));
     if (name === "graph_validate_patch") return runValidatePatch(this.db, grant, args, { toolCallId, deadlineMs, now: this.now, log: this.opts.log });
     return runReadTool(this.db, name as ReadToolName, grant, args, toolCallId, { deadlineMs, log: this.opts.log });
