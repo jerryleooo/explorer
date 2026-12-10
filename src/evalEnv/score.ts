@@ -202,20 +202,28 @@ class Matching {
 }
 
 function evaluate(ctx: Ctx, required: EffectSpec[], permitted: EffectSpec[]): Evaluation {
-  const units = [...required.flatMap((spec) => unitsOf(ctx, spec, true)), ...permitted.flatMap((spec) => unitsOf(ctx, spec, false))];
+  const reqUnits = required.flatMap((spec) => unitsOf(ctx, spec, true));
+  const perUnits = permitted.flatMap((spec) => unitsOf(ctx, spec, false));
   const m = new Matching();
-  m.add(units);
-  // Primary anchors are claimed last: a selector or `source_attached` that needs one wins, otherwise a matched node takes it.
-  const implicit: Unit[] = [];
-  for (const u of units) {
-    if (!u.implicit || !m.matched.has(u)) continue;
-    for (const atom of u.implicit) implicit.push({ spec: u.spec, required: u.required, reason: "", cands: [atom] });
-  }
-  m.add(implicit);
+  // A matched node claims its own primary anchor last within its class, and only if nothing else needs it.
+  const implicitOf = (units: Unit[]): Unit[] =>
+    units.flatMap((u) => (u.implicit && m.matched.has(u) ? u.implicit.map((atom): Unit => ({ spec: u.spec, required: u.required, reason: "", cands: [atom] })) : []));
+  // Priority classes (matching never un-matches an earlier unit): required units that need an atom, required selectors that
+  // a primary anchor could satisfy for free, the required nodes' primary anchors, then the same three for permitted effects.
+  // So a permitted effect can never lower a required TP, and a required selector never starves another required unit.
+  m.add(reqUnits.filter((u) => !u.fallback));
+  m.add(reqUnits.filter((u) => u.fallback));
+  const reqImplicit = implicitOf(reqUnits);
+  m.add(reqImplicit);
+  m.add(perUnits.filter((u) => !u.fallback));
+  m.add(perUnits.filter((u) => u.fallback));
+  const perImplicit = implicitOf(perUnits);
+  m.add(perImplicit);
+  const units = [...reqUnits, ...perUnits, ...reqImplicit, ...perImplicit];
   const consumed: Atom[] = [...m.matched.values()];
   let consumedRequired = 0;
   const unmet: Unmet[] = [];
-  for (const u of [...units, ...implicit]) {
+  for (const u of units) {
     const atom = m.matched.get(u);
     if (atom && u.required) consumedRequired += 1;
     if (u.reason === "") continue; // implicit units are never unmet

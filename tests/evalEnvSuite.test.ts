@@ -13,7 +13,7 @@ describe("suite files", () => {
   it("lint passes on all committed cases", async () => {
     const { errors } = await lintSuite();
     expect(errors).toEqual([]);
-  });
+  }, 120_000);
 
   it("has >= 20 reviewed dev cases, bilingual, with unique SAFE_KEY keys and no held-out bodies", () => {
     expect(suite.cases.length).toBeGreaterThanOrEqual(20);

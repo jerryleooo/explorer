@@ -6,6 +6,7 @@ import { sourceLines } from "../import/extraction";
 import { quoteOfLines } from "./anchors";
 import { parseCandidate, toPatchInput, type Candidate, type PatchCandidate } from "./candidate";
 import { digestOf, mulberry32 } from "./digest";
+import type { MergeStep } from "./effects";
 import { createEvalDatabase, type DriverName, type EvalDatabase } from "./drivers";
 import { resolveRefs, type RefMap } from "./refs";
 import { snapshotDigest, tableHashes, type TableHashes } from "./snapshot";
@@ -61,6 +62,8 @@ export interface Evidence {
   graphS0: { nodes: ExplorationNode[]; edges: ExplorationEdge[]; anchors: NodeSourceAnchor[] };
   graphS1: { nodes: ExplorationNode[]; edges: ExplorationEdge[]; anchors: NodeSourceAnchor[] };
   diffS1S2: GraphDiff | null;
+  /** Direct merge steps between S1 and S2 in commit order (`seq`, `ord`); `from` is the merged node as it was at that step. */
+  mergeSteps: MergeStep[];
   diffS0S1: GraphDiff | null;
   graphS2: { nodes: ExplorationNode[]; edges: ExplorationEdge[]; anchors: NodeSourceAnchor[] };
   hashes: { start: TableHashes; agentEnd: TableHashes; s1: TableHashes; s2: TableHashes };
@@ -363,6 +366,14 @@ export class GraphAgentEnv {
     const graphS1 = await this.repo.getGraphAt(result.s1.seq);
     const graphS2 = await this.repo.getGraphAt(headSeq);
     const diffS1S2 = result.s1.seq === result.s2.seq ? null : await this.repo.diffRevisions(result.s1.seq, result.s2.seq);
+    const mergeSteps: MergeStep[] = [];
+    for (let seq = result.s1.seq + 1; seq <= result.s2.seq; seq++) {
+      const revision = await this.repo.getGraphRevision(seq);
+      for (const change of [...revision.changes].sort((a, b) => a.ord - b.ord)) {
+        const into = (change.after as { mergedInto?: string } | null)?.mergedInto;
+        if (change.entityType === "node" && change.changeKind === "merged" && into) mergeSteps.push({ from: change.before as ExplorationNode, into });
+      }
+    }
     const sources = await this.repo.listSources();
     const taskIds = new Set(this.sourceIds.task);
     const sourceContent = new Map(sources.map((s) => [s.id, { id: s.id, origin: s.origin, content: s.content, role: (taskIds.has(s.id) ? "task" : "existing") as "task" | "existing" }]));
@@ -371,6 +382,7 @@ export class GraphAgentEnv {
       graphS1,
       graphS2,
       diffS1S2,
+      mergeSteps,
       diffS0S1: null,
       hashes: { start: this.startHashes, agentEnd: this.agentEndHashes ?? this.startHashes, s1: this.s1Hashes ?? this.agentEndHashes ?? this.startHashes, s2: s2Hashes },
       sourceContent,
