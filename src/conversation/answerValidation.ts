@@ -258,7 +258,7 @@ const WHEN_RE = /\bwhen\b|什么时候|何时|哪一年|哪天/i;
 const RATE_RE = /\b(?:percent(?:age)?|proportion|rate|share of)\b|比例|百分|率/i;
 /** A question for a count: a number counting the thing asked about. */
 const COUNT_RE = /\b(?:how many|number of|count)\b|多少|几个/i;
-const PERCENT_IN = /\d[\d,.]*\s*(?:%|％|‰|percent\b|per cent\b|percentage points?\b)|\b\d+\s*(?:\/|out of)\s*\d+\b|百分之|[一二三四五六七八九十]成/i;
+const PERCENT_IN = /\d[\d,.]*\s*(?:%|％|‰|percent\b|per cent\b)|\b\d+\s*(?:\/|out of)\s*\d+\b|百分之|[一二三四五六七八九十]成/i;
 const DATE_IN = /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d|\bq[1-4]\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:day|week|month|year)s?\s+\d+|\d+\s*(?:年|月|日|号|天|周)/i;
 
 
@@ -278,7 +278,7 @@ const CLAUSE_CUT = /[,;，；]/;
 const PHRASE_BREAK = new Set(["found", "reported", "report", "reports", "showed", "shows", "said", "says", "noted", "that", "put", "puts", "covered", "reached", "with", "and", "but", "while", "because", "although", "which", "where", "stated", "states", "estimated", "measured", "saw", "had", "has", "have", "finds", "finding", "study", "survey", "analysis", "found"]);
 /** A number that is a change, not a level: "12% lower", "fell by 4%", "up from". */
 const RELATIVE_AFTER = new Set(["lower", "higher", "less", "more", "fewer", "greater", "smaller", "larger", "points", "point", "pp", "increase", "decrease", "drop", "rise", "growth", "change", "improvement", "reduction", "reduced", "increased", "decreased", "better", "worse", "below", "above"]);
-const RELATIVE_BEFORE = new Set(["by", "up", "down", "fell", "rose", "grew", "dropped", "increased", "decreased", "declined", "climbed", "improved", "reduced", "cut", "gained", "lost"]);
+const RELATIVE_BEFORE = new Set(["over", "under", "above", "below", "least", "most", "than", "exceeding", "between", "by", "up", "down", "fell", "rose", "grew", "dropped", "increased", "decreased", "declined", "climbed", "improved", "reduced", "cut", "gained", "lost"]);
 
 function statesRate(question: string, passage: string): boolean {
   const asked = termSet(question);
@@ -310,9 +310,11 @@ function statesRate(question: string, passage: string): boolean {
     const next = clean(after[0] ?? "");
     if (next === "of") {
       // "40% of new users churn during onboarding": the thing counted and the event belong to this clause.
-      const clause = afterText.split(CLAUSE_CUT)[0] ?? "";
-      const object = clause.split(/\s+/).slice(1, 9).join(" ");
-      if (holdsAll(object) && !RELATIVE_AFTER.has(clean(clause.split(/\s+/)[1] ?? ""))) return true;
+      // The clause after "of" must say exactly what was asked and nothing else: "avoided churn", "who churn … return later",
+      // "say churn" are different statements with the same words.
+      const clause = (afterText.split(CLAUSE_CUT)[0] ?? "").replace(/^\s*of\s+/i, "").replace(/[.。!?！？]+\s*$/, "");
+      const said = [...termSet(clause.replace(YEAR_RE, " "))];
+      if (said.length === distinct.length && said.every((t, i) => t === distinct[i])) return true;
       continue;
     }
     if (RELATIVE_AFTER.has(next)) continue;
@@ -324,6 +326,13 @@ function statesRate(question: string, passage: string): boolean {
     }
     const raw = beforeText.split(/\s+/).filter(Boolean);
     if (raw.length && RELATIVE_BEFORE.has(clean(raw[raw.length - 1]!))) continue;
+    if (raw.length > 1 && clean(raw[raw.length - 1]!) === "to" && clean(raw[raw.length - 2]!) === "up") continue;
+    // Nothing may narrow the figure after it ("12% in the pilot cohort only"); a year, a preposition or the asked words may.
+    if (!/^\p{Script=Han}/u.test(next)) {
+      const tail = (afterText.split(CLAUSE_CUT)[0] ?? "").replace(YEAR_RE, " ");
+      const allowed = new Set([...asked, ...[...AFTER_RATE].flatMap((w) => [...termSet(w)])]);
+      if ([...termSet(tail)].some((t) => !allowed.has(t))) continue;
+    }
     // The measure phrase: the words right before the number, past "was"/"at"/"fell to", up to a verb or clause that starts another phrase.
     let end = raw.length;
     while (end > 0 && LINKING.has(clean(raw[end - 1]!))) end--;

@@ -131,7 +131,7 @@ describe("answer validation (§5.2)", () => {
     const q = "What was the onboarding churn rate in 2025?";
     expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts; publication of the churn rate is pending.", "Report")).toBe(false);
     expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts and put the churn rate at 12%.", "Report")).toBe(true);
-    expect(supplies("What share of new users skip the tour?", "40% of new users skip the product tour.", "Tour")).toBe(true);
+    expect(supplies("What share of new users skip the tour?", "40% of new users skip the tour.", "Tour")).toBe(true);
   });
 
   it("an abbreviation at the end of a wrapped line does not end the sentence, in a quote or a list; a percentage must be tied to the requested measure", () => {
@@ -171,6 +171,19 @@ describe("answer validation (§5.2)", () => {
     expect(supplies(q, "The 2025 onboarding churn rate was down 12%.", "Report")).toBe(false);
     expect(supplies(q, "The 2025 onboarding churn rate was 12%, 3 points lower than in 2024.", "Report")).toBe(true);
     expect(supplies(q, "The 2025 onboarding report put the churn rate at 12%.", "Report")).toBe(true);
+  });
+
+  it("'N% of X' must say exactly what was asked, a bound or a scoped figure is not the rate, and points are a change", () => {
+    const s = "What share of new users churn during onboarding?";
+    for (const bad of ["90% of new users avoided churn during onboarding.", "40% of new users who churn during onboarding return later.", "40% of new users say churn during onboarding is a problem.", "40% of new users disliked churn during onboarding."]) {
+      expect(supplies(s, bad, "Onboarding"), bad).toBe(false);
+    }
+    expect(supplies(s, "40% of new users churn during onboarding.", "Onboarding")).toBe(true);
+    const q = "What was the onboarding churn rate in 2025?";
+    for (const bad of ["The 2025 onboarding churn rate was up to 40%.", "The 2025 onboarding churn rate was over 40%.", "The 2025 onboarding churn rate was 12% in the pilot cohort only.", "The 2025 onboarding churn rate rose 12 percentage points."]) {
+      expect(supplies(q, bad, "Report"), bad).toBe(false);
+    }
+    expect(supplies(q, "The 2025 onboarding churn rate was 12% in 2025.", "Report")).toBe(true);
   });
 
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
