@@ -7,6 +7,7 @@ import type {
   Graph,
   GraphEvent,
   GraphRevision,
+  MergeConflictConfirmation,
   NewEdge,
   NewNode,
   NodePatch,
@@ -29,6 +30,7 @@ import type {
   DecideOperationsInput,
   DecideOperationsResult,
   EditOperationInput,
+  KeptSeparatePair,
   RefreshProposalResult,
 } from "../src/domain/repository";
 
@@ -96,7 +98,9 @@ export const api = {
   createEdge: (input: NewEdge) => request<ExplorationEdge>("POST", "/edges", input),
   updateEdge: (id: string, type: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type }),
   deleteEdge: (id: string) => request<void>("DELETE", `/edges/${id}`),
-  mergeNode: (id: string, intoId: string) => request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId }),
+  mergeNode: (id: string, intoId: string, confirm?: MergeConflictConfirmation) =>
+    request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId, ...(confirm ? { confirm } : {}) }),
+  keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
   capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean }>("GET", "/capabilities"),
@@ -120,7 +124,7 @@ export const api = {
     request<Proposal>("POST", `/proposals/${id}/discard`, input, { "Idempotency-Key": idempotencyKey }),
   resolveMerge: (
     id: string,
-    input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep" },
+    input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep"; confirm?: MergeConflictConfirmation },
     idempotencyKey: string,
   ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, { "Idempotency-Key": idempotencyKey }),
   sources: () => request<Source[]>("GET", "/sources"),

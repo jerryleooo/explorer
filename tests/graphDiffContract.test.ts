@@ -3,6 +3,7 @@ import { UnprocessableError } from "../src/domain/repository";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
 import { NodeSqliteDatabase } from "./nodeSqlite";
+import { mergeConfirmed } from "./fixtures/confirmMerge";
 
 describe("I10: proposed is a pure function of the original patch", () => {
   it("stays byte-identical after edit, partial accept, manual delete, refresh and reload", async () => {
@@ -133,7 +134,7 @@ describe("manual merge re-points anchors", () => {
       `SELECT id FROM node_source_anchors WHERE node_id = ? AND quote = ?`,
       [seed.e1.id, "extra attached quote"],
     ))[0]!.id;
-    await repo.mergeNodes(seed.e1.id, seed.h.id);
+    await mergeConfirmed(repo, seed.e1.id, seed.h.id);
     const moved = await db.all<{ node_id: string; quote: string }>(`SELECT node_id, quote FROM node_source_anchors WHERE id = ?`, [extraId]);
     expect(moved[0]).toEqual({ node_id: seed.h.id, quote: "extra attached quote" });
     const mergeRev = await db.all<{ id: string }>(`SELECT id FROM graph_revisions ORDER BY seq DESC LIMIT 1`);

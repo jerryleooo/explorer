@@ -13,6 +13,7 @@ import type { SqlDatabase, SqlStatement, SqlValue } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { parseImport } from "../worker/validation";
 import { NodeSqliteDatabase } from "./nodeSqlite";
+import { mergeConfirmed } from "./fixtures/confirmMerge";
 
 const CANONICAL_MIXED_SAMPLE = [
   "# HBM Supply Research",
@@ -680,7 +681,7 @@ describe("A4: validation failure path and dual-anchor merge recovery (cross-sour
     const extNode = beforeGraph.nodes.find((n) => n.provenance.sourceId === pExt.sourceId)!;
     const perNode = beforeGraph.nodes.find((n) => n.provenance.sourceId === pPer.sourceId)!;
 
-    await repo.mergeNodes(extNode.id, perNode.id);
+    await mergeConfirmed(repo, extNode.id, perNode.id);
 
     const reloaded = (await repo.getNode(perNode.id))!;
     expect(reloaded.claimAttribution).toMatchObject({ origin: "mixed", speaker: "Analyst (SemiAnalysis)" });
@@ -739,7 +740,7 @@ describe("A4: validation failure path and dual-anchor merge recovery (cross-sour
     expect(l3.claimAttribution).toMatchObject({ origin: "external", speaker: "Analyst (SemiAnalysis)" });
     expect(l6.claimAttribution).toMatchObject({ origin: "unknown", speaker: null });
 
-    await repo.mergeNodes(l3.id, l6.id);
+    await mergeConfirmed(repo, l3.id, l6.id);
 
     // Reload persisted state
     const reloaded = (await repo.getNode(l6.id))!;
@@ -803,7 +804,7 @@ describe("A4: validation failure path and dual-anchor merge recovery (cross-sour
     await repo.acceptProposal(pExt.id);
     const ext = (await repo.getGraph()).nodes.find((n) => n.provenance.sourceId === pExt.sourceId)!;
 
-    const adopted = await repo.mergeNodes(ext.id, unanchoredUnknown.id);
+    const adopted = await mergeConfirmed(repo, ext.id, unanchoredUnknown.id);
     expect(adopted.claimAttribution).toMatchObject({ origin: "external", speaker: "Analyst (SemiAnalysis)" });
     expect(adopted.provenance.anchor).toBeUndefined();
 
@@ -819,7 +820,7 @@ describe("A4: validation failure path and dual-anchor merge recovery (cross-sour
     const l4Personal = nodes.find((n) => n.provenance.anchor?.lineStart === 4)!;
     const l6Unknown = nodes.find((n) => n.provenance.anchor?.lineStart === 6)!;
 
-    const mixedResult = await repo.mergeNodes(l6Unknown.id, l4Personal.id);
+    const mixedResult = await mergeConfirmed(repo, l6Unknown.id, l4Personal.id);
     expect(mixedResult.claimAttribution.origin).toBe("mixed");
     expect(mixedResult.provenance.mergedCount).toBe(1);
   });

@@ -1,0 +1,107 @@
+/**
+ * #3 acceptance C6 (perspective-safe merge) and C7 (make my own version) in the real app on a local D1.
+ * ARTIFACTS_DIR=<dir> saves the screenshots there.
+ */
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+const out = process.env.ARTIFACTS_DIR ?? "test-results/attribution";
+const domain = "MRG";
+const ANALYST = "Analyst (SemiAnalysis)";
+
+test.describe.configure({ mode: "serial" });
+
+type GraphNode = { id: string; title: string; claimAttribution: { origin: string; speaker: string | null; basis?: string }; status: string };
+type GraphEdge = { sourceId: string; targetId: string; type: string };
+
+const graph = async (request: APIRequestContext) => (await (await request.get("/api/graph")).json()) as { nodes: GraphNode[]; edges: GraphEdge[] };
+
+async function makeNode(request: APIRequestContext, title: string, claimAttribution: Record<string, unknown>, x: number, y: number) {
+  const res = await request.post("/api/nodes", { data: { type: "hypothesis", title, domain, claimAttribution, x, y } });
+  expect(res.ok()).toBe(true);
+  return ((await res.json()) as { node: GraphNode }).node;
+}
+
+test("C7: make my own version beneath an external claim, leaving the original untouched", async ({ page, request }) => {
+  const original = await makeNode(request, "MRG supply will be constrained through 2027", { origin: "external", speaker: ANALYST }, 0, 0);
+  await page.goto(`/map/${domain}`);
+  await page.locator(".react-flow__node").filter({ hasText: "MRG supply will be constrained" }).click();
+  const inspector = page.locator(".inspector");
+  await inspector.getByRole("button", { name: "Make my own version" }).click();
+  await inspector.getByLabel("My version title").fill("MRG supply: my own take, constrained only for HBM3e");
+  await page.screenshot({ path: `${out}/c7-make-my-own-version.png` });
+  await inspector.getByRole("button", { name: "Save my version" }).click();
+  await expect(inspector).toContainText("My thinking");
+
+  const after = await graph(request);
+  const mine = after.nodes.find((n) => n.title.startsWith("MRG supply: my own take"))!;
+  expect(mine.claimAttribution).toMatchObject({ origin: "personal", basis: "human" });
+  expect(after.edges).toContainEqual(expect.objectContaining({ sourceId: original.id, targetId: mine.id, type: "derived_from" }));
+  const kept = after.nodes.find((n) => n.id === original.id)!;
+  expect(kept.claimAttribution).toMatchObject({ origin: "external", speaker: ANALYST });
+  expect(kept.status).toBe("open");
+  await page.screenshot({ path: `${out}/c7-created.png` });
+});
+
+test("C6: merging an external claim into mine asks first, and Mixed is the confirmed result", async ({ page, request }) => {
+  const analyst = await makeNode(request, "MRG capex will digest through 2026", { origin: "external", speaker: ANALYST }, 400, 0);
+  const mine = await makeNode(request, "MRG capex digestion may be shorter", { origin: "personal" }, 400, 200);
+  await page.goto(`/map/${domain}`);
+  await page.locator(".react-flow__node").filter({ hasText: "MRG capex will digest" }).click();
+  const inspector = page.locator(".inspector");
+  await inspector.getByLabel("Merge into").selectOption(mine.id);
+  await inspector.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(inspector).toContainText(`Different perspectives: External · ${ANALYST} vs My thinking`);
+  await page.screenshot({ path: `${out}/c6-merge-confirm.png` });
+  // Nothing was written until the explicit confirmation.
+  expect((await graph(request)).nodes.some((n) => n.id === analyst.id)).toBe(true);
+
+  await inspector.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
+  await expect(inspector).toContainText("Mixed");
+  const after = await graph(request);
+  expect(after.nodes.some((n) => n.id === analyst.id)).toBe(false);
+  expect(after.nodes.find((n) => n.id === mine.id)!.claimAttribution).toMatchObject({ origin: "mixed", basis: "merge" });
+  await page.screenshot({ path: `${out}/c6-merged-mixed.png` });
+});
+
+test("C6: a conflicting import candidate defaults to Keep separate, then offers Link as", async ({ page, request }) => {
+  const mine = await makeNode(request, "MRG interposer demand may be overestimated", { origin: "personal" }, 800, 0);
+  const proposal = (await (
+    await request.post("/api/imports", {
+      data: { kind: "markdown", origin: "external", name: "mrg-analyst.md", content: `> ${ANALYST}: Hypothesis: MRG interposer demand may be overestimated`, domain },
+    })
+  ).json()) as { id: string; mergeCandidates: Array<{ proposedNodeId: string; existingNodeId: string }> };
+  const candidate = proposal.mergeCandidates.find((c) => c.existingNodeId === mine.id)!;
+  expect(candidate).toBeDefined();
+
+  await page.goto(`/proposals/${proposal.id}`);
+  const card = page.getByTestId("merge-candidate-conflict");
+  await expect(card).toContainText(`Different perspectives: External · ${ANALYST} vs My thinking`);
+  await expect(card.getByRole("button", { name: "Keep separate" })).toHaveClass(/primary/);
+  await expect(card.getByRole("button", { name: "Merge", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: `${out}/c6-candidate-default-keep.png` });
+
+  // Attach anyway needs its own explicit confirmation, which is cancelable.
+  await card.getByRole("button", { name: "Attach anyway…" }).click();
+  await expect(card).toContainText("attached to the existing node as evidence with a different perspective");
+  await page.screenshot({ path: `${out}/c6-candidate-attach-confirm.png` });
+  await card.getByRole("button", { name: "Cancel" }).click();
+
+  await card.getByRole("button", { name: "Keep separate" }).click();
+  await expect(page.getByTestId("merge-candidate-conflict")).toHaveCount(0);
+  expect(((await (await request.get(`/api/proposals/${proposal.id}`)).json()) as { proposal: { mergeCandidates: unknown[] } }).proposal.mergeCandidates).toEqual([]);
+
+  // Accept the rest; once the claim is on the map, Inspector offers Link as from the recorded decision.
+  expect((await request.post(`/api/proposals/${proposal.id}/accept`)).ok()).toBe(true);
+  await page.goto(`/map/${domain}`);
+  await page.locator(".react-flow__node").filter({ hasText: "MRG interposer demand may be overestimated" }).first().click();
+  const inspector = page.locator(".inspector");
+  await expect(inspector).toContainText("Kept separate from");
+  await page.screenshot({ path: `${out}/c6-kept-separate-link-as.png` });
+  await inspector.getByRole("button", { name: "contradicts" }).first().click();
+  await expect
+    .poll(async () => (await graph(request)).edges.filter((e) => e.type === "contradicts").length)
+    .toBe(1);
+  const finalGraph = await graph(request);
+  expect(finalGraph.nodes.some((n) => n.id === mine.id)).toBe(true);
+  expect(finalGraph.nodes.some((n) => n.id === candidate.proposedNodeId)).toBe(true);
+});

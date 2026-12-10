@@ -90,8 +90,25 @@ export async function createPatch(api, patch) {
   return strict(api)("POST", "/patches", { idempotencyKey: crypto.randomUUID(), ...patch });
 }
 
+/** Accepts everything, confirming each cross-perspective merge or attach exactly as the server reports it. */
 export async function acceptAll(api, proposalId, key) {
-  return strict(api)("POST", `/proposals/${proposalId}/decisions`, { accept: "all", idempotencyKey: key });
+  const confirmations = [];
+  for (let round = 0; round < 10; round++) {
+    const path = `/proposals/${proposalId}/decisions`;
+    const res = await api("POST", path, { accept: "all", idempotencyKey: key, ...(confirmations.length > 0 ? { confirmMergeConflicts: confirmations } : {}) });
+    if (res.status === 409 && res.body?.code === "ATTRIBUTION_CONFLICT") {
+      for (const pair of res.body.pairs) {
+        const next = { fromId: pair.fromId, intoId: pair.intoId, opId: pair.opId, from: pair.from, into: pair.into };
+        const at = confirmations.findIndex((c) => c.opId === next.opId);
+        if (at >= 0) confirmations[at] = next;
+        else confirmations.push(next);
+      }
+      continue;
+    }
+    if (res.status >= 300) throw new Error(`POST ${path} -> ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body;
+  }
+  throw new Error("confirmations did not converge");
 }
 
 /* ------------------------------------------------------------------ small */
