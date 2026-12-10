@@ -1726,6 +1726,83 @@ ol.plain {
 .chip button {
   border: 0;
   background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.chip-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.stale-banner {
+  background: color-mix(in srgb, var(--t-experiment) 14%, transparent);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.notes {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.composer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.composer textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+.composer-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.composer-error {
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.composer-error p {
+  margin: 2px 0;
+}
+.attach-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.attach-list li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.danger-text {
+  color: var(--danger);
+}
+.row.wrap {
+  flex-wrap: wrap;
+}
+.spinner.small {
+  width: 14px;
+  height: 14px;
+}
+
 /* ------------------------------------------------------------------ Compact List (#8 8C) */
 .clist {
   display: flex;
@@ -1850,6 +1927,9 @@ ol.plain {
 .clist-detail-title {
   margin: 0 0 6px;
   font-size: 17px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .clist-body {
@@ -1889,67 +1969,6 @@ ol.plain {
   cursor: pointer;
   padding: 0;
 }
-.chip-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.stale-banner {
-  background: color-mix(in srgb, var(--t-experiment) 14%, transparent);
-  border-radius: 6px;
-  padding: 3px 8px;
-}
-.notes {
-  margin: 4px 0;
-  padding-left: 18px;
-}
-.composer {
-  flex-shrink: 0;
-  border-top: 1px solid var(--border);
-  padding: 8px 12px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.composer textarea {
-  width: 100%;
-  resize: vertical;
-  font: inherit;
-  font-size: 13px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-}
-.composer-bar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.composer-error {
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 13px;
-}
-.composer-error p {
-  margin: 2px 0;
-}
-.attach-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-}
-.attach-list li {
-  display: flex;
-  gap: 6px;
-  align-items: center;
 .clist-ops li.blocked {
   opacity: 0.75;
 }
@@ -1966,12 +1985,6 @@ ol.plain {
 .danger-text {
   color: var(--danger);
 }
-.row.wrap {
-  flex-wrap: wrap;
-}
-.spinner.small {
-  width: 14px;
-  height: 14px;
 .linklike {
   background: none;
   border: 0;

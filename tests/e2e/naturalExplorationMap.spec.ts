@@ -3,11 +3,11 @@
  * Slice 8C covers the Compact List legs of AC11 and AC14; the Hybrid Map legs arrive with 8D.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { SMALL, createPatch, seedSmall, seedSmallBase, smallB1 } from "../../scripts/seed-diff-fixture.mjs";
+import { SMALL, createPatch, seedSmall } from "../../scripts/seed-diff-fixture.mjs";
 import { useApp } from "../../e2e/helpers";
 
 const row = (page: Page, text: string | RegExp) => page.getByRole("treeitem").filter({ hasText: text }).first();
-const panel = (page: Page, name: string) => page.getByRole("tab", { name });
+const panel = (page: Page, name: string | RegExp) => page.getByRole("tab", { name });
 
 async function expandAll(page: Page) {
   await expect(page.getByTestId("list-tree")).toBeVisible();
@@ -26,7 +26,7 @@ test.describe("AC11 review from Compact List", () => {
     await expandAll(page);
 
     // Directed relationships by keyboard: focus a node, open its links, follow one.
-    const hypothesis = row(page, SMALL.titles.h);
+    const hypothesis = row(page, SMALL.titles.hAfter);
     await hypothesis.focus();
     await page.keyboard.press("ArrowRight");
     const links = page.getByTestId(/^link-/);
@@ -123,22 +123,47 @@ test.describe("AC11 review from Compact List", () => {
   });
 });
 
+test.describe("Compact List screenshots", () => {
+  const app = useApp((api) => seedSmall(api, "g"));
+  for (const scheme of ["light", "dark"] as const) {
+    test(`screenshots in ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(`${app.url}/list?compare=input:${app.seed.proposals.b1}&mode=diff&sel=node:${app.seed.ids.h}`);
+      await expandAll(page);
+      await row(page, SMALL.titles.hAfter).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByTestId("detail")).toBeVisible();
+      await page.screenshot({ path: `e2e/artifacts/list-detail-${scheme}.png` });
+      await panel(page, /Changes/).click();
+      await expect(page.getByTestId("change-totals")).toBeVisible();
+      await page.screenshot({ path: `e2e/artifacts/list-changes-${scheme}.png` });
+      await panel(page, /Review/).click();
+      await expect(page.getByTestId("review-panel")).toBeVisible();
+      await page.screenshot({ path: `e2e/artifacts/list-review-${scheme}.png` });
+    });
+  }
+});
+
 test.describe("AC14 manual editing from Compact List without AI", () => {
   const app = useApp(async () => null);
   const revisions = async () => (await app.get<Array<{ seq: number; kind: string }>>("/revisions?limit=200")).filter((r) => r.seq > 0);
 
   test("AC14 create, edit, relate, frontier, merge and delete, each exactly one manual revision", async ({ page }) => {
     expect((await app.get("/capabilities")).aiExtraction).toBe(false);
-    // A pending AI draft that manual edits must never touch.
-    const base = await seedSmallBase(app.api, "z");
-    const draft = await createPatch(app.api, smallB1(base));
+    // Empty workspace; then a pending AI draft that manual edits must never touch.
+    const baseSeq = (await app.get("/revisions/head")).seq;
+    const draft = await createPatch(app.api, {
+      source: { kind: "text", origin: "external", name: "ai-draft.md", content: "ai" },
+      operations: [{ opId: "ai-1", kind: "add_node", node: { id: "ai-draft-1", type: "hypothesis", title: "AI 草稿 draft", domain: "Draft" } }],
+    });
     const draftOps = async () => JSON.stringify((await app.get(`/proposals/${draft.proposal.id}`)).operations.map((o: any) => [o.id, o.status]));
     const pendingBefore = await draftOps();
+    const lastSeen = (await app.get("/cursors/last_seen")).revisionSeq;
 
-    // Start from an empty workspace for the manual path: use a fresh domain in the seeded one.
     await page.goto(`${app.url}/list`);
     const create = page.getByTestId("create-form");
     await expect(create).toBeVisible();
+    await expect(page.getByTestId("empty-list")).toBeVisible();
     const count = async () => (await revisions()).length;
     const once = async (label: string, action: () => Promise<void>) => {
       const before = await revisions();
@@ -277,8 +302,8 @@ test.describe("AC14 manual editing from Compact List without AI", () => {
     expect(await count()).toBeGreaterThan(start + 10);
     // Drafts untouched, no acknowledgement, and the history lists every step as manual.
     expect(await draftOps()).toBe(pendingBefore);
-    expect((await app.get("/cursors/last_seen")).revisionSeq).toBe(base.baseSeq);
-    const kinds = new Set((await revisions()).filter((r) => r.seq > base.baseSeq).map((r) => r.kind));
+    expect((await app.get("/cursors/last_seen")).revisionSeq).toBe(lastSeen);
+    const kinds = new Set((await revisions()).filter((r) => r.seq > baseSeq).map((r) => r.kind));
     expect([...kinds]).toEqual(["manual"]);
 
     // Switching views and reloading changes nothing.
@@ -291,8 +316,11 @@ test.describe("AC14 manual editing from Compact List without AI", () => {
   });
 
   test("AC14 a comparison of an earlier revision opens read-only with no edit controls", async ({ page }) => {
-    const head = (await app.get("/revisions/head")).seq;
-    await page.goto(`${app.url}/list?compare=rev:0..${Math.max(head - 1, 0)}&mode=before`);
+    // An earlier point of history, with the head already beyond it.
+    await app.api("POST", "/nodes", { type: "question", title: "earlier node", domain: "Manual" });
+    const earlier = (await app.get("/revisions/head")).seq;
+    await app.api("POST", "/nodes", { type: "question", title: "later edit", domain: "Manual" });
+    await page.goto(`${app.url}/list?compare=rev:0..${earlier}&mode=after`);
     await expandAll(page);
     const first = page.getByRole("treeitem").filter({ has: page.locator(".clist-title") }).first();
     await first.click();

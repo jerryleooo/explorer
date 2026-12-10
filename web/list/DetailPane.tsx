@@ -42,8 +42,9 @@ export function DetailPane(props: DetailPaneProps) {
   const [more, setMore] = useState<ProjectionEvidence[]>([]);
   const [moreCursor, setMoreCursor] = useState<string | null | undefined>(undefined);
 
+  // A refusal stays on screen through the reload it triggers; it clears when another entity is selected.
+  useEffect(() => setError(null), [selectedId]);
   useEffect(() => {
-    setError(null);
     setConfirm(null);
     setMore([]);
     setMoreCursor(undefined);
@@ -221,7 +222,8 @@ export function DetailPane(props: DetailPaneProps) {
         <>
           <section aria-label="Edit">
             <h3>Edit</h3>
-            <form onSubmit={save} onKeyDown={onFormKey} className="stack" data-testid="edit-form">
+            {/* noValidate: the server is the one validator, and its message is what the reader sees. */}
+            <form onSubmit={save} onKeyDown={onFormKey} className="stack" data-testid="edit-form" noValidate>
               <div className="row">
                 <select aria-label="Type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as NodeType })}>
                   {NODE_TYPES.map((t) => <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>)}

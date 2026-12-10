@@ -34,6 +34,14 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
   knowledge: `GET /api/layout` (paged obstacle snapshot + token), `PATCH /api/layout` (guarded incremental / Tidy batch),
   `PATCH /api/nodes/:id/layout` (drag, pin, unpin). Layout writes never create a graph revision. After running an older
   build against a migrated database, run `scripts/reconcile-map-placements.sql` before writing layout again.
+- **Shared projection & Compact List.** `GET /api/workspaces/:workspaceId/projection` is the renderer-neutral read model
+  (`src/projection/`): `scope=overview|neighborhood|detail|changes` at an accepted `revision` (or `head`), optionally over a
+  #6 comparison (`compare=last_seen|rev:A..B|input:ID`, `mode=before|diff|after`, `layer`, `part`). Responses are capped
+  (120 entities/groups, 240 edges, 100 changes, 20 evidence excerpts), ordered deterministically and continued with opaque
+  cursors bound to workspace, scope, filters and the resolved revision; a pending view that moved is `409 STALE_PROJECTION`.
+  Reads never write. `/list` is the Compact List over it: keyboard tree, typed links, evidence, change list, a review panel
+  (decisions carry `expectedReviewSeq`) and the manual editing commands. `tests/projectionImports.test.ts` pins the
+  dependency direction (domain/diff/import/storage never reach projection, layout, React Flow, Dagre or the UI).
 - **Export.** `GET /api/export` returns the whole graph with sources, revisions, sessions and events as JSON.
 
 ## Extractors
