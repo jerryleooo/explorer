@@ -83,7 +83,11 @@ function isHardBreak(text: string, index: number): boolean {
   const nextEnd = text.indexOf("\n", index + 1);
   const next = text.slice(index + 1, nextEnd === -1 ? text.length : nextEnd);
   // A wrapped list item or quote continues on the next line; only a heading or a table row is complete on its own line.
-  if (!next.trim() || BLOCK_START.test(next) || /^\s*(?:#{1,6}\s|\|)/.test(before)) return true;
+  if (!next.trim() || /^\s*(?:#{1,6}\s|\|)/.test(before)) return true;
+  // Adjacent lines of one blockquote, at the same depth, are one quote.
+  const depth = (line: string) => (/^\s*((?:>\s*)+)/.exec(line)?.[1]?.match(/>/g) ?? []).length;
+  if (depth(before) > 0 && depth(before) === depth(next) && next.replace(/^[\s>]+/, "").trim()) return false;
+  if (BLOCK_START.test(next)) return true;
   return false;
 }
 
@@ -232,7 +236,7 @@ export function isRelevant(question: string, passage: string, nodeTitle: string)
   return { ok: yearOk && quantityOk && matched.length >= Math.min(2, q.size), matched };
 }
 
-const NEGATION_RE = /\b(?:not|no|never|none|nothing|without|cannot|lack(?:s|ed|ing)?|unknown|unmeasured|unavailable|unreported|n't)\b|n't\b|没有|未(?!来)|无法|不是|不能|不会|不曾|并非|从未|尚未|没能|没/i;
+const NEGATION_RE = /\b(?:not|no|never|none|nothing|without|cannot|lack(?:s|ed|ing)?|unknown|unmeasured|unavailable|unreported|pending|deferred|delayed|postponed|withheld|forthcoming|tbd|n't)\b|n't\b|没有|未(?!来)|无法|不是|不能|不会|不曾|并非|从未|尚未|没能|没/i;
 /** A stated reason. "Since" is not here: it is as often a time as a cause. */
 const CAUSAL_RE = /\b(?:because|due to|owing to|as a result|caused?|causes|reasons?|therefore|thus|leads? to|led to|result(?:s|ed)? in|so that)\b|因为|由于|导致|原因|所以|因此|造成|引起/i;
 const WHY_RE = /\bwhy\b|\bhow come\b|为什么|为何|怎么会|原因/i;
@@ -243,6 +247,21 @@ const RATE_RE = /\b(?:percent(?:age)?|proportion|rate|share of)\b|比例|百分|
 const COUNT_RE = /\b(?:how many|number of|count)\b|多少|几个/i;
 const PERCENT_IN = /\d[\d,.]*\s*(?:%|％|‰|percent\b|per cent\b|percentage points?\b)|\b\d+\s*(?:\/|out of)\s*\d+\b|百分之|[一二三四五六七八九十]成/i;
 const DATE_IN = /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d|\bq[1-4]\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:day|week|month|year)s?\s+\d+|\d+\s*(?:年|月|日|号|天|周)/i;
+
+const OF_FILLER = new Set(["the", "all", "our", "its", "their", "these", "those", "a", "an", "of", "total"]);
+
+/** A percentage or fraction that is a rate of the thing asked about: "12%", or "40% of new users" when new users are asked about, never "90% of cohorts". */
+function statesRate(question: string, passage: string): boolean {
+  const asked = termSet(question);
+  for (const m of passage.matchAll(new RegExp(PERCENT_IN.source, "gi"))) {
+    const rest = passage.slice((m.index ?? 0) + m[0].length).trimStart();
+    const words = rest.split(/\s+/).filter(Boolean);
+    if (words[0]?.toLowerCase().replace(/[^a-z]/g, "") !== "of") return true;
+    const object = words.slice(1).filter((w) => !OF_FILLER.has(w.toLowerCase().replace(/[^a-z]/g, ""))).slice(0, 2);
+    if (object.some((w) => [...termSet(w)].some((t) => asked.has(t)))) return true;
+  }
+  return false;
+}
 
 /** The numbers of a passage with the three words after each (what they count). */
 function countedThings(passage: string): Array<{ following: string[]; preceding: string }> {
@@ -267,7 +286,7 @@ export function supplies(question: string, passage: string, nodeTitle: string): 
   if (WHY_RE.test(question) && !CAUSAL_RE.test(passage)) return false;
   const years: string[] = question.match(YEAR_RE) ?? [];
   const withoutYears = years.reduce((acc, y) => acc.split(y).join(" "), passage);
-  if (RATE_RE.test(question) && !PERCENT_IN.test(withoutYears)) return false;
+  if (RATE_RE.test(question) && !statesRate(question, withoutYears)) return false;
   if (COUNT_RE.test(question)) {
     const asked = termSet(question);
     const counts = countedThings(withoutYears).some((c) => c.following.some((w) => [...termSet(w)].some((t) => asked.has(t))) || [...termSet(c.preceding)].some((t) => asked.has(t)));

@@ -122,6 +122,18 @@ describe("answer validation (§5.2)", () => {
     expect(validate("What was churn in 2024?", output([fromMap("w2", "body", "- Churn fell to 4% in 2024.")]), s2).report.citations[0]!.verdict).toBe("kept");
   });
 
+  it("a wrapped blockquote is one passage at its own depth; a percentage must state the requested rate, not another measure", () => {
+    for (const body of ["> It is false that\n> 10.5% of new users churn during onboarding.", "> > It is false that\n> > 10.5% of new users churn during onboarding.", ">It is false that\n>10.5% of new users churn during onboarding."]) {
+      const C = node("bq", "Churn note", { body });
+      const v = validate("What share of new users churn during onboarding?", output([fromMap("bq", "body", "10.5% of new users churn during onboarding.")]), buildEvidenceSet([C], [], pack([C])));
+      expect(kinds(v.segments)).not.toContain("retrieved");
+    }
+    const q = "What was the onboarding churn rate in 2025?";
+    expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts; publication of the churn rate is pending.", "Report")).toBe(false);
+    expect(supplies(q, "The 2025 onboarding churn report covered 90% of cohorts and put the churn rate at 12%.", "Report")).toBe(true);
+    expect(supplies("What share of new users skip the tour?", "40% of new users skip the product tour.", "Tour")).toBe(true);
+  });
+
   it("a number or a time word that is not the requested fact does not answer: cohorts are not a rate, 'since' is not a reason", () => {
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding report reviewed 3 cohorts and deferred publication of its churn rate.", "Report")).toBe(false);
     expect(supplies("What was the onboarding churn rate in 2025?", "The 2025 onboarding churn rate was 12%.", "Report")).toBe(true);
