@@ -211,6 +211,8 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   graph_search_index_state: "derived index cursor and lease (#20); an imported workspace starts uninitialized and is rebuilt",
   graph_search_index_fence: "derived index write fence (#20); not knowledge",
   graph_source_lines: "derived line-offset index of source text (#20); rebuilt from sources.content, not knowledge",
+  agent_tool_grants: "run-scoped tool grants (#21): bearer-token hashes and budgets, operational and secret-adjacent; never exported",
+  agent_tool_audit: "metadata-only tool-call audit (#21): operational data, not knowledge (#21 §8)",
   workspaces: "workspace registry; its namespace is the manifest namespace, the rest is bookkeeping of this database",
 };
 
