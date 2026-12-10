@@ -10,8 +10,8 @@ blocked, and how to verify it. It is not a design document.
 | 1 — migration `0008_conversation_ingestion.sql`, repository, `completeTurnWithProposal` | done | follows main’s 0007 interchange migration |
 | 2 — turn service, `/api/conversation/*`, structural producer, fail-closed Access entry | done | AI producers are only a port (`AiProducer`); tests use fakes |
 | 3a — composer, thread, draft tray | done | structural import; Ask is disabled |
-| 3b — canvas encodings, in-place review bar, proposal→Diff entry | **blocked** | needs #7 canvas encodings, a review bar wired to #6 decisions, and the proposal→Diff entry on `main` (#19 alone is not enough) |
-| 4 — answer contract / Q&A, context adapter | **blocked** | needs #20 |
+| 3b — proposal→Diff, review bar beside the panel, refresh after decisions | done | #7 is on `main`; the Diff workspace now mounts the conversation panel (`DiffWorkspace` `conversation` prop). Browser spec `tests/e2e/conversation.review.app.spec.ts`. No new backend or migration |
+| 4 — answer contract / Q&A, context adapter | not started on `main` | #20 is merged (PR #46); work is on its own branch |
 | 5 — capability sync, AI producer through agentaab | **blocked** | needs #21 and agentaab #1472/#1473 |
 
 ## Reverse script (documentation only — there is no down migration)
@@ -46,12 +46,30 @@ node scripts/smoke-conversation.mjs http://localhost:5173   # against `pnpm dev`
 pnpm e2e:app              # browser E2E on a throw-away local D1; ARTIFACTS_DIR=<dir> saves screenshots
 ```
 
-Screenshots from the E2E run are in `docs/screenshots/conversation/` (S1, S5, S11, S12, S13, plus Chinese variants).
+Screenshots from the E2E run are in `docs/screenshots/conversation/` (S1, S5, S11, S12, S13 from 3a; S2, S3, S4, S6, S7, S8 from 3b,
+with S2/S4 also in dark and S2/S4/S8 also in Chinese). The 3b spec runs against the shared app-spec database after
+`conversation.app.spec.ts`, so every count is relative to a baseline.
+
+### What the 3b browser spec shows
+
+1. A is sent, **Review** opens it in Diff with the conversation panel beside the canvas; viewing writes nothing (S2).
+2. **Accept all** in the review bar commits A; the thread shows the commit marker without a reload (S3).
+3. B repeats A's hypothesis, adds evidence and one unrelated claim. In Diff the evidence is linked to the *existing*
+   hypothesis (a "source attached" change on it, not a copy). The unrelated claim is rejected in the review bar and
+   the rest accepted (S4). Afterwards the evidence is linked to the old hypothesis, the rejected claim is not on the
+   map, the hypothesis exists once, and the Frontier on A's question is still open.
+4. Refine from Diff: v1 becomes "Superseded", v2 is the reviewed draft, and v1 can no longer be accepted (S6).
+5. A draft whose target was deleted is "Stale"; **Accept all** applies only what still holds, the dependent
+   operations are listed as blocked with the reason, and **Refresh & re-review** works (S7).
+6. After reload the thread card text is identical (S8).
 
 ## Not verified here (blocked or out of scope)
 
 - Any AI producer, the #20 context adapter, answers (`ask` turns return `422 ASK_UNAVAILABLE`), capability sync and the
   tool path, fake-agentaab over HTTP, and the real-runtime smoke (`--ai` prints SKIP).
-- Canvas encodings and screenshots S2–S4, S6–S10 (slice 3b); in-place review on the canvas. Decisions are exercised
-  through the #6 API only.
-- The AC7 interleaving scenario's AI-answer parts (slice 4); AC5; AC6's in-place review flow.
+- Screenshots S9, S10 (slice 4, Q&A).
+- S4's "H before/after in the inspector" needs an AI `update_node` (slice 4); the structural import cannot change
+  an existing claim, so S4 shows the evidence and the "source attached" change on H instead.
+- #7's compare modes are input / since-last-visit / revisions / history; there is no v1↔v2 compare mode, so the
+  refinement is shown through the superseded card, the "Updated draft" summary and v2's own Diff (S6).
+- The AC7 interleaving scenario's AI-answer parts (slice 4); AC5.

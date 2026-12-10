@@ -1802,3 +1802,13 @@ ol.plain {
   width: 14px;
   height: 14px;
 }
+
+/* conversation panel beside the Diff comparison (#9 slice 3b) */
+.workspace.diff-workspace.with-conversation {
+  grid-template-columns: 260px minmax(0, 1fr) var(--convo-w, 340px) 340px;
+}
+@media (max-width: 1500px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 220px minmax(0, 1fr) var(--convo-w, 320px) 280px;
+  }
+}

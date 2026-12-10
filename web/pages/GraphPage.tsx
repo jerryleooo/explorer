@@ -233,6 +233,11 @@ export function GraphPage() {
     ),
   );
 
+  const contextCandidate = selectedNode
+    ? { key: `node:${selectedNode.id}`, label: selectedNode.title, nodeIds: [selectedNode.id], domain: selectedNode.domain || undefined }
+    : activeDomain && activeDomain !== "General"
+      ? { key: `domain:${activeDomain}`, label: activeDomain, domain: activeDomain }
+      : null;
   if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
   if (isDiff) {
     return (
@@ -252,6 +257,8 @@ export function GraphPage() {
         onOpen={openNode}
         runs={runs}
         runSources={runSources}
+        conversationWidth={panel.collapsed ? 44 : panel.width}
+        conversation={<ConversationPanel layout={panel} contextCandidate={contextCandidate} />}
       />
     );
   }
@@ -263,11 +270,6 @@ export function GraphPage() {
     );
   }
 
-  const contextCandidate = selectedNode
-    ? { key: `node:${selectedNode.id}`, label: selectedNode.title, nodeIds: [selectedNode.id], domain: selectedNode.domain || undefined }
-    : activeDomain && activeDomain !== "General"
-      ? { key: `domain:${activeDomain}`, label: activeDomain, domain: activeDomain }
-      : null;
   const exploreTargetId = selectedNode?.id ?? nodeId ?? graph.nodes.find((n) => visible.has(n.id))?.id;
   const visibleNodes = graph.nodes.filter((n) => visible.has(n.id));
   const frontierCount = visibleNodes.filter((n) => n.frontier !== null).length;

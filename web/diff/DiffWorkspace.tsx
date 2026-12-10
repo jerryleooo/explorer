@@ -1,5 +1,5 @@
 import { useStore as useFlowStore } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { useLocation } from "react-router";
 import { changesById, changeOrder, countsByDomain, stepChange, stepRegion, type DiffRegion } from "../../src/domain/diffRegions";
 import { modeGraph, targetOf, viewChanges } from "../../src/domain/diffView";
@@ -41,6 +41,9 @@ import { readCamera, writeCamera, type Runs, type RunSources } from "./useRuns";
 import { parseSelection, type UpdateViewState } from "./useViewState";
 
 export interface DiffWorkspaceProps {
+  /** The conversation panel (#9), kept beside the comparison so a turn can be reviewed without leaving the map. */
+  conversation?: ReactNode;
+  conversationWidth?: number;
   nodeId?: string;
   mapDomain: string | null;
   state: DiffViewState;
@@ -482,6 +485,8 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     <>
       <Workspace
         className="diff-workspace"
+        conversation={props.conversation}
+        conversationWidth={props.conversationWidth}
         graph={liveGraph}
         selection={selection}
         mutate={mutate}
