@@ -1,0 +1,39 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-e",
+          "type": "evidence",
+          "title": "Users abandon search past 120 ms",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Interview data: users abandon search when results take longer than 120 ms to appear."
+          },
+          "domain": "Search"
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-e",
+          "targetId": "@n:search",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      }
+    ]
+  }
+}

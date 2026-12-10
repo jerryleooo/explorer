@@ -1,0 +1,24 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "Weekly check-ins improve onboarding completion",
+      "domain": "Onboarding",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:e",
+      "type": "evidence",
+      "title": "Check-in cohort completed onboarding 71% of the time",
+      "domain": "Onboarding",
+      "claimAttribution": {
+        "origin": "personal"
+      }
+    }
+  ],
+  "edges": []
+}

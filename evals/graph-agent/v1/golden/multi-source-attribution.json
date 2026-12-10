@@ -1,0 +1,70 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-a",
+          "type": "hypothesis",
+          "title": "Keep one flat annual price",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "I think we should keep one flat annual price."
+          }
+        }
+      },
+      {
+        "opId": "n2",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-b",
+          "type": "hypothesis",
+          "title": "Tiered pricing raises enterprise willingness to pay",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "external",
+            "speaker": "王芳"
+          }
+        }
+      },
+      {
+        "kind": "attach_source",
+        "nodeId": "tmp-b",
+        "sourceId": "@s:expert",
+        "anchor": {
+          "lineStart": 2,
+          "lineEnd": 2,
+          "quote": "王芳：分层定价能提高企业客户的付费意愿，所以不应该只保留一个年费。"
+        },
+        "claimAttribution": {
+          "origin": "external",
+          "speaker": "王芳"
+        },
+        "dependsOn": [
+          "n2"
+        ]
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-b",
+          "targetId": "tmp-a",
+          "type": "contradicts",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1",
+          "n2"
+        ]
+      }
+    ]
+  }
+}

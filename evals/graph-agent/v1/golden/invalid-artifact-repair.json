@@ -1,0 +1,49 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "firstAttempt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-f",
+          "type": "finding",
+          "title": "The gateway client reused an expired connection",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 9,
+            "lineEnd": 9,
+            "quote": "Root cause"
+          }
+        }
+      }
+    ]
+  },
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-f",
+          "type": "finding",
+          "title": "The gateway client reused an expired connection",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Root cause: the payment gateway client reused an expired connection."
+          }
+        }
+      }
+    ]
+  }
+}

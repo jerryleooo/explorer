@@ -1,0 +1,39 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-c",
+          "type": "hypothesis",
+          "title": "Checklists lower activation because users feel policed",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "external",
+            "speaker": "Dana Lee"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Dana Lee: Checklists lower activation because users feel policed."
+          }
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-c",
+          "targetId": "@n:h",
+          "type": "contradicts",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      }
+    ]
+  }
+}

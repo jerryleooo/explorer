@@ -5032,6 +5032,11 @@ function patchHash(ops: readonly PatchOperation[], originals: readonly string[])
   );
 }
 
+/** The same digest from stored operation rows (archive validation recomputes `proposals.input_patch_hash` with it). */
+export function inputPatchHashOf(ops: ReadonlyArray<{ id: string; ord: number; originalKind: string; originalPayload: unknown }>): Promise<string> {
+  return sha256Hex(canonicalJson(ops.map((op) => ({ opId: op.id, ord: op.ord, originalKind: op.originalKind, originalPayload: op.originalPayload }))));
+}
+
 /** Evidence rows as they stood before a manual edit, taken from the edit's own change rows. */
 function anchorsBefore(changes: readonly GraphRevisionChange[]): NodeSourceAnchor[] {
   return changes.flatMap((c) => (c.entityType === "anchor" && c.before ? [c.before as NodeSourceAnchor] : []));

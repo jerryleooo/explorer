@@ -6,7 +6,7 @@ import { ApiError, api, type SubmitTurnRequest } from "../api";
 import { useStore } from "../store";
 import { emptyDraft, loadDraft, saveDraft, type ComposerDraft } from "./composerStore";
 import { STRINGS, timeAgo, useLang, type Lang } from "./i18n";
-import { TurnCard, originChip, type TurnActions } from "./TurnCard";
+import { TurnCard, isModified, originChip, type TurnActions } from "./TurnCard";
 import { useConversation } from "./useConversation";
 
 const ACCEPTED = ".md,.markdown,.txt,.text";
@@ -33,6 +33,21 @@ function readNumber(key: string, fallback: number): number {
   }
 }
 
+/** Viewport width from which the Diff workspace can hold the panel at full width beside a usable canvas. */
+export const DIFF_PANEL_MIN_VIEWPORT = 1240;
+
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const on = () => setMatches(list.matches);
+    on();
+    list.addEventListener("change", on);
+    return () => list.removeEventListener("change", on);
+  }, [query]);
+  return matches;
+}
+
 /** Panel width and collapsed state, persisted locally; the Workspace reads `width` into its grid. */
 export function usePanelLayout() {
   const [width, setWidth] = useState(() => readNumber(WIDTH_KEY, DEFAULT_WIDTH));
@@ -57,9 +72,15 @@ export function usePanelLayout() {
 export function ConversationPanel({
   layout,
   contextCandidate,
+  onReview,
+  drawer,
 }: {
   layout: ReturnType<typeof usePanelLayout>;
   contextCandidate: ContextCandidate | null;
+  /** Set inside the Diff workspace: review switches that workspace's input in place. */
+  onReview?: (proposalId: string) => void;
+  /** Narrow Diff: the expanded panel floats over the inspector column instead of taking canvas width. */
+  drawer?: boolean;
 }) {
   const [ui, setUi] = useLang();
   const t = STRINGS[ui];
@@ -166,6 +187,7 @@ export function ConversationPanel({
 
   const actions: TurnActions = useMemo(
     () => ({
+      review: onReview,
       cancel: (turn) => void withBusy(() => api.cancelTurn(turn.id)),
       retry: (turn) => void withBusy(() => api.retryTurn(turn.id, turn.attempt)),
       sendStructural: (turn) =>
@@ -197,7 +219,7 @@ export function ConversationPanel({
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [update, reload, refresh, setNotice],
+    [update, reload, refresh, setNotice, onReview],
   );
 
   const addFiles = async (files: File[]) => {
@@ -248,7 +270,7 @@ export function ConversationPanel({
 
   return (
     <aside
-      className={`convo${dragging ? " dragging" : ""}`}
+      className={`convo${drawer ? " convo-drawer" : ""}${dragging ? " dragging" : ""}`}
       aria-label={t.panelTitle}
       data-testid="conversation-panel"
       onDragOver={(e) => {
@@ -258,7 +280,7 @@ export function ConversationPanel({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
-      <div className="convo-resize" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize conversation" />
+      {!drawer && <div className="convo-resize" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize conversation" />}
       <header className="convo-head">
         <strong>{t.panelTitle}</strong>
         <div className="row">
@@ -298,7 +320,15 @@ export function ConversationPanel({
                   {d.supersedes && <span className="chip">v2</span>}
                 </div>
                 <div className="row wrap">
-                  <Link className="btn small" to={`/proposals/${d.proposalId}`}>
+                  <Link
+                    className="btn small"
+                    to={`/proposals/${d.proposalId}`}
+                    onClick={(e) => {
+                      if (!onReview || isModified(e)) return;
+                      e.preventDefault();
+                      onReview(d.proposalId);
+                    }}
+                  >
                     {t.review}
                   </Link>
                   <button

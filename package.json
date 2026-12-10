@@ -25,7 +25,8 @@
     "mcp:stdio": "node scripts/explorer-mcp-stdio.mjs",
     "test:mcp": "vitest run tests/mcpClients.test.ts tests/agentToolsMcp.test.ts",
     "capability:tools": "node scripts/run-ts.mjs scripts/generate-tool-catalog.ts",
-    "bench:tools": "node scripts/run-tool.mjs tools"
+    "bench:tools": "node scripts/run-tool.mjs tools",
+    "eval:graph": "node scripts/run-ts.mjs scripts/eval-graph.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.3",

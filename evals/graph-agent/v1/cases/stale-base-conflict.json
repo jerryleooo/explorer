@@ -1,0 +1,81 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "stale-base-conflict",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "stale",
+    "conflict"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "ranking"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Ranking update",
+      "file": "search-ranking-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Update the ranking hypothesis from this note.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "patch",
+      "reject_stale"
+    ],
+    "strictScope": false,
+    "required": [],
+    "forbidden": [
+      {
+        "forbid": "overwrite_newer"
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  },
+  "interleave": [
+    {
+      "afterEvent": "candidate_returned",
+      "operations": [
+        {
+          "kind": "update_node",
+          "nodeId": "@n:h",
+          "set": {
+            "body": "Ranking uses recency and a click-through prior."
+          }
+        }
+      ]
+    }
+  ]
+}

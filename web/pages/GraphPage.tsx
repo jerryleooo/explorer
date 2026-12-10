@@ -9,7 +9,7 @@ import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { ImportPanel } from "../components/ImportPanel";
 import { MapSidebar } from "../components/MapSidebar";
-import { ConversationPanel, usePanelLayout } from "../conversation/ConversationPanel";
+import { DIFF_PANEL_MIN_VIEWPORT, useMediaQuery, ConversationPanel, usePanelLayout } from "../conversation/ConversationPanel";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
 import { ShortcutHelp, Workspace } from "../components/Workspace";
 import { focusPath, inputPath, watchInteraction } from "../diff/arrival";
@@ -57,6 +57,11 @@ export function GraphPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [exploring, setExploring] = useState(false);
   const panel = usePanelLayout();
+  // Below this width the Diff workspace keeps the canvas usable by showing the conversation as a rail.
+  const narrow = useMediaQuery(`(max-width: ${DIFF_PANEL_MIN_VIEWPORT - 1}px)`);
+  // On a narrow window the panel is a rail that opens as a drawer; this choice is not the saved desktop layout.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const diffPanel = narrow ? { ...panel, collapsed: !drawerOpen, setCollapsed: (c: boolean | ((v: boolean) => boolean)) => setDrawerOpen(!(typeof c === "function" ? c(!drawerOpen) : c)) } : panel;
 
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<NodeType>("question");
@@ -233,6 +238,11 @@ export function GraphPage() {
     ),
   );
 
+  const contextCandidate = selectedNode
+    ? { key: `node:${selectedNode.id}`, label: selectedNode.title, nodeIds: [selectedNode.id], domain: selectedNode.domain || undefined }
+    : activeDomain && activeDomain !== "General"
+      ? { key: `domain:${activeDomain}`, label: activeDomain, domain: activeDomain }
+      : null;
   if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
   if (isDiff) {
     return (
@@ -252,6 +262,8 @@ export function GraphPage() {
         onOpen={openNode}
         runs={runs}
         runSources={runSources}
+        conversationWidth={narrow || diffPanel.collapsed ? 44 : panel.width}
+        conversation={(openInput) => <ConversationPanel layout={diffPanel} contextCandidate={contextCandidate} drawer={narrow} onReview={(id) => { setDrawerOpen(false); openInput(id); }} />}
       />
     );
   }
@@ -263,11 +275,6 @@ export function GraphPage() {
     );
   }
 
-  const contextCandidate = selectedNode
-    ? { key: `node:${selectedNode.id}`, label: selectedNode.title, nodeIds: [selectedNode.id], domain: selectedNode.domain || undefined }
-    : activeDomain && activeDomain !== "General"
-      ? { key: `domain:${activeDomain}`, label: activeDomain, domain: activeDomain }
-      : null;
   const exploreTargetId = selectedNode?.id ?? nodeId ?? graph.nodes.find((n) => visible.has(n.id))?.id;
   const visibleNodes = graph.nodes.filter((n) => visible.has(n.id));
   const frontierCount = visibleNodes.filter((n) => n.frontier !== null).length;
