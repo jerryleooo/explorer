@@ -26,6 +26,7 @@ import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { accessSeam, type AccessContext } from "./access";
 import type { VerifiedCaller } from "../src/agentTools/types";
 import { ToolError } from "../src/agentTools/errors";
+import { registerMcpRoute } from "./mcp";
 import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
 import {
   parseAcceptProposal,
@@ -119,7 +120,8 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
 export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; tools?: ToolsOptions } = {}) {
 const tools = options.tools ?? DISABLED_TOOLS;
-const app = new Hono<AppEnv>().basePath("/api");
+const root = new Hono<AppEnv>();
+const app = root.basePath("/api");
 
 // Identity first: an unauthenticated request never reaches the database. Tool routes (#21 §3.2) have their own caller
 // class (Jerry's user assertion, or in the isolated test environment one service token) and always also need a grant.
@@ -144,7 +146,7 @@ app.use(async (c, next) => {
   await next();
 });
 
-app.onError((err, c) => {
+const onError = (err: Error, c: Context<AppEnv>) => {
   if (err instanceof ToolError) return errorResponse(c, err);
   if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
   if (err instanceof RetrievalError) return c.json({ error: err.code, code: err.code, ...err.details }, err.status as 400);
@@ -167,7 +169,9 @@ app.onError((err, c) => {
   }
   console.error(err);
   return c.json({ error: err instanceof Error ? err.message : "internal error" }, 500);
-});
+};
+app.onError(onError);
+root.onError(onError);
 
 function parseDiffProjection(c: { req: { query: (name: string) => string | undefined } }) {
   const split = (raw: string | undefined) => raw?.split(",").map((part) => part.trim()).filter(Boolean);
@@ -462,6 +466,7 @@ app.post("/graph/neighborhood", async (c) => c.json(await graphService(c).getNei
 app.post("/graph/evidence", async (c) => c.json(await graphService(c).getEvidence(queryContext(c), (await graphBody(c)) as never)));
 
 registerToolRoutes(app, tools);
+registerMcpRoute(root, tools);
 
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));
@@ -484,6 +489,7 @@ app.get("/export", async (c) => {
 });
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
+root.notFound((c) => c.json({ error: "not found" }, 404));
 
-return app;
+return root;
 }

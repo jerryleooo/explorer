@@ -89,11 +89,11 @@ export function errorResponse(c: Context, err: ToolError): Response {
   return c.json(err.body, err.status as 400, headers);
 }
 
-function callIdentity(caller: VerifiedCaller, grant: ToolGrant, tool: string, argsDigest: string, facts: RequestFacts, callId: string): CallIdentity {
-  return { callId, toolCallId: facts.header("x-agentaab-tool-call-id") ?? null, caller, transport: "rest", tool, argsDigest, runId: grant.runId };
+export function callIdentity(caller: VerifiedCaller, grant: ToolGrant, tool: string, argsDigest: string, facts: RequestFacts, callId: string, transport: "rest" | "mcp" = "rest"): CallIdentity {
+  return { callId, toolCallId: facts.header("x-agentaab-tool-call-id") ?? null, caller, transport, tool, argsDigest, runId: grant.runId };
 }
 
-const newCallId = () => `cal_${crypto.randomUUID().replace(/-/g, "")}`;
+export const newCallId = () => `cal_${crypto.randomUUID().replace(/-/g, "")}`;
 
 const MintBody = z.strictObject({
   tools: z.array(z.string()).min(1).max(TOOL_NAMES.length),
