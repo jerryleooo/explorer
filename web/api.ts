@@ -80,6 +80,7 @@ async function request<T>(method: string, path: string, body?: unknown, extraHea
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
+  graphAt: (revision: number) => request<Graph>("GET", `/graph?revision=${revision}`),
   comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
   proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
   decide: (id: string, input: DecideOperationsInput & ReviewPrecondition) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
@@ -103,7 +104,7 @@ export const api = {
   keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; demo?: boolean }>("GET", "/capabilities"),
+  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),

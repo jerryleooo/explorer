@@ -4,6 +4,7 @@ import { SearchBox } from "./components/SearchBox";
 import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
 import { HomePage } from "./pages/HomePage";
+import { ClaimAtRevisionPage } from "./pages/ClaimAtRevisionPage";
 import { SourcePage } from "./pages/SourcePage";
 import { StoreProvider, useStore } from "./store";
 
@@ -36,6 +37,7 @@ export function App() {
             <Route path="/graph/:nodeId" element={<GraphPage />} />
             <Route path="/proposals/:proposalId" element={<ProposalRedirect />} />
             <Route path="/sources/:sourceId" element={<SourcePage />} />
+            <Route path="/claims/:nodeId/at/:seq" element={<ClaimAtRevisionPage />} />
           </Routes>
         </div>
       </BrowserRouter>
