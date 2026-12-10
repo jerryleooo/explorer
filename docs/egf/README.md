@@ -176,7 +176,7 @@ inside the archive, and the dense revision chain with its head. Only an archive 
   operation with no effect has a decide with no revision); nothing else is committed; every proposal revision is the product of exactly
   one decision; review-log slots run 1..n without gaps; a proposal that is not open waits for no operation; every draft
   node and edge is introduced by an undecided or rejected `add_*` operation of its proposal (rejected ones keep their
-  drafts), and every undecided `add_*` operation has its draft.
+  drafts), and every undecided `add_node` operation has its draft (a draft edge may be gone: deleting a node removes the draft edges on it).
 - **Summaries** (`SUMMARY_MISMATCH`). Each revision summary is recomputed with the diff engine from the state before the
   revision (kept running, so a step costs the revision's own changes plus the size of that state) and compared field by
   field; a summary must be an object of the defined counts, a field it does not carry counts as 0. The work is counted
@@ -186,8 +186,12 @@ inside the archive, and the dense revision chain with its head. Only an archive 
 - **Historical references** (`UNKNOWN_REFERENCE`, `REFERENCE_CYCLE`). Source references inside history snapshots and
   operation payloads resolve to a source of the archive. An accepted operation's targets (nodes, edges, merge ends)
   existed in the revision before its commit, or are introduced by its own proposal; later deletion does not matter. An
-  undecided or rejected operation's targets exist in the history, as drafts, or in its own proposal. `copiedFromTurnId`
-  chains do not loop.
+  undecided or rejected operation's targets exist in the history, as drafts, or in its own proposal. The immutable
+  original payload is resolved against the proposal's input base and its own original additions (an `add_edge`'s
+  endpoints included), so a later rewrite of an operation does not change what it was created with. An accepted
+  `attach_source` that took effect names an anchor its revision wrote (one batched with the removal of its target has
+  none); an undecided one has a draft anchor unless its target is gone. Every edge or anchor snapshot hangs on nodes that
+  are part of the graph at its revision. `copiedFromTurnId` chains do not loop.
 
 A result of `valid: true, level: "full"` is a claim about the archive, not about a target database: restore (Phase B2)
 additionally refuses ID collisions and non-empty workspaces. When structural checks fail the deep checks are not run and

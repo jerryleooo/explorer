@@ -710,6 +710,7 @@ function checkReferences(
     }
     if (change.entityType === "anchor") anchorsBySeq.set(`${seq}:${change.entityId}`, state);
   }
+  const currentNodeIds = new Set((records.get("node") ?? []).map((n) => String(n.id)));
   const draftAnchorIds = new Set((records.get("anchor") ?? []).filter((a) => a.proposalId !== null).map((a) => `${String(a.proposalId)}:${String(a.id)}`));
   const draftNodes = new Map<string, ArchiveRecord[]>();
   for (const node of records.get("node") ?? []) {
@@ -728,10 +729,16 @@ function checkReferences(
     const introducedEdges = new Set<string>();
     const draftNodeIds = new Set((draftNodes.get(proposalId) ?? []).map((n) => String(n.id)));
     const draftEdgeIds = new Set((draftEdges.get(proposalId) ?? []).map((e) => String(e.id)));
+    // What the proposal adds, by what it was created with (immutable) and by what its operations are now (rewritable).
+    const originalNodes = new Set<string>();
+    const originalEdges = new Set<string>();
     for (const op of ops) {
       const { introduces } = targetsOf(op);
       if (introduces.node) introducedNodes.add(introduces.node);
       if (introduces.edge) introducedEdges.add(introduces.edge);
+      const created = originalTargetsOf(op)?.introduces;
+      if (created?.node) originalNodes.add(created.node);
+      if (created?.edge) originalEdges.add(created.edge);
     }
     // Draft rows <-> the add_* operations that were not accepted (rejected ones keep their drafts; an accepted one was promoted).
     const open = new Set<string>();
@@ -752,19 +759,26 @@ function checkReferences(
       const path = pathOf("operation", opIndex.get(op) ?? 0);
       const targets = targetsOf(op);
       if ((op.status === "pending" || op.status === "conflict") && targets.introduces.node && !draftNodeIds.has(targets.introduces.node)) add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_node operation has no draft node row", { entity }));
-      if ((op.status === "pending" || op.status === "conflict") && targets.introduces.edge && !draftEdgeIds.has(targets.introduces.edge)) add(diag("PROPOSAL_INCONSISTENT", path, "a pending add_edge operation has no draft edge row", { entity }));
+      // A pending add_edge may have lost its draft row: deleting a node takes the draft edges on it away and leaves the operation to be refreshed into a conflict.
       for (const source of targets.sources) if (!sourceIds.has(source)) add(diag("UNKNOWN_REFERENCE", `${path}/payload/sourceId`, "the operation names a source that is not in the archive", { entity }));
       const revision = typeof op.committedRevisionId === "string" ? revisionById.get(op.committedRevisionId) : undefined;
       const seq = revision ? Number(revision.seq) : null;
-      // The evidence anchor an attach_source declares: written in its revision once accepted, a draft row until then.
+      // The evidence anchor an attach_source declares: written in its revision when it took effect, a draft row while it
+      // is undecided. A batch may accept it together with the removal of its target (no effect, no anchor); a target that
+      // is gone also takes the draft anchor away, which leaves the operation a conflict.
       if (op.kind === "attach_source" && op.status !== "rejected") {
         const payload = jsonField(op, "payload") as Record<string, unknown>;
         for (const anchorId of targets.anchors) {
-          const written = seq === null ? undefined : anchorsBySeq.get(`${seq}:${anchorId}`);
-          const found =
-            op.status === "accepted"
-              ? seq === null || (written !== undefined && written.nodeId !== undefined && (written.sourceId === payload.sourceId))
-              : draftAnchorIds.has(`${proposalId}:${anchorId}`);
+          let found = true;
+          if (op.status === "accepted") {
+            const nodeId = String(payload.nodeId);
+            const tookEffect = seq !== null && aliveAt(nodeLife.get(nodeId), seq);
+            const written = seq === null ? undefined : anchorsBySeq.get(`${seq}:${anchorId}`);
+            found = !tookEffect || (written !== undefined && written.sourceId === payload.sourceId);
+          } else {
+            const targetPresent = currentNodeIds.has(String(payload.nodeId));
+            found = !targetPresent || draftAnchorIds.has(`${proposalId}:${anchorId}`);
+          }
           if (!found) add(diag("UNKNOWN_REFERENCE", `${path}/payload/anchorId`, `the operation's anchor ${excerpt(anchorId)} is ${op.status === "accepted" ? "not written in the revision that committed it" : "not a draft anchor of its proposal"}`, { entity }));
         }
       }
@@ -774,8 +788,8 @@ function checkReferences(
       if (original && typeof base === "number") {
         for (const source of original.sources) if (!sourceIds.has(source)) add(diag("UNKNOWN_REFERENCE", `${path}/originalPayload/sourceId`, "the original operation names a source that is not in the archive", { entity }));
         for (const [targetsOfKind, life, introduced, label] of [
-          [original.nodes, nodeLife, introducedNodes, "node"],
-          [original.edges, edgeLife, introducedEdges, "edge"],
+          [original.nodes, nodeLife, originalNodes, "node"],
+          [original.edges, edgeLife, originalEdges, "edge"],
         ] as const) {
           for (const target of targetsOfKind) {
             if (!introduced.has(target) && !aliveAt(life.get(target), base)) add(diag("UNKNOWN_REFERENCE", `${path}/originalPayload`, `the original operation targets ${label} ${excerpt(target)}, which was not part of the input base (revision ${base})`, { entity }));

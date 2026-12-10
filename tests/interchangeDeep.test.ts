@@ -10,6 +10,7 @@ import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
 import { importSource } from "../src/import/importSource";
 import { completionFor, textPlan } from "./conversationHelpers";
+import { buildInputBPatch, seedGraphA } from "./fixtures/graphA";
 import { seedGraphF } from "./fixtures/graphF";
 import { NodeSqliteDatabase } from "./nodeSqlite";
 
@@ -408,3 +409,84 @@ describe("deep archive validation (spec §6.2)", () => {
 });
 
 const result = (r: { diagnostics: Array<{ code: string }> }) => r.diagnostics.map((d) => d.code);
+
+describe("deep validation accepts every state the real write paths reach (spec §6.2)", () => {
+  const exportAndValidate = async (db: NodeSqliteDatabase, repo: SqlGraphRepository) => {
+    try {
+      const { files } = await exportArchiveFiles({ db, workspaceId: "default", repo, namespaces: new SqlNamespaceStore(db) }, { deterministic: true });
+      return validateArchiveFiles(files);
+    } catch (e) {
+      // An export that refuses its own data is a failed check, with the reasons.
+      const diagnostics = (e as { details?: { diagnostics?: unknown[] } }).details?.diagnostics;
+      if (diagnostics) return { diagnostics } as { diagnostics: unknown[] };
+      throw e;
+    }
+  };
+
+  it("after each of the review activities: edits, merge-candidate rewrite with edges, partial accept, manual delete, refresh, rejection", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db, { now: () => new Date("2026-12-08T10:00:00.000Z") });
+    const seed = await seedGraphA(repo);
+    const patch = buildInputBPatch(seed);
+    patch.operations.push({ opId: "op-add-dup", kind: "add_node", node: { id: "node-dup", type: "hypothesis", title: "Packaging limits HBM" } });
+    patch.operations.push({ opId: "op-edge-dup", kind: "add_edge", edge: { id: "edge-dup", sourceId: "node-dup", targetId: seed.q.id, type: "led_to", generationType: "ai_extracted" }, dependsOn: ["op-add-dup"] });
+    patch.mergeCandidates = [{ proposedNodeId: "node-dup", existingNodeId: seed.h.id, likelihood: 0.8, reason: "same idea" }];
+    const { proposal } = await repo.createPatchProposal(patch);
+    const id = proposal.id;
+    const check = async (step: string) => expect((await exportAndValidate(db, repo)).diagnostics, step).toEqual([]);
+    await check("0 created");
+    await repo.editOperation(id, "op-add-e2", { node: { title: "Edited title", body: "Edited body" }, idempotencyKey: "s1" });
+    await check("1 edit add_node");
+    await repo.editOperation(id, "op-edge-q-e1", { edge: { sourceId: seed.h.id, targetId: seed.q.id }, idempotencyKey: "s2" });
+    await check("2 edit add_edge endpoints");
+    await repo.editOperation(id, "op-attach-e1", { op: { anchor: { lineStart: 1, lineEnd: 2, quote: "re-cut quote" } }, idempotencyKey: "s3" });
+    await check("3 edit attach_source anchor");
+    await repo.resolveMergeCandidate(id, "node-dup", seed.h.id, "merge");
+    await check("4 merge-candidate rewrite");
+    await repo.decideOperations(id, { accept: ["op-add-e2"], idempotencyKey: "s5" });
+    await check("5 partial accept");
+    await repo.updateNode("node-e2-stable", { title: "Manual rename" });
+    await repo.deleteNode("node-e2-stable");
+    await check("6 manual edit and delete");
+    await repo.refreshProposal(id, { idempotencyKey: "s7" });
+    await check("7 refresh");
+    const open = (await repo.getProposal(id)).operations.filter((o) => o.status === "pending" || o.status === "conflict");
+    await repo.decideOperations(id, { reject: open.map((o) => o.id), idempotencyKey: "s8" });
+    await check("8 finish review");
+  });
+
+  it("an attach_source accepted in the same batch that removes its target has no effect and no anchor", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphA(repo);
+    const { proposal } = await repo.createPatchProposal({
+      source: { kind: "text", origin: "personal", name: "batch.txt", content: "remove then attach" },
+      domain: "chips",
+      inputKind: "patch",
+      operations: [
+        { opId: "b-remove", kind: "remove_node", nodeId: seed.e1.id },
+        { opId: "b-attach", kind: "attach_source", nodeId: seed.e1.id, anchor: { lineStart: 1, lineEnd: 1, quote: "remove then attach" }, dependsOn: ["b-remove"] },
+      ],
+    } as any);
+    await repo.decideOperations(proposal.id, { accept: "all", idempotencyKey: "batch-1" });
+    const after = (await repo.getProposal(proposal.id)).operations.map((o) => o.status);
+    expect(after.every((status) => status === "accepted")).toBe(true);
+    expect((await exportAndValidate(db, repo)).diagnostics).toEqual([]);
+  });
+
+  it("a pending attach_source whose target was deleted by hand becomes a conflict without its draft anchor", async () => {
+    const db = new NodeSqliteDatabase();
+    const repo = new SqlGraphRepository(db);
+    const seed = await seedGraphA(repo);
+    const { proposal } = await repo.createPatchProposal({
+      source: { kind: "text", origin: "personal", name: "attach.txt", content: "evidence line" },
+      domain: "chips",
+      inputKind: "patch",
+      operations: [{ opId: "c-attach", kind: "attach_source", nodeId: seed.e1.id, anchor: { lineStart: 1, lineEnd: 1, quote: "evidence line" } }],
+    } as any);
+    await repo.deleteNode(seed.e1.id);
+    await repo.refreshProposal(proposal.id, { idempotencyKey: "refresh-c" });
+    expect((await repo.getProposal(proposal.id)).operations.map((o) => o.status)).toEqual(["conflict"]);
+    expect((await exportAndValidate(db, repo)).diagnostics).toEqual([]);
+  });
+});
