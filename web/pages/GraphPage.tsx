@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PERSPECTIVE_BUCKETS, PERSPECTIVE_SHORT_LABEL, matchesPerspective } from "../../src/domain/attribution";
 import { ancestorPath, focusView } from "../../src/domain/graph";
 import type { CameraContext } from "../../src/domain/mapCamera";
@@ -31,6 +31,18 @@ export function GraphPage() {
   const { graph, proposals, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
+  // Opened from an answer: the revision that answer was grounded on, so a changed or removed claim is not mistaken for what was quoted.
+  const answeredAt = Number(searchParams.get("at"));
+  const [headSeq, setHeadSeq] = useState<number | null>(null);
+  useEffect(() => {
+    if (!Number.isInteger(answeredAt) || answeredAt <= 0) return;
+    let cancelled = false;
+    void api.head().then((h) => !cancelled && setHeadSeq(h.seq)).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [answeredAt]);
   const [viewState, update] = useViewState();
   const isDiff = viewState.view === "diff";
   // While a comparison is in the URL, the selection lives there too, so both views share it.
@@ -296,6 +308,11 @@ export function GraphPage() {
 
   return (
     <>
+      {Number.isInteger(answeredAt) && answeredAt > 0 && headSeq !== null && headSeq > answeredAt && (
+        <p className="notice small" role="status" data-testid="answer-revision-note">
+          This claim was quoted in an answer given at revision {answeredAt}. The map is now at revision {headSeq}, so it may have changed since.
+        </p>
+      )}
       <Workspace
         graph={graph}
         selection={selection}

@@ -99,3 +99,15 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
   }
   return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes, edges: result.data.edges, packText: nodes.length === 0 ? "" : result.data.pack.text };
 }
+
+/** The context of a map with nothing in it: no retrieval is run and nothing is created to run one (an Ask on a fresh workspace). */
+export function emptyTurnContext(revision: number): TurnContext {
+  return {
+    graphContext: "",
+    manifest: { retrieval: "graph_query", nodeIds: [], edgeIds: [], anchorIds: [], sourceIds: [], maxNodes: CONTEXT_MAX_NODES, maxChars: CONTEXT_MAX_CHARS, truncated: false, omittedCount: 0, revisionServed: revision },
+    allowedNodeIds: new Set(),
+    nodes: [],
+    edges: [],
+    packText: "",
+  };
+}

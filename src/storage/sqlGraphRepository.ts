@@ -2688,7 +2688,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     return rows.map(toProposal);
   }
 
-  private async lastReviewSeq(proposalId: string): Promise<number> {
+  async lastReviewSeq(proposalId: string): Promise<number> {
     const row = await this.db.first<{ seq: number }>(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM proposal_review_log WHERE proposal_id = ?`,
       [proposalId],
@@ -3753,6 +3753,21 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   // ==================== Historical Comparison & Cursors (#6) ====================
+
+  /**
+   * Read-only: the latest revision seq, or null when no revision row exists yet. Unlike `getHead` this never creates the
+   * baseline revision or the last-seen cursor, so a read-only caller (Ask) leaves the workspace exactly as it found it.
+   * `empty` says whether the accepted graph has no nodes or edges at all.
+   */
+  async peekHead(): Promise<{ seq: number | null; empty: boolean }> {
+    const row = await this.db.first<{ seq: number }>(`SELECT seq FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`, [this.ws]);
+    if (row) return { seq: row.seq, empty: false };
+    const [node, edge] = await Promise.all([
+      this.db.first<{ id: string }>(`SELECT id FROM nodes WHERE workspace_id = ? AND proposal_id IS NULL LIMIT 1`, [this.ws]),
+      this.db.first<{ id: string }>(`SELECT id FROM edges WHERE workspace_id = ? AND proposal_id IS NULL LIMIT 1`, [this.ws]),
+    ]);
+    return { seq: null, empty: node === null && edge === null };
+  }
 
   async getHead(): Promise<{ seq: number; revision: GraphRevision }> {
     const revision = await this.ensureBaseline();

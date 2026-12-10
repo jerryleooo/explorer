@@ -2,8 +2,8 @@ import type { ClaimAttribution } from "../domain/types";
 import { termFrequencies } from "../retrieval/tokenize";
 import type { RetrievedEdge, RetrievedNode } from "../retrieval/types";
 import type { AnswerCitationOutput, AnswerOutput } from "./answerContract";
-import { RuntimeAnswerOutputSchema } from "./answerContract";
-import type { AnswerReport, CitedPlace, CitationVerdict, ConflictGroup, DraftQuote, ReportedCitation, ServedSegment, ValidatedAnswer, VerifiedQuote } from "./answerTypes";
+import { AnswerOutputSchema } from "./answerContract";
+import type { AnswerReport, CitedPlace, CitationVerdict, ConflictGroup, DraftOp, DraftQuote, ReportedCitation, ServedSegment, ValidatedAnswer, VerifiedQuote } from "./answerTypes";
 import { ProducerError } from "./errors";
 
 export type { AnswerReport, ConflictGroup, DraftQuote, ReportedCitation, ServedSegment, ValidatedAnswer, VerifiedQuote } from "./answerTypes";
@@ -42,28 +42,83 @@ export interface DraftEvidenceItem {
   proposalId: string;
   reviewSeq: number;
   opId: string;
+  /** The citable id of this draft change: the new claim's id, or the operation id for an update or attachment. */
   draftId: string;
-  /** Hash of the exact title and body the snapshot holds. */
+  op: DraftOp;
+  /** The accepted claim an update or attachment is about. */
+  targetNodeId: string | null;
+  /** Hash of the exact title, body, lines and operation the snapshot holds. */
   digest: string;
   type: string;
+  /** What a citation to `title` may quote; empty when this change does not set a title. */
   title: string;
+  /** What a citation to `body` may quote (for proposed evidence, its quote); empty when none. */
   body: string;
+  /** The claim this draft is about, for display. */
+  displayTitle: string;
+  lines: { start: number; end: number } | null;
   claim: { origin: ClaimAttribution["origin"]; speaker: string | null };
 }
 
-const SENTENCE_RE = /[^.!?。！？\n]+[.!?。！？]*/g;
-
 function normalize(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(/[ \t ]+/g, " ").replace(/\n+/g, "\n").trim();
+  return text.replace(/\r\n?/g, "\n").replace(/[ \t\u00a0]+/g, " ").replace(/\n+/g, "\n").trim();
+}
+
+/** Abbreviations after which a full stop does not end a sentence. */
+const ABBREVIATIONS = new Set(["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "inc", "ltd", "co", "no", "fig", "approx", "est", "u.s", "u.k", "a.m", "p.m", "st", "jr", "sr", "cf", "al"]);
+
+/**
+ * The complete sentences of a text, as the exact spans of the stored text (never reformatted). A full stop ends a sentence only
+ * when whitespace follows it and what follows does not continue the sentence (a lowercase letter), and never inside a number
+ * ("10.5%"), an abbreviation ("e.g.", "U.S.") or an initial. When in doubt it does not split: a missed boundary only makes
+ * the sentence a longer passage, while a false one would let a fragment pass as a whole sentence.
+ */
+export function sentenceSpans(text: string): string[] {
+  const spans: string[] = [];
+  let start = 0;
+  const push = (end: number) => {
+    const span = text.slice(start, end).trim();
+    if (span) spans.push(span);
+    start = end;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\n") {
+      push(i);
+      continue;
+    }
+    if ("!?。！？".includes(ch) || ch === ".") {
+      let end = i + 1;
+      while (end < text.length && ".!?。！？\"')]”’".includes(text[end]!)) end++;
+      const next = text[end];
+      const cjk = ch === "。" || ch === "！" || ch === "？";
+      if (next !== undefined && !cjk && !/\s/.test(next)) {
+        i = end - 1;
+        continue; // "10.5", "a.b", "v2.0": no boundary inside a token
+      }
+      if (ch === ".") {
+        const word = /([A-Za-z][A-Za-z.]*)$/.exec(text.slice(0, i))?.[1]?.toLowerCase() ?? "";
+        const rest = text.slice(end).trimStart();
+        if (ABBREVIATIONS.has(word) || /^[A-Za-z]$/.test(word) || (rest && /^\p{Ll}/u.test(rest))) {
+          i = end - 1;
+          continue;
+        }
+      }
+      push(end);
+      i = end - 1;
+    }
+  }
+  push(text.length);
+  return spans;
 }
 
 /** The whole text and, when it is stored complete, each complete sentence of it. A cut-off tail is never a passage. */
 function passagesOf(text: string, truncated: boolean): string[] {
   const out: string[] = [];
-  const whole = normalize(text);
+  const whole = text.trim();
   if (!whole) return out;
   if (!truncated) out.push(whole);
-  const parts = (whole.match(SENTENCE_RE) ?? []).map((s) => s.trim()).filter(Boolean);
+  const parts = sentenceSpans(text);
   const complete = truncated ? parts.slice(0, -1) : parts;
   for (const p of complete) if (!out.includes(p)) out.push(p);
   return out;
@@ -130,25 +185,31 @@ export function buildEvidenceSet(nodes: readonly RetrievedNode[], edges: readonl
 // ------------------------------------------------------------------ relevance and coverage
 
 const YEAR_RE = /\b(?:19|20)\d{2}\b/g;
+const QUANTITY_RE = /\b(?:how many|how much|percent(?:age)?|proportion|rate|number of|count|share of)\b|多少|几个|比例|百分|率/i;
+const HAS_QUANTITY = /\d|[一二三四五六七八九十百千万半]/;
 
 function termSet(text: string): Set<string> {
   return new Set(termFrequencies(text, { query: true }).keys());
 }
 
 /**
- * Deterministic relevance of one passage to one question (or one part of it). Needs the question's subject *and* relation or
- * topic (at least two shared terms when it has two), and an explicitly requested year must not contradict the passage.
- * An entity match alone does not pass. Relevance permits displaying a quote; it does not say the quote answers the question.
+ * Deterministic relevance of one passage to one question (or one part of it). The passage's own words must carry the
+ * question's subject *and* relation (at least two shared terms when it has two); a node title that merely shares the words
+ * does not count. A requested year must appear in the passage or its claim's title (a missing one fails, as does a different
+ * one), and a question asking for a quantity needs a number in the passage. A passage that is itself a question is never an
+ * answer. Relevance permits displaying a quote; it does not say the quote answers the question.
  */
 export function isRelevant(question: string, passage: string, nodeTitle: string): { ok: boolean; matched: string[] } {
   const q = termSet(question);
   if (q.size === 0) return { ok: false, matched: [] };
-  const p = termSet(`${passage}\n${nodeTitle}`);
+  if (/[?？]\s*$/.test(passage.trim())) return { ok: false, matched: [] };
+  const p = termSet(passage);
   const matched = [...q].filter((t) => p.has(t));
   const years: string[] = question.match(YEAR_RE) ?? [];
   const found: string[] = `${passage} ${nodeTitle}`.match(YEAR_RE) ?? [];
-  const yearOk = years.length === 0 || found.length === 0 || found.some((y) => years.includes(y));
-  return { ok: yearOk && matched.length >= Math.min(2, q.size), matched };
+  const yearOk = years.length === 0 || found.some((y) => years.includes(y));
+  const quantityOk = !QUANTITY_RE.test(question) || HAS_QUANTITY.test(passage);
+  return { ok: yearOk && quantityOk && matched.length >= Math.min(2, q.size), matched };
 }
 
 /** The question's separately answerable parts: the question itself, or each sentence of a multi-part one. */
@@ -167,11 +228,11 @@ function resolveAccepted(set: EvidenceSet, c: { nodeId: string; where: string; a
   const units = set.units.get(c.nodeId);
   if (!units) return { reason: set.nodes.has(c.nodeId) ? "not_shown" : "unknown_node" };
   const where = c.where as CitedPlace;
-  const candidates = units.filter((u) => u.quote.where === where && (where !== "evidence" || c.anchorId === null || u.quote.anchorId === c.anchorId));
+  const candidates = units.filter((u) => u.quote.where === where && (where !== "evidence" || u.quote.anchorId === c.anchorId));
   if (candidates.length === 0) return { reason: "not_in_evidence_set" };
   const support = normalize(c.support);
   for (const u of candidates) {
-    const hit = u.passages.find((p) => p === support);
+    const hit = u.passages.find((p) => normalize(p) === support);
     if (hit !== undefined) return { found: { quote: { ...u.quote, text: hit } } };
   }
   return { reason: "passage_not_found" };
@@ -184,10 +245,23 @@ function resolveDraft(items: readonly DraftEvidenceItem[], c: { nodeId: string; 
   if (c.where !== "title" && c.where !== "body") return { reason: "not_in_evidence_set" };
   const text = c.where === "title" ? item.title : item.body;
   const support = normalize(c.support);
-  const hit = passagesOf(text, false).find((p) => p === support);
+  const hit = passagesOf(text, false).find((p) => normalize(p) === support);
   if (hit === undefined) return { reason: "passage_not_found" };
   return {
-    quote: { nodeId: item.draftId, nodeTitle: item.title, where: c.where, text: hit, attribution: item.claim, proposalId: item.proposalId, reviewSeq: item.reviewSeq, opId: item.opId, draftId: item.draftId },
+    quote: {
+      nodeId: item.draftId,
+      nodeTitle: item.displayTitle,
+      where: c.where,
+      text: hit,
+      attribution: item.claim,
+      proposalId: item.proposalId,
+      reviewSeq: item.reviewSeq,
+      opId: item.opId,
+      draftId: item.draftId,
+      op: item.op,
+      targetNodeId: item.targetNodeId,
+      lines: item.lines,
+    },
   };
 }
 
@@ -242,7 +316,7 @@ export function validateAnswer(input: ValidateInput): ValidatedAnswer {
     const verdict = classify(first, index);
     if (!verdict) return;
     if ("draft" in verdict) {
-      if (normalize(seg.text) !== verdict.draft.text) {
+      if (normalize(seg.text) !== normalize(verdict.draft.text)) {
         mark(index, first, "stripped", "text_not_verbatim");
         stripped.push({ segment: index, reason: "text_not_verbatim" });
         return;
@@ -256,14 +330,15 @@ export function validateAnswer(input: ValidateInput): ValidatedAnswer {
       return;
     }
     const quote = verdict.quote;
-    if (normalize(seg.text) !== quote.text) {
+    if (normalize(seg.text) !== normalize(quote.text)) {
       // The passage is real but the model's wording is not: show the stored passage as related context, never the model's text as a quote.
       mark(index, first, "downgraded", "text_not_verbatim");
       stripped.push({ segment: index, reason: "text_not_verbatim" });
       pushRelated(quote, "The answer's wording differed from this passage.");
       return;
     }
-    const rel = isRelevant(question, quote.text, quote.nodeTitle);
+    const asks = quote.where === "title" && set.nodes.get(quote.nodeId)?.type === "question";
+    const rel = asks ? { ok: false, matched: [] as string[] } : isRelevant(question, quote.text, quote.nodeTitle);
     if (!rel.ok) {
       mark(index, first, "downgraded", "not_relevant", rel);
       pushRelated(quote, "Mentions the same things but may not answer the question.");
@@ -316,7 +391,23 @@ export function validateAnswer(input: ValidateInput): ValidatedAnswer {
   }
 
   // Coverage is decided by Explorer from the accepted, relevant quotes that were kept. Drafts never count toward it.
-  const parts = questionParts(question).map((part) => ({ part, covered: keptAccepted.some((q) => isRelevant(part, q.text, q.nodeTitle).ok) }));
+  const partTexts = questionParts(question);
+  const partTerms = partTexts.map(termSet);
+  const used = new Set<VerifiedQuote>();
+  const parts = partTexts.map((part, i) => {
+    // With several parts, a quote must speak to what is particular to this part, not only to the subject they share,
+    // and one quote covers one part.
+    const distinctive = partTerms.length > 1 ? [...partTerms[i]!].filter((t) => partTerms.some((other, j) => j !== i && !other.has(t))) : [];
+    const hit = keptAccepted.find((q) => {
+      if (used.has(q) || (q.where === "title" && set.nodes.get(q.nodeId)?.type === "question")) return false;
+      if (!isRelevant(part, q.text, q.nodeTitle).ok) return false;
+      if (distinctive.length === 0) return true;
+      const own = termSet(q.text);
+      return distinctive.some((t) => own.has(t));
+    });
+    if (hit) used.add(hit);
+    return { part, covered: hit !== undefined };
+  });
   const uncovered = parts.filter((p) => !p.covered);
   const coverage: ValidatedAnswer["coverage"] = keptAccepted.length === 0 ? "none" : uncovered.length === 0 ? "answered" : "partial";
   for (const p of uncovered) {
@@ -369,28 +460,16 @@ export function validateAnswer(input: ValidateInput): ValidatedAnswer {
 
 // ------------------------------------------------------------------ reading the model's answer
 
-/** Parses the runtime's answer one segment at a time. A malformed segment is dropped; an unparseable structure is a contract mismatch. */
+/**
+ * Reads the capability's answer against the published artifact schema. A schema violation anywhere (a null segment, a missing
+ * field, an unknown kind or place, a non-string anchor) fails the whole turn as a retryable contract mismatch: nothing is
+ * repaired or partially kept. A well-formed citation that Explorer cannot ground is not a schema problem; it becomes a
+ * validation verdict later.
+ */
 export function toAnswerOutput(raw: unknown): AnswerOutput {
-  const parsed = RuntimeAnswerOutputSchema.safeParse(raw);
+  const parsed = AnswerOutputSchema.safeParse(raw);
   if (!parsed.success) throw new ProducerError("The AI service returned an answer that does not match the contract. Nothing was saved; you can retry.", "report_contract_mismatch", true, true);
-  const segments: AnswerOutput["segments"] = [];
-  for (const raw of parsed.data.segments) {
-    if (!raw || typeof raw !== "object") continue;
-    const s = raw as Record<string, unknown>;
-    const kind = s.kind === "from_map" || s.kind === "inference" || s.kind === "unknown" ? s.kind : null;
-    if (!kind || typeof s.text !== "string") continue;
-    const citations: AnswerOutput["segments"][number]["citations"] = [];
-    for (const c of Array.isArray(s.citations) ? s.citations : []) {
-      const r = c as Record<string, unknown>;
-      if (typeof r?.nodeId !== "string" || typeof r.support !== "string") continue;
-      const where = r.where === "title" || r.where === "body" || r.where === "evidence" ? r.where : null;
-      if (!where) continue;
-      citations.push({ nodeId: r.nodeId, where, anchorId: typeof r.anchorId === "string" ? r.anchorId : null, support: r.support });
-    }
-    segments.push({ kind, text: s.text, citations });
-  }
-  const coverage = parsed.data.coverage === "answered" || parsed.data.coverage === "partial" || parsed.data.coverage === "none" ? parsed.data.coverage : "none";
-  return { coverage, segments, gaps: parsed.data.gaps ?? [] };
+  return parsed.data;
 }
 
 // ------------------------------------------------------------------ the no-AI answer (§5.4)
@@ -418,24 +497,17 @@ export function retrievalAnswerOutput(question: string, set: EvidenceSet, drafts
     if (++nodes >= 8) break;
   }
   for (const d of drafts) {
-    if (!isRelevant(question, `${d.title}\n${d.body}`, "").ok) continue;
-    segments.push({ kind: "from_map", text: d.title, citations: [{ nodeId: d.draftId, where: "title", anchorId: null, support: d.title }] });
+    const place = d.title && isRelevant(question, d.title, "").ok ? "title" : d.body && isRelevant(question, d.body, "").ok ? "body" : null;
+    if (!place) continue;
+    const text = place === "title" ? d.title : d.body;
+    segments.push({ kind: "from_map", text, citations: [{ nodeId: d.draftId, where: place, anchorId: null, support: text }] });
   }
   return { coverage: "none", segments, gaps: [] };
 }
 
 // ------------------------------------------------------------------ draft snapshot
 
-export interface DraftCandidate {
-  proposalId: string;
-  reviewSeq: number;
-  opId: string;
-  draftId: string;
-  type: string;
-  title: string;
-  body: string;
-  claim: { origin: ClaimAttribution["origin"]; speaker: string | null };
-}
+export type DraftCandidate = Omit<DraftEvidenceItem, "digest">;
 
 async function sha256(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
@@ -444,37 +516,49 @@ async function sha256(text: string): Promise<string> {
 }
 
 /**
- * Picks the drafts an `includeDrafts` ask may use: those that match the question lexically or that sit on a claim in the accepted
- * evidence set, ranked deterministically and bounded. The result is the snapshot the answer is validated against; it is
- * taken once, so a draft edited, rejected or committed while the run is in flight cannot change what was cited.
+ * Picks the pending draft operations an `includeDrafts` ask may use, across every open proposal: those that match the question
+ * lexically or that sit on a claim in the accepted evidence set. They are ranked first and bounded after, so a matching draft
+ * is never hidden behind unrelated ones; what does not fit is counted and reported. The result is the snapshot the answer is
+ * validated against; it is taken once, so a draft edited, rejected or committed while the run is in flight cannot change what was cited.
  */
-export async function selectDraftSnapshot(question: string, candidates: readonly DraftCandidate[], acceptedNodeIds: ReadonlySet<string>, relatedToAccepted: ReadonlySet<string>): Promise<DraftEvidenceItem[]> {
+export async function selectDraftSnapshot(
+  question: string,
+  candidates: readonly DraftCandidate[],
+  acceptedNodeIds: ReadonlySet<string>,
+  relatedToAccepted: ReadonlySet<string>,
+): Promise<{ items: DraftEvidenceItem[]; omitted: number }> {
   const q = termSet(question);
   const scored = candidates
     .map((c) => {
-      const terms = termSet(`${c.title}\n${c.body}`);
+      const terms = termSet(`${c.title}\n${c.body}\n${c.displayTitle}`);
       const matched = [...q].filter((t) => terms.has(t)).length;
-      const linked = relatedToAccepted.has(c.draftId) || acceptedNodeIds.has(c.draftId) ? 1 : 0;
+      const linked = relatedToAccepted.has(c.draftId) || (c.targetNodeId !== null && acceptedNodeIds.has(c.targetNodeId)) ? 1 : 0;
       return { c, matched, linked };
     })
     .filter((s) => s.matched > 0 || s.linked > 0)
     .sort((a, b) => b.matched + b.linked - (a.matched + a.linked) || a.c.proposalId.localeCompare(b.c.proposalId) || a.c.opId.localeCompare(b.c.opId));
-  const out: DraftEvidenceItem[] = [];
+  const items: DraftEvidenceItem[] = [];
   let chars = 0;
+  let omitted = 0;
   for (const { c } of scored) {
     const size = c.title.length + c.body.length;
-    if (out.length >= DRAFT_MAX_ITEMS || chars + size > DRAFT_MAX_CHARS) continue;
+    if (items.length >= DRAFT_MAX_ITEMS || chars + size > DRAFT_MAX_CHARS) {
+      omitted++;
+      continue;
+    }
     chars += size;
-    out.push({ ...c, digest: await sha256(`${c.title}\u0000${c.body}`) });
+    items.push({ ...c, digest: await sha256([c.op, c.targetNodeId ?? "", c.title, c.body, c.lines ? `${c.lines.start}-${c.lines.end}` : ""].join("\u0000")) });
   }
-  return out;
+  return { items, omitted };
 }
 
 /** The labelled draft section handed to the answerer: pending claims, not accepted, with their draft ids. */
 export function draftContextText(items: readonly DraftEvidenceItem[]): string {
   if (items.length === 0) return "";
   return [
-    "The following JSON Lines are PENDING DRAFT claims. They are not accepted, may change, and must be cited only as drafts.",
-    ...items.map((d) => JSON.stringify({ t: "draft_node", id: d.draftId, proposal: d.proposalId, reviewSeq: d.reviewSeq, type: d.type, title: d.title, body: d.body, claim: d.claim })),
+    "The following JSON Lines are PENDING DRAFT changes. They are not accepted, may change, and must be cited only as drafts, by their draft id.",
+    ...items.map((d) =>
+      JSON.stringify({ t: "draft_change", id: d.draftId, op: d.op, about: d.targetNodeId, proposal: d.proposalId, reviewSeq: d.reviewSeq, type: d.type, title: d.title, body: d.body, lines: d.lines, claim: d.claim }),
+    ),
   ].join("\n");
 }

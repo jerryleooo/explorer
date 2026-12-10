@@ -222,7 +222,7 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
       {turn.status === "answered" && answerPayload && (
         <section className="stratum stratum-assistant" data-testid="assistant-message" data-kind="answer">
           <div className="stratum-label">{tui.answerSection}</div>
-          <AnswerView payload={answerPayload} t={tui} noAiLabel={tui.noAiLabel} />
+          <AnswerView payload={answerPayload} t={tui} noAiLabel={tui.noAiLabel} at={turn.baseRevisionSeq} />
           <div className="row wrap">
             <button className="btn ghost small" disabled={busy} onClick={() => actions.addToMap(turn)} data-testid="add-to-map-followup">
               {tui.addToMapFollowUp}

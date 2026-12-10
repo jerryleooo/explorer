@@ -56,6 +56,8 @@ export interface ContextManifest {
   traceId?: string;
   /** Ask turns with `includeDrafts`: the draft snapshot the answer was validated against (§5.2). */
   draftEvidence?: Array<{ proposalId: string; reviewSeq: number; opId: string; draftId: string; digest: string }>;
+  /** Pending draft operations that matched the question but did not fit the snapshot budget. */
+  draftOmitted?: number;
 }
 
 export interface SourceMeta {

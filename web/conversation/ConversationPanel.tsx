@@ -4,6 +4,7 @@ import type { ConversationTurn } from "../../src/conversation/types";
 import { SOURCE_ORIGINS, type SourceOrigin } from "../../src/domain/types";
 import { ApiError, api, type SubmitTurnRequest } from "../api";
 import { useStore } from "../store";
+import { answerAsTranscript, type AnswerPayload } from "./AnswerView";
 import { emptyDraft, loadDraft, saveDraft, type ComposerDraft } from "./composerStore";
 import { STRINGS, timeAgo, useLang, type Lang } from "./i18n";
 import { TurnCard, isModified, originChip, type TurnActions } from "./TurnCard";
@@ -221,7 +222,14 @@ export function ConversationPanel({
       },
       addToMap: (turn) => {
         const question = turn.messages.find((m) => m.role === "user" && m.kind === "text")?.body ?? "";
-        setDraft((d) => ({ ...(d ?? emptyDraft()), intent: "organize", text: question, includeDrafts: false, refines: null, error: null }));
+        const answer = turn.messages.find((m) => m.kind === "answer")?.payload as unknown as AnswerPayload | undefined;
+        // What the user already typed stays; the answer itself travels as assistant-attributed material they can then refine.
+        setDraft((d) => {
+          const base = d ?? emptyDraft();
+          const key = `answer:${turn.id}`;
+          const attachments = !answer || base.attachments.some((x) => x.key === key) ? base.attachments : [...base.attachments, { key, name: t.answerMaterialName(turn.seq), content: answerAsTranscript(question, answer), origin: "mixed" as const }];
+          return { ...base, intent: "organize", includeDrafts: false, refines: null, error: null, attachments };
+        });
         document.getElementById("convo-text")?.focus();
       },
       editResend: (turn) => {

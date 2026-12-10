@@ -5,7 +5,7 @@ import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import type { AiAnswerer } from "./aiAnswerer";
 import { languageOf } from "./aiAnswerer";
 import { retrievalAnswerOutput, selectDraftSnapshot, buildEvidenceSet, draftContextText, validateAnswer, type DraftCandidate, type DraftEvidenceItem } from "./answerValidation";
-import { readTurnContext } from "./context";
+import { emptyTurnContext, readTurnContext } from "./context";
 import { ConversationError, ProducerError } from "./errors";
 import { patchFromOutput, type ProducerOutput, type TurnSourceFacts } from "./patchFromOutput";
 import { NotFoundError, UnprocessableError } from "../domain/repository";
@@ -88,7 +88,9 @@ export interface TurnServiceOptions {
 
 const URL_RE = /https?:\/\/\S+/i;
 /** A question is short by nature; this keeps the retrieval query and the model prompt bounded (§5.1). */
-export const MAX_QUESTION_CHARS = 4000;
+export /** Open proposals scanned for the draft snapshot, newest first. */
+const MAX_DRAFT_PROPOSALS = 100;
+const MAX_QUESTION_CHARS = 4000;
 
 async function requestHash(body: SubmitTurnBody): Promise<string> {
   const { clientTurnId: _id, ...rest } = body;
@@ -136,6 +138,14 @@ export class TurnService {
 
   async submit(body: SubmitTurnBody): Promise<SubmitResult> {
     const conv = this.repo.conversation;
+    const hash = await requestHash(body);
+
+    // A replay is answered from the stored turn before anything mutable (including which AI capabilities are configured now) is read (§4.0).
+    if (await conv.findTurnByClientId(body.clientTurnId)) {
+      const replay = await conv.admitTurn(this.basePlan(body, hash, []));
+      return { turn: replay.turn, replayed: true };
+    }
+
     if (body.intent === "ask") {
       this.checkAsk(body);
     } else if (body.includeDrafts) {
@@ -143,13 +153,6 @@ export class TurnService {
     }
     if (body.intent === "organize" && body.mode === "ai" && !this.ai) {
       throw new ConversationError("AI organizing is not configured. Send this as a structural turn, or configure the capability.", 422, "AI_NOT_CONFIGURED");
-    }
-    const hash = await requestHash(body);
-
-    // A replay is answered from the stored turn before anything mutable is read (§4.0).
-    if (await conv.findTurnByClientId(body.clientTurnId)) {
-      const replay = await conv.admitTurn(this.basePlan(body, hash, []));
-      return { turn: replay.turn, replayed: true };
     }
 
     const plan = await this.plan(body, hash);
@@ -486,27 +489,41 @@ export class TurnService {
     const ai = turn.mode === "ai";
     if (ai && !this.answerer) throw new ProducerError("AI answers are not configured.", "AI_NOT_CONFIGURED", false, false);
 
-    // A retry answers from the revision the first attempt pinned, so an accepted edit cannot change what it is grounded on (§6.1).
-    let head: { seq: number };
-    if (ai && turn.baseRevisionSeq != null) {
-      try {
-        head = { seq: (await conv.readAcceptedBase(turn.baseRevisionSeq)).head.seq };
-      } catch (err) {
-        if (err instanceof NotFoundError) throw new ProducerError("The map could not be read at this turn's revision. Your question was kept.", "CONTEXT_UNAVAILABLE", false, false);
+    // Everything up to the model call is a read; a failure there never touched the AI service, so it is retryable and uncharged.
+    const preflight = <T>(read: () => Promise<T>): Promise<T> =>
+      read().catch((err) => {
+        if (err instanceof ProducerError || err instanceof ConversationError) throw err;
+        console.error(err);
         throw new ProducerError("The map could not be read for this turn right now. Your question was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
+      });
+
+    // A retry answers from the revision the first attempt pinned, so an accepted edit cannot change what it is grounded on
+    // (§6.1). A first attempt only *looks* at the head: a read-only Ask never creates graph history or the last-seen cursor.
+    let seq: number | null = turn.baseRevisionSeq;
+    let empty = false;
+    if (seq === null) {
+      const peek = await preflight(() => this.repo.peekHead());
+      if (peek.seq === null && !peek.empty) {
+        throw new ProducerError("The map's history is not ready yet. Open the map once, then ask again.", "CONTEXT_UNAVAILABLE", true, false);
       }
-    } else {
-      head = await this.repo.getHead();
+      seq = peek.seq ?? 0;
+      empty = peek.seq === null;
     }
-    await conv.recordTurnProgress(turn.id, turn.attempt, {
-      baseRevisionSeq: head.seq,
-      manifest: { retrieval: "not_used" },
-      producer: ai ? this.intendedAnswerer(turn) : STRUCTURAL_ASK_INFO,
-    });
-    const context = await readTurnContext(this.repo, { purpose: "qa", query: question, ...(turn.focus.nodeIds?.length || turn.focus.domain ? { focus: turn.focus } : {}), revision: head.seq });
+    const head = { seq };
+    await preflight(() =>
+      conv.recordTurnProgress(turn.id, turn.attempt, {
+        baseRevisionSeq: head.seq,
+        manifest: { retrieval: "not_used" },
+        producer: ai ? this.intendedAnswerer(turn) : STRUCTURAL_ASK_INFO,
+      }),
+    );
+    const context = empty
+      ? emptyTurnContext(head.seq)
+      : await preflight(() => readTurnContext(this.repo, { purpose: "qa", query: question, ...(turn.focus.nodeIds?.length || turn.focus.domain ? { focus: turn.focus } : {}), revision: head.seq }));
     const set = buildEvidenceSet(context.nodes, context.edges, context.packText);
-    const drafts = turn.includeDrafts ? await this.draftSnapshot(question, new Set(context.manifest.nodeIds ?? [])) : [];
-    const manifest = { ...context.manifest, ...(drafts.length ? { draftEvidence: drafts.map((d) => ({ proposalId: d.proposalId, reviewSeq: d.reviewSeq, opId: d.opId, draftId: d.draftId, digest: d.digest })) } : {}) };
+    const snapshot = turn.includeDrafts ? await preflight(() => this.draftSnapshot(question, new Set(context.manifest.nodeIds ?? []))) : { items: [] as DraftEvidenceItem[], omitted: 0 };
+    const drafts = snapshot.items;
+    const manifest = { ...context.manifest, ...(snapshot.omitted ? { draftOmitted: snapshot.omitted } : {}), ...(drafts.length ? { draftEvidence: drafts.map((d) => ({ proposalId: d.proposalId, reviewSeq: d.reviewSeq, opId: d.opId, draftId: d.draftId, digest: d.digest })) } : {}) };
 
     let producer: Partial<ExtractorInfo> = ai ? {} : STRUCTURAL_ASK_INFO;
     let output;
@@ -552,7 +569,7 @@ export class TurnService {
           coverage: answer.coverage,
           segments: answer.segments,
           conflicts: answer.conflicts,
-          report: answer.report,
+          report: { ...answer.report, ...(snapshot.omitted ? { draftOmitted: snapshot.omitted } : {}) },
           capability: producer.capabilityId ?? "unknown",
           aiCalled,
           contextTruncated: manifest.truncated === true,
@@ -563,35 +580,66 @@ export class TurnService {
   }
 
   /** Pending drafts that match the question or sit on an accepted claim it is about, as they stand now (§5.2). */
-  private async draftSnapshot(question: string, acceptedIds: ReadonlySet<string>): Promise<DraftEvidenceItem[]> {
-    const pending = (await this.repo.conversation.getThread({ limit: 1 })).pendingDrafts.slice(0, 30);
+  /**
+   * One snapshot of the pending draft operations of every open proposal (new claims, proposed edits and proposed evidence), each
+   * with the review sequence its content was read at. The sequence is read before and after the content: a proposal edited in
+   * between is skipped, never half-read. Ranking and the budget are applied to the whole set (§5.2); what does not fit is counted.
+   */
+  private async draftSnapshot(question: string, acceptedIds: ReadonlySet<string>): Promise<{ items: DraftEvidenceItem[]; omitted: number }> {
+    const open = (await this.repo.listProposals()).slice(0, MAX_DRAFT_PROPOSALS);
     const candidates: DraftCandidate[] = [];
     const related = new Set<string>();
-    for (const draft of pending) {
-      const view = await this.repo.getProposal(draft.proposalId).catch(() => null);
+    for (const proposal of open) {
+      const before = await this.repo.lastReviewSeq(proposal.id);
+      const view = await this.repo.getProposal(proposal.id).catch(() => null);
       if (!view || view.proposal.status !== "open") continue;
-      // The review sequence is read before and after the content: a draft edited in between is skipped, never half-read.
-      const rows = await this.repo.draftRows(draft.proposalId);
-      const after = (await this.repo.conversation.getThread({ limit: 1 })).pendingDrafts.find((p) => p.proposalId === draft.proposalId);
-      if (!after || after.reviewSeq !== draft.reviewSeq) continue;
+      const rows = await this.repo.draftRows(proposal.id);
+      if ((await this.repo.lastReviewSeq(proposal.id)) !== before) continue;
+      const known = new Map([...view.graph.nodes, ...view.mergeTargets].map((n) => [n.id, n]));
       for (const edge of rows.edges.values()) {
         if (acceptedIds.has(edge.sourceId) && rows.nodes.has(edge.targetId)) related.add(edge.targetId);
         if (acceptedIds.has(edge.targetId) && rows.nodes.has(edge.sourceId)) related.add(edge.sourceId);
       }
+      const base = { proposalId: proposal.id, reviewSeq: before };
       for (const op of view.operations) {
-        if ((op.status !== "pending" && op.status !== "conflict") || op.op.kind !== "add_node") continue;
-        const node = rows.nodes.get(op.op.nodeId);
-        if (!node) continue;
-        candidates.push({
-          proposalId: draft.proposalId,
-          reviewSeq: draft.reviewSeq,
-          opId: op.id,
-          draftId: node.id,
-          type: node.type,
-          title: node.title,
-          body: node.body,
-          claim: { origin: node.claimAttribution.origin, speaker: node.claimAttribution.speaker },
-        });
+        if (op.status !== "pending" && op.status !== "conflict") continue;
+        if (op.op.kind === "add_node") {
+          const node = rows.nodes.get(op.op.nodeId);
+          if (!node) continue;
+          candidates.push({ ...base, opId: op.id, draftId: node.id, op: "add_node", targetNodeId: null, type: node.type, title: node.title, body: node.body, displayTitle: node.title, lines: null, claim: { origin: node.claimAttribution.origin, speaker: node.claimAttribution.speaker } });
+        } else if (op.op.kind === "update_node") {
+          const target = known.get(op.op.nodeId);
+          const set = op.op.set as { title?: string; body?: string };
+          if (typeof set.title !== "string" && typeof set.body !== "string") continue;
+          candidates.push({
+            ...base,
+            opId: op.id,
+            draftId: op.id,
+            op: "update_node",
+            targetNodeId: op.op.nodeId,
+            type: target?.type ?? "unknown",
+            title: typeof set.title === "string" ? set.title : "",
+            body: typeof set.body === "string" ? set.body : "",
+            displayTitle: set.title ?? target?.title ?? "an existing claim",
+            lines: null,
+            claim: { origin: target?.claimAttribution.origin ?? "unknown", speaker: target?.claimAttribution.speaker ?? null },
+          });
+        } else if (op.op.kind === "attach_source" && op.op.anchor) {
+          const target = known.get(op.op.nodeId);
+          candidates.push({
+            ...base,
+            opId: op.id,
+            draftId: op.id,
+            op: "attach_source",
+            targetNodeId: op.op.nodeId,
+            type: target?.type ?? "unknown",
+            title: "",
+            body: op.op.anchor.quote,
+            displayTitle: target?.title ?? "an existing claim",
+            lines: { start: op.op.anchor.lineStart, end: op.op.anchor.lineEnd },
+            claim: { origin: op.op.claimAttribution.origin, speaker: op.op.claimAttribution.speaker ?? null },
+          });
+        }
       }
     }
     return selectDraftSnapshot(question, candidates, acceptedIds, related);

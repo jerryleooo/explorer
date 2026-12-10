@@ -125,15 +125,22 @@ test("S9b: pending drafts are included only when asked, in their own labelled sc
   expect((await get(request, "/proposals")).length).toBe(base.proposals);
 });
 
-test("an answer survives a reload; Add to map… switches the composer with the question and creates nothing", async ({ page, request }) => {
+test("an answer survives a reload; Add to map… keeps what was typed, carries the answer as assistant material and creates nothing", async ({ page, request }) => {
   await openMap(page);
   const before = (await get(request, "/proposals")).length;
   const card = cardWith(page, QUESTION);
   await expect(card.getByTestId("answer")).toBeVisible();
+  await page.getByTestId("intent-ask").click();
+  await textbox(page).fill("A note I was in the middle of writing");
   await card.getByTestId("add-to-map-followup").click();
   await expect(page.getByTestId("intent-organize")).toHaveAttribute("aria-pressed", "true");
-  await expect(textbox(page)).toHaveValue(QUESTION);
+  await expect(textbox(page)).toHaveValue("A note I was in the middle of writing");
   await expect(textbox(page)).toBeFocused();
+  await expect(page.getByTestId("attachment")).toHaveCount(1);
+  await expect(page.getByTestId("attachment")).toContainText("Answer to question");
+  // Clicking again does not add the same answer twice.
+  await card.getByTestId("add-to-map-followup").click();
+  await expect(page.getByTestId("attachment")).toHaveCount(1);
   expect((await get(request, "/proposals")).length).toBe(before);
 });
 

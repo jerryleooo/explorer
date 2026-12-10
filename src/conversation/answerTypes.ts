@@ -17,12 +17,20 @@ export interface VerifiedQuote {
   status: NodeStatus;
 }
 
+export type DraftOp = "add_node" | "update_node" | "attach_source";
+
 export interface DraftQuote extends Omit<VerifiedQuote, "status" | "where" | "anchorId" | "lines" | "source"> {
   where: "title" | "body";
   proposalId: string;
   reviewSeq: number;
   opId: string;
   draftId: string;
+  /** What the pending operation does: a new claim, a proposed change to an existing one, or new evidence for it. */
+  op: DraftOp;
+  /** The accepted claim an update or attachment is about. */
+  targetNodeId: string | null;
+  /** For proposed evidence: the lines of the source it would cite. */
+  lines: { start: number; end: number } | null;
 }
 
 export type CitationVerdict = "kept" | "stripped" | "downgraded";
@@ -59,6 +67,8 @@ export interface AnswerReport {
   stripped: Array<{ segment: number; reason: string }>;
   conflictsAdded: number;
   draftSnapshot: Array<{ proposalId: string; reviewSeq: number; opId: string; draftId: string; digest: string }>;
+  /** Pending draft operations that matched but did not fit the snapshot budget. */
+  draftOmitted?: number;
 }
 
 export interface ValidatedAnswer {

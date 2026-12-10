@@ -28,19 +28,19 @@ function Attribution({ quote, t }: { quote: Pick<VerifiedQuote, "attribution">; 
 }
 
 /** A verified passage with where it came from. The text is the stored text; the model's wording never reaches this component. */
-function Quote({ quote, t, tone }: { quote: VerifiedQuote; t: T; tone: "retrieved" | "related" | "conflict" }) {
+function Quote({ quote, t, tone, at }: { quote: VerifiedQuote; t: T; tone: "retrieved" | "related" | "conflict"; at: number | null }) {
   return (
     <figure className={`quote quote-${tone}`} data-testid={`quote-${tone}`}>
       <blockquote>{quote.text}</blockquote>
       <figcaption className="small muted">
         <Attribution quote={quote} t={t} />{" "}
-        <Link to={`/graph/${quote.nodeId}`} title={t.openClaim}>
+        <Link to={`/graph/${quote.nodeId}${at === null ? "" : `?at=${at}`}`} title={at === null ? t.openClaim : `${t.openClaim} · ${t.answerAsOf(at)}`}>
           {quote.nodeTitle}
         </Link>
         {quote.where === "evidence" && quote.source && (
           <>
             {" · "}
-            <Link to={`/sources/${quote.source.id}`}>{quote.source.name}</Link>
+            <Link to={`/sources/${quote.source.id}${quote.lines ? `?lines=${quote.lines.start}-${quote.lines.end}` : ""}`}>{quote.source.name}</Link>
             {quote.lines ? ` · ${t.atLines(quote.lines.start, quote.lines.end)}` : ""}
           </>
         )}
@@ -56,13 +56,14 @@ function DraftQuoteView({ quote, t }: { quote: DraftQuote; t: T }) {
       <blockquote>{quote.text}</blockquote>
       <figcaption className="small muted">
         <Attribution quote={quote} t={t} /> {quote.nodeTitle !== quote.text ? `${quote.nodeTitle} · ` : ""}
+        {quote.op !== "add_node" && quote.lines ? `${t.atLines(quote.lines.start, quote.lines.end)} · ` : ""}
         <Link to={`/proposals/${quote.proposalId}`}>{t.review}</Link>
       </figcaption>
     </figure>
   );
 }
 
-export function AnswerView({ payload, t, noAiLabel }: { payload: AnswerPayload; t: T; noAiLabel: string }) {
+export function AnswerView({ payload, t, noAiLabel, at = null }: { payload: AnswerPayload; t: T; noAiLabel: string; /** The accepted revision this answer was grounded on. */ at?: number | null }) {
   const kept = payload.report.citations.filter((c) => c.verdict === "kept").length;
   const dropped = payload.report.citations.length - kept;
   const coverageLabel = payload.coverage === "answered" ? t.askAnswered : payload.coverage === "partial" ? t.answerPartial : t.answerNone;
@@ -79,12 +80,12 @@ export function AnswerView({ payload, t, noAiLabel }: { payload: AnswerPayload; 
       {payload.segments.map((seg, i) => {
         switch (seg.kind) {
           case "retrieved":
-            return <Quote key={i} quote={seg.quote} t={t} tone="retrieved" />;
+            return <Quote key={i} quote={seg.quote} t={t} tone="retrieved" at={at} />;
           case "related":
             return (
               <div key={i} className="answer-related">
                 <span className="small muted">{t.relatedContext}</span>
-                <Quote quote={seg.quote} t={t} tone="related" />
+                <Quote quote={seg.quote} t={t} tone="related" at={at} />
               </div>
             );
           case "inference":
@@ -93,7 +94,7 @@ export function AnswerView({ payload, t, noAiLabel }: { payload: AnswerPayload; 
                 <span className="chip">{t.inferenceLabel}</span>
                 <p>{seg.text}</p>
                 {seg.quotes.map((q, j) => (
-                  <Quote key={j} quote={q} t={t} tone="related" />
+                  <Quote key={j} quote={q} t={t} tone="related" at={at} />
                 ))}
               </div>
             );
@@ -111,7 +112,7 @@ export function AnswerView({ payload, t, noAiLabel }: { payload: AnswerPayload; 
         <div className="answer-conflicts" data-testid="answer-conflicts">
           <strong className="small">{t.conflictingEvidence}</strong>
           {payload.conflicts.map((c) => (
-            <Quote key={c.edgeId} quote={c.quote} t={t} tone="conflict" />
+            <Quote key={c.edgeId} quote={c.quote} t={t} tone="conflict" at={at} />
           ))}
         </div>
       )}
@@ -121,4 +122,18 @@ export function AnswerView({ payload, t, noAiLabel }: { payload: AnswerPayload; 
       </details>
     </div>
   );
+}
+
+/**
+ * An answer as material for an organize turn: a two-voice transcript, so the question is the user's and everything the answer
+ * said is the assistant's (§4.4). Only text the answer actually served is included; nothing is added.
+ */
+export function answerAsTranscript(question: string, payload: AnswerPayload): string {
+  const lines: string[] = [];
+  for (const seg of payload.segments) {
+    if (seg.kind === "retrieved" || seg.kind === "related") lines.push(seg.quote.text);
+    else if (seg.kind === "draft") lines.push(seg.quote.text);
+    else if (seg.kind === "inference") lines.push(seg.text);
+  }
+  return [`User: ${question.replace(/\n+/g, " ")}`, "", "Assistant:", "", ...lines.flatMap((l) => [l, ""])].join("\n").trimEnd();
 }

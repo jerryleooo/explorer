@@ -105,6 +105,66 @@ describe("answer validation (§5.2)", () => {
     expect(reworded.report.citations[0]!.reason).toBe("passage_not_found");
   });
 
+  it("a number, an abbreviation or an initial never ends a sentence: 10.5% cannot become 5%, and the quote is the stored text", () => {
+    const body = "Churn was 10.5% of new users during onboarding. Rates e.g. in the U.S. were lower. Dr. Lee disagreed with the 2025 report.";
+    const C = node("c1", "Churn summary", { body });
+    const s = buildEvidenceSet([C], [], pack([C]));
+    const q = "What was churn of new users during onboarding?";
+    const fake = validate(q, output([fromMap("c1", "body", "5% of new users during onboarding.")]), s);
+    expect(kinds(fake.segments)).not.toContain("retrieved");
+    expect(fake.report.citations[0]).toMatchObject({ verdict: "stripped", reason: "passage_not_found" });
+    const real = validate(q, output([fromMap("c1", "body", "Churn was 10.5% of new users during onboarding.")]), s);
+    expect(real.segments[0]).toMatchObject({ kind: "retrieved", quote: { text: "Churn was 10.5% of new users during onboarding." } });
+    for (const [question, sentence] of [["Were rates in the U.S. lower?", "Rates e.g. in the U.S. were lower."], ["Who disagreed with the 2025 report?", "Dr. Lee disagreed with the 2025 report."]] as const) {
+      expect(validate(question, output([fromMap("c1", "body", sentence)]), s).report.citations[0]!.verdict).toBe("kept");
+    }
+    for (const fragment of ["Rates e.g.", "Lee disagreed with the 2025 report."]) {
+      expect(validate(q, output([fromMap("c1", "body", fragment)]), s).report.citations[0]).toMatchObject({ reason: "passage_not_found" });
+    }
+  });
+
+  it("the displayed quote keeps the stored spacing and line breaks, even if the model normalised them", () => {
+    const W = node("w1", "Spacing", { body: "Users  skip   the tour.\nThey skip it again." });
+    const v = validate("Do users skip the tour?", output([fromMap("w1", "body", "Users skip the tour.")]), buildEvidenceSet([W], [], pack([W])));
+    expect(v.segments[0]).toMatchObject({ kind: "retrieved", quote: { text: "Users  skip   the tour." } });
+  });
+
+  it("matching words are not an answer: the question quoted back, a missing period or a missing number stay Unknown", () => {
+    const back = node("b1", "Why does retention drop after day 7?", { type: "question" });
+    const v1 = validate("Why does retention drop after day 7?", output([fromMap("b1", "title", back.title)]), buildEvidenceSet([back], [], pack([back])));
+    expect(v1.coverage).toBe("none");
+    expect(kinds(v1.segments)).not.toContain("retrieved");
+    const status = node("s1", "Onboarding churn is being investigated.");
+    const v2 = validate("What was onboarding churn in 2025?", output([fromMap("s1", "title", status.title)]), buildEvidenceSet([status], [], pack([status])));
+    expect(v2.coverage).toBe("none");
+    expect(v2.report.citations[0]).toMatchObject({ verdict: "downgraded", reason: "not_relevant" });
+    const v3 = validate("How many new users skip the onboarding tour?", output([fromMap("s1", "title", "Onboarding churn is being investigated.")]), buildEvidenceSet([node("s1", "New users skip the onboarding tour sometimes")], [], pack([node("s1", "New users skip the onboarding tour sometimes")])));
+    expect(v3.coverage).toBe("none");
+  });
+
+  it("words supplied only by the node title do not make a body sentence an answer", () => {
+    const T = node("t1", "Onboarding churn in 2025", { body: "We are still collecting the numbers." });
+    const v = validate("What was onboarding churn in 2025?", output([fromMap("t1", "body", "We are still collecting the numbers.")]), buildEvidenceSet([T], [], pack([T])));
+    expect(v.coverage).toBe("none");
+  });
+
+  it("several parts of one question that share a subject need their own statements, and one quote covers one part", () => {
+    const one = node("o1", "Onboarding churn was 12% in 2025");
+    const s1 = buildEvidenceSet([one], [], pack([one]));
+    const v = validate("What was onboarding churn in 2025? Who owns onboarding churn?", output([fromMap("o1", "title", one.title)]), s1);
+    expect(v.report.parts.map((p) => p.covered)).toEqual([true, false]);
+    expect(v.coverage).toBe("partial");
+  });
+
+  it("an evidence citation must match its own anchor: a wrong or missing anchor is never swapped for another", () => {
+    const two = node("e2", "Tours", { evidence: [quoteItem("a1", "Users skip the tour", [1, 1]), quoteItem("a2", "Users skip the tour", [5, 5])] });
+    const s = buildEvidenceSet([two], [], pack([two]));
+    const q = "Do users skip the tour?";
+    expect(validate(q, output([fromMap("e2", "evidence", "Users skip the tour", undefined, "a2")]), s).segments[0]).toMatchObject({ kind: "retrieved", quote: { anchorId: "a2", lines: { start: 5, end: 5 } } });
+    expect(validate(q, output([fromMap("e2", "evidence", "Users skip the tour", undefined, "nope")]), s).report.citations[0]).toMatchObject({ verdict: "stripped" });
+    expect(validate(q, output([fromMap("e2", "evidence", "Users skip the tour", undefined, null)]), s).report.citations[0]).toMatchObject({ verdict: "stripped" });
+  });
+
   it("a segment whose text differs from its passage is never shown as a quote: the stored passage is related context instead", () => {
     const v = validate("Why does onboarding drop retention?", output([fromMap("h1", "title", "Onboarding is too long", "Onboarding is far too long, per the data")]), set());
     expect(kinds(v.segments)).toEqual(["related", "unknown"]);
@@ -161,7 +221,8 @@ describe("answer validation (§5.2)", () => {
     expect(none.report.modelCoverage).toBe("answered");
     expect(none.segments).toMatchObject([{ kind: "unknown", origin: "none" }]);
 
-    const parts = validate("Why does retention drop after day 7? What is the pricing plan?", output([fromMap("q1", "title", Q.title)], { coverage: "answered" }), set());
+    const R = node("r1", "Retention drops after day 7 because onboarding is too long");
+    const parts = validate("Why does retention drop after day 7? What is the pricing plan?", output([fromMap("r1", "title", R.title)], { coverage: "answered" }), set([R]));
     expect(parts.coverage).toBe("partial");
     expect(parts.report.parts.map((p) => p.covered)).toEqual([true, false]);
     expect(parts.segments.at(-1)).toMatchObject({ kind: "unknown", origin: "coverage" });
@@ -199,7 +260,7 @@ describe("answer validation (§5.2)", () => {
   });
 
   describe("draft scope", () => {
-    const draft: DraftEvidenceItem = { proposalId: "p1", reviewSeq: 4, opId: "op1", draftId: "d1", digest: "abc", type: "hypothesis", title: "Pricing page confuses users", body: "", claim: { origin: "personal", speaker: null } };
+    const draft: DraftEvidenceItem = { proposalId: "p1", reviewSeq: 4, opId: "op1", draftId: "d1", digest: "abc", op: "add_node", targetNodeId: null, displayTitle: "Pricing page confuses users", lines: null, type: "hypothesis", title: "Pricing page confuses users", body: "", claim: { origin: "personal", speaker: null } };
     const q = "Does the pricing page confuse users?";
     it("without includeDrafts the draft scope is empty: a draft citation is rejected", () => {
       const v = validate(q, output([fromMap("d1", "title", draft.title)]), set(), { drafts: [draft], includeDrafts: false });
@@ -221,13 +282,22 @@ describe("answer validation (§5.2)", () => {
     });
   });
 
-  it("reads the model's answer one segment at a time and rejects an answer that is not the contract's shape", () => {
-    const out = toAnswerOutput({ coverage: "x", segments: [{ kind: "from_map", text: "t", citations: [{ nodeId: "n", where: "title", anchorId: null, support: "t" }, { nodeId: 4 }] }, { kind: "bogus", text: "x" }, 5], gaps: ["g"] });
-    expect(out).toMatchObject({ coverage: "none", gaps: ["g"] });
-    expect(out.segments).toHaveLength(1);
-    expect(out.segments[0]!.citations).toHaveLength(1);
-    expect(() => toAnswerOutput({ answer: "hello" })).toThrowError(/contract/);
-    expect(() => toAnswerOutput("text")).toThrowError(/contract/);
+  it("reads the model's answer against the published schema: any violation is a contract mismatch, nothing is repaired", () => {
+    const good = { coverage: "partial", segments: [{ kind: "from_map", text: "t", citations: [{ nodeId: "n", where: "title", anchorId: null, support: "t" }] }, { kind: "unknown", text: "u", citations: [] }], gaps: ["g"] };
+    expect(toAnswerOutput(good)).toMatchObject({ coverage: "partial", gaps: ["g"] });
+    const bad: unknown[] = [
+      { answer: "hello" },
+      "text",
+      { ...good, segments: [null] },
+      { ...good, segments: [...good.segments, 5] },
+      { ...good, segments: [{ kind: "bogus", text: "x", citations: [] }] },
+      { ...good, segments: [{ kind: "from_map", text: "t", citations: [{ nodeId: 4, where: "title", anchorId: null, support: "t" }] }] },
+      { ...good, segments: [{ kind: "from_map", text: "t", citations: [{ nodeId: "n", where: "footer", anchorId: null, support: "t" }] }] },
+      { ...good, segments: [{ kind: "from_map", text: "t", citations: [{ nodeId: "n", where: "evidence", anchorId: 7, support: "t" }] }] },
+      { ...good, coverage: "x" },
+      { ...good, gaps: undefined },
+    ];
+    for (const raw of bad) expect(() => toAnswerOutput(raw)).toThrowError(/contract/);
   });
 });
 
@@ -266,7 +336,7 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
     const head = (await repo.getHead()).seq;
     const proposals = count("SELECT COUNT(*) n FROM proposals");
     const sources = count("SELECT COUNT(*) n FROM sources");
-    const { turn } = await ask("Why does retention drop after day 7?");
+    const { turn } = await ask("Do new users skip the product tour?");
     expect(turn.status).toBe("answered");
     expect(turn.baseRevisionSeq).toBe(head);
     expect(turn.contextManifest).toMatchObject({ retrieval: "graph_query", revisionServed: head });
@@ -278,7 +348,7 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
     expect(p.coverage).toBe("answered");
     expect(p.segments.map((s) => s.kind)).toContain("retrieved");
     expect(turn.messages.map((m) => [m.role, m.kind])).toEqual([["user", "text"], ["assistant", "answer"]]);
-    expect(turn.messages[0]!.body).toBe("Why does retention drop after day 7?");
+    expect(turn.messages[0]!.body).toBe("Do new users skip the product tour?");
     expect(turn.messages[0]!.sourceId).toBeNull();
     expect(turn.proposal).toBeNull();
     expect((await repo.getHead()).seq).toBe(head);
@@ -365,6 +435,29 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
     await expect(service.submit({ ...body, text: "Something else?" })).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
   });
 
+  it("an answered AI Ask replays after the answerer is no longer configured; a new one is refused", async () => {
+    const { repo, service } = await setup();
+    const body = { clientTurnId: "ask-replay-gone", intent: "ask" as const, mode: "ai" as const, text: "Is onboarding too long?" };
+    const first = await service.submit(body);
+    const without = new TurnService(repo, {});
+    const again = await without.submit(body);
+    expect(again.replayed).toBe(true);
+    expect(again.turn.id).toBe(first.turn.id);
+    await expect(without.submit({ ...body, clientTurnId: "ask-replay-new" })).rejects.toMatchObject({ code: "AI_NOT_CONFIGURED" });
+  });
+
+  it("a storage failure while reading the map for an Ask is retryable and uncharged, never reported as an AI failure", async () => {
+    const { repo, ask, answerer } = await setup();
+    const original = repo.peekHead.bind(repo);
+    repo.peekHead = async () => {
+      throw new Error("d1 hiccup");
+    };
+    const failed = await ask("Is onboarding too long?", { mode: "ai" });
+    repo.peekHead = original;
+    expect(failed.turn.error).toMatchObject({ code: "CONTEXT_UNAVAILABLE", retryable: true, chargedPossibly: false });
+    expect(answerer.calls).toHaveLength(0);
+  });
+
   it("a failing answerer fails the turn with its reason and keeps the question; a retry answers at the same pinned revision", async () => {
     const { ask, answerer, service, repo } = await setup();
     answerer.impl = async () => {
@@ -416,6 +509,62 @@ describe.each(DRIVERS)("[%s] ask turns", (_name, factory) => {
     expect(p.coverage).toBe("none");
     expect(p.report.draftSnapshot).toHaveLength(1);
     expect(withDrafts.turn.contextManifest.draftEvidence).toMatchObject([{ proposalId: draftTurn.turn.proposal!.id, draftId: draftNode.id }]);
+  });
+
+  it("AC7: the first Ask on a fresh workspace creates no revision, cursor, source, proposal or lock, and answers with an explicit Unknown", async () => {
+    const { db, sqlite } = factory();
+    const { repo } = makeRepo(db);
+    const service = new TurnService(repo, {});
+    const n = (sql: string) => (sqlite.prepare(sql).get() as { n: number }).n;
+    const { turn } = await service.submit({ clientTurnId: "ask-fresh-0001", intent: "ask", mode: "structural", text: "What is our pricing strategy?" });
+    expect(turn.status).toBe("answered");
+    expect(payload(turn)).toMatchObject({ coverage: "none" });
+    for (const table of ["graph_revisions", "graph_revision_changes", "graph_cursors", "sources", "proposals", "nodes", "edges", "conversation_thread_locks"]) {
+      expect(n(`SELECT COUNT(*) n FROM ${table}`), table).toBe(0);
+    }
+    expect(turn.baseRevisionSeq).toBe(0);
+  });
+
+  it("a map whose history has not been initialised yet is not read by an Ask (it would have to write the baseline first)", async () => {
+    const { db, sqlite } = factory();
+    const { repo } = makeRepo(db);
+    // A legacy workspace: accepted rows exist, no revision rows.
+    const seed = await new TurnService(repo, {}).submit({ clientTurnId: "seed-legacy-1", intent: "organize", mode: "structural", text: SEED, textOrigin: "personal" });
+    await repo.decideOperations(seed.turn.proposal!.id, { accept: "all", idempotencyKey: "seed-legacy-accept" });
+    sqlite.exec("PRAGMA foreign_keys = OFF; DELETE FROM graph_search_index_state; DELETE FROM graph_revision_changes; DELETE FROM graph_cursors; DELETE FROM graph_revisions;");
+    const n = (sql: string) => (sqlite.prepare(sql).get() as { n: number }).n;
+    expect(n("SELECT COUNT(*) n FROM nodes")).toBeGreaterThan(0);
+    const { turn } = await new TurnService(repo, {}).submit({ clientTurnId: "ask-legacy-0001", intent: "ask", mode: "structural", text: "What is the legacy claim?" });
+    expect(turn.error).toMatchObject({ code: "CONTEXT_UNAVAILABLE", retryable: true, chargedPossibly: false });
+    expect(n("SELECT COUNT(*) n FROM graph_revisions")).toBe(0);
+  });
+
+  it("includeDrafts sees pending edits of any open proposal, ranks before it budgets, and reports what did not fit", async () => {
+    const { repo, ask, answerer, idOf } = await setup();
+    const target = await idOf("Onboarding is too long");
+    const propose = (body: string, name: string) =>
+      repo.createPatchProposal({ source: { kind: "text", origin: "personal", name, content: body }, operations: [{ kind: "update_node", nodeId: target, set: { body }, expect: { body: "" } }] });
+    // The one that answers the question is the oldest; the others share one word with it.
+    const best = await propose("Users abandon onboarding after the third step of the signup flow", "best");
+    for (let i = 0; i < 23; i++) await propose(`Onboarding note number ${i}`, `noise-${i}`);
+    const bestOp = best.operations[0]!;
+    answerer.impl = async (req) => ({
+      output: {
+        coverage: "none",
+        segments: req.draftContext.includes(bestOp.id)
+          ? [{ kind: "from_map", text: "Users abandon onboarding after the third step of the signup flow", citations: [{ nodeId: bestOp.id, where: "body", anchorId: null, support: "Users abandon onboarding after the third step of the signup flow" }] }]
+          : [],
+        gaps: [],
+      },
+    });
+    const { turn } = await ask("Why do users abandon onboarding after the third step?", { mode: "ai", includeDrafts: true });
+    const p = payload(turn);
+    const draft = p.segments.find((s) => s.kind === "draft") as { quote: { op: string; targetNodeId: string; text: string; reviewSeq: number; proposalId: string } } | undefined;
+    expect(draft?.quote).toMatchObject({ op: "update_node", targetNodeId: target, text: "Users abandon onboarding after the third step of the signup flow", proposalId: best.proposal.id });
+    expect(p.report.draftSnapshot.length).toBeLessThanOrEqual(20);
+    expect(turn.contextManifest.draftOmitted).toBeGreaterThan(0);
+    expect((p.report as { draftOmitted?: number }).draftOmitted).toBe(turn.contextManifest.draftOmitted);
+    expect(p.coverage).toBe("none"); // a draft never counts toward accepted coverage
   });
 
   it("AC7: a draft accepted while an includeDrafts answer is in flight is still answered from the snapshot, labelled with its review sequence, and not counted as accepted", async () => {
