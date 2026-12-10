@@ -7,10 +7,11 @@ import { importSource } from "../src/import/importSource";
 import { D1SqlDatabase } from "../src/storage/d1";
 import type { SqlDatabase } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
-import { app } from "../worker/index";
+import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { NodeSqliteDatabase } from "./nodeSqlite";
 
+const app = createApp(async (_c, next) => next());
 const NOW = () => new Date("2026-12-09T10:00:00.000Z");
 const ANALYST = "Analyst (SemiAnalysis)";
 
