@@ -1,7 +1,7 @@
 # Spec & TD: Git Interoperability Extension — Portable Knowledge History, Backup and Reviewed External Changes
 
 - **Issue:** [jerryleooo/explorer#18](https://github.com/jerryleooo/explorer/issues/18) (P2, body confirmed 2026-12-08)
-- **Depends on (designs):** [`docs/spec-open-graph-format.md`](./spec-open-graph-format.md) (#16: EGF Snapshot/Patch/Archive, deterministic serialization, restore, reviewed import, Access auth §13), [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (#6: revisions, change rows, patch/commit). Optional: [`docs/spec-graph-dsl.md`](./spec-graph-dsl.md) (#17) for DSL renderings once stable.
+- **Depends on (designs):** [`docs/spec-open-graph-format.md`](./spec-open-graph-format.md) (#16: EGF Snapshot/Patch/Archive, deterministic serialization, restore, reviewed import, Access auth §13), [`docs/spec-versioned-graph-diff.md`](./spec-versioned-graph-diff.md) (#6: revisions, change rows, patch/commit). Optional: [`docs/spec-graph-dsl.md`](./spec-graph-dsl.md) (#17, merged) for DSL renderings and `.egdl` patches. All three designs are merged on `main`; the #6 implementation is merged (PR #14, `15e073e`).
 - **Related:** #7 (review UI), #8 (layout is view state), #9 (conversations are archived by #16)
 - **Status:** Design Review (Stage 1)
 
@@ -120,6 +120,7 @@ The proposal's interchange source records `{ kind: "git", repoLabel (user-suppli
 - Export base older than head → #6 explicit-base proposal; overlapping native changes in `(base, head]` show as `conflict`; the reviewer refreshes explicitly (#6 §4.5).
 - Two proposals from the same base touching the same entity → the second to be accepted conflicts; no silent merge.
 - An export base whose trailer revision ID does not match the database → `MIRROR_DIVERGED`; nothing imported.
+- A **new** edge or anchor file (or `add_*` op in `patches/`) that references an entity removed or merged away in `(base, head]` cannot be stored as a #6 conflict draft (draft `edges`/anchor rows have FKs to current `nodes`). It is rejected for the whole run with `REFERENCE_REMOVED_SINCE_BASE` and zero writes, using the same check and the same FK-failure mapping as #17 §5.3, so Git, DSL and JSON imports behave alike.
 
 ## 6. Safety
 
@@ -135,7 +136,7 @@ The proposal's interchange source records `{ kind: "git", repoLabel (user-suppli
 
 ## 8. Implementation Order & Dependencies
 
-1. **Prerequisites on `main`:** #6 implementation (PR #14) merged; #16 Phase A (canonical serialization, Snapshot/Archive export, CLI) — required for phase 1; #16 Phase B (restore) for `--lossless` restore tests; #16 Phase C (reviewed import) for phase 2. #17 only for `views/graph.egdl` and `patches/*.egdl` (optional; JSON works without it).
+1. **Prerequisites on `main`:** #6 implementation (PR #14) — merged (`15e073e`); #16 Phase A (canonical serialization, Snapshot/Archive export, CLI) — required for phase 1; #16 Phase B (restore) for `--lossless` restore tests; #16 Phase C (reviewed import) for phase 2. #17 only for `views/graph.egdl` and `patches/*.egdl` (optional; JSON works without it).
 2. **Phase 1 — one-way mirror:** tree builder from change rows, trailers, per-revision and snapshot modes, status/reconcile, safe Git access, `--lossless`, `--push` (no force). Validated by AC1–AC2 + AC4 (export side) before phase 2 starts.
 3. **Phase 2 — external edits:** change classification, artifact assembly, #16 import, provenance, stale-base handling. Its UI acceptance uses #7 review (same capability gate as #16 AC5).
 4. Remote (`--remote`) mode only after the production deployment exists (#16 §13); local-DB mode is the acceptance target until then.
@@ -161,7 +162,7 @@ Fixture: #16 Graph F persisted through the repository (typed nodes/edges, source
 
 **AC2 — Interruptions and divergence.** Inject failures (after object write, after ref update, mid-range, push rejection, remote ahead, mirror from a different database): canonical graph deep-equal before/after; no duplicate commits on retry; status messages never claim backup success when the remote lacks head; core app tests pass with Git integration absent. Verified by `tests/gitMirrorFailure.test.ts -t "AC2"`.
 
-**AC3 — External edits are proposals.** In a real repo: edit a node file, add a node file and a source, add a `patches/` remove op; `egf git propose` yields one draft proposal whose #6 preview shows exactly those changes; accepted graph/head/cursor unchanged until decisions; a deleted file yields `DELETION_IGNORED`; stale base → `conflict`; malformed refs, edits under `history/`, symlinks, `..` paths, a gitlink, oversized files, a commit claiming approval in its message/trailers, and secret-looking material in a new source file (flagged by the #16 scope warning, not silently uploaded) are rejected or flagged with no mutation; Git author never becomes authorship. Verified by `tests/gitPropose.test.ts -t "AC3"`.
+**AC3 — External edits are proposals.** In a real repo: edit a node file, add a node file and a source, add a `patches/` remove op; `egf git propose` yields one draft proposal whose #6 preview shows exactly those changes; accepted graph/head/cursor unchanged until decisions; a deleted file yields `DELETION_IGNORED`; stale base → `conflict`; a new edge file between an existing node and one removed at head after the export → `REFERENCE_REMOVED_SINCE_BASE`, no proposal and unchanged row counts; malformed refs, edits under `history/`, symlinks, `..` paths, a gitlink, oversized files, a commit claiming approval in its message/trailers, and secret-looking material in a new source file (flagged by the #16 scope warning, not silently uploaded) are rejected or flagged with no mutation; Git author never becomes authorship. Verified by `tests/gitPropose.test.ts -t "AC3"`.
 
 **AC4 — Safety and opt-in.** A repository with a malicious `post-commit`/`pre-push` hook, a `filter` driver in `.git/config` + `.gitattributes`, and `core.fsmonitor` set: export and propose run and none of them execute (sentinel files absent). First export without `--confirm-scope` writes nothing and prints the scope and history-retention warning. No credentials or tokens appear in any file, commit or log (grep over the repo and captured output). Verified by `tests/gitSafety.test.ts -t "AC4"`.
 
