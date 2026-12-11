@@ -22,7 +22,7 @@ const SHAPES: Array<[kind: string, re: RegExp]> = [
   ["authorization-header", /\bauthorization\s*[:=]\s*(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/i],
   ["bearer-token", /\bbearer\s+[A-Za-z0-9._~+/=-]{24,}/i],
   ["stripe-key", /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b/],
-  ["npm-token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["npm-token", /(?<![\w-])npm_[A-Za-z0-9]{36}(?![\w-])/],
   ["gitlab-token", /\bglpat-[A-Za-z0-9_-]{20,}\b/],
   ["connection-string", /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:[^\s@/]{4,}@[^\s/]+/i],
 ];
@@ -33,16 +33,17 @@ const SHAPES: Array<[kind: string, re: RegExp]> = [
  * JSON pasted into a field) counts too.
  */
 const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,60})["'`]?\s*[:=]\s*["'`]?([A-Za-z0-9+/_\-=.~!@#$%^&*]{12,})/g;
-const SECRET_WORDS = new Set(["token", "secret", "secrets", "password", "passwd", "pwd", "credential", "credentials", "passphrase"]);
+const SECRET_WORDS = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "passphrase"]);
 const KEY_QUALIFIERS = new Set(["api", "access", "secret", "private", "auth", "signing", "encryption", "master", "license", "ssh", "bearer", "session", "client", "service"]);
 
 function nameIsSecret(name: string): boolean {
   const words = name
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
-  const last = words[words.length - 1];
+  const last = words[words.length - 1]?.replace(/(?<=[a-z]{3})s$/, "");
   if (!last) return false;
   if (SECRET_WORDS.has(last)) return true;
   return last === "key" && words.length > 1 && KEY_QUALIFIERS.has(words[words.length - 2]!);
@@ -65,11 +66,16 @@ export function scanText(raw: string): string[] {
   const kinds = new Set<string>();
   for (const [kind, re] of SHAPES) if (re.test(input)) kinds.add(kind);
   // Assignment to a name that says it is a secret, with a value that looks random rather than a word or a placeholder.
-  for (const m of input.matchAll(ASSIGNMENT)) {
+  // Re-scan from just after each name so a long value cannot swallow a later assignment (`?a=1234567890ab&token=…`).
+  const re = new RegExp(ASSIGNMENT.source, "g");
+  for (let m = re.exec(input); m; m = re.exec(input)) {
+    re.lastIndex = m.index + m[1]!.length;
     if (!nameIsSecret(m[1]!)) continue;
     const value = m[2]!;
     if (/^(?:x{4,}|\*{4,}|\.{3,}|<.*>|your[_-]|example|changeme|placeholder|redacted|null|none|true|false)/i.test(value)) continue;
-    if (value.length >= 12 && entropy(value) >= 3.2 && /[0-9]/.test(value) && /[A-Za-z]/.test(value)) kinds.add("secret-assignment");
+    // Random-looking: mixed case, a symbol, or long hex. Plain lowercase words with digits (`refactor2024plan`) are prose.
+    const shaped = (/[A-Z]/.test(value) && /[a-z]/.test(value)) || /[^A-Za-z0-9]/.test(value) || /^[0-9a-f]{20,}$/i.test(value);
+    if (value.length >= 12 && shaped && entropy(value) >= 3.2 && /[0-9]/.test(value) && /[A-Za-z]/.test(value)) kinds.add("secret-assignment");
   }
   return [...kinds];
 }

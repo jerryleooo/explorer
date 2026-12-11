@@ -374,3 +374,18 @@ describe("secret scanner shapes and names (#42 review P2)", () => {
     expect(scanText("The primary key: idx_users_by_email_20261211")).toEqual([]);
   });
 });
+
+describe("secret scanner review round 2 (#83)", () => {
+  it("keeps acronym and plural names; finds a later assignment in the same string", () => {
+    expect(scanText("myAPIKey = 'k9Zq2Xv8Lm4Pw7Rt1Ys6'")).toContain("secret-assignment");
+    expect(scanText("access_tokens: k9Zq2Xv8Lm4Pw7Rt1Ys6")).toContain("secret-assignment");
+    expect(scanText("https://x.test/cb?note=abcdefghijkl1234&token=k9Zq2Xv8Lm4Pw7Rt1Ys6")).toContain("secret-assignment");
+  });
+  it("does not flag lowercase prose after a secret-ish name, or hyphenated package names", () => {
+    expect(scanText("token: refactor2024plan")).toEqual([]);
+    expect(scanText("password: correcthorse2024battery")).toEqual([]);
+    expect(scanText("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" + "-utils")).toEqual([]);
+    expect(scanText("my-npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")).toEqual([]);
+    expect(scanText("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")).toContain("npm-token");
+  });
+});
