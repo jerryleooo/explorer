@@ -668,7 +668,7 @@ async function cleanupJob(
     }
 
     // Finish: the guard also proves that no staged row is left; only then is the key released.
-    const none = all.map((s) => `NOT EXISTS (SELECT 1 FROM ${s.table} WHERE ${stagedWhere(s)})`).join(" AND ");
+    const none = balancedAnd(all.map((s) => `NOT EXISTS (SELECT 1 FROM ${s.table} WHERE ${stagedWhere(s)})`));
     const finishAt = now();
     batches.step += 1;
     if (deps.hooks?.beforeBatch) await deps.hooks.beforeBatch({ jobId: job.id, phase: "finish", step: batches.step });

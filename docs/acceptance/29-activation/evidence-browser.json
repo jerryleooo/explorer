@@ -27,7 +27,7 @@
     {
       "step": "A2-structural",
       "status": "pass",
-      "existingNodeId": "c7f73846-b5e7-4d59-aebf-e1be7f2b0cd0",
+      "existingNodeId": "6b8d9f3a-af89-401f-8fa3-e0d012222534",
       "typesOnExisting": [
         "edge-added",
         "edge-added",
@@ -55,7 +55,7 @@
     {
       "step": "A5",
       "status": "pass",
-      "frontierNodeId": "5161c2a4-baf8-4d0d-8c88-48fccc779b4e"
+      "frontierNodeId": "7ae75883-4053-422a-bafe-87c52af7247f"
     },
     {
       "step": "A6a",
@@ -65,7 +65,7 @@
     {
       "step": "A3",
       "status": "pass",
-      "proposalId": "bc005c35-54eb-49a1-8825-6b1c90599fb8",
+      "proposalId": "e38f0c1c-2fbc-41c5-a83b-f72550976465",
       "rejected": "☐ + New relation Context windows fill with stale tool output — led to → Truncating tool output to 2,000 characters cut failures from 31 to 12 (40 runs) Draft",
       "statuses": [
         "accepted",
@@ -85,7 +85,7 @@
     {
       "step": "A7-export",
       "status": "pass",
-      "bytes": 35925,
+      "bytes": 35926,
       "level": "full",
       "counts": {
         "nodes": 9,

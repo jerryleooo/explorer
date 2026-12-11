@@ -52,6 +52,13 @@ test("A7 restore: the archive of the finished journey restores into a clean inst
   const again = await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1");
   const validated = await (await request.post("/api/interchange/validate", { data: await again.body(), headers: { "content-type": "application/zip" } })).json();
   expect(validated.valid, JSON.stringify(validated.diagnostics ?? [])).toBe(true);
+  // The restored workspace re-exports to the same content: every record set (nodes, edges, anchors, sources, proposals, review logs,
+  // revisions and their changes) has the same counts and the manifest's content digest covers all record bytes.
+  const original = await (await request.post("/api/interchange/validate", { data: archive, headers: { "content-type": "application/zip" } })).json();
+  expect(validated.counts, "same record counts per table").toEqual(original.counts);
+  expect(Object.values(original.counts as Record<string, number>).some((n) => n > 0)).toBe(true);
+  expect(validated.head.seq).toBe(original.head.seq);
+  expect(validated.manifestDigest, "a deterministic re-export of the restored workspace has the source's manifest digest").toBe(original.manifestDigest);
 
   // Replaying the same request returns the same published job and writes nothing more.
   const replay = await request.post(`/api/interchange/restores?confirm=${CONFIRM}`, { data: archive, headers: { "content-type": "application/zip", "Idempotency-Key": "activation-a7-restore" } });
