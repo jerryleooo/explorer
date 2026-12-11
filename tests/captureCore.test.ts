@@ -356,3 +356,21 @@ describe("migration 0011 (agent capture)", () => {
     expect([...sql.matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+) (\w+)/g)].map((m) => m.slice(1))).toEqual([["conversation_turns", "capture_id", "TEXT"]]);
   });
 });
+
+describe("secret scanner shapes and names (#42 review P2)", () => {
+  it("catches more provider shapes and secrets inside embedded JSON", () => {
+    expect(scanText("sk_live_" + "a1B2c3D4e5F6g7H8i9J0k1L2")).toContain("stripe-key");
+    expect(scanText("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")).toContain("npm-token");
+    expect(scanText("glpat-" + "a1B2c3D4e5F6g7H8i9J0")).toContain("gitlab-token");
+    expect(scanText('aws_secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"')).toContain("secret-assignment");
+    expect(scanText('{"api_key": "k9Zq2Xv8Lm4Pw7Rt1Ys6"}')).toContain("secret-assignment");
+    expect(scanText("clientSecret: 'k9Zq2Xv8Lm4Pw7Rt1Ys6'")).toContain("secret-assignment");
+  });
+
+  it("does not flag words that merely end in key or plain key-value talk", () => {
+    expect(scanText("monkey: k9Zq2Xv8Lm4Pw7Rt1Ys6")).toEqual([]);
+    expect(scanText("cache_key = k9Zq2Xv8Lm4Pw7Rt1Ys6")).toEqual([]);
+    expect(scanText("turkey = a1b2c3d4e5f6g7h8")).toEqual([]);
+    expect(scanText("The primary key: idx_users_by_email_20261211")).toEqual([]);
+  });
+});

@@ -21,10 +21,32 @@ const SHAPES: Array<[kind: string, re: RegExp]> = [
   ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/],
   ["authorization-header", /\bauthorization\s*[:=]\s*(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/i],
   ["bearer-token", /\bbearer\s+[A-Za-z0-9._~+/=-]{24,}/i],
+  ["stripe-key", /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b/],
+  ["npm-token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["gitlab-token", /\bglpat-[A-Za-z0-9_-]{20,}\b/],
   ["connection-string", /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:[^\s@/]{4,}@[^\s/]+/i],
 ];
 
-const ASSIGNMENT = /\b([A-Za-z0-9_.-]*(?:key|token|secret|passwd|password|pwd|credential)s?)\s*[:=]\s*["'`]?([A-Za-z0-9+/_\-=.~!@#$%^&*]{12,})/gi;
+/**
+ * `name = value` where the *name* says it is a secret. The name is split into words, so `monkey` and `cache_key` are not
+ * secrets but `API_KEY`, `aws_secret_access_key`, `clientSecret` and `db_password` are. A quoted name (`"api_key": "…"`, as in
+ * JSON pasted into a field) counts too.
+ */
+const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,60})["'`]?\s*[:=]\s*["'`]?([A-Za-z0-9+/_\-=.~!@#$%^&*]{12,})/g;
+const SECRET_WORDS = new Set(["token", "secret", "secrets", "password", "passwd", "pwd", "credential", "credentials", "passphrase"]);
+const KEY_QUALIFIERS = new Set(["api", "access", "secret", "private", "auth", "signing", "encryption", "master", "license", "ssh", "bearer", "session", "client", "service"]);
+
+function nameIsSecret(name: string): boolean {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const last = words[words.length - 1];
+  if (!last) return false;
+  if (SECRET_WORDS.has(last)) return true;
+  return last === "key" && words.length > 1 && KEY_QUALIFIERS.has(words[words.length - 2]!);
+}
 
 function entropy(value: string): number {
   const counts = new Map<string, number>();
@@ -44,6 +66,7 @@ export function scanText(raw: string): string[] {
   for (const [kind, re] of SHAPES) if (re.test(input)) kinds.add(kind);
   // Assignment to a name that says it is a secret, with a value that looks random rather than a word or a placeholder.
   for (const m of input.matchAll(ASSIGNMENT)) {
+    if (!nameIsSecret(m[1]!)) continue;
     const value = m[2]!;
     if (/^(?:x{4,}|\*{4,}|\.{3,}|<.*>|your[_-]|example|changeme|placeholder|redacted|null|none|true|false)/i.test(value)) continue;
     if (value.length >= 12 && entropy(value) >= 3.2 && /[0-9]/.test(value) && /[A-Za-z]/.test(value)) kinds.add("secret-assignment");
