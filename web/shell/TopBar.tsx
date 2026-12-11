@@ -7,7 +7,7 @@ import { Menu } from "./Menu";
 import { useShell } from "./ShellContext";
 import { listSearch, mapSearch } from "./shellState";
 
-/** Session start/stop, Export JSON, shortcuts and language. Nothing was removed from the top bar, only moved here (§3.1). */
+/** Session start/stop, Import / Export (/data, #16), shortcuts and language. Nothing was removed from the top bar, only moved here (§3.1). */
 export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up" }) {
   const { session, mutate, setNotice } = useStore();
   const [lang, setLang] = useLang();
@@ -43,9 +43,9 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
               Start session
             </button>
           )}
-          <a role="menuitem" className="menu-item" href="/api/export" download onClick={() => close()}>
-            Export JSON
-          </a>
+          <Link role="menuitem" className="menu-item" to="/data" onClick={() => close()}>
+            Import / Export
+          </Link>
           <button
             type="button"
             role="menuitem"

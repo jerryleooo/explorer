@@ -91,7 +91,7 @@ test.describe("AC-W2 narrower windows", () => {
 
       // The overflow menu holds what the top bar no longer shows.
       await page.getByTestId("overflow-menu").click();
-      await expect(page.getByRole("menuitem", { name: "Export JSON" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Import / Export" })).toBeVisible();
       await expect(page.getByRole("menuitem", { name: /Start session|End session/ })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("overflow-menu")).toBeFocused();

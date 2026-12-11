@@ -2511,3 +2511,11 @@ ol.plain {
     padding: 5px 9px;
   }
 }
+
+/* interchange (#16): the Import & export page */
+.data-page { max-width: 760px; }
+.data-section { display: grid; gap: 12px; margin-top: 16px; }
+.data-card { border: 1px solid var(--border, #ddd); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; justify-items: start; }
+.data-card h3 { margin: 0; font-size: 1rem; }
+.data-card p { margin: 0; }
+.data-check { display: flex; gap: 8px; align-items: flex-start; }

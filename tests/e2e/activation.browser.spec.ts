@@ -7,7 +7,7 @@
  * Order follows V3: the reader leaves (Mark as seen), the browser clock is advanced three weeks (Playwright clock), and
  * input-3 arrives and is reviewed (A3, selective) only after that cursor; the revisit then shows just that interval.
  * Server timestamps are real, so "what changed since your last visit" is driven by the cursor, which is how the product
- * defines it. A7 here is the API export only (an APIRequestContext download); restore stays pending #16 Phase B.
+ * defines it. A7 here is the API export only (an APIRequestContext download); restore is checked in project `restore`.
  * ARTIFACTS_DIR=<dir> keeps screenshots and evidence.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -276,7 +276,7 @@ test("A6b return: 'What's changed' shows only what input-3 changed after the cur
   record("A6b", { cursorAtLeave: cursorState.atLeave, head: latest, clock: "browser +21 days", reviewRows: reviewed });
 });
 
-test("A7 export (API download): the archive validates and is byte-stable; restore into a clean instance is pending #16 Phase B", async ({ request }) => {
+test("A7 export (API download): the archive validates and is byte-stable; restore is checked in project restore", async ({ request }) => {
   const res = await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1");
   expect(res.ok()).toBeTruthy();
   const zip = await res.body();
@@ -284,5 +284,4 @@ test("A7 export (API download): the archive validates and is byte-stable; restor
   expect(validated.valid, JSON.stringify(validated.diagnostics ?? [])).toBe(true);
   expect(Buffer.compare(zip, await (await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1")).body())).toBe(0);
   record("A7-export", { bytes: zip.length, level: validated.level, counts: validated.counts });
-  evidence.push({ step: "A7-restore", status: "pending", pendingOn: "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)" });
 });

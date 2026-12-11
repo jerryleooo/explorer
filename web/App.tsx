@@ -4,6 +4,7 @@ import { DemoBanner } from "./components/FirstRun";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
 import { HomePage } from "./pages/HomePage";
+import { DataPage } from "./interchange/DataPage";
 import { ClaimAtRevisionPage } from "./pages/ClaimAtRevisionPage";
 import { SourcePage } from "./pages/SourcePage";
 import { Shell } from "./shell/Shell";
@@ -22,6 +23,7 @@ export function App() {
             <Notice />
             <Routes>
               <Route path="/" element={<Landing />} />
+              <Route path="/data" element={<DataPage />} />
               <Route element={<Shell />}>
                 <Route path="/list" element={<ListPage />} />
                 <Route path="/map" element={<GraphPage />} />
