@@ -26,6 +26,8 @@ test("the export page offers snapshot, archive and legacy downloads, and gates t
 
 test("the top bar leads to the page", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Import / Export" }).click();
+  // #61 S1: the entry moved from a top-bar link into the top bar's overflow menu.
+  await page.getByTestId("overflow-menu").click();
+  await page.getByRole("menuitem", { name: "Import / Export" }).click();
   await expect(page).toHaveURL(/\/data$/);
 });
