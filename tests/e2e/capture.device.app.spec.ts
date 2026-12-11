@@ -80,6 +80,7 @@ test("an agent connects with a typed code, uploads once approved, and nothing en
   await expect(page.getByTestId("capture-badge").first()).toContainText("from agent capture · e2e-agent");
   await page.screenshot({ path: `${out}/capture-badge.png` });
   await page.goto("/");
+  await expect(page.getByRole("link", { name: /Review →/ }).filter({ hasText: envelope.title }).getByTestId("capture-badge")).toBeVisible();
   await connections.getByRole("button", { name: "Revoke" }).click();
   await expect(connections).toHaveCount(0);
   const after = await request.post("/capture-api/v1/captures", { data: { ...envelope, clientCaptureId: `e2e-${run}-device-0002`, title: `${envelope.title} 2` }, headers: bearer });
