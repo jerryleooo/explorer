@@ -271,6 +271,8 @@ export interface Proposal {
   operationCount?: number;
   /** Set for proposals produced by a conversation turn (#9). */
   turnId?: string;
+  /** Set when the draft came from an agent capture (#42). `clientName` is what the agent declared about itself, unverified. */
+  capture?: { id: string; clientName: string | null };
   /** The earlier draft this one refines; that draft is `superseded`. */
   supersedesProposalId?: string;
   createdAt: string;

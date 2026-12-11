@@ -2729,7 +2729,27 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
 
   async listProposals(): Promise<Proposal[]> {
     const rows = await this.db.all<ProposalRow>(`${PROPOSAL_SELECT} WHERE p.workspace_id = ? AND p.status = 'open' ORDER BY p.created_at DESC`, [this.ws]);
-    return rows.map(toProposal);
+    return this.withCaptureInfo(rows);
+  }
+
+  /**
+   * A capture's draft is an ordinary proposal; its turn names the capture (#42) and the first receipt carries the declared,
+   * unverified client. Only proposals that came from a turn are looked up, so databases that predate the capture tables never query them.
+   */
+  private async withCaptureInfo(rows: ProposalRow[]): Promise<Proposal[]> {
+    const turnIds = [...new Set(rows.flatMap((r) => (r.turn_id ? [r.turn_id] : [])))];
+    if (turnIds.length === 0) return rows.map(toProposal);
+    const found = await this.db.all<{ turn_id: string; capture_id: string; client: string | null }>(
+      `SELECT t.id AS turn_id, t.capture_id AS capture_id,
+              (SELECT r.client FROM capture_receipts r WHERE r.capture_id = t.capture_id ORDER BY r.received_at ASC, r.id ASC LIMIT 1) AS client
+         FROM conversation_turns t WHERE t.workspace_id = ? AND t.capture_id IS NOT NULL AND t.id IN (${turnIds.map(() => "?").join(",")})`,
+      [this.ws, ...turnIds],
+    );
+    const byTurn = new Map(found.map((f) => [f.turn_id, f]));
+    return rows.map((r) => {
+      const hit = r.turn_id ? byTurn.get(r.turn_id) : undefined;
+      return toProposal(hit ? { ...r, capture_id: hit.capture_id, capture_client: hit.client } : r);
+    });
   }
 
   async lastReviewSeq(proposalId: string): Promise<number> {
@@ -4884,7 +4904,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   private async requireProposal(id: string): Promise<Proposal> {
     const row = await this.db.first<ProposalRow>(`${PROPOSAL_SELECT} WHERE p.workspace_id = ? AND p.id = ?`, [this.ws, id]);
     if (!row) throw new NotFoundError(`proposal ${id} not found`);
-    return toProposal(row);
+    return (await this.withCaptureInfo([row]))[0]!;
   }
 
   private async requireOpenProposal(id: string): Promise<Proposal> {

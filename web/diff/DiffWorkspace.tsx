@@ -37,6 +37,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { OffscreenIndicators } from "./OffscreenIndicators";
 import { ReviewBar } from "./ReviewBar";
 import { useComparison, useDiffModel, useVisited } from "./useComparison";
+import { CaptureBadge } from "./CaptureBadge";
 import { useReview } from "./useReview";
 import { readCamera, writeCamera, type Runs, type RunSources } from "./useRuns";
 import { parseSelection, type UpdateViewState } from "./useViewState";
@@ -509,6 +510,9 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               )}
             </div>
           )}
+          {data.proposal?.proposal.capture && data.proposal.proposal.status === "open" && (
+            <p className="muted small"><CaptureBadge clientName={data.proposal.proposal.capture.clientName} /> Review it like any other draft. Nothing changes until you accept.</p>
+          )}
           {data.proposal?.proposal.status === "open" && (
             <MergeCandidates
               candidates={data.proposal.proposal.mergeCandidates}
@@ -606,7 +610,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
             domains={[...countsByDomain(model)].sort((a, b) => a[0].localeCompare(b[0]))}
             domain={state.domain}
             onDomain={(next) => update({ domain: next })}
-            awaiting={proposals.filter((p) => p.id !== proposalId).map((p) => ({ id: p.id, name: p.sourceName }))}
+            awaiting={proposals.filter((p) => p.id !== proposalId).map((p) => ({ id: p.id, name: p.sourceName, ...(p.capture ? { capture: p.capture } : {}) }))}
             onOpenInput={openInput}
           />
         }
