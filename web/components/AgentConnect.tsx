@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { DeviceRequestView, GrantSummary } from "../../src/capture/deviceTypes";
 import { ApiError, api } from "../api";
 import { relativeTime } from "../labels";
+import { captureInstruction } from "../../src/capture/prompt";
 import { useStore } from "../store";
 
 const TTL_OPTIONS = [
@@ -23,6 +24,8 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [grants, setGrants] = useState<GrantSummary[]>([]);
+  const [scope, setScope] = useState("");
+  const [shown, setShown] = useState<string | null>(null);
 
   const loadGrants = useCallback(async () => {
     try {
@@ -42,6 +45,20 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       setError(e instanceof ApiError && e.status === 404 ? "That code was not found, or it has expired. Ask the agent for a new one." : (e as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  // The instruction carries this page's origin and the guide URL, never a token or a code.
+  const copyInstruction = async (variant: "url" | "inline") => {
+    const text = captureInstruction({ origin: window.location.origin, scope, variant });
+    try {
+      await navigator.clipboard.writeText(text);
+      setError(null);
+      setShown(null);
+      setNotice("Instruction copied. Paste it into your agent.");
+    } catch {
+      setError("Could not copy automatically. Select the text in the box below and copy it.");
+      setShown(text);
     }
   };
 
@@ -82,6 +99,20 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     <div className="agent-connect stack" data-testid="agent-connect">
       {enabled ? (
         <>
+      <h3>Hand an exploration to Explorer</h3>
+      <p className="muted small">
+        Copy an instruction and paste it into the agent where you did the exploring. It tells the agent to show you what it will send and wait for your yes.
+      </p>
+      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder="Optional: what to focus on" aria-label="What to focus on" />
+      <div className="row wrap">
+        <button className="btn small" type="button" onClick={() => void copyInstruction("url")}>
+          Copy instruction
+        </button>
+        <button className="btn ghost small" type="button" onClick={() => void copyInstruction("inline")} title="For an agent that cannot open web pages: it prepares a file you upload yourself">
+          Copy instruction (no web access)
+        </button>
+      </div>
+      {shown && <textarea readOnly rows={6} value={shown} aria-label="Instruction to copy" onFocus={(e) => e.currentTarget.select()} />}
       <h3>Connect an agent</h3>
       <p className="muted small">
         Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it.

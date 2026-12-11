@@ -92,3 +92,37 @@ test("a wrong code is refused and nothing is approved", async ({ page }) => {
   await connect.getByRole("button", { name: "Find request" }).click();
   await expect(connect.getByRole("alert")).toContainText("not found");
 });
+
+test("Copy instruction puts the guide URL and no secret on the clipboard", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  const connect = page.getByTestId("agent-connect");
+  await connect.getByLabel("What to focus on").fill("the pricing exploration");
+  await connect.getByRole("button", { name: "Copy instruction", exact: true }).click();
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain(`${new URL(page.url()).origin}/agents.md`);
+  expect(text).toContain("Focus on: the pricing exploration");
+  expect(text).not.toMatch(/egt_|edc_|Bearer |[A-Z]{4}-[0-9]{4}/);
+  await connect.getByRole("button", { name: "Copy instruction (no web access)" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("explorer-capture.json");
+});
+
+test("a copy that works after a refused one clears the fallback box and the warning", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await page.evaluate(() => {
+    const real = navigator.clipboard.writeText.bind(navigator.clipboard);
+    (window as unknown as { __real: typeof real }).__real = real;
+    navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+  });
+  const connect = page.getByTestId("agent-connect");
+  await connect.getByRole("button", { name: "Copy instruction", exact: true }).click();
+  await expect(connect.getByLabel("Instruction to copy")).toBeVisible();
+  await expect(connect.getByRole("alert")).toBeVisible();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = (window as unknown as { __real: (t: string) => Promise<void> }).__real;
+  });
+  await connect.getByRole("button", { name: "Copy instruction (no web access)" }).click();
+  await expect(connect.getByLabel("Instruction to copy")).toHaveCount(0);
+  await expect(connect.getByRole("alert")).toHaveCount(0);
+});
