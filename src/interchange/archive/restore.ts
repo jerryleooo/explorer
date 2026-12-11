@@ -157,6 +157,19 @@ function orderRows(spec: RecordSpec, records: ArchiveRecord[], features: Readonl
 
 // ---------------------------------------------------------------- emptiness
 
+/**
+ * `a AND b AND c …` parses as a left-deep tree whose depth grows with the number of terms. D1 rejects expressions deeper than 100
+ * ("Expression tree is too large"); node:sqlite allows 1000, which is how a long chain went unnoticed. Grouping the terms in
+ * parentheses keeps the order (so positional `?` parameters still line up) and bounds the depth to about 16 per level.
+ */
+export function balancedAnd(parts: string[], width = 16): string {
+  if (parts.length <= width) return parts.join(" AND ");
+  const size = Math.ceil(parts.length / width);
+  const groups: string[] = [];
+  for (let i = 0; i < parts.length; i += size) groups.push(`(${balancedAnd(parts.slice(i, i + size), width)})`);
+  return groups.join(" AND ");
+}
+
 /** SQL condition (one `?` per table: the workspace) that holds when the workspace has no rows but a fresh baseline. */
 function emptinessCondition(specs: RecordSpec[], tables: Set<string>, workspaceId: string): { sql: string; params: string[] } {
   const parts: string[] = [];
@@ -172,7 +185,7 @@ function emptinessCondition(specs: RecordSpec[], tables: Set<string>, workspaceI
     else add(`NOT EXISTS (SELECT 1 FROM ${spec.table} WHERE ${stagedWhere(spec)})`);
   }
   if (tables.has("proposal_creation_requests")) add(`NOT EXISTS (SELECT 1 FROM proposal_creation_requests WHERE workspace_id = ?)`);
-  return { sql: parts.join(" AND "), params };
+  return { sql: balancedAnd(parts), params };
 }
 
 export async function isWorkspaceEmpty(db: SqlDatabase, workspaceId: string): Promise<boolean> {
@@ -511,7 +524,7 @@ async function publish(deps: RestoreDeps, batches: JobBatches, ctx: PublishConte
   // Emptiness of the target, and the staged copy still being exactly what was verified.
   const empty = emptinessCondition(RECORD_SPECS, tables, target);
   const staged = plan.specs.map((s) => `(SELECT COUNT(*) FROM ${s.table} WHERE ${stagedWhere(s)}) = ${Number(counts.get(s.table))}`);
-  const guardSql = `(SELECT 1 WHERE ${[empty.sql, ...staged].join(" AND ")})`;
+  const guardSql = `(SELECT 1 WHERE ${balancedAnd([`(${empty.sql})`, ...staged])})`;
   const guardParams = [...empty.params, ...plan.specs.map(() => stagingId)];
   if (guardParams.length > MAX_PARAMS - 4) throw new Error("the publication guard needs too many parameters");
 
@@ -655,7 +668,7 @@ async function cleanupJob(
     }
 
     // Finish: the guard also proves that no staged row is left; only then is the key released.
-    const none = all.map((s) => `NOT EXISTS (SELECT 1 FROM ${s.table} WHERE ${stagedWhere(s)})`).join(" AND ");
+    const none = balancedAnd(all.map((s) => `NOT EXISTS (SELECT 1 FROM ${s.table} WHERE ${stagedWhere(s)})`));
     const finishAt = now();
     batches.step += 1;
     if (deps.hooks?.beforeBatch) await deps.hooks.beforeBatch({ jobId: job.id, phase: "finish", step: batches.step });
