@@ -41,6 +41,7 @@ import {
   parseDiffFrom,
   parseDiffPart,
   parseDiffTo,
+  parseAttachEvidence,
   parseEdgeRetype,
   parseEditOperation,
   parseExplore,
@@ -450,6 +451,7 @@ app.patch("/nodes/:id", async (c) => c.json(await c.var.repo.updateNode(c.req.pa
 app.get("/layout", async (c) => c.json(await c.var.repo.getPlacements(parsePlacementQuery(c.req.query()))));
 app.patch("/layout", async (c) => c.json(await c.var.repo.applyLayout(parseLayoutBatch(await c.req.json()))));
 app.patch("/nodes/:id/layout", async (c) => c.json(await c.var.repo.setNodeLayout(c.req.param("id"), parseNodeLayout(await c.req.json()))));
+app.post("/nodes/:id/evidence", async (c) => c.json(await c.var.repo.attachEvidence(c.req.param("id"), parseAttachEvidence(await c.req.json())), 201));
 app.delete("/nodes/:id", async (c) => {
   await c.var.repo.deleteNode(c.req.param("id"), { updatedAt: c.req.query("expectedUpdatedAt"), relations: c.req.query("expectedRelations") });
   return c.body(null, 204);
