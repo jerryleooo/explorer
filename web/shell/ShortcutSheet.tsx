@@ -25,6 +25,7 @@ export function ShortcutSheet() {
           <li><kbd>/</kbd> search</li>
           <li><kbd>G</kbd> <kbd>E</kbd> Explore</li>
           <li><kbd>G</kbd> <kbd>C</kbd> Capture</li>
+          <li><kbd>G</kbd> <kbd>R</kbd> Review menu</li>
           <li><kbd>Esc</kbd> close the open drawer, panel or menu</li>
           <li><kbd>?</kbd> this sheet</li>
         </ul>

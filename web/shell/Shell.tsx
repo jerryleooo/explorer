@@ -68,8 +68,15 @@ export function Shell() {
           e.preventDefault();
           if (shell.intentCapture) shell.closeCapture();
           else shell.openCapture();
+        } else if (key === "r") {
+          // §4.2 step 1: `G` then `R` opens the Review menu, wherever the Review button is (top bar or phone bottom bar).
+          e.preventDefault();
+          const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="intent-review"]')];
+          buttons.find((b) => b.offsetParent !== null)?.click();
         }
+        return;
       }
+      seq.current = "";
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
