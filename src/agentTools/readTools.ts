@@ -113,7 +113,8 @@ export function returnedRefs(output: unknown): ReturnedRefs {
   for (const it of (data.items ?? []) as Array<{ ref?: { nodeId: string; anchorId: string | null; sourceId: string }; lineStart?: number; lineEnd?: number; deliveredLineEnd?: number }>) {
     if (it.ref && typeof it.lineStart === "number" && typeof it.lineEnd === "number") add({ ref: it.ref, lineStart: it.lineStart, lineEnd: it.lineEnd, deliveredLineEnd: it.deliveredLineEnd });
   }
-  const nodeIds = nodes.map((n) => n.id);
+  // `graph_get_evidence` returns evidence items only: their node IDs are results too.
+  const nodeIds = [...new Set([...nodes.map((n) => n.id), ...[...evidence.values()].map((e) => e.nodeId)])];
   const edges = ((data.edges ?? []) as Array<{ id: string }>).map((e) => e.id);
   const anchors = [...new Set([...evidence.values()].flatMap((e) => (e.anchorId ? [e.anchorId] : [])))];
   const sources = [...new Set([...evidence.values()].map((e) => e.sourceId))];

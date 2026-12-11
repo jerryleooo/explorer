@@ -273,3 +273,32 @@ describe("re-review of #56 (2f82bc1): between-round writes and a lost terminal r
     expect((await validate(ops, { sourceRefs: refs }, g.token)).body.status).toBe("valid");
   });
 });
+
+describe("re-review of #56 (7cf43f2): bounded probe, diagnostics length, evidence-only audit", () => {
+  it("every diagnostic message is at most 300 characters, even with very long IDs in the request", async () => {
+    const long = "x".repeat(900);
+    const r = await validate([
+      { opId: "e1", kind: "add_edge", edge: { sourceId: long, targetId: `${long}2`, type: "supports" } },
+      { opId: "e2", kind: "remove_node", nodeId: long },
+      { opId: "e3", kind: "update_node", nodeId: long, set: { sourceRefs: [long] } },
+    ]);
+    expect(r.body.diagnostics.length).toBeGreaterThan(0);
+    for (const d of r.body.diagnostics) expect(d.message.length).toBeLessThanOrEqual(300);
+  });
+
+  it("an evidence-only response audits the node IDs of the evidence it returned", async () => {
+    const g = await h.mintLocal(["graph_get_nodes", "graph_get_evidence"]);
+    const nodes = await json(await h.rest(g.token, "graph_get_nodes", { ids: ["exact-bytes-node"], evidencePerNode: 1 }));
+    const refs = [nodes.data.nodes[0].evidence[0].ref];
+    expect((await h.rest(g.token, "graph_get_evidence", { refs })).status).toBe(200);
+    const rows = h.db.db.prepare("SELECT tool, returned_refs FROM agent_tool_audit WHERE grant_id = ? AND tool = 'graph_get_evidence'").all(g.grant.id) as any[];
+    expect(rows.length).toBe(1);
+    expect(JSON.parse(rows[0].returned_refs).nodes).toEqual(["exact-bytes-node"]);
+  });
+
+  it("the terminal-row check touches at most two source bytes (its statement reserves them)", async () => {
+    const src = (await import("node:fs")).readFileSync((await import("node:path")).join(import.meta.dirname, "..", "src", "agentTools", "validatePatchTool.ts"), "utf8");
+    expect(src).not.toMatch(/LENGTH\(CAST\(content AS BLOB\)\)/);
+    expect(src).toMatch(/label: "source_terminal_block"[\s\S]*?bytes: 2/);
+  });
+});

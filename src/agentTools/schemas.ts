@@ -94,7 +94,7 @@ export const ValidatePatchResultSchema = z.strictObject({
   candidateDigest: z.string(),
   baseRevision: RevisionAssertionSchema,
   head: z.strictObject({ seq: z.number().int(), drift: z.array(z.strictObject({ type: z.string(), id: z.string() })) }),
-  diagnostics: z.array(z.strictObject({ code: z.string(), opId: z.string().nullable(), path: z.string().nullable(), message: z.string(), repairable: z.boolean() })).max(100),
+  diagnostics: z.array(z.strictObject({ code: z.string(), opId: z.string().nullable(), path: z.string().nullable(), message: z.string().max(300), repairable: z.boolean() })).max(100),
   counts: z.strictObject({ operations: z.number().int(), byKind: z.record(z.string(), z.number().int()) }),
   validator: z.strictObject({ contract: z.literal("explorer-patch/v1"), version: z.string() }),
   notice: z.string(),

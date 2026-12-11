@@ -245,14 +245,17 @@ async function checkAnchors(session: Session, items: Array<{ opId: string; sourc
     a.add(
       {
         label: "source_terminal_block",
-        sql: `SELECT g.block AS m, g.byte_offset AS off, (SELECT LENGTH(CAST(content AS BLOB)) FROM sources WHERE id = ? AND workspace_id = ?) AS len FROM graph_source_lines g WHERE g.workspace_id = ? AND g.source_id = ? ORDER BY g.block DESC LIMIT 1`,
+        // Bounded probe, not a length: the terminal offset is the end of the source exactly when the byte just before it
+        // exists and the byte at it does not. At most two source bytes are touched and charged, whatever the source size.
+        sql: `SELECT g.block AS m, (SELECT CASE WHEN LENGTH(substr(CAST(content AS BLOB), g.byte_offset, 1)) = 0 AND (g.byte_offset = 1 OR LENGTH(substr(CAST(content AS BLOB), g.byte_offset - 1, 1)) = 1) THEN 1 ELSE 0 END FROM sources WHERE id = ? AND workspace_id = ?) AS ok FROM graph_source_lines g WHERE g.workspace_id = ? AND g.source_id = ? ORDER BY g.block DESC LIMIT 1`,
         params: [sourceId, ws, ws, sourceId],
         reserve: 1,
+        bytes: 2,
       },
       (rows) => {
         if (!rows) return;
-        const r = rows[0] as { m: number; off: number; len: number | null } | undefined;
-        terminal.set(sourceId, r && r.len !== null && Number(r.off) === Number(r.len) + 1 ? Number(r.m) : null);
+        const r = rows[0] as { m: number; ok: number | null } | undefined;
+        terminal.set(sourceId, r && Number(r.ok) === 1 ? Number(r.m) : null);
       },
     );
   }
@@ -391,7 +394,7 @@ export async function runValidatePatch(
     candidateDigest: "sha256:" + (await sha256Hex(canonicalJson({ contract: VALIDATOR.contract, baseRevision, producingClaimOrigin, operations: normalized, derived }))),
     ...base,
     head,
-    diagnostics: d.slice(0, 100),
+    diagnostics: d.slice(0, 100).map((x) => ({ ...x, message: x.message.slice(0, 300) })),
   });
   if (diagnostics.length) return finish("invalid", { seq: baseRevision.seq, drift: [] }, diagnostics);
 

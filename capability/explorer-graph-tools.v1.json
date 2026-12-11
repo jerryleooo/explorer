@@ -1228,7 +1228,8 @@
                       ]
                     },
                     "message": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 300
                     },
                     "repairable": {
                       "type": "boolean"
