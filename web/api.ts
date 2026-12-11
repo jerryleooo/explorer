@@ -25,6 +25,7 @@ import type {
 } from "../src/domain/types";
 import type { ConversationThreadView, ConversationTurn } from "../src/conversation/types";
 import type { ComparisonView } from "../src/domain/comparisonView";
+import type { ProjectionResponse } from "../src/projection/contract";
 import type {
   CursorStatus,
   DecideOperationsInput,
@@ -65,8 +66,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`/api${path}`, {
+    signal,
     method,
     headers: body === undefined ? extraHeaders : { "content-type": "application/json", ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -80,6 +82,7 @@ async function request<T>(method: string, path: string, body?: unknown, extraHea
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
+  graphAt: (revision: number) => request<Graph>("GET", `/graph?revision=${revision}`),
   comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
   proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
   decide: (id: string, input: DecideOperationsInput & ReviewPrecondition) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
@@ -92,24 +95,43 @@ export const api = {
     request<GraphRevision[]>("GET", `/revisions?limit=50${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`),
   createNode: (input: NewNode) => request<{ node: ExplorationNode; edge: ExplorationEdge | null }>("POST", "/nodes", input),
   updateNode: (id: string, patch: NodePatch) => request<ExplorationNode>("PATCH", `/nodes/${id}`, patch),
-  deleteNode: (id: string) => request<void>("DELETE", `/nodes/${id}`),
+  deleteNode: (id: string, expect: { updatedAt?: string; relations?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (expect.updatedAt !== undefined) params.set("expectedUpdatedAt", expect.updatedAt);
+    if (expect.relations !== undefined) params.set("expectedRelations", expect.relations);
+    const query = params.toString();
+    return request<void>("DELETE", `/nodes/${id}${query ? `?${query}` : ""}`);
+  },
   setFrontier: (id: string, input: FrontierInput) => request<ExplorationNode>("PUT", `/nodes/${id}/frontier`, input),
   clearFrontier: (id: string) => request<ExplorationNode>("DELETE", `/nodes/${id}/frontier`),
   createEdge: (input: NewEdge) => request<ExplorationEdge>("POST", "/edges", input),
-  updateEdge: (id: string, type: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type }),
+  updateEdge: (id: string, type: EdgeType, expectedType?: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type, ...(expectedType === undefined ? {} : { expectedType }) }),
   deleteEdge: (id: string) => request<void>("DELETE", `/edges/${id}`),
-  mergeNode: (id: string, intoId: string, confirm?: MergeConflictConfirmation) =>
-    request<ExplorationNode>("POST", `/nodes/${id}/merge`, { intoId, ...(confirm ? { confirm } : {}) }),
+  mergeNode: (id: string, intoId: string, confirm?: MergeConflictConfirmation, expect: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = {}) =>
+    request<ExplorationNode>("POST", `/nodes/${id}/merge`, {
+      intoId,
+      ...(confirm ? { confirm } : {}),
+      ...(expect.updatedAt === undefined ? {} : { expectedUpdatedAt: expect.updatedAt }),
+      ...(expect.relations === undefined ? {} : { expectedRelations: expect.relations }),
+      ...(expect.intoUpdatedAt === undefined ? {} : { intoExpectedUpdatedAt: expect.intoUpdatedAt }),
+      ...(expect.intoRelations === undefined ? {} : { intoExpectedRelations: expect.intoRelations }),
+    }),
   keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; demo?: boolean }>("GET", "/capabilities"),
+  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean; workspaceId: string }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),
   submitTurn: (body: SubmitTurnRequest) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", "/conversation/turns", body),
   retryTurn: (id: string, attempt: number) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", `/conversation/turns/${id}/retry`, { attempt }),
   cancelTurn: (id: string) => request<{ turn: ConversationTurn }>("POST", `/conversation/turns/${id}/cancel`),
+  /** The renderer-neutral read model (§8.4); the map and the Compact List both read it. */
+  projection: (workspaceId: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+    return request<ProjectionResponse>("GET", `/workspaces/${encodeURIComponent(workspaceId)}/projection?${params}`, undefined, undefined, signal);
+  },
   importSource: (
     input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" },
     idempotencyKey?: string,

@@ -1803,6 +1803,206 @@ ol.plain {
   height: 14px;
 }
 
+/* ------------------------------------------------------------------ Compact List (#8 8C) */
+.clist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  height: calc(100% - 48px);
+  min-height: 0;
+}
+.clist-toolbar {
+  align-items: center;
+  gap: 10px;
+}
+.clist-body-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(340px, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.clist-left,
+.clist-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+}
+.clist-right {
+  overflow: auto;
+}
+.clist-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.clist-create > input {
+  flex: 1;
+  min-width: 120px;
+}
+.clist-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  outline: none;
+}
+.clist-row:hover {
+  background: var(--surface-2);
+}
+.clist-row:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring), inset 0 0 0 1px var(--accent);
+}
+.clist-row.selected {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.clist-group {
+  font-weight: 600;
+}
+.clist-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.clist-type {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.clist-caret,
+.clist-caret-btn {
+  width: 16px;
+  text-align: center;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.clist-badge {
+  font-size: 11px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.clist-badge.state-draft {
+  border-style: dashed;
+  color: var(--accent);
+}
+.clist-badge.state-historical {
+  text-decoration: line-through;
+}
+.clist-entity.state-draft .clist-title {
+  font-style: italic;
+}
+.clist-entity.state-historical {
+  opacity: 0.7;
+}
+.clist-link {
+  color: var(--muted);
+}
+.clist-wait,
+.clist-more {
+  padding: 4px 8px;
+}
+.clist-more {
+  color: var(--accent);
+}
+.clist-detail h3,
+.clist-review h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+.clist-detail-title {
+  margin: 0 0 6px;
+  font-size: 17px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.clist-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.clist-evidence,
+.clist-conns,
+.clist-ops,
+.clist-change-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.clist-evidence li,
+.clist-ops li,
+.clist-change-list li {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 0;
+}
+.clist-evidence blockquote,
+.clist-change-detail blockquote {
+  margin: 0 0 4px;
+  padding-left: 8px;
+  border-left: 3px solid var(--border);
+}
+.clist-change {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  background: none;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.clist-ops li.blocked {
+  opacity: 0.75;
+}
+.clist-ops li.selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 6px;
+}
+.clist-confirm {
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  padding: 10px;
+  margin-top: 10px;
+}
+.danger-text {
+  color: var(--danger);
+}
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+.clist .grow {
+  flex: 1;
+}
+@media (max-width: 900px) {
+  .clist-body-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* #29 first run: empty state, steps, demo banner */
 .empty-state h2 {
   text-transform: none;
@@ -1892,4 +2092,68 @@ ol.plain {
   width: min(360px, 100vw);
   z-index: 40;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+}
+
+/* Ask turns: verified quotes, labelled scopes (#9 §5.2). Colour is never the only signal; every scope has a text label. */
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.answer-label {
+  align-self: flex-start;
+  margin: 0;
+}
+.quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--t-evidence);
+  background: var(--surface);
+  border-radius: 0 6px 6px 0;
+}
+.quote blockquote {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.quote figcaption {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.quote-related {
+  border-left-style: dotted;
+  border-left-color: var(--muted);
+}
+.quote-conflict {
+  border-left-color: var(--e-contradicts);
+}
+.quote-draft {
+  border-left-style: dashed;
+  border-left-color: var(--t-experiment);
+}
+.answer-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+}
+.answer-inference p,
+.answer-unknown {
+  margin: 4px 0;
+  font-style: italic;
+}
+.answer-related {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.answer-report summary {
+  cursor: pointer;
+}
+.origin-ai {
+  border-color: var(--t-hypothesis);
 }

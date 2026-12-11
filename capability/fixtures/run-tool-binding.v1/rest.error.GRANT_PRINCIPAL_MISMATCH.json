@@ -1,0 +1,29 @@
+{
+  "code": "GRANT_PRINCIPAL_MISMATCH",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>",
+      "x-agentaab-run-id": "<run_id>",
+      "x-agentaab-tool-call-id": "tc_0001",
+      "x-agentaab-user-hash": "<hash>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "GRANT_PRINCIPAL_MISMATCH",
+      "code": "GRANT_PRINCIPAL_MISMATCH"
+    }
+  }
+}

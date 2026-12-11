@@ -1,0 +1,20 @@
+{
+  "code": "WORKSPACE_FORBIDDEN",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/tools",
+    "headers": {
+      "authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "WORKSPACE_FORBIDDEN",
+      "code": "WORKSPACE_FORBIDDEN"
+    }
+  }
+}

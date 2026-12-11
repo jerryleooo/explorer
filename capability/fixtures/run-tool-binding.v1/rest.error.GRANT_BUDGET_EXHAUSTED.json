@@ -1,0 +1,26 @@
+{
+  "code": "GRANT_BUDGET_EXHAUSTED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "GRANT_BUDGET_EXHAUSTED",
+      "code": "GRANT_BUDGET_EXHAUSTED"
+    }
+  }
+}

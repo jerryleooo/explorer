@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v1/grants/<grant_id>/bind",
+  "headers": {
+    "authorization": "Bearer <token>",
+    "x-agentaab-run-id": "<run_id>",
+    "x-agentaab-user-hash": "<hash>"
+  },
+  "body": {
+    "run_id": "<run_id>",
+    "client_run_id": "<client_run_id>",
+    "bind_secret": "<bind_secret>",
+    "app_slug": "explorer-organize",
+    "runtime_user_hash": "<hash>"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "code": "REVISION_MISMATCH",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "REVISION_MISMATCH",
+      "code": "REVISION_MISMATCH"
+    }
+  }
+}

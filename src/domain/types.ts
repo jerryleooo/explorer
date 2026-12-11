@@ -360,6 +360,8 @@ export type NodePatch = NodeFieldsPatch & {
   attributionReason?: string;
   /** The attribution the user saw; a mismatch returns 409 STALE_ATTRIBUTION. */
   expectedAttribution?: Pick<ClaimAttribution, "origin" | "speaker">;
+  /** The `updatedAt` of the node the editor read; a different one means it changed meanwhile: 409 STALE_ENTITY, nothing written. */
+  expectedUpdatedAt?: string;
 };
 
 export interface NewEdge {

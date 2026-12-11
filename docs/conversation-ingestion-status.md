@@ -11,8 +11,8 @@ blocked, and how to verify it. It is not a design document.
 | 2 — turn service, `/api/conversation/*`, structural producer, fail-closed Access entry | done | AI producers are only a port (`AiProducer`); tests use fakes |
 | 3a — composer, thread, draft tray | done | structural import; Ask is disabled |
 | 3b — proposal→Diff, review bar beside the panel, refresh after decisions | done | #7 is on `main`; the Diff workspace now mounts the conversation panel (`DiffWorkspace` `conversation` prop). Browser spec `tests/e2e/conversation.review.app.spec.ts`. No new backend or migration |
-| 4a — AI organize: `propose-graph-patch`, context adapter, existing-node ops | this PR | single-completion path against the agentaab runtime, tested with a fake runtime; never exercised against the hosted capability (not published from here) |
-| 4b — answer contract / Q&A (`answer-from-graph`), Ask UI | not started | follows 4a; the tool path (AC5) needs #21 and agentaab #1472/#1473 |
+| 4a — AI organize: `propose-graph-patch`, context adapter, existing-node ops | done (#58) | single-completion path against the agentaab runtime, tested with a fake runtime; never exercised against the hosted capability (not published from here) |
+| 4b — answer contract / Q&A (`answer-from-graph`), validation, no-AI answer, Ask UI | this PR | single-completion path only; AC7 interleaving covered at the service level; the tool path (AC5) needs #21 and agentaab #1472/#1473 |
 | 5 — capability sync, AI producer through agentaab | **blocked** | needs #21 and agentaab #1472/#1473 |
 
 ## Slice 4a guarantees (review round 1)
@@ -100,13 +100,53 @@ with S2/S4 also in dark and S2/S4/S8 also in Chinese). The 3b spec runs against 
 10. Polling for a processing turn schedules each read after the previous one finishes; a 2.3 s response no longer
     starves (e2e fails with the old fixed interval).
 
+## Slice 4b hardening carried over from the 4a review
+
+The answerer gets the same guarantees as the patch producer: a required pinned release (`AGENTAAB_ANSWER_RELEASE`) and schema
+version recorded on the turn before the first call and checked on discovery, completion and retry; discovery failures are never
+charged while post-POST 5xx/unreadable responses may have been; AI ask retries answer from the revision the first attempt pinned
+(`CONTEXT_UNAVAILABLE` if it can no longer be served; transient storage errors stay retryable); `/capabilities` reports `aiAnswer`
+only for settings that can work.
+
+## Slice 4b: how asking works
+
+- `POST /api/conversation/turns` with `intent: "ask"` takes one question (text only, ≤ 4,000 characters). It stores the
+  question as a user message with no source row, pins the accepted head, reads #20 context (`purpose: qa`) and answers.
+  No source, proposal or revision is written. `includeDrafts` is accepted for ask turns only.
+- **Evidence set.** A citation can resolve only against what the answerer was shown: the packed lines of the #20 context
+  (node titles, bodies, verified evidence quotes with their line ranges). A field #20 retrieved but its pack left out cannot be
+  cited; a truncated body's cut-off tail is not a passage.
+- **Verbatim.** A "from your map" segment keeps its text only when the segment text and its support are the same complete stored
+  passage (a whole title, a whole sentence of a body, a whole evidence quote; whitespace-normalized). Otherwise the stored passage is shown as
+  related context and the model's wording is dropped. Inference text is labelled and never placed inside a quotation.
+- **Relevance and coverage.** `isRelevant` reuses the #20 tokenizer: a passage needs at least two shared terms with the question
+  (or one when it has one), and an explicitly requested year must not contradict it. The question is split into parts
+  (`?`, `;`, new line); a part with no relevant kept accepted quote becomes an Unknown. The model's own `coverage` is only recorded.
+- **Conflicts.** Only `contradicts` edges between two served accepted claims create a conflicting-evidence entry.
+- **Drafts.** With `includeDrafts` the turn takes one snapshot of pending add-claim operations of open conversation drafts (matching
+  the question lexically, or touching a served accepted claim; at most 20 items and 8,000 characters), records
+  `draftEvidence` (proposal, review sequence, op, draft id, digest) in the manifest and validates against the snapshot
+  only. Draft quotes render in their own "Draft — not accepted" scope with "draft as of review #N" and never count toward
+  accepted coverage. Without `includeDrafts` a draft citation is rejected.
+- **No AI.** A structural ask returns the ranked context nodes as validated citations, labelled
+  "AI answer unavailable — matching items from your map", with an explicit Unknown for what the map does not say.
+- **Empty context.** When nothing on the map could be cited and no draft is in scope, the model is not called.
+
+Browser spec: `tests/e2e/conversation.ask.app.spec.ts` (S9, S9b, S10, Chinese). Screenshots in `docs/screenshots/conversation/`:
+S9 (without AI, en/zh), S9b (with drafts), S10 (AI answer layout, light/dark). **S10 is rendered from a stored answer payload**:
+the `answer-from-graph` capability is not published, so no real AI answer was produced; the service-level tests drive the
+validator with a fake answerer and a fake agentaab runtime.
+
 ## Not verified here (blocked or out of scope)
 
-- Any AI producer, the #20 context adapter, answers (`ask` turns return `422 ASK_UNAVAILABLE`), capability sync and the
-  tool path, fake-agentaab over HTTP, and the real-runtime smoke (`--ai` prints SKIP).
-- Screenshots S9, S10 (slice 4, Q&A).
-- S4's "H before/after in the inspector" needs an AI `update_node` (slice 4); the structural import cannot change
-  an existing claim, so S4 shows the evidence and the "source attached" change on H instead.
+- Any real agentaab call: both capabilities are exercised against fakes only; neither is published from here. The real-runtime
+  smoke (`--ai`) prints SKIP.
+- The tool-using path (§6.1, AC5) and capability sync against #21; they need #21 and agentaab #1472/#1473.
+- Drafts that did not come from a conversation turn (`/api/imports`, explore-next) are not part of the `includeDrafts` snapshot.
+- Draft evidence uses claim titles and bodies; draft anchor quotes are not in the snapshot yet.
+- S4's "H before/after in the inspector" is now possible with an AI `update_node`, but it was only exercised through the
+  fake-runtime service tests, not in the browser (the dev entry has no AI).
 - #7's compare modes are input / since-last-visit / revisions / history; there is no v1↔v2 compare mode, so the
   refinement is shown through the superseded card, the "Updated draft" summary and v2's own Diff (S6).
-- The AC7 interleaving scenario's AI-answer parts (slice 4); AC5.
+- Pre-existing on `main` (6ccdfbe, not touched here): `tests/e2e/merge.app.spec.ts` C7 fails in a full app-e2e run after the
+  conversation specs (it passes alone) and `e2e/diff-review-isolation.spec.ts` AC7.

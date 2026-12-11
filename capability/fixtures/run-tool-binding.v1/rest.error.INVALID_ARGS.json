@@ -1,0 +1,24 @@
+{
+  "code": "INVALID_ARGS",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_search",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "query": "x",
+      "workspaceId": "ws-b"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "unknown field(s) at (root)",
+      "code": "INVALID_ARGS"
+    }
+  }
+}
