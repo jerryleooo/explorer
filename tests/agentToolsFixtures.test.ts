@@ -284,10 +284,12 @@ describe("§10.5 error fixtures: every §7.1 code in its §6.2 place", () => {
   });
 });
 
+const BINDING_TOOLS = ["graph_search", "graph_get_nodes", "graph_get_neighborhood", "graph_get_evidence", "graph_validate_patch"] as const;
+
 describe("§10.5 binding, bind, verify, read and validate fixtures", () => {
   it("binding entries for both modes and both transports, with the matching Release slot", async () => {
     const g = await toolsHarness();
-    const tools = ["graph_search", "graph_get_nodes", "graph_get_neighborhood", "graph_get_evidence", "graph_validate_patch"] as const;
+    const tools = BINDING_TOOLS;
     const pre = await g.mintAgentaab("prebound", { tools: [...tools] });
     const exp = await g.mintAgentaab("bind", { tools: [...tools] });
     for (const [name, minted] of [["binding.prebound.json", pre.minted], ["binding.explicit.json", exp.minted]] as const) {
@@ -307,7 +309,9 @@ describe("§10.5 binding, bind, verify, read and validate fixtures", () => {
 
   it("bind and verify: request and receipt", async () => {
     const g = await toolsHarness();
-    const b = await g.mintAgentaab("bind");
+    // Same tool set as binding.*.json: the example must be one self-consistent grant (agentaab refuses a
+    // claimed tool the issuer's receipt does not certify: run_tool_scope_mismatch).
+    const b = await g.mintAgentaab("bind", { tools: [...BINDING_TOOLS] });
     revisionIds.add(b.minted.grant.revision.revisionId);
     const bindReq: Req = { method: "POST", path: `/api/v1/grants/${b.minted.grant.id}/bind`, headers: { ...b.headers, authorization: `Bearer ${b.minted.token}` }, body: { run_id: b.runId, client_run_id: b.minted.grant.clientRunId, bind_secret: b.minted.bindSecret, app_slug: APP_SLUG, runtime_user_hash: b.userHash } };
     expect(() => BindBody.parse(bindReq.body)).not.toThrow();
@@ -321,6 +325,9 @@ describe("§10.5 binding, bind, verify, read and validate fixtures", () => {
     const verified = await capture(await sender(g)(verifyReq));
     expect(verified.body).toMatchObject({ verified: true });
     expect({ ...verified.body, verified: undefined, bound: undefined }).toEqual({ ...bound.body, verified: undefined, bound: undefined });
+    for (const receipt of [bound.body, verified.body]) expect([...(receipt.allowed_tool_ids as string[])].sort()).toEqual([...BINDING_TOOLS].sort());
+    const entry = buildRunToolBinding(b.minted, { origin: ORIGIN, transport: "rest_v1" });
+    expect([...entry.allowed_tool_ids].sort()).toEqual([...(bound.body.allowed_tool_ids as string[])].sort());
     expectFixture("verify.request.json", wire(verifyReq));
     expectFixture("verify.receipt.json", verified);
   });

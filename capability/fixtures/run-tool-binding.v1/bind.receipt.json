@@ -19,7 +19,8 @@
       "graph_search",
       "graph_get_nodes",
       "graph_get_neighborhood",
-      "graph_get_evidence"
+      "graph_get_evidence",
+      "graph_validate_patch"
     ],
     "expires_at": "<timestamp>"
   }
