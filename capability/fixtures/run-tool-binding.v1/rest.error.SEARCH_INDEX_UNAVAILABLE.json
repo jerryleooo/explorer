@@ -1,0 +1,23 @@
+{
+  "code": "SEARCH_INDEX_UNAVAILABLE",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_search",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "query": "withdrawal"
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "SEARCH_INDEX_UNAVAILABLE",
+      "code": "SEARCH_INDEX_UNAVAILABLE"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "code": "GRANT_EXPIRED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "content-type": "application/json",
+      "www-authenticate": "Bearer error=\"invalid_token\""
+    },
+    "body": {
+      "error": "GRANT_EXPIRED",
+      "code": "GRANT_EXPIRED"
+    }
+  }
+}

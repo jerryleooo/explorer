@@ -1,0 +1,21 @@
+{
+  "code": "TOOL_NOT_AVAILABLE",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_commit",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {}
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "unknown or unavailable tool",
+      "code": "TOOL_NOT_AVAILABLE"
+    }
+  }
+}
