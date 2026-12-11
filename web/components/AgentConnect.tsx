@@ -74,7 +74,8 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       await loadGrants();
     });
 
-  const active = grants.filter((g) => g.state === "active");
+  // An exhausted grant can no longer upload but still reads its receipts until it expires, so it stays revocable.
+  const active = grants.filter((g) => g.state === "active" || g.state === "exhausted");
   if (!enabled && active.length === 0) return null;
 
   return (
@@ -139,7 +140,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       )}
         </>
       ) : (
-        grants.some((g) => g.state === "active") && <p className="muted small">Agent capture is switched off on this server. Connections made earlier can still be revoked here.</p>
+        active.length > 0 && <p className="muted small">Agent capture is switched off on this server. Connections made earlier can still be revoked here.</p>
       )}
       {error && <p role="alert" className="small">{error}</p>}
       {active.length > 0 && (
@@ -147,7 +148,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
           {active.map((g) => (
             <li key={g.id} className="row wrap">
               <span className="grow small">
-                Connected {relativeTime(g.createdAt)} · {g.uploadsUsed}/{g.uploadsMax} uploads · until {new Date(g.expiresAt).toLocaleTimeString()}
+                Connected {relativeTime(g.createdAt)} · {g.uploadsUsed}/{g.uploadsMax} uploads{g.state === "exhausted" ? " (used up)" : ""} · until {new Date(g.expiresAt).toLocaleTimeString()}
               </span>
               <button className="btn ghost small" type="button" disabled={busy} onClick={() => void revoke(g.id)}>
                 Revoke
