@@ -194,6 +194,11 @@ export interface NewPatchProposal {
   /** Producing claim origin for conflict guard (e.g. external/ai cannot overwrite personal nodes). */
   producingClaimOrigin?: ClaimAttribution["origin"];
   producingSpeaker?: string | null;
+  /**
+   * The accepted revision the author's view was based on (#16 §7.4). The ops are validated against that revision and it is
+   * recorded as input and review base, so #6's (base, head] staleness and conflict rules apply. Defaults to the head.
+   */
+  base?: number;
   operations: NewPatchOpInput[];
   mergeCandidates?: MergeCandidate[];
   idempotencyKey?: string;
@@ -393,7 +398,7 @@ export class ConflictError extends Error {
     readonly code:
       | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
       | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "ATTRIBUTION_CONFLICT"
-      | "WORKSPACE_NOT_EMPTY" | "ID_COLLISION" | "JOB_IN_PROGRESS" | "JOB_LOST" | "STALE_PROJECTION" | "STALE_ENTITY",
+      | "WORKSPACE_NOT_EMPTY" | "ID_COLLISION" | "JOB_IN_PROGRESS" | "JOB_LOST" | "REFERENCE_REMOVED_SINCE_BASE" | "PREVIEW_STALE" | "STALE_PROJECTION" | "STALE_ENTITY",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);
