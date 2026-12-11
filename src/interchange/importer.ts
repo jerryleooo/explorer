@@ -110,7 +110,7 @@ interface Prepared {
   loss: LossEntry[];
 }
 
-const limitStatus = (diagnostics: Diagnostic[]): 422 | 413 => (diagnostics.length > 0 && diagnostics.every((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 422);
+const limitStatus = (diagnostics: Diagnostic[]): 422 | 413 => (diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 422);
 
 async function prepare(deps: ImportDeps, request: ImportRequest): Promise<Prepared> {
   if (request.archive) {
@@ -168,9 +168,9 @@ export interface ImportPreview {
   counts: Record<string, number>;
   diagnostics: Diagnostic[];
   lossReport: LossEntry[];
-  /** What the import would propose. Absent when the artifact is invalid or the workspace has no history to compare with. */
-  /** Why `preview` is absent although the artifact is valid. */
+  /** Why `preview` is absent although the artifact is valid (the workspace has no history to compare with). */
   previewNote?: string;
+  /** What the import would propose; absent when the artifact is invalid or `previewNote` is set. */
   preview?: { level: "compiled"; operations: Record<string, number>; newSources: number; rebasedFromUnknownBase: boolean; base: number | null };
 }
 
@@ -179,7 +179,7 @@ export interface ImportPreview {
  * proposal, no source, no cursor, no baseline and no namespace. A workspace that was never baselined has no revision to compile
  * against, so its preview is left out rather than creating one.
  */
-export async function previewImport(deps: ImportDeps, request: ImportRequest & { digestOnly?: never }): Promise<ImportPreview> {
+export async function previewImport(deps: ImportDeps, request: ImportRequest): Promise<ImportPreview> {
   let prepared: Prepared;
   try {
     prepared = await prepare(deps, request);

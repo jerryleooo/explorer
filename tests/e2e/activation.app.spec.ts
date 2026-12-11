@@ -259,7 +259,7 @@ test("A6 return: cursor acked, later change, since-last-visit shows only that ch
   record("A6", { cursorBefore: seqs.a5, head: latest, sinceLastVisitEntries: since.entries.length, cursorAfterAck: latest });
 });
 
-test("A7 export: archive downloads and validates; restore into a clean instance is pending #16 Phase B", async ({ request }) => {
+test("A7 export: archive downloads and validates (restore into a clean instance: project restore)", async ({ request }) => {
   const res = await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1");
   expect(res.ok()).toBeTruthy();
   const zip = await res.body();
@@ -269,5 +269,5 @@ test("A7 export: archive downloads and validates; restore into a clean instance 
   const again = await (await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1")).body();
   expect(Buffer.compare(zip, again), "deterministic export is byte-stable").toBe(0);
   record("A7-export", { bytes: zip.length, valid: validated.valid, level: validated.level, counts: validated.counts });
-  record("A7-restore", { reason: "restore/import of an archive is #16 Phase B, not on main" }, "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)");
+  // Restore into a clean instance runs in project "restore" (tests/e2e/activation.restore.spec.ts), on this archive.
 });
