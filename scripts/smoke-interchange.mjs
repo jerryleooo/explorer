@@ -106,6 +106,12 @@ check("restore into a workspace that has data is refused (409 WORKSPACE_NOT_EMPT
 const restoreDamaged = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-damaged" }, body: damaged });
 check("restore of a damaged archive is refused with diagnostics (422) and writes nothing", restoreDamaged.status === 422 && Array.isArray((await restoreDamaged.json()).errors));
 
+const importAgain = await fetch(`${api}/interchange/imports`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "smoke-import" }, body: a.text });
+const importBody = await importAgain.json();
+check("re-importing this workspace's own snapshot creates a no_change proposal and accepts nothing (Phase C2)", importAgain.status === 201 && importBody.job?.status === "no_change" && importBody.counts?.operations === 0, `${importAgain.status} ${importBody.job?.status}`);
+const importTampered = await fetch(`${api}/interchange/imports`, { method: "POST", headers: { "content-type": "application/json" }, body: a.text.replace(run, `${run}-x`) });
+check("a tampered snapshot is refused (422) before anything is written", importTampered.status === 422);
+
 const after = {
   graph: JSON.stringify((await req("GET", "/graph")).body),
   head: JSON.stringify((await req("GET", "/revisions/head")).body),

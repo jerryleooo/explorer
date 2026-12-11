@@ -7,6 +7,8 @@
  *   pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <archive.egf.zip | new directory>
  *   pnpm egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace default]
  *                    --confirm restore-into-empty-workspace [--idempotency-key <key>]
+ *   pnpm egf import <snapshot|patch file> --db <sqlite file> [--workspace default] [--ignore-layout]
+ *                   [--rebase-to-current-head] [--idempotency-key <key>]
  *   pnpm egf cleanup --db <sqlite file>
  *   pnpm egf schemas
  */
@@ -17,6 +19,7 @@ import { cleanupExpiredJobs, restoreArchive } from "../src/interchange/archive/r
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
 import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
+import { ImportRejectedError, importArtifact } from "../src/interchange/importer";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
 import { EGF_VERSION } from "../src/interchange/schema";
@@ -31,7 +34,7 @@ interface Parsed {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["layout", "deterministic", "help", "json"]);
+const BOOLEAN_FLAGS = new Set(["layout", "deterministic", "help", "json", "ignore-layout", "rebase-to-current-head"]);
 
 function parseArgs(args: string[]): Parsed {
   const positional: string[] = [];
@@ -59,6 +62,8 @@ const USAGE = `usage:
   egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] [--features <a,b>] -o <archive.egf.zip | new directory>
   egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace <id>] --confirm restore-into-empty-workspace
               [--idempotency-key <key>]
+  egf import <snapshot|patch file> --db <sqlite file> [--workspace <id>] [--ignore-layout] [--rebase-to-current-head]
+             [--idempotency-key <key>]   (creates ONE draft proposal for review; accepts nothing)
   egf cleanup --db <sqlite file>
   egf schemas`;
 
@@ -143,6 +148,34 @@ export async function main(args: string[]): Promise<number> {
         );
         console.log(`${result.replayed ? "already restored" : "restored"}  workspace=${result.workspaceId}  head=r${result.head.seq}  contentDigest=${result.contentDigest}`);
         console.log(`counts: ${JSON.stringify(result.counts)}`);
+      } finally {
+        db.close();
+      }
+      return 0;
+    }
+    if (command === "import") {
+      const file = sub;
+      if (!file || !existsSync(file)) throw new ValidationError("import needs an existing Snapshot or Patch file");
+      const dbPath = flag("db");
+      if (!dbPath || !existsSync(dbPath)) throw new ValidationError("--db must name an existing, migrated SQLite file (run `pnpm db:migrate:local` first)");
+      const layout = flags.has("ignore-layout") ? "ignore" : "keep";
+      const db = new FileSqliteDatabase(dbPath);
+      try {
+        const workspaceId = flag("workspace") ?? "default";
+        const result = await importArtifact(
+          { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS },
+          { body: new Uint8Array(readFileSync(file)), layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` },
+        );
+        console.log(`${result.job.status}  proposal=${result.proposal.id}  operations=${result.counts.operations}  newSources=${result.counts.newSources}  digest=${result.job.artifactDigest}`);
+        for (const d of result.diagnostics) console.error(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
+        console.error(`nothing was accepted: review the proposal at ${result.reviewPath}`);
+      } catch (error) {
+        if (error instanceof ImportRejectedError) {
+          for (const d of error.diagnostics) console.error(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
+          console.error("rejected; nothing was written");
+          return 1;
+        }
+        throw error;
       } finally {
         db.close();
       }

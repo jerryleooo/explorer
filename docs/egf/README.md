@@ -204,6 +204,16 @@ additionally refuses ID collisions and non-empty workspaces. When structural che
 the result reports `level: "structural"` with the unrun checks in `deferred`; restore only writes an archive that is
 valid at level `full` with nothing deferred (`422 ARCHIVE_NOT_FULLY_VALIDATED` otherwise).
 
+### Reviewed import (Snapshot and Patch)
+
+```
+POST /api/interchange/imports   (body: the artifact; Idempotency-Key; ?layout=keep|ignore; ?rebaseToCurrentHead=1)
+GET  /api/interchange/imports/<jobId>
+pnpm egf import <snapshot|patch file> --db <migrated sqlite file> [--ignore-layout] [--rebase-to-current-head]
+```
+
+Import creates exactly one draft proposal (`input_kind = interchange`) and accepts nothing; review it at `/proposals/<id>`. Importing the same file again is `ALREADY_PENDING` while the first proposal is open and `no_change` once accepted. A creating op that points at a node removed since the patch's base is refused as a whole (`422 REFERENCE_REMOVED_SINCE_BASE`). Archive-head and legacy v1 import are not available yet.
+
 ### Restore
 
 ```

@@ -3,6 +3,7 @@ import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
   ClaimBasis,
+  InterchangeRef,
   ClaimOrigin,
   ConflictInfo,
   EdgeType,
@@ -92,6 +93,8 @@ export interface NewDraftNodeSpec {
   claimAttribution?: Partial<ClaimAttribution>;
   /** Asserted by trusted producers only (never parsed from requests); checked against `generationType`. */
   claimBasis?: ClaimBasis;
+  /** Set by the reviewed import only (never parsed from requests): the entity's identity in another lineage. */
+  interchange?: InterchangeRef;
   frontier?: {
     potential?: Level | null;
     uncertainty?: Level | null;
@@ -109,6 +112,8 @@ export interface NewDraftEdgeSpec {
   targetId: string;
   type: EdgeType;
   generationType?: GenerationType;
+  /** Set by the reviewed import only (never parsed from requests). */
+  interchange?: InterchangeRef;
 }
 
 export type NewPatchOpInput =

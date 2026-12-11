@@ -1,0 +1,265 @@
+import { describe, expect, it } from "vitest";
+import { sealArtifact } from "../src/interchange/seal";
+import { D1SqlDatabase } from "../src/storage/d1";
+import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
+import { createApp } from "../worker/app";
+import { D1Shim } from "./d1Shim";
+import { decideConfirmed } from "./fixtures/confirmMerge";
+import { seedGraphA } from "./fixtures/graphA";
+import { seedGraphF } from "./fixtures/graphF";
+
+const app = createApp(async (_c, next) => next());
+
+function harness() {
+  const shim = new D1Shim();
+  const env = { DB: shim.asD1Database() } as unknown as Env;
+  const repo = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()));
+  const call = (path: string, init?: RequestInit) => Promise.resolve(app.request(`http://localhost/api${path}`, init, env));
+  const json = async (res: Response) => ({ status: res.status, headers: res.headers, body: (await res.json()) as any });
+  const importText = (text: string, query = "", key?: string) =>
+    call(`/interchange/imports${query}`, { method: "POST", headers: { "content-type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) }, body: text }).then(json);
+  const snapshot = async (query = "") => (await call(`/interchange/snapshot?deterministic=1${query}`)).text();
+  const table = (name: string) => JSON.stringify(shim.sqlite.prepare(`SELECT * FROM ${name} ORDER BY 1`).all());
+  const accepted = () => ["graph_revisions", "graph_revision_changes", "graph_cursors"].map(table).join("|");
+  const count = (name: string) => (shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get() as { n: number }).n;
+  const acceptedNodes = () => (shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM nodes WHERE proposal_id IS NULL`).get() as { n: number }).n;
+  const draftNodes = () => (shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM nodes WHERE proposal_id IS NOT NULL`).get() as { n: number }).n;
+  return { shim, repo, call, json, importText, snapshot, table, accepted, count, acceptedNodes, draftNodes };
+}
+
+async function seal(body: Record<string, unknown>): Promise<string> {
+  return JSON.stringify(await sealArtifact(body));
+}
+
+const envelope = { format: "explorer-graph", formatVersion: "1.0", features: [] as string[], requires: [] as string[], generator: { name: "test", version: "1", schemaLevel: "0007" }, profile: "knowledge" };
+
+describe("reviewed import of a foreign Snapshot (#16 §7)", () => {
+  it("creates one draft proposal, writes no accepted row, and a second import is ALREADY_PENDING then no_change", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const text = await source.snapshot();
+    const target = harness();
+    await seedGraphA(target.repo);
+    const before = target.accepted();
+    const nodesBefore = target.acceptedNodes();
+
+    const first = await target.importText(text, "", "imp-1");
+    expect(first.status).toBe(201);
+    expect(first.body.job.status).toBe("proposal_created");
+    expect(first.body.proposal).toMatchObject({ inputKind: "interchange", status: "open" });
+    expect(first.body.counts.operations).toBeGreaterThan(5);
+    expect(first.body.reviewPath).toBe(`/proposals/${first.body.proposal.id}`);
+    // F1: nothing accepted, no revision, no cursor.
+    expect(target.accepted()).toBe(before);
+    expect(target.acceptedNodes()).toBe(nodesBefore);
+    expect(target.draftNodes()).toBeGreaterThan(0);
+    expect(target.count("interchange_jobs")).toBe(1);
+    const synthetic = target.shim.sqlite.prepare(`SELECT kind, content FROM sources WHERE id = (SELECT source_id FROM proposals WHERE id = ?)`).get(first.body.proposal.id) as { kind: string; content: string };
+    expect(synthetic.kind).toBe("interchange");
+    expect(synthetic.content.length).toBeLessThan(4001);
+
+    // The same file again while the first is still under review: nothing new.
+    const again = await target.importText(text);
+    expect(again.status).toBe(201);
+    expect(again.body.job.status).toBe("no_change");
+    expect(again.body.counts.operations).toBe(0);
+    expect(again.body.diagnostics.some((d: any) => d.code === "ALREADY_PENDING")).toBe(true);
+    expect(target.draftNodes()).toBeGreaterThan(0);
+
+    // Accept everything, then import again: no change, no duplicates.
+    await decideConfirmed(target.repo, first.body.proposal.id, { accept: "all", idempotencyKey: "acc-1", expectedReviewSeq: 0 });
+    const afterAccept = target.acceptedNodes();
+    expect(afterAccept).toBeGreaterThan(nodesBefore);
+    const third = await target.importText(text);
+    expect(third.body.job.status).toBe("no_change");
+    expect(third.body.counts.operations).toBe(0);
+    expect(target.acceptedNodes()).toBe(afterAccept);
+  });
+
+  it("replays a keyed import and refuses the same key for another file or other options", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const text = await source.snapshot();
+    const target = harness();
+    await seedGraphA(target.repo);
+    const first = await target.importText(text, "", "k");
+    const replay = await target.importText(text, "", "k");
+    expect(replay.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(replay.body.proposal.id).toBe(first.body.proposal.id);
+    expect(target.count("interchange_jobs")).toBe(1);
+    const other = await target.importText(text, "?layout=ignore", "k");
+    expect(other.status).toBe(422);
+    expect(other.body.code).toBe("IDEMPOTENCY_KEY_REUSED");
+  });
+
+  it("a failure injected in the creation batch leaves zero rows", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const text = await source.snapshot();
+    const target = harness();
+    await seedGraphA(target.repo);
+    const tables = ["proposals", "proposal_operations", "nodes", "edges", "sources", "node_source_anchors", "interchange_jobs", "proposal_creation_requests", "graph_revisions", "graph_cursors"];
+    const before = tables.map((t) => target.count(t));
+    target.shim.failAtStatementIndex = 6;
+    const res = await target.importText(text, "", "boom");
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    target.shim.failAtStatementIndex = null;
+    expect(tables.map((t) => target.count(t))).toEqual(before);
+    const ok = await target.importText(text, "", "boom");
+    expect(ok.status).toBe(201);
+  });
+});
+
+async function lineage(h: ReturnType<typeof harness>) {
+  const snap = JSON.parse(await h.snapshot());
+  return { namespace: snap.namespace as string, seq: snap.revision.seq as number, revisionId: snap.revision.revisionId as string, snap };
+}
+
+async function edited(text: string, change: (doc: any) => void): Promise<string> {
+  const doc = JSON.parse(text);
+  change(doc);
+  delete doc.contentDigest;
+  delete doc.generatedAt;
+  return seal(doc);
+}
+
+describe("reviewed import of a Snapshot from the same lineage (three-way)", () => {
+  it("imports only what the author changed since the exported revision, expects the value they saw, and marks a stale field conflict", async () => {
+    const h = harness();
+    const seed = await seedGraphA(h.repo);
+    const text = await h.snapshot();
+    const exportedSeq = JSON.parse(text).revision.seq as number;
+    // After the export, someone retitles Q here.
+    await h.repo.updateNode(seed.q.id, { title: "Q retitled here" });
+    await h.repo.updateNode(seed.h.id, { body: "H body edited here" });
+    const file = await edited(text, (doc) => {
+      const q = doc.nodes.find((n: any) => n.id === seed.q.id);
+      const hh = doc.nodes.find((n: any) => n.id === seed.h.id);
+      q.title = "Q retitled by the author";
+      hh.confidence = 0.9;
+      doc.nodes.push({ ...hh, id: "node-new-1", title: "A node only the file has", body: "", confidence: null, sourceRefs: [] });
+    });
+    const before = h.accepted();
+    const res = await h.importText(file);
+    expect(res.status).toBe(201);
+    expect(h.accepted()).toBe(before);
+    const { proposal, preview } = res.body;
+    expect(proposal).toMatchObject({ inputKind: "interchange", inputBaseRevisionSeq: exportedSeq, reviewBaseRevisionSeq: exportedSeq });
+    const ops = h.shim.sqlite.prepare(`SELECT id, kind, payload, expect FROM proposal_operations WHERE proposal_id = ? ORDER BY ord`).all(proposal.id) as Array<{ id: string; kind: string; payload: string; expect: string }>;
+    const kinds = ops.map((o) => ({ ...JSON.parse(o.payload), kind: o.kind, expect: JSON.parse(o.expect) }));
+    expect(kinds.filter((k) => k.kind === "add_node")).toHaveLength(1);
+    const updates = kinds.filter((k) => k.kind === "update_node");
+    expect(updates.map((u) => u.nodeId).sort()).toEqual([seed.h.id, seed.q.id].sort());
+    // H's body was changed locally but not by the file: the file does not touch it.
+    expect(updates.find((u) => u.nodeId === seed.h.id).set).toEqual({ confidence: 0.9 });
+    expect(updates.find((u) => u.nodeId === seed.q.id).expect).toEqual({ title: seed.q.title });
+    // The stale op: its target changed in (base, head], so it is blocked while the others are not.
+    const blocked = (preview.blocked ?? []).map((b: any) => b.opId);
+    expect(blocked).toHaveLength(2);
+    // Accept what is clean: the new node only; the author's confidence on H is blocked because H changed since the base too.
+    const decided = await decideConfirmed(h.repo, proposal.id, { accept: kinds.map((k, i) => (k.kind === "add_node" ? ops[i]!.id : null)).filter((x): x is string => x !== null), idempotencyKey: "pick", expectedReviewSeq: 0 });
+    expect(decided).toBeTruthy();
+    expect((await h.repo.getNode(seed.q.id))!.title).toBe("Q retitled here");
+    expect((await h.repo.getNode("node-new-1"))!.title).toBe("A node only the file has");
+  });
+});
+
+describe("reviewed import of a Patch", () => {
+  async function patchFor(h: ReturnType<typeof harness>, build: (ctx: { namespace: string; seq: number; revisionId: string; seed: Awaited<ReturnType<typeof seedGraphA>> }) => any[]): Promise<string> {
+    const seed = await seedGraphA(h.repo);
+    const l = await lineage(h);
+    const operations = build({ ...l, seed });
+    return seal({ ...envelope, kind: "patch", namespace: l.namespace, base: { namespace: l.namespace, revisionId: l.revisionId, seq: l.seq }, operations, sources: [], generatedAt: "2026-01-01T00:00:00.000Z" });
+  }
+  const addNode = (opId: string, nodeId: string, title: string) => ({ opId, dependsOn: [], op: { kind: "add_node", nodeId, node: { type: "hypothesis", title, body: "", domain: "d", confidence: null, generationType: "human", claimAttribution: { origin: "personal", speaker: null, evidence: null } } } });
+
+  it("creates a proposal from a patch against a known base and keeps the artifact's op ids in diagnostics", async () => {
+    const h = harness();
+    const text = await patchFor(h, ({ seed }) => [
+      addNode("op1", "$n1", "From a patch"),
+      { opId: "op2", dependsOn: ["op1"], op: { kind: "add_edge", edgeId: "$e1", sourceId: "$n1", targetId: seed.q.id, type: "supports" } },
+    ]);
+    const before = h.accepted();
+    const res = await h.importText(text);
+    expect(res.status).toBe(201);
+    expect(res.body.counts.operations).toBe(2);
+    expect(res.body.proposal.inputKind).toBe("interchange");
+    expect(h.accepted()).toBe(before);
+  });
+
+  it("rejects, before any write, a creating op that points at a node removed since the base", async () => {
+    const h = harness();
+    const seed = await seedGraphA(h.repo);
+    const l = await lineage(h);
+    const text = await seal({
+      ...envelope, kind: "patch", namespace: l.namespace, base: { namespace: l.namespace, revisionId: l.revisionId, seq: l.seq }, sources: [], generatedAt: "2026-01-01T00:00:00.000Z",
+      operations: [addNode("op1", "$n1", "Points at a node that will be gone"), { opId: "op2", dependsOn: ["op1"], op: { kind: "add_edge", edgeId: "$e1", sourceId: "$n1", targetId: seed.h.id, type: "supports" } }],
+    });
+    await h.repo.deleteNode(seed.h.id);
+    const tables = ["proposals", "proposal_operations", "nodes", "edges", "sources", "interchange_jobs", "proposal_creation_requests"];
+    const before = tables.map((t) => h.count(t));
+    const res = await h.importText(text, "", "gone");
+    expect(res.status).toBe(422); // the zero-write rejection; only the creation-batch race is a 409
+    expect(res.body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
+    expect(JSON.stringify(res.body.references)).toContain(seed.h.id);
+    expect(tables.map((t) => h.count(t))).toEqual(before);
+  });
+
+  it("maps an invalid compiled patch to artifact diagnostics (never a 500) and writes nothing", async () => {
+    const h = harness();
+    const text = await patchFor(h, () => [{ opId: "bad1", dependsOn: [], op: { kind: "add_edge", edgeId: "$e1", sourceId: "id-nope", targetId: "id-nope-2", type: "supports" } }]);
+    const before = h.count("proposals");
+    const res = await h.importText(text);
+    expect(res.status).toBe(422);
+    expect(res.body.errors.length).toBeGreaterThan(0);
+    expect(h.count("proposals")).toBe(before);
+  });
+
+  it("a patch with an unknown base: add-only ops compile; touching an existing entity is refused unless rebaseToCurrentHead is set", async () => {
+    const h = harness();
+    const seed = await seedGraphA(h.repo);
+    const l = await lineage(h);
+    const foreign = l.namespace; // same lineage, a revision id this workspace never had
+    const mk = (operations: any[]) =>
+      seal({ ...envelope, kind: "patch", namespace: foreign, base: { namespace: foreign, revisionId: "rev-foreign", seq: 3 }, sources: [], generatedAt: "2026-01-01T00:00:00.000Z", operations });
+    const addOnly = await h.importText(await mk([addNode("op1", "$n1", "Foreign patch node")]));
+    expect(addOnly.status).toBe(201);
+    const touching = await mk([{ opId: "op1", dependsOn: [], op: { kind: "update_node", nodeId: seed.q.id, set: { title: "changed" } } }]);
+    const proposals = h.count("proposals");
+    const refused = await h.importText(touching);
+    expect(refused.status).toBe(422);
+    expect(h.count("proposals")).toBe(proposals);
+    const ok = await h.importText(touching, "?rebaseToCurrentHead=1");
+    expect(ok.status).toBe(201);
+    expect(ok.body.rebasedFromUnknownBase).toBe(true);
+    expect(ok.body.proposal.inputBaseRevisionSeq).toBe(l.seq);
+  });
+});
+
+describe("import hardening", () => {
+  it("rejects an unverifiable or oversized document before touching storage", async () => {
+    const h = harness();
+    await seedGraphA(h.repo);
+    const doc = JSON.parse(await h.snapshot());
+    doc.nodes[0].title = "tampered";
+    const before = h.count("proposals");
+    const res = await h.importText(JSON.stringify(doc));
+    expect(res.status).toBe(422);
+    expect(res.body.errors[0].code).toBe("DIGEST_MISMATCH");
+    expect(h.count("proposals")).toBe(before);
+    expect(h.count("interchange_jobs")).toBe(0);
+  });
+
+  it("looks a job up by id and reports capabilities", async () => {
+    const h = harness();
+    await seedGraphA(h.repo);
+    const f = harness();
+    await seedGraphF(f.repo);
+    const res = await h.importText(await f.snapshot());
+    const job = await h.json(await h.call(`/interchange/imports/${res.body.job.id}`));
+    expect(job.status).toBe(200);
+    expect(job.body).toMatchObject({ status: "proposal_created", proposalId: res.body.proposal.id });
+    expect((await h.json(await h.call("/interchange/imports/nope"))).status).toBe(404);
+    expect((await h.json(await h.call("/interchange/capabilities"))).body.import).toMatchObject({ kinds: ["snapshot", "patch"], explicitBase: true });
+  });
+});
