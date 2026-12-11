@@ -16,6 +16,16 @@ const STATUS_LABEL: Record<CaptureStatus, string> = {
   discarded: "Discarded",
 };
 
+/** Once review has decided the draft, the label says so; "not in your map yet" would be wrong after an accept. */
+function statusLabel(c: { status: CaptureStatus; proposal: { status: string; opCounts: { accepted: number } } | null }): string {
+  if (c.status === "ready" && c.proposal) {
+    if (c.proposal.status === "accepted" || (c.proposal.status !== "open" && c.proposal.opCounts.accepted > 0)) return "Reviewed · accepted changes are in your map";
+    if (c.proposal.status !== "open") return "Reviewed · nothing was added";
+    if (c.proposal.opCounts.accepted > 0) return "Partly reviewed · some accepted changes are in your map";
+  }
+  return STATUS_LABEL[c.status];
+}
+
 interface SecretFinding {
   path: string;
   kind: string;
@@ -140,15 +150,15 @@ export function CapturePanel() {
               <span className="muted small">
                 {c.receipts[0]?.client.name ?? "manual upload"} <span title="Declared by the sender; not verified">(unverified)</span> · {c.itemCount} items · {relativeTime(c.createdAt)}
               </span>
-              <span className="small">{STATUS_LABEL[c.status]}</span>
+              <span className="small">{statusLabel(c)}</span>
               {c.statusDetail && <span className="muted small">{c.statusDetail}</span>}
-              {c.proposal && c.status === "ready" && <Link to={`/proposals/${c.proposal.id}`}>Review →</Link>}
+              {c.proposal && c.status === "ready" && c.proposal.status === "open" && <Link to={`/proposals/${c.proposal.id}`}>Review →</Link>}
               {(c.status === "received" || c.status === "failed") && (
                 <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.processCapture(c.id))}>
                   {c.status === "failed" ? "Try again" : "Process"}
                 </button>
               )}
-              {c.status !== "discarded" && (
+              {c.status !== "discarded" && c.proposal?.status !== "accepted" && !(c.proposal && c.proposal.opCounts.accepted > 0) && (
                 <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.discardCapture(c.id))}>
                   Discard
                 </button>
