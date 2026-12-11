@@ -124,19 +124,31 @@ test("AC-P7 / AC-R3: ticks survive leaving Review for Explore and Capture and ba
   await expect(page).toHaveURL(new RegExp(`compare=input(%3A|:)${input}`));
   await expect(selected).toHaveText(text);
 
-  // A changed input drops the ticks, and says so.
-  await page.evaluate((id) => {
-    const key = `explorer.review.ticks.${id}`;
-    const stored = JSON.parse(sessionStorage.getItem(key) ?? "{}");
-    sessionStorage.setItem(key, JSON.stringify({ ...stored, seq: -1 }));
-  }, input);
+  // A real write advances the head while the input's own review version stays put: the ticks are dropped, with a notice.
+  const patched = await ctx.api("PATCH", `/nodes/${ctx.seed.nodeIds.question}`, { title: `${ctx.seed.titles.question} (edited)` });
+  expect(patched.status, "PATCH node").toBeLessThan(300);
+  expect((await ctx.get("/revisions/head")).seq as number).toBeGreaterThan(headBefore);
   await page.reload();
   await expect(selected).toContainText(/^0 selected of/);
   await expect(page.getByRole("status").filter({ hasText: /selection was dropped/ })).toBeVisible();
 
   expect(await lastSeen(), "last_seen unchanged").toBe(before);
-  expect((await ctx.get("/revisions/head")).seq, "nothing applied").toBe(headBefore);
   expect(writes.filter((w) => !w.includes("/api/pilot/review-opened"))).toEqual([]);
+});
+
+test("History is answered once: opened and closed in Review, it does not come back in Exploration", async ({ page }) => {
+  await openMap(page, `/map?view=diff&compare=input:${ctx.seed.proposals.plain}&layer=all&mode=diff`);
+  await settle(page);
+  await reviewMenu(page).click();
+  await page.getByRole("menuitem", { name: "History" }).click();
+  const dialog = page.getByRole("dialog", { name: "Revision history" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByTestId("intent-explore").click();
+  await expect(page.locator(".react-flow__node").first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("dialog", { name: "Revision history" })).toHaveCount(0);
 });
 
 test("AC-F4: the comparison failing once shows an explicit error with Retry; decisions stay disabled; nothing is written", async ({ page }) => {

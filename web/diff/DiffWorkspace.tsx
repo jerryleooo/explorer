@@ -105,15 +105,15 @@ function pathToShown(graph: Graph, id: string, shown: ReadonlySet<string>): stri
 }
 
 const TICKS_KEY = (proposalId: string) => `explorer.review.ticks.${proposalId}`;
-function loadTicks(proposalId: string): { seq: number; ops: string[] } | null {
+function loadTicks(proposalId: string): { seq: string; ops: string[] } | null {
   try {
     const raw = sessionStorage.getItem(TICKS_KEY(proposalId));
-    return raw ? (JSON.parse(raw) as { seq: number; ops: string[] }) : null;
+    return raw ? (JSON.parse(raw) as { seq: string; ops: string[] }) : null;
   } catch {
     return null;
   }
 }
-function saveTicks(proposalId: string, seq: number, ops: Set<string>) {
+function saveTicks(proposalId: string, seq: string, ops: Set<string>) {
   try {
     sessionStorage.setItem(TICKS_KEY(proposalId), JSON.stringify({ seq, ops: [...ops] }));
   } catch {
@@ -150,25 +150,30 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   // A selection is a judgement about one version (§5 P7): leaving Review and coming back restores the ticks while the
   // input is unchanged; a changed input drops them, with a notice.
   const reviewSeq = data?.reviewSeq ?? null;
+  // The version is the input's review seq AND the head it was read at: the same key reads, writes and clears.
+  const ticksVersion = reviewSeq === null || !data ? null : `${data.basis.comparison.headSeq}.${reviewSeq}`;
   useEffect(() => {
-    if (!proposalId || reviewSeq === null) {
+    if (!proposalId || ticksVersion === null) {
       setSelectedOps(new Set());
       return;
     }
     const stored = loadTicks(proposalId);
     if (!stored) {
       setSelectedOps(new Set());
-    } else if (stored.seq === reviewSeq) {
+    } else if (stored.seq === ticksVersion) {
       setSelectedOps(new Set(stored.ops));
     } else {
-      saveTicks(proposalId, reviewSeq, new Set());
+      saveTicks(proposalId, ticksVersion, new Set());
       setSelectedOps(new Set());
       if (stored.ops.length > 0) setNotice("This input changed since you ticked operations; your selection was dropped.");
     }
-  }, [proposalId, reviewSeq, setNotice]);
-  const persistTicks = (next: Set<string>) => {
-    if (proposalId && reviewSeq !== null) saveTicks(proposalId, reviewSeq, next);
-  };
+  }, [proposalId, ticksVersion, setNotice]);
+  const persistTicks = useCallback(
+    (next: Set<string>) => {
+      if (proposalId && ticksVersion !== null) saveTicks(proposalId, ticksVersion, next);
+    },
+    [proposalId, ticksVersion],
+  );
   useEffect(() => setHint(null), [data?.identity, mode]);
   useEffect(() => {
     api.head().then((head) => setLiveHead(head.seq), () => undefined);
@@ -254,7 +259,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
       persistTicks(new Set());
       if (message) setNotice(message);
     },
-    [reread, setNotice],
+    [reread, setNotice, persistTicks],
   );
   const review = useReview({ proposalId, version: comparison.ready && !rereadError ? (data?.reviewSeq ?? null) : null }, ops, onDecided);
 

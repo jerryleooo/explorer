@@ -82,10 +82,11 @@ export function GraphPage() {
   // The Review menu's History entry (§4.2) is a request on the shell; the map answers it and clears it.
   const { historyPending, ackHistory } = shell;
   useEffect(() => {
-    if (!historyPending) return;
+    // In Review the Diff Workspace answers it; answering here too would reopen History after leaving Review.
+    if (!historyPending || isDiff) return;
     setShowHistory(true);
     ackHistory();
-  }, [historyPending, ackHistory]);
+  }, [historyPending, ackHistory, isDiff]);
   const [centerTarget, setCenterTarget] = useState<{ id: string; seq: number } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
