@@ -78,7 +78,7 @@ directory.
 
 | Works | Not yet |
 | --- | --- |
-| Draft → review → accept for notes and AI conversations, with source and authorship shown | **Restore** of an exported archive into a fresh instance (#16 Phase B). Export and validation work. |
+| Draft → review → accept for notes and AI conversations, with source and authorship shown | A **restore button** in the UI. Restore of an exported archive into a fresh instance works through the API (`POST /api/interchange/restores`) and is checked by `pnpm e2e:activation --project restore`. |
 | Second-source additions: evidence attached to existing nodes, links to them (no AI needed) | **Field updates of an existing node from an AI run** (#9): the structural importer never proposes them and the AI producer cannot emit them yet |
 | Edit, reject, or accept per change; manual editing; frontiers; since-last-visit | In-place review on the canvas (#9 slice 3b is in progress) |
 | Sample workspace, local only | A hosted version, sign-in, sharing, billing |

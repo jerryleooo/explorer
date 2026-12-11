@@ -9,8 +9,8 @@ no hosted or production resource, no real or private data.
 ## How to run
 
 ```sh
-pnpm e2e:activation                                  # all three projects (ports 5196/5197/5198, own D1 each)
-pnpm e2e:activation --project browser                # or api / demo
+pnpm e2e:activation                                  # all projects (ports 5196/5197/5198/5206, own D1 each)
+pnpm e2e:activation --project browser                # or api / demo / restore (restore runs api first)
 E2E_ACTIVATION_PORT=5296 pnpm e2e:activation         # if another checkout already uses 5196 (the others follow: +1, +2)
 ARTIFACTS_DIR=<dir> pnpm e2e:activation              # keep evidence elsewhere (default test-results/activation)
 RECORD=1 pnpm e2e:activation --project browser       # also keep a video of each test (local file)
@@ -34,7 +34,7 @@ run: `docs/acceptance/29-activation/evidence.json` and the screenshots next to i
 | A5 frontier | **pass** | next action set on the `Next:` frontier → new revision; shown in the sidebar Frontier list | `A6-return.png` (sidebar), evidence A5 |
 | A6 return | **pass** | cursor acked at A5; later change; `diff?from=last_seen` returns only that change; opening the app shows "Since last seen · rev 7 → 8 · 1 node changed" and does **not** move the cursor; explicit ack moves it | `A6-return.png`, evidence A6 |
 | A7 export | **pass** | `GET /interchange/archive?deterministic=1` → ZIP validates (`level: structural`, 9 nodes, 8 edges, 9 revisions, 4 proposals, 4 sources); a second export is byte-identical | evidence A7-export |
-| A7 restore | **pending** | restore/import into a clean instance is #16 Phase B, not on `main` | [#16](https://github.com/jerryleooo/explorer/issues/16) |
+| A7 restore | **pass** (2026-12-11) | project `restore` (`tests/e2e/activation.restore.spec.ts`): the archive exported from this journey is restored through `POST /api/interchange/restores` into a clean instance of its own (own D1, Worker, port). Same accepted graph (ids, text, attribution, frontier), same revision history (seq/kind/actor) with every revision labelled *restored*, lineage `origin: restored` with the content digest, a second export of the restored instance validates; the same request replayed returns `replayed: true`; a different key into the now non-empty workspace is refused and the head is unchanged. Found by this run: the publication guard failed on local D1 (miniflare/workerd) (`Expression tree is too large (maximum depth 100)`) because it chained ~100 `AND` terms; node:sqlite allows 1000 so unit tests missed it. Fixed with `balancedAnd` in `src/interchange/archive/restore.ts` (+ `tests/restoreGuardDepth.test.ts`) | `evidence-restore.json` |
 
 On 2026-12-10: 9/9 on each run. Then `pnpm e2e:app` (default suite, its own database) passed 21/21 straight after an activation run, the same order that had failed before the two suites were separated.
 
@@ -53,7 +53,7 @@ Same journey, but every step is clicked in the browser; the API is only used to 
 | A6a leave | **pass** | Home shows **What's changed**; opening and reloading leave the cursor behind the head; **Mark as seen** (button) → card gone, cursor = head | evidence-browser.json |
 | A6b return (V3) | **pass** | After A3's input-3 (browser clock +21 days): Home shows **What's changed · rev N → M** where N is the cursor at leave and M the head, with nothing from before the cursor in it, and the frontier's last-explored time as *21 days ago*; reload leaves the cursor unchanged; **Review** lists input-3's changes (the edited finding among them) and does not move the cursor; **Mark as seen** moves it to head | `B-A6-return.png` |
 | A7 export (API download only) | **pass** | the archive is fetched with an `APIRequestContext`, not through a browser download; it validates (structural) and is byte-stable | evidence-browser.json |
-| A7 restore | **pending** | #16 Phase B is not on `main` | [#16](https://github.com/jerryleooo/explorer/issues/16) |
+| A7 restore | **pass** | see the api table: checked in project `restore` on the api project's archive | `evidence-restore.json` |
 
 The A2-semantic rows of the `api` table above are unchanged: still the labelled contract fixture, and **pending** through the #9 producer.
 
@@ -81,7 +81,6 @@ The A2-semantic rows of the `api` table above are unchanged: still the labelled 
 **Slice 1 is deliverable; #29 AC1 is not closed.** On a clean local instance with synthetic input and no AI, a person can do A0–A6 and the A7 export in the browser, with explicit review, a visible per-input diff of what the second source changes on an existing node, and a cursor that only moves when asked; a separate banner-marked sample workspace exists for looking around. Still open, each on its own:
 
 - A2-semantic from a real producer: #9 field-update support on existing nodes, then gate P-1 and the configured capability (provider semantic acceptance, design §3.5). **Blocker: #9 + P-1.**
-- A7 restore into a clean instance: **blocker: #16 Phase B.**
 - The recording as a published artifact: gate P-5.
 
 ## Gates
