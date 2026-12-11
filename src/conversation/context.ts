@@ -1,5 +1,5 @@
 import { RetrievalError } from "../retrieval/errors";
-import type { RetrievalPurpose, RetrievedNode } from "../retrieval/types";
+import type { RetrievalPurpose, RetrievedEdge, RetrievedNode } from "../retrieval/types";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { ProducerError } from "./errors";
 import type { ContextManifest, TurnFocus } from "./types";
@@ -17,6 +17,9 @@ export interface TurnContext {
   /** Accepted node IDs the producer was shown (C5): the only existing IDs its output may name. */
   allowedNodeIds: Set<string>;
   nodes: RetrievedNode[];
+  edges: RetrievedEdge[];
+  /** The pack text the producer was shown, so a validator can tell what was actually shown from what was merely retrieved. */
+  packText: string;
 }
 
 export interface TurnContextRequest {
@@ -94,5 +97,17 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
   if (result.revision.seq !== req.revision) {
     throw new ProducerError("The map could not be read at this turn's revision. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
   }
-  return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes };
+  return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes, edges: result.data.edges, packText: nodes.length === 0 ? "" : result.data.pack.text };
+}
+
+/** The context of a map with nothing in it: no retrieval is run and nothing is created to run one (an Ask on a fresh workspace). */
+export function emptyTurnContext(revision: number): TurnContext {
+  return {
+    graphContext: "",
+    manifest: { retrieval: "graph_query", nodeIds: [], edgeIds: [], anchorIds: [], sourceIds: [], maxNodes: CONTEXT_MAX_NODES, maxChars: CONTEXT_MAX_CHARS, truncated: false, omittedCount: 0, revisionServed: revision },
+    allowedNodeIds: new Set(),
+    nodes: [],
+    edges: [],
+    packText: "",
+  };
 }

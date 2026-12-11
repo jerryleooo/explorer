@@ -58,7 +58,10 @@ interface NodeInspectorProps {
 export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onDeleted }: NodeInspectorProps) {
   const { sources } = useStore();
   const [form, setForm] = useState(() => formOf(node));
-  useEffect(() => setForm(formOf(node)), [node]);
+  // Reset only when the node's own form fields change, not whenever the graph reloads and hands over a new object for the same
+  // content (a layout write, a frontier toggle, a refresh): that used to throw away what the reader was typing.
+  const saved = JSON.stringify(formOf(node));
+  useEffect(() => setForm(formOf(node)), [saved]); // eslint-disable-line react-hooks/exhaustive-deps -- formOf(node) is what `saved` encodes
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(node));
   const source = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId) : undefined;
 
@@ -185,7 +188,8 @@ function frontierFormOf(node: ExplorationNode) {
 
 function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
   const [form, setForm] = useState(() => frontierFormOf(node));
-  useEffect(() => setForm(frontierFormOf(node)), [node]);
+  const savedFrontier = JSON.stringify(frontierFormOf(node));
+  useEffect(() => setForm(frontierFormOf(node)), [savedFrontier]); // eslint-disable-line react-hooks/exhaustive-deps -- same: reset on content, not identity
   const f = node.frontier;
   const level = (v: string) => (v === "" ? null : (v as Level));
   const payload = () => ({

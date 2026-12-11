@@ -1,6 +1,7 @@
 import { ConversationError } from "../conversation/errors";
 import type {
   AcceptedBase,
+  CompleteAnswerInput,
   CompleteTurnInput,
   ConvertibleTurn,
   ConversationRepository,
@@ -780,6 +781,10 @@ export class SqlConversationRepository implements ConversationRepository {
         statements.push(this.message(turnId, "system", input.messageKind, ts, { body: input.body, payload: input.payload }));
         continue;
       }
+      if (input.type === "question") {
+        statements.push(this.message(turnId, "user", "text", ts, { body: input.body }));
+        continue;
+      }
       const source = sources[next++]!;
       statements.push(
         {
@@ -896,6 +901,29 @@ export class SqlConversationRepository implements ConversationRepository {
           },
         });
       }
+      throw err;
+    }
+    return { turn: await this.getTurn(input.turnId), applied: true };
+  }
+
+  /** An ask turn's outcome: the question already is a message; this adds the answer, no proposal and no revision (§5.1). */
+  async completeTurnWithAnswer(input: CompleteAnswerInput): Promise<TurnOutcome> {
+    const ts = this.timestamp();
+    const message = input.message;
+    try {
+      await this.db.batch([
+        this.outcomeStmt(input.turnId, input.attempt, "answered", ts),
+        this.message(input.turnId, "assistant", "answer", ts, { body: message.body, payload: message.payload }),
+        {
+          sql: `UPDATE conversation_turns SET status = 'answered', error = NULL, completed_at = ?, producer = ?, context_manifest = ?, base_revision_seq = ?
+                WHERE id = ? AND workspace_id = ? AND attempt = ?`,
+          params: [ts, JSON.stringify(input.producer), JSON.stringify(input.manifest), input.baseSeq, input.turnId, this.ws, input.attempt],
+        },
+        this.releaseLockStmt(input.turnId, input.attempt),
+      ]);
+    } catch (err) {
+      // The first writer wins: a cancel, a timeout or an earlier copy of this completion got there first.
+      if (await this.hasOutcome(input.turnId, input.attempt)) return { turn: await this.getTurn(input.turnId), applied: false };
       throw err;
     }
     return { turn: await this.getTurn(input.turnId), applied: true };

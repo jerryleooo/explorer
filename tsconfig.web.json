@@ -6,5 +6,6 @@
     "types": ["vite/client"],
     "tsBuildInfoFile": "./node_modules/.tmp/web.tsbuildinfo"
   },
-  "include": ["web", "src/domain", "src/conversation/types.ts", "src/layout", "prototypes/layout/main.tsx", "tests/fixtures/bilingualExplorationFixtures.ts"]
+  "include": ["web", "src/domain", "src/conversation/types.ts", "src/conversation/answerTypes.ts",
+    "src/conversation/answerMaterial.ts", "src/layout", "prototypes/layout/main.tsx", "tests/fixtures/bilingualExplorationFixtures.ts"]
 }

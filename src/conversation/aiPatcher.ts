@@ -212,14 +212,23 @@ export class AgentaabPatchProducer implements AiProducer {
       throw err;
     }
     const { text: documents, keys } = renderDocuments(request.sources);
-    const draft = request.refinesProposalId ? await draftUnderRevision(this.repo, request.refinesProposalId) : { text: "", acceptedEndpoints: [] };
-    const context = await readTurnContext(this.repo, {
-      purpose: "patch_matching",
-      query: request.sources.map((s) => s.content).join("\n\n"),
-      focus: request.focus,
-      extraSeedIds: draft.acceptedEndpoints,
-      revision: request.baseRevisionSeq,
-    });
+    // Reading the draft and the map happens before any call to the AI service, so a storage failure here is uncharged and retryable.
+    let draft: Awaited<ReturnType<typeof draftUnderRevision>>;
+    let context: Awaited<ReturnType<typeof readTurnContext>>;
+    try {
+      draft = request.refinesProposalId ? await draftUnderRevision(this.repo, request.refinesProposalId) : { text: "", acceptedEndpoints: [] };
+      context = await readTurnContext(this.repo, {
+        purpose: "patch_matching",
+        query: request.sources.map((s) => s.content).join("\n\n"),
+        focus: request.focus,
+        extraSeedIds: draft.acceptedEndpoints,
+        revision: request.baseRevisionSeq,
+      });
+    } catch (err) {
+      if (err instanceof ProducerError) throw err;
+      console.error(err);
+      throw new ProducerError("The map could not be read for this turn right now. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
+    }
     // Focus ids the producer was not shown are never sent (C5): only ones that made it into the pack.
     const shownFocus = (request.focus.nodeIds ?? []).filter((id) => context.allowedNodeIds.has(id));
     const inputs = PatchInputSchema.parse({

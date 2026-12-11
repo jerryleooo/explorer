@@ -46,7 +46,9 @@ test("S1: empty map with the conversation panel open and the composer in Add to 
   // The dev entry advertises its stand-in AI, so the mode switch is shown; the default is the structural import.
   await expect(page.getByTestId("mode-structural")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("mode-structural")).toContainText("no AI");
-  await expect(page.getByTestId("intent-ask")).toBeDisabled();
+  // Ask is available (#9 slice 4b); the composer starts in "Add to map".
+  await expect(page.getByTestId("intent-ask")).toBeEnabled();
+  await expect(page.getByTestId("intent-organize")).toHaveAttribute("aria-pressed", "true");
   await expect(send(page)).toBeDisabled();
   const thread = await get(request, "/conversation");
   expect(thread).toMatchObject({ persisted: false, turns: [], pendingDrafts: [] });
