@@ -226,18 +226,18 @@ describe("creating ops that point at a node removed since the base (#17 §5.3 ap
     await repo.updateNode(seed.q.id, { body: "head moves so base < head" });
     const second = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()));
     // The first write batch of the creation is the proposal batch; remove the node right before it, through the real write path.
+    let before = "";
     shim.beforeBatch = async () => {
       shim.beforeBatch = undefined;
       await second.deleteNode(leaf.id);
+      before = rowCounts(shim); // the concurrent delete's own rows are not the creation's
     };
-    const before = JSON.stringify(["proposals", "proposal_operations", "edges", "node_source_anchors"].map((t) => shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()));
     const res = await post("/patches", { base, idempotencyKey: "k-race", operations: [{ kind: "add_edge", edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" } }] });
     expect(res.status).toBe(409);
     const body = (await res.json()) as { code: string; references: Array<{ id: string }> };
     expect(body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
     expect(body.references[0]!.id).toBe(leaf.id);
-    const after = JSON.stringify(["proposals", "proposal_operations", "edges", "node_source_anchors"].map((t) => shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()));
-    expect(after).toBe(before);
+    expect(rowCounts(shim)).toBe(before);
     expect(shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM proposal_creation_requests`).get()).toEqual({ n: 0 });
   });
 
@@ -253,5 +253,29 @@ describe("creating ops that point at a node removed since the base (#17 §5.3 ap
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("PREVIEW_STALE");
     expect(rowCounts(shim)).toBe(before);
+  });
+
+  it("a foreign-key failure without an explicit base is not rewritten as PREVIEW_STALE", async () => {
+    const { shim, seed, leaf, post } = await seedWithLeaf();
+    shim.beforeBatch = () => {
+      shim.beforeBatch = undefined;
+      throw new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT");
+    };
+    const res = await post("/patches", { idempotencyKey: "k-nobase", operations: [{ kind: "add_edge", edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" } }] });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(JSON.stringify(await res.json())).not.toContain("PREVIEW_STALE");
+  });
+});
+
+describe("a base that cannot exist is refused before the lazy baseline is written", () => {
+  it("a fresh workspace with a future base: 422 and not one row (no baseline revision, no last_seen)", async () => {
+    const { shim, post } = harness();
+    const tables = ["graph_revisions", "graph_cursors", "proposals", "proposal_operations", "nodes", "edges", "sources", "proposal_creation_requests"];
+    const snapshot = () => JSON.stringify(tables.map((t) => shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()));
+    const before = snapshot();
+    const res = await post("/patches", { base: 5, idempotencyKey: "fresh", operations: [{ kind: "add_node", node: { type: "hypothesis", title: "x" } }] });
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { code: string }).code).toBe("BASE_REVISION_UNKNOWN");
+    expect(snapshot()).toBe(before);
   });
 });

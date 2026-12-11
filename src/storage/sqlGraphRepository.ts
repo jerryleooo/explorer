@@ -1901,6 +1901,14 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
 
   async createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult & { replayed?: boolean }> {
     return this.withCreationKey(input.idempotencyKey, creationRequest(input), async (receipt) => {
+      if (input.base !== undefined) {
+        // A base this workspace cannot have is refused before the lazy baseline/last_seen rows are written (zero-write).
+        const latest = await this.db.first<{ seq: number }>(`SELECT seq FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`, [this.ws]);
+        const knownHead = latest?.seq ?? 0;
+        if (!Number.isInteger(input.base) || input.base < 0 || input.base > knownHead) {
+          throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${knownHead})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: knownHead });
+        }
+      }
       const head = await this.ensureBaseline();
       const ts = this.timestamp();
       const headGraph = await this.getGraph();
@@ -1961,7 +1969,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           receiptBody: (result) => result,
         });
       } catch (err) {
-        if (isForeignKeyError(err)) return this.explainForeignKeyRace(input, baseGraph, baseSeq);
+        if (isForeignKeyError(err) && input.base !== undefined && input.base < head.seq) return this.explainForeignKeyRace(input, baseGraph, baseSeq);
         throw err;
       }
     });
