@@ -395,3 +395,33 @@ test.describe("AC14 long content and stale edits in Compact List", () => {
     await expect.poll(async () => (await app.get("/graph")).nodes.some((n: any) => n.id === victim)).toBe(false);
   });
 });
+
+test.describe("AC14 attach evidence from Compact List", () => {
+  const app = useApp((api) => seedSmall(api, "v"));
+
+  test("AC14 evidence attached from the list is one manual revision and shows in the detail", async ({ page }) => {
+    const revisions = async () => (await app.get("/revisions?limit=500")) as Array<{ seq: number; kind: string }>;
+    await page.goto(`${app.url}/list`);
+    await expandAll(page);
+    await row(page, SMALL.titles.q).click();
+    const detail = page.getByTestId("detail");
+    await expect(detail.getByRole("heading", { level: 2 })).toHaveText(SMALL.titles.q);
+    const form = detail.getByTestId("evidence-form");
+    const before = (await revisions()).length;
+
+    // A quote that is not in the source is refused with the server's message and writes nothing.
+    await form.getByLabel("Evidence source").selectOption({ label: "v-supply-chain.md" });
+    await form.getByLabel("Evidence first line").fill("1");
+    await form.getByLabel("Evidence last line").fill("1");
+    await form.getByLabel("Evidence quote").fill("this text is not in the source");
+    await form.getByRole("button", { name: "Attach evidence" }).click();
+    await expect(detail.getByTestId("command-error")).toContainText(/quote does not appear/i);
+    expect((await revisions()).length).toBe(before);
+
+    await form.getByLabel("Evidence quote").fill("SK hynix");
+    await form.getByRole("button", { name: "Attach evidence" }).click();
+    await expect.poll(async () => (await revisions()).length).toBe(before + 1);
+    expect((await revisions())[0]!.kind).toBe("manual");
+    await expect(detail.getByRole("region", { name: "Evidence", exact: true })).toContainText("SK hynix");
+  });
+});

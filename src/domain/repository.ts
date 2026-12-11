@@ -282,6 +282,8 @@ export interface GraphRepository {
   createNode(input: NewNode): Promise<{ node: ExplorationNode; edge: ExplorationEdge | null }>;
   updateNode(id: string, patch: NodePatch): Promise<ExplorationNode>;
   /** `expect.updatedAt` is the node version the caller confirmed; a different one is 409 STALE_ENTITY and nothing is written. */
+  /** One #6 manual revision attaching a verified source excerpt to an accepted node; an exact repeat writes nothing (`revisionSeq: null`). */
+  attachEvidence(nodeId: string, input: AttachEvidenceInput): Promise<AttachEvidenceResult>;
   deleteNode(id: string, expect?: { updatedAt?: string; relations?: string }): Promise<void>;
   /** Folds `fromId` into `intoId`: edges are re-pointed, the source reference kept, `fromId` removed. */
   mergeNodes(fromId: string, intoId: string, options?: { confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string }): Promise<ExplorationNode>;
@@ -365,6 +367,21 @@ export interface GraphRepository {
   applyLayout(input: LayoutBatchInput): Promise<LayoutBatchResult>;
   /** Deliberate manual drag, pin or unpin of one node. */
   setNodeLayout(id: string, input: NodeLayoutInput): Promise<NodeLayoutResult>;
+}
+
+export interface AttachEvidenceInput {
+  sourceId: string;
+  lineStart: number;
+  lineEnd: number;
+  quote: string;
+  /** The node version the caller read; a different one is 409 STALE_ENTITY and nothing is written. */
+  expectedUpdatedAt?: string;
+}
+
+export interface AttachEvidenceResult {
+  node: ExplorationNode;
+  anchor: NodeSourceAnchor;
+  revisionSeq: number | null;
 }
 
 export class NotFoundError extends Error {}

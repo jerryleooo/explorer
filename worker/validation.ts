@@ -1,4 +1,4 @@
-import { UnprocessableError, ValidationError, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
+import { UnprocessableError, ValidationError, type AttachEvidenceInput, type DecideOperationsInput, type EditOperationInput, type NewPatchOpInput, type NewPatchProposal } from "../src/domain/repository";
 import type { SubmitTurnBody } from "../src/conversation/turnService";
 import { TURN_INTENTS, TURN_MODES, type TurnFocus } from "../src/conversation/types";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
@@ -229,6 +229,21 @@ export function parseSourcePatch(body: unknown): SourcePatch {
   const fields = ["origin", "author", "publisher", "originalUrl", "publishedAt"] as const;
   if (!fields.some((f) => patch[f] !== undefined)) throw new ValidationError("provide at least one of origin, author, publisher, originalUrl or publishedAt");
   return patch;
+}
+
+export function parseAttachEvidence(body: unknown): AttachEvidenceInput {
+  const o = object(body);
+  const line = (value: unknown, field: string) => {
+    if (typeof value !== "number" || !Number.isInteger(value)) throw new ValidationError(`${field} must be a whole number`);
+    return value;
+  };
+  return {
+    sourceId: str(o.sourceId, "sourceId"),
+    lineStart: line(o.lineStart, "lineStart"),
+    lineEnd: line(o.lineEnd, "lineEnd"),
+    quote: str(o.quote, "quote"),
+    ...(o.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: str(o.expectedUpdatedAt, "expectedUpdatedAt") }),
+  };
 }
 
 export function parseNewEdge(body: unknown): NewEdge {

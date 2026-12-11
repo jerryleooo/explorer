@@ -668,6 +668,55 @@ describe("AC14: manual editing without AI", () => {
     expect((await h.api("DELETE", `/nodes/${d}`)).status).toBe(204);
   });
 
+  it("AC14: attaching evidence is exactly one manual revision, verified against the source, and never touches drafts", async () => {
+    const h = apiHarness();
+    const seed = await seedSmallBase(h.api, "ev");
+    const proposal = await createPatch(h.api, smallB1(seed));
+    const pending = async () => JSON.stringify((await h.get(`/proposals/${proposal.proposal.id}`)).operations.map((o: any) => [o.id, o.status]));
+    const pendingBefore = await pending();
+    const sourceId = (await h.get<any[]>("/sources")).find((x) => x.name === "ev-supply-chain.md").id as string;
+    const nodeId = seed.ids.q as string;
+    const revisions = async () => (await h.get<Array<{ seq: number; kind: string }>>("/revisions?limit=200"));
+    const detail = async () => (await reader(h).ok({ scope: "detail", focus: nodeId })).detail!;
+    const n = (await revisions()).length;
+    const seen = (await detail()).updatedAt;
+
+    const ok = await h.api("POST", `/nodes/${nodeId}/evidence`, { sourceId, lineStart: 2, lineEnd: 2, quote: "CoWoS   booked through next year", expectedUpdatedAt: seen });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const after = await revisions();
+    expect(after.length).toBe(n + 1);
+    expect(after[0]).toMatchObject({ kind: "manual" });
+    expect(ok.body.revisionSeq).toBe(after[0]!.seq);
+    expect(ok.body.node.sourceRefs).toContain(sourceId);
+    const evidence = (await reader(h).ok({ scope: "detail", focus: nodeId })).evidence!;
+    expect(evidence.some((e) => e.sourceId === sourceId && e.lineStart === 2 && e.state === "accepted")).toBe(true);
+    // The diff shows the attachment as an anchor change on that revision.
+    const diff = await h.get<any>(`/diff?from=${after[0]!.seq - 1}&to=${after[0]!.seq}`);
+    expect(diff.entries.some((e: any) => e.entityType === "anchor")).toBe(true);
+
+    // An exact repeat is a no-op, not a second revision.
+    const again = await h.api("POST", `/nodes/${nodeId}/evidence`, { sourceId, lineStart: 2, lineEnd: 2, quote: "CoWoS   booked through next year" });
+    expect(again.status).toBe(201);
+    expect(again.body.revisionSeq).toBeNull();
+    expect((await revisions()).length).toBe(n + 1);
+
+    // Refusals write nothing.
+    const refused = [
+      [{ sourceId, lineStart: 2, lineEnd: 2, quote: "not in the source" }, 400],
+      [{ sourceId, lineStart: 2, lineEnd: 1, quote: "CoWoS" }, 400],
+      [{ sourceId, lineStart: 1, lineEnd: 99, quote: "SK hynix" }, 400],
+      [{ sourceId, lineStart: 1, lineEnd: 1, quote: "   " }, 400],
+      [{ sourceId: "nope", lineStart: 1, lineEnd: 1, quote: "SK hynix" }, 404],
+      [{ sourceId, lineStart: 1, lineEnd: 1, quote: "SK hynix", expectedUpdatedAt: seen }, 409],
+    ] as const;
+    for (const [body, status] of refused) expect((await h.api("POST", `/nodes/${nodeId}/evidence`, body)).status, JSON.stringify(body)).toBe(status);
+    expect((await h.api("POST", `/nodes/missing/evidence`, { sourceId, lineStart: 1, lineEnd: 1, quote: "SK hynix" })).status).toBe(404);
+    // A draft node cannot take manual evidence.
+    expect((await h.api("POST", `/nodes/ev-e2/evidence`, { sourceId, lineStart: 1, lineEnd: 1, quote: "SK hynix" })).status).toBeGreaterThanOrEqual(400);
+    expect((await revisions()).length).toBe(n + 1);
+    expect(await pending()).toBe(pendingBefore);
+  });
+
   it("AC14: a comparison of past revisions is a read; reading it creates no revision", async () => {
     const h = apiHarness();
     const seed = await seedSmallBase(h.api, "k");

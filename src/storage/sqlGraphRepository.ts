@@ -50,6 +50,8 @@ import {
   type GraphRepository,
   type GraphRevisionDetail,
   type KeptSeparatePair,
+  type AttachEvidenceInput,
+  type AttachEvidenceResult,
   type NewPatchOpInput,
   type NewPatchProposal,
   type NewProposal,
@@ -968,6 +970,95 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     if (expectedUpdatedAt !== undefined && node.updatedAt !== expectedUpdatedAt) {
       throw new ConflictError("the node changed since you opened it; reload it and try again", "STALE_ENTITY", { id: node.id, expectedUpdatedAt, currentUpdatedAt: node.updatedAt });
     }
+  }
+
+  /**
+   * Attaches a source excerpt to an accepted node as one #6 `manual` revision (§8.4). The change is computed by the same
+   * `applyPatch` an accepted `attach_source` op goes through, so validation and the revision rows are identical; it
+   * never touches a pending draft. The excerpt keeps the node's own perspective.
+   */
+  async attachEvidence(nodeId: string, input: AttachEvidenceInput): Promise<AttachEvidenceResult> {
+    const quote = input.quote.trim();
+    if (!quote) throw new ValidationError("quote cannot be empty");
+    if (!Number.isInteger(input.lineStart) || !Number.isInteger(input.lineEnd) || input.lineStart < 1 || input.lineEnd < input.lineStart) {
+      throw new ValidationError("lines must be whole numbers with 1 <= lineStart <= lineEnd");
+    }
+    const source = await this.getSource(input.sourceId);
+    const lines = source.content.split(/\r?\n/);
+    if (input.lineEnd > lines.length) throw new ValidationError(`source ${source.name} has ${lines.length} lines`);
+    const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+    if (!squash(lines.slice(input.lineStart - 1, input.lineEnd).join("\n")).includes(squash(quote))) {
+      throw new ValidationError("the quote does not appear in those lines of the source");
+    }
+
+    return this.withManualRetry(async () => {
+      const pinned = await this.pinHead();
+      if (!pinned) throw new Error("no such table: graph_revisions (apply the revision migrations before attaching evidence)");
+      const before = await this.requireNode(nodeId);
+      if (before.proposalId !== null) throw new ValidationError("evidence can only be attached to an accepted node; review the draft first");
+      this.assertNodeVersion(before, input.expectedUpdatedAt);
+      const anchors = await this.loadAcceptedAnchors();
+      const squashed = squash(quote);
+      const existing = anchors.find(
+        (a) => a.nodeId === nodeId && a.sourceId === input.sourceId && a.anchor && a.anchor.lineStart === input.lineStart && a.anchor.lineEnd === input.lineEnd && squash(a.anchor.quote) === squashed,
+      );
+      if (existing) return { node: before, anchor: existing, revisionSeq: null };
+
+      const ts = this.timestamp();
+      const revId = this.newId();
+      const nextSeq = pinned.seq + 1;
+      const anchorId = this.newId();
+      const operation: PatchOperation = {
+        id: `manual-${anchorId}`,
+        proposalId: "manual",
+        ord: 0,
+        op: {
+          kind: "attach_source",
+          anchorId,
+          nodeId,
+          sourceId: input.sourceId,
+          anchor: { lineStart: input.lineStart, lineEnd: input.lineEnd, quote },
+          claimAttribution: before.claimAttribution,
+        },
+        dependsOn: [],
+        status: "pending",
+        decision: null,
+        committedRevisionId: null,
+        committedRevisionSeq: null,
+        createdAt: ts,
+      };
+      const graph = await this.getGraph();
+      const applied = applyPatch(graph, [operation], new Map(), new Map(), { ts, revisionId: revId, revisionSeq: nextSeq, newId: () => this.newId(), anchors });
+      if (applied.violations.length > 0) throw new UnprocessableError(applied.violations[0]!.message, applied.violations[0]!.code, { errors: applied.violations });
+      const anchor = applied.anchorsAdded[0];
+      if (!anchor) throw new UnprocessableError("the evidence could not be attached", "ATTACH_REFUSED");
+      const changes = applied.changes.map((c) => ({ ...c, opId: null }));
+      const summary = computeGraphDiff({
+        from: toRevisionRef(pinned),
+        to: { kind: "revision", seq: nextSeq, revisionId: revId, createdAt: ts, historyComplete: true },
+        label: `Rev ${nextSeq}`,
+        stateAtFrom: graph,
+        anchorsAtFrom: anchors,
+        changes,
+      }).summary;
+      const session = await this.getActiveSession();
+      const statements: SqlStatement[] = [
+        this.insertGraphRevisionStmt({ id: revId, head: pinned, kind: "manual", session, summary, ts }),
+        ...changes.map((c) => this.insertRevisionChangeStmt(c)),
+      ];
+      for (const node of applied.updatedNodes.values()) {
+        statements.push({ sql: `UPDATE nodes SET source_refs = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`, params: [JSON.stringify(node.sourceRefs), ts, node.id, this.ws] });
+      }
+      statements.push(this.insertAnchorStmt(anchor));
+      for (const ev of applied.events) statements.push(this.event(session, ev.actorType, ev.eventType, ev.entityType, ev.entityId, ev.before, ev.after, ts, revId));
+      try {
+        await this.db.batch(statements);
+      } catch (err) {
+        if (isUniqueConstraintError(err)) throw new ConflictError("head moved concurrently", "HEAD_MOVED");
+        throw err;
+      }
+      return { node: await this.requireNode(nodeId), anchor, revisionSeq: nextSeq };
+    });
   }
 
   /** The confirmation showed these relations; if the accepted set around the node differs now, nothing is written. */

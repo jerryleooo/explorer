@@ -12,6 +12,7 @@ export const commands = {
   editNode: api.updateNode,
   deleteNode: api.deleteNode,
   mergeNode: api.mergeNode,
+  attachEvidence: api.attachEvidence,
   connect: api.createEdge,
   retype: api.updateEdge,
   disconnect: api.deleteEdge,
