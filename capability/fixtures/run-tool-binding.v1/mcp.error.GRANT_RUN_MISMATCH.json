@@ -1,0 +1,39 @@
+{
+  "code": "GRANT_RUN_MISMATCH",
+  "place": "http",
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>",
+      "x-agentaab-run-id": "<run_id>",
+      "x-agentaab-tool-call-id": "tc_0001",
+      "x-agentaab-user-hash": "<hash>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "graph_get_nodes",
+        "arguments": {
+          "ids": [
+            "hub"
+          ],
+          "evidencePerNode": 0
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "GRANT_RUN_MISMATCH",
+      "code": "GRANT_RUN_MISMATCH"
+    }
+  }
+}

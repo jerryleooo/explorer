@@ -1,5 +1,6 @@
 import { createApp } from "./app";
 import { accessAuth } from "./auth/access";
+import { deployedToolsOptions } from "./auth/deployedTools";
 
 /** The only entry `wrangler deploy` and `vite build` use. Access is always verified; there is no skip branch. */
-export default createApp(accessAuth()) satisfies ExportedHandler<Env>;
+export default createApp(accessAuth(), { tools: deployedToolsOptions() }) satisfies ExportedHandler<Env>;

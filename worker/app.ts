@@ -29,6 +29,10 @@ import { D1SqlDatabase } from "../src/storage/d1";
 import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { accessSeam, type AccessContext } from "./access";
+import type { VerifiedCaller } from "../src/agentTools/types";
+import { ToolError } from "../src/agentTools/errors";
+import { registerMcpRoute } from "./mcp";
+import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
 import {
   parseAcceptProposal,
   parseExpectedReviewSeq,
@@ -68,6 +72,10 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_BUSINESS_SLUG?: string;
   AGENTAAB_RUNTIME_TOKEN?: string;
   AGENTAAB_GUEST_ID?: string;
+  /** #21: tool routes are off unless "1"/"true". */
+  AGENT_API_ENABLED?: string;
+  /** #21: comma-separated `Origin` allowlist for `/mcp` (empty = no browser origin). */
+  MCP_ALLOWED_ORIGINS?: string;
   /** Conversation capabilities (#9 §6): a business slug per capability; token, guest and URL default to the shared values. */
   AGENTAAB_PATCH_BUSINESS_SLUG?: string;
   AGENTAAB_PATCH_RUNTIME_TOKEN?: string;
@@ -78,7 +86,7 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_ANSWER_GUEST_ID?: string;
   AGENTAAB_ANSWER_RELEASE?: string;
 };
-export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase } };
+export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase; toolCaller: VerifiedCaller } };
 
 
 /**
@@ -143,11 +151,21 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean } = {}) {
-const app = new Hono<AppEnv>().basePath("/api");
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean; tools?: ToolsOptions } = {}) {
+const tools = options.tools ?? DISABLED_TOOLS;
+const root = new Hono<AppEnv>();
+const app = root.basePath("/api");
 
-// Identity first: an unauthenticated request never reaches the database.
-app.use(authenticate);
+// Identity first: an unauthenticated request never reaches the database. Tool routes (#21 §3.2) have their own caller
+// class (Jerry's user assertion, or in the isolated test environment one service token) and always also need a grant.
+app.use(async (c, next) => {
+  if (!isToolRoute(c.req.path)) return authenticate(c, next);
+  if (!tools.runtime(c.env).enabled) return errorResponse(c, new ToolError("AGENT_API_DISABLED", "Tool routes are switched off."));
+  const caller = await tools.resolveCaller(c);
+  if (caller instanceof Response) return caller;
+  c.set("toolCaller", caller);
+  await next();
+});
 
 // The only place Workers/D1 bindings meet the domain: everything below talks to GraphRepository.
 app.use(async (c, next) => {
@@ -161,7 +179,8 @@ app.use(async (c, next) => {
   await next();
 });
 
-app.onError((err, c) => {
+const onError = (err: Error, c: Context<AppEnv>) => {
+  if (err instanceof ToolError) return errorResponse(c, err);
   if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
   if (err instanceof RetrievalError) return c.json({ error: err.code, code: err.code, ...err.details }, err.status as 400);
   if (err instanceof ConversationError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, err.status);
@@ -183,7 +202,9 @@ app.onError((err, c) => {
   }
   console.error(err);
   return c.json({ error: err instanceof Error ? err.message : "internal error" }, 500);
-});
+};
+app.onError(onError);
+root.onError(onError);
 
 function parseDiffProjection(c: { req: { query: (name: string) => string | undefined } }) {
   const split = (raw: string | undefined) => raw?.split(",").map((part) => part.trim()).filter(Boolean);
@@ -561,6 +582,9 @@ app.post("/graph/nodes", async (c) => c.json(await graphService(c).getNodes(quer
 app.post("/graph/neighborhood", async (c) => c.json(await graphService(c).getNeighborhood(queryContext(c), (await graphBody(c)) as never)));
 app.post("/graph/evidence", async (c) => c.json(await graphService(c).getEvidence(queryContext(c), (await graphBody(c)) as never)));
 
+registerToolRoutes(app, tools);
+registerMcpRoute(root, tools);
+
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));
 
@@ -582,6 +606,7 @@ app.get("/export", async (c) => {
 });
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
+root.notFound((c) => c.json({ error: "not found" }, 404));
 
-return app;
+return root;
 }

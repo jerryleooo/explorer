@@ -1,0 +1,22 @@
+{
+  "code": "INPUT_TOO_LARGE",
+  "place": "http",
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 413,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "the request body is over 16384 bytes",
+      "code": "INPUT_TOO_LARGE"
+    }
+  }
+}
