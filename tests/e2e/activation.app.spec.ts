@@ -68,7 +68,8 @@ async function openMap(page: Page) {
   await page.addInitScript(() => {
     if (!localStorage.getItem("explorer.lang")) localStorage.setItem("explorer.lang", "en");
   });
-  await page.goto("/map");
+  // #61: the composer lives in the Capture panel, which is closed until asked for; `?intent=capture` is its deep link.
+  await page.goto("/map?intent=capture");
   await page.getByTestId("conversation-panel").waitFor();
 }
 

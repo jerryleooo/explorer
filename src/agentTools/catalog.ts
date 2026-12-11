@@ -37,3 +37,20 @@ export const AUDIT_PURGE_PER_MINT = 500;
 export const SLOT_LEASE_GRACE_MS = 5_000;
 
 export type { ToolError };
+
+/**
+ * #42 amendment: the one side-effecting tool, `capture_upload`, and its own audience. It is not in `TOOL_NAMES`, so no read
+ * route, catalog document or MCP listing ever offers it, and a grant holds either read tools or this tool, never both.
+ */
+export const CAPTURE_TOOL = "capture_upload" as const;
+export const CAPTURE_AUDIENCE = "explorer-capture/v1" as const;
+export type GrantToolName = ToolName | typeof CAPTURE_TOOL;
+export const isReadTool = (name: string): name is ToolName => (TOOL_NAMES as readonly string[]).includes(name);
+export const CAPTURE_GRANT = {
+  ttlDefaultS: 30 * 60,
+  ttlMaxS: 60 * 60,
+  maxCallsDefault: 5,
+  maxCallsHard: 20,
+  responseBytesPerCall: 64 * 1024,
+  maxCallMs: 10_000,
+} as const;

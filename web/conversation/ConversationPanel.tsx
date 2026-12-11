@@ -13,12 +13,6 @@ import { useConversation } from "./useConversation";
 
 const ACCEPTED = ".md,.markdown,.txt,.text";
 const SUPPORTED = /\.(md|markdown|txt|text)$/i;
-const WIDTH_KEY = "explorer.convo.width";
-const COLLAPSED_KEY = "explorer.convo.collapsed";
-export const MIN_WIDTH = 300;
-export const MAX_WIDTH = 560;
-export const DEFAULT_WIDTH = 340;
-
 export interface ContextCandidate {
   key: string;
   label: string;
@@ -26,63 +20,17 @@ export interface ContextCandidate {
   domain?: string;
 }
 
-function readNumber(key: string, fallback: number): number {
-  try {
-    const n = Number(localStorage.getItem(key));
-    return Number.isFinite(n) && n >= MIN_WIDTH && n <= MAX_WIDTH ? n : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-/** Viewport width from which the Diff workspace can hold the panel at full width beside a usable canvas. */
-export const DIFF_PANEL_MIN_VIEWPORT = 1240;
-
-export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    const on = () => setMatches(list.matches);
-    on();
-    list.addEventListener("change", on);
-    return () => list.removeEventListener("change", on);
-  }, [query]);
-  return matches;
-}
-
-/** Panel width and collapsed state, persisted locally; the Workspace reads `width` into its grid. */
-export function usePanelLayout() {
-  const [width, setWidth] = useState(() => readNumber(WIDTH_KEY, DEFAULT_WIDTH));
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(COLLAPSED_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(WIDTH_KEY, String(width));
-      localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0");
-    } catch {
-      /* ignore */
-    }
-  }, [width, collapsed]);
-  return { width, setWidth, collapsed, setCollapsed };
-}
-
+/**
+ * The composer and thread, as content. Where it sits (docked, overlay, hidden) is the shell's Context panel (#61); this
+ * component owns no layout, width or collapsed state.
+ */
 export function ConversationPanel({
-  layout,
   contextCandidate,
   onReview,
-  drawer,
 }: {
-  layout: ReturnType<typeof usePanelLayout>;
   contextCandidate: ContextCandidate | null;
-  /** Set inside the Diff workspace: review switches that workspace's input in place. */
+  /** Set while a comparison is open: review switches that workspace's input in place. */
   onReview?: (proposalId: string) => void;
-  /** Narrow Diff: the expanded panel floats over the inspector column instead of taking canvas width. */
-  drawer?: boolean;
 }) {
   const [ui, setUi] = useLang();
   const t = STRINGS[ui];
@@ -280,39 +228,13 @@ export function ConversationPanel({
     if (e.dataTransfer.files.length) void addFiles([...e.dataTransfer.files]);
   };
 
-  // ---- layout: a narrow rail when collapsed
-  if (layout.collapsed) {
-    return (
-      <aside className="convo convo-rail" aria-label={t.panelTitle} data-testid="conversation-panel" data-collapsed="true">
-        <button className="btn ghost small" onClick={() => layout.setCollapsed(false)} title={t.expand} aria-label={t.expand} data-testid="convo-expand">
-          ◀
-        </button>
-        <span className="rail-label">{t.panelTitle}</span>
-        {thread && thread.pendingDrafts.length > 0 && <span className="rail-count" data-testid="rail-count">{thread.pendingDrafts.length}</span>}
-      </aside>
-    );
-  }
-
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = layout.width;
-    const move = (ev: PointerEvent) => layout.setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startW + (startX - ev.clientX))));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   const pending = thread?.pendingDrafts ?? [];
   const sendLabel = asking ? t.sendAsk : draft?.refines ? t.refine.replace("…", "") : t.sendAdd;
   const error = draft?.error;
 
   return (
-    <aside
-      className={`convo${drawer ? " convo-drawer" : ""}${dragging ? " dragging" : ""}`}
+    <section
+      className={`convo${dragging ? " dragging" : ""}`}
       aria-label={t.panelTitle}
       data-testid="conversation-panel"
       onDragOver={(e) => {
@@ -322,7 +244,6 @@ export function ConversationPanel({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
-      {!drawer && <div className="convo-resize" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize conversation" />}
       <header className="convo-head">
         <strong>{t.panelTitle}</strong>
         <div className="row">
@@ -333,9 +254,6 @@ export function ConversationPanel({
               </button>
             ))}
           </div>
-          <button className="btn ghost small" onClick={() => layout.setCollapsed(true)} title={t.collapse} aria-label={t.collapse} data-testid="convo-collapse">
-            ▶
-          </button>
         </div>
       </header>
 
@@ -556,6 +474,6 @@ export function ConversationPanel({
           </div>
         </form>
       )}
-    </aside>
+    </section>
   );
 }

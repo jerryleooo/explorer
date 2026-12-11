@@ -4,13 +4,10 @@ import type { Graph } from "../../src/domain/types";
 import { EdgeInspector, NodeInspector, type Mutate } from "./Inspector";
 import type { Selection } from "./GraphCanvas";
 
-/** Optional left sidebar + canvas in center + inspector on right. */
+/** Optional left sidebar + canvas in center + inspector on right. The map's own layout is the shell (web/shell, #61); this grid is the Diff workspace's. */
 export function Workspace(props: {
   toolbar: ReactNode;
   leftSidebar?: ReactNode;
-  /** The conversation panel (#9): its own column between the canvas and the inspector, never over the canvas. */
-  conversation?: ReactNode;
-  conversationWidth?: number;
   canvas: ReactNode;
   aside?: ReactNode;
   graph: Graph;
@@ -25,20 +22,18 @@ export function Workspace(props: {
   inspector?: ReactNode;
   className?: string;
 }) {
-  const { toolbar, leftSidebar, conversation, conversationWidth, canvas, aside, graph, selection, mutate, onSelect, onCenterNode, onAcceptNode, onExploreNext, emptyInspector } = props;
+  const { toolbar, leftSidebar, canvas, aside, graph, selection, mutate, onSelect, onCenterNode, onAcceptNode, onExploreNext, emptyInspector } = props;
   const node = selection?.kind === "node" ? graph.nodes.find((n) => n.id === selection.id) : undefined;
   const edge = selection?.kind === "edge" ? graph.edges.find((e) => e.id === selection.id) : undefined;
   return (
     <main
-      className={`workspace${leftSidebar ? " with-sidebar" : ""}${conversation ? " with-conversation" : ""}${props.className ? ` ${props.className}` : ""}`}
-      style={conversation && conversationWidth ? ({ "--convo-w": `${conversationWidth}px` } as React.CSSProperties) : undefined}
+      className={`workspace${leftSidebar ? " with-sidebar" : ""}${props.className ? ` ${props.className}` : ""}`}
     >
       <div className="toolbar">{toolbar}</div>
       {leftSidebar}
       <div className="canvas">
         <ReactFlowProvider>{canvas}</ReactFlowProvider>
       </div>
-      {conversation}
       <aside className="side">
         {aside}
         {props.inspector !== undefined ? (
@@ -62,21 +57,5 @@ export function Workspace(props: {
         )}
       </aside>
     </main>
-  );
-}
-
-export function ShortcutHelp() {
-  return (
-    <div className="inspector muted small">
-      <p>Click a node to inspect it. Drag nodes to arrange and persist coordinates. Drag from a node's right edge to another node to connect them.</p>
-      <ul className="plain kbd-list">
-        <li><kbd>N</kbd> add branch</li>
-        <li><kbd>F</kbd> toggle frontier</li>
-        <li><kbd>↵</kbd> focus selected</li>
-        <li><kbd>⌫</kbd> delete selected</li>
-        <li><kbd>[</kbd> <kbd>]</kbd> depth</li>
-        <li><kbd>/</kbd> search</li>
-      </ul>
-    </div>
   );
 }

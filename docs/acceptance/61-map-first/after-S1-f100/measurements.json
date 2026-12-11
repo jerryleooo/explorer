@@ -1,0 +1,6303 @@
+{
+  "measuredAt": "2026-12-11T07:41:22.406Z",
+  "gitHead": "ffdfdbec98e0d6d571f33846a85e28db1276b65c",
+  "environment": {
+    "os": "darwin 27.0.0",
+    "cpu": "Apple M6",
+    "chromium": "159.0.8154.6",
+    "deviceScaleFactor": 1
+  },
+  "fixture": {
+    "name": "F100 (e2e/fixtures/mapFirst.ts)",
+    "nodes": 127,
+    "edges": null,
+    "seededInputs": 4,
+    "b3ImportStatus": "no_change",
+    "proposalsFromApi": [
+      {
+        "id": "4eaca407-173e-4ae2-87c9-58b61b00e330",
+        "status": "open"
+      },
+      {
+        "id": "282064cf-8b8a-464f-bf3c-292a936f5a05",
+        "status": "open"
+      },
+      {
+        "id": "e07c5a1a-03b1-48b7-bd83-571de35dcc83",
+        "status": "open"
+      }
+    ]
+  },
+  "results": [
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-default-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1392,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.967,
+      "canvasShareOfViewport": 0.967,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1392,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1376,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 220,
+        "y": 202,
+        "w": 940,
+        "h": 698
+      },
+      "canvasShareOfWorkspace": 0.653,
+      "canvasShareOfViewport": 0.653,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1440,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-changes-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 940,
+        "h": 737
+      },
+      "canvasShareOfWorkspace": 0.653,
+      "canvasShareOfViewport": 0.653,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1440,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-import-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 1152,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.8,
+      "canvasShareOfViewport": 0.8,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 1152,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 1136,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 852
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-capture-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1032,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.717,
+      "canvasShareOfViewport": 0.717,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1032,
+          "h": 852
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 1080,
+          "y": 48,
+          "w": 360,
+          "h": 852
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 1081,
+        "y": 88,
+        "w": 359,
+        "h": 812
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1016,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 1080,
+        "y": 48,
+        "w": 360,
+        "h": 852
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-node-selected-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1032,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.717,
+      "canvasShareOfViewport": 0.717,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1032,
+          "h": 852
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 1080,
+          "y": 48,
+          "w": 360,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1016,
+        "h": 40
+      },
+      "hudControls": 12,
+      "contextPanel": {
+        "x": 1080,
+        "y": 48,
+        "w": 360,
+        "h": 852
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-navigator-open-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 1152,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.8,
+      "canvasShareOfViewport": 0.8,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 1152,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 1136,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 852
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-menu-1440-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 940,
+        "h": 737
+      },
+      "canvasShareOfWorkspace": 0.653,
+      "canvasShareOfViewport": 0.653,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1440,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-default-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1392,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.967,
+      "canvasShareOfViewport": 0.967,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1392,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1376,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 220,
+        "y": 202,
+        "w": 940,
+        "h": 698
+      },
+      "canvasShareOfWorkspace": 0.653,
+      "canvasShareOfViewport": 0.653,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1440,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-changes-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 940,
+        "h": 737
+      },
+      "canvasShareOfWorkspace": 0.653,
+      "canvasShareOfViewport": 0.653,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1440,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-import-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 1152,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.8,
+      "canvasShareOfViewport": 0.8,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 1152,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 1136,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 852
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-capture-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1032,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.717,
+      "canvasShareOfViewport": 0.717,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1032,
+          "h": 852
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 1080,
+          "y": 48,
+          "w": 360,
+          "h": 852
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 1081,
+        "y": 88,
+        "w": 359,
+        "h": 812
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1016,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 1080,
+        "y": 48,
+        "w": 360,
+        "h": 852
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-node-selected-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1032,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.717,
+      "canvasShareOfViewport": 0.717,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1032,
+          "h": 852
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 1080,
+          "y": 48,
+          "w": 360,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1016,
+        "h": 40
+      },
+      "hudControls": 12,
+      "contextPanel": {
+        "x": 1080,
+        "y": 48,
+        "w": 360,
+        "h": 852
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-navigator-open-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 1152,
+        "h": 852
+      },
+      "canvasShareOfWorkspace": 0.8,
+      "canvasShareOfViewport": 0.8,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 852
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 852
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 1152,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 1136,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 852
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 852
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-menu-1440-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1440,
+        "h": 852
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 940,
+        "h": 737
+      },
+      "canvasShareOfWorkspace": 0.653,
+      "canvasShareOfViewport": 0.653,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1440,
+          "h": 852
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-default-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1232,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.963,
+      "canvasShareOfViewport": 0.963,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1232,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1216,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 220,
+        "y": 202,
+        "w": 780,
+        "h": 598
+      },
+      "canvasShareOfWorkspace": 0.609,
+      "canvasShareOfViewport": 0.609,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1280,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-changes-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 780,
+        "h": 637
+      },
+      "canvasShareOfWorkspace": 0.609,
+      "canvasShareOfViewport": 0.609,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1280,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-import-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 992,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.775,
+      "canvasShareOfViewport": 0.775,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 992,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 976,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 752
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-capture-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 872,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.681,
+      "canvasShareOfViewport": 0.681,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 872,
+          "h": 752
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 920,
+          "y": 48,
+          "w": 360,
+          "h": 752
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 921,
+        "y": 88,
+        "w": 359,
+        "h": 712
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 856,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 920,
+        "y": 48,
+        "w": 360,
+        "h": 752
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-node-selected-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 872,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.681,
+      "canvasShareOfViewport": 0.681,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 872,
+          "h": 752
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 920,
+          "y": 48,
+          "w": 360,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 856,
+        "h": 40
+      },
+      "hudControls": 12,
+      "contextPanel": {
+        "x": 920,
+        "y": 48,
+        "w": 360,
+        "h": 752
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-navigator-open-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 992,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.775,
+      "canvasShareOfViewport": 0.775,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 992,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 976,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 752
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-menu-1280-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 780,
+        "h": 637
+      },
+      "canvasShareOfWorkspace": 0.609,
+      "canvasShareOfViewport": 0.609,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1280,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-default-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 1232,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.963,
+      "canvasShareOfViewport": 0.963,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 1232,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 1216,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 220,
+        "y": 202,
+        "w": 780,
+        "h": 598
+      },
+      "canvasShareOfWorkspace": 0.609,
+      "canvasShareOfViewport": 0.609,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1280,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-changes-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 780,
+        "h": 637
+      },
+      "canvasShareOfWorkspace": 0.609,
+      "canvasShareOfViewport": 0.609,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1280,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-import-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 992,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.775,
+      "canvasShareOfViewport": 0.775,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 992,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 976,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 752
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-capture-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 872,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.681,
+      "canvasShareOfViewport": 0.681,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 872,
+          "h": 752
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 920,
+          "y": 48,
+          "w": 360,
+          "h": 752
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 921,
+        "y": 88,
+        "w": 359,
+        "h": 712
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 856,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 920,
+        "y": 48,
+        "w": 360,
+        "h": 752
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-node-selected-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 872,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.681,
+      "canvasShareOfViewport": 0.681,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 48,
+          "y": 48,
+          "w": 872,
+          "h": 752
+        },
+        {
+          "el": "section.shell-panel.docked",
+          "x": 920,
+          "y": 48,
+          "w": 360,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 856,
+        "h": 40
+      },
+      "hudControls": 12,
+      "contextPanel": {
+        "x": 920,
+        "y": 48,
+        "w": 360,
+        "h": 752
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-navigator-open-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 288,
+        "y": 48,
+        "w": 992,
+        "h": 752
+      },
+      "canvasShareOfWorkspace": 0.775,
+      "canvasShareOfViewport": 0.775,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 752
+        },
+        {
+          "el": "section.shell-drawer",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 752
+        },
+        {
+          "el": "div.shell-main",
+          "x": 288,
+          "y": 48,
+          "w": 992,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 296,
+        "y": 56,
+        "w": 976,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 752
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 752
+      },
+      "shellMode": "docked",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-menu-1280-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1280,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1280,
+        "h": 752
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 780,
+        "h": 637
+      },
+      "canvasShareOfWorkspace": 0.609,
+      "canvasShareOfViewport": 0.609,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main",
+          "x": 0,
+          "y": 48,
+          "w": 1280,
+          "h": 752
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "docked",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-default-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 220,
+        "y": 202,
+        "w": 524,
+        "h": 566
+      },
+      "canvasShareOfWorkspace": 0.512,
+      "canvasShareOfViewport": 0.512,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 1024,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-changes-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 524,
+        "h": 605
+      },
+      "canvasShareOfWorkspace": 0.512,
+      "canvasShareOfViewport": 0.512,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 1024,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-import-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 720
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-capture-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 624,
+          "y": 48,
+          "w": 400,
+          "h": 720
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 625,
+        "y": 88,
+        "w": 399,
+        "h": 680
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 624,
+        "y": 48,
+        "w": 400,
+        "h": 720
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-node-selected-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 624,
+          "y": 48,
+          "w": 400,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 12,
+      "contextPanel": {
+        "x": 624,
+        "y": 48,
+        "w": 400,
+        "h": 720
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-navigator-open-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 720
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-menu-1024-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 524,
+        "h": 605
+      },
+      "canvasShareOfWorkspace": 0.512,
+      "canvasShareOfViewport": 0.512,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 1024,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-default-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 220,
+        "y": 202,
+        "w": 524,
+        "h": 566
+      },
+      "canvasShareOfWorkspace": 0.512,
+      "canvasShareOfViewport": 0.512,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 1024,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-changes-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 524,
+        "h": 605
+      },
+      "canvasShareOfWorkspace": 0.512,
+      "canvasShareOfViewport": 0.512,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 1024,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-import-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 720
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-capture-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 624,
+          "y": 48,
+          "w": 400,
+          "h": 720
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 625,
+        "y": 88,
+        "w": 399,
+        "h": 680
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 624,
+        "y": 48,
+        "w": 400,
+        "h": 720
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-node-selected-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 624,
+          "y": 48,
+          "w": 400,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 12,
+      "contextPanel": {
+        "x": 624,
+        "y": 48,
+        "w": 400,
+        "h": 720
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-navigator-open-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 976,
+        "h": 720
+      },
+      "canvasShareOfWorkspace": 0.953,
+      "canvasShareOfViewport": 0.953,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 720
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 720
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 976,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 960,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 720
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 720
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 1024,
+        "h": 768
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-menu-1024-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 1024,
+        "h": 720
+      },
+      "canvas": {
+        "x": 220,
+        "y": 163,
+        "w": 524,
+        "h": 605
+      },
+      "canvasShareOfWorkspace": 0.512,
+      "canvasShareOfViewport": 0.512,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 1024,
+          "h": 720
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-default-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 200,
+        "y": 202,
+        "w": 288,
+        "h": 822
+      },
+      "canvasShareOfWorkspace": 0.375,
+      "canvasShareOfViewport": 0.375,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 768,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-changes-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 288,
+        "h": 861
+      },
+      "canvasShareOfWorkspace": 0.375,
+      "canvasShareOfViewport": 0.375,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 768,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-import-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 976
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-capture-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 368,
+          "y": 48,
+          "w": 400,
+          "h": 976
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 369,
+        "y": 88,
+        "w": 399,
+        "h": 936
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": {
+        "x": 368,
+        "y": 48,
+        "w": 400,
+        "h": 976
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-node-selected-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 368,
+          "y": 48,
+          "w": 400,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 368,
+        "y": 48,
+        "w": 400,
+        "h": 976
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-navigator-open-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 976
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-menu-768-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 288,
+        "h": 861
+      },
+      "canvasShareOfWorkspace": 0.375,
+      "canvasShareOfViewport": 0.375,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 768,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-default-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 200,
+        "y": 202,
+        "w": 288,
+        "h": 822
+      },
+      "canvasShareOfWorkspace": 0.375,
+      "canvasShareOfViewport": 0.375,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 768,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-changes-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 288,
+        "h": 861
+      },
+      "canvasShareOfWorkspace": 0.375,
+      "canvasShareOfViewport": 0.375,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 768,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-import-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 976
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-capture-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 368,
+          "y": 48,
+          "w": 400,
+          "h": 976
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 369,
+        "y": 88,
+        "w": 399,
+        "h": 936
+      },
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": {
+        "x": 368,
+        "y": 48,
+        "w": 400,
+        "h": 976
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-node-selected-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        },
+        {
+          "el": "section.shell-panel.overlay",
+          "x": 368,
+          "y": 48,
+          "w": 400,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 10,
+      "contextPanel": {
+        "x": 368,
+        "y": 48,
+        "w": 400,
+        "h": 976
+      },
+      "navigator": null,
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-navigator-open-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3 pending review →",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 48,
+        "y": 48,
+        "w": 720,
+        "h": 976
+      },
+      "canvasShareOfWorkspace": 0.938,
+      "canvasShareOfViewport": 0.938,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "nav.shell-rail",
+          "x": 0,
+          "y": 48,
+          "w": 48,
+          "h": 976
+        },
+        {
+          "el": "section.shell-drawer.overlay",
+          "x": 48,
+          "y": 48,
+          "w": 240,
+          "h": 976
+        },
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 48,
+          "y": 48,
+          "w": 720,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 56,
+        "y": 56,
+        "w": 704,
+        "h": 40
+      },
+      "hudControls": 9,
+      "contextPanel": null,
+      "navigator": {
+        "x": 48,
+        "y": 48,
+        "w": 240,
+        "h": 976
+      },
+      "rail": {
+        "x": 0,
+        "y": 48,
+        "w": 48,
+        "h": 976
+      },
+      "shellMode": "overlay",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "1",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 768,
+        "h": 1024
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-menu-768-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 768,
+        "h": 48
+      },
+      "topbarControls": 6,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 768,
+        "h": 976
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 288,
+        "h": 861
+      },
+      "canvasShareOfWorkspace": 0.375,
+      "canvasShareOfViewport": 0.375,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 768,
+          "h": 976
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "overlay",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-default-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 200,
+        "y": 202,
+        "w": 0,
+        "h": 586
+      },
+      "canvasShareOfWorkspace": 0,
+      "canvasShareOfViewport": 0,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 90,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-changes-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 0,
+        "h": 625
+      },
+      "canvasShareOfWorkspace": 0,
+      "canvasShareOfViewport": 0,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 90,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": false,
+      "screenshot": "map-import-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-capture-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "section.shell-panel.overlay.mobile",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 1,
+        "y": 88,
+        "w": 389,
+        "h": 756
+      },
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": false,
+      "screenshot": "map-node-selected-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": false,
+      "screenshot": "map-navigator-open-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "light",
+      "reached": true,
+      "screenshot": "map-review-menu-390-light.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 0,
+        "h": 625
+      },
+      "canvasShareOfWorkspace": 0,
+      "canvasShareOfViewport": 0,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 90,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-default",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-default-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 200,
+        "y": 202,
+        "w": 0,
+        "h": 586
+      },
+      "canvasShareOfWorkspace": 0,
+      "canvasShareOfViewport": 0,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 90,
+      "renderedNodes": 17,
+      "renderedEdges": 17,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-changes",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-changes-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 0,
+        "h": 625
+      },
+      "canvasShareOfWorkspace": 0,
+      "canvasShareOfViewport": 0,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 90,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-import",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": false,
+      "screenshot": "map-import-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-capture",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-capture-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "section.shell-panel.overlay.mobile",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": {
+        "collapsed": false,
+        "x": 1,
+        "y": 88,
+        "w": 389,
+        "h": 756
+      },
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-node-selected",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": false,
+      "screenshot": "map-node-selected-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-navigator-open",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": false,
+      "screenshot": "map-navigator-open-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 3",
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 740
+      },
+      "canvasShareOfWorkspace": 1,
+      "canvasShareOfViewport": 1,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": {
+        "x": 8,
+        "y": 56,
+        "w": 374,
+        "h": 40
+      },
+      "hudControls": 6,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": false,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 0,
+      "renderedNodes": 127,
+      "renderedEdges": 131,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    },
+    {
+      "state": "map-review-menu",
+      "viewport": {
+        "w": 390,
+        "h": 844
+      },
+      "scheme": "dark",
+      "reached": true,
+      "screenshot": "map-review-menu-390-dark.png",
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 48
+      },
+      "topbarControls": 3,
+      "topbarInputs": 1,
+      "pendingPillText": null,
+      "toolbar": null,
+      "toolbarControls": 0,
+      "workspace": {
+        "x": 0,
+        "y": 48,
+        "w": 390,
+        "h": 796
+      },
+      "canvas": {
+        "x": 200,
+        "y": 163,
+        "w": 0,
+        "h": 625
+      },
+      "canvasShareOfWorkspace": 0,
+      "canvasShareOfViewport": 0,
+      "gridTemplateColumns": "none",
+      "columns": [
+        {
+          "el": "div.shell-main.not-docked",
+          "x": 0,
+          "y": 48,
+          "w": 390,
+          "h": 796
+        },
+        {
+          "el": "nav.shell-bottombar",
+          "x": 0,
+          "y": 788,
+          "w": 390,
+          "h": 56
+        }
+      ],
+      "conversation": null,
+      "hud": null,
+      "hudControls": 0,
+      "contextPanel": null,
+      "navigator": null,
+      "rail": null,
+      "shellMode": "mobile",
+      "inspectorShowsHelp": true,
+      "intentSwitch": true,
+      "horizontalOverflowPx": 90,
+      "renderedNodes": 6,
+      "renderedEdges": 4,
+      "storage": {
+        "explorer.lang": "en",
+        "explorer.shell.nav.open": "0",
+        "explorer.nav.frontierOnly": "0"
+      }
+    }
+  ]
+}

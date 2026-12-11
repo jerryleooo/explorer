@@ -11,6 +11,9 @@ import { describeValidation, validateArtifact } from "../src/interchange/validat
 import { SqlNamespaceStore } from "../src/storage/sqlWorkspaceStore";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { ConversationError } from "../src/conversation/errors";
+import { CaptureService } from "../src/capture/captureService";
+import { CaptureError } from "../src/capture/errors";
+import { CAPTURE_LIMITS } from "../src/capture/limits";
 import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
@@ -33,6 +36,7 @@ import { accessSeam, type AccessContext } from "./access";
 import type { VerifiedCaller } from "../src/agentTools/types";
 import { ToolError } from "../src/agentTools/errors";
 import { registerMcpRoute } from "./mcp";
+import { DISABLED_CAPTURE, registerCaptureApi, registerCaptureHumanRoutes, type CaptureApiOptions } from "./captureApi";
 import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
 import {
   parseAcceptProposal,
@@ -75,6 +79,8 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_GUEST_ID?: string;
   /** #21: tool routes are off unless "1"/"true". */
   AGENT_API_ENABLED?: string;
+  /** #42: the capture route class (`/capture-api/v1`) is off unless "1"/"true". */
+  CAPTURE_API_ENABLED?: string;
   /** #21: comma-separated `Origin` allowlist for `/mcp` (empty = no browser origin). */
   MCP_ALLOWED_ORIGINS?: string;
   /** Conversation capabilities (#9 §6): a business slug per capability; token, guest and URL default to the shared values. */
@@ -152,8 +158,9 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean; tools?: ToolsOptions } = {}) {
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean; tools?: ToolsOptions; capture?: CaptureApiOptions } = {}) {
 const tools = options.tools ?? DISABLED_TOOLS;
+const captureApi = options.capture ?? DISABLED_CAPTURE;
 const root = new Hono<AppEnv>();
 const app = root.basePath("/api");
 
@@ -186,6 +193,7 @@ const onError = (err: Error, c: Context<AppEnv>) => {
   if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
   if (err instanceof RetrievalError) return c.json({ error: err.code, code: err.code, ...err.details }, err.status as 400);
   if (err instanceof ConversationError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, err.status);
+  if (err instanceof CaptureError) return c.json({ error: err.message, code: err.code, retryable: err.retryable, ...(err.details ? { details: err.details } : {}) }, err.status);
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
   if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
@@ -234,7 +242,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 app.get("/capabilities", (c) => {
   const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
   const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
-  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, workspaceId: c.var.access.workspaceId });
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, captureApi: captureApi.enabled(c.env), workspaceId: c.var.access.workspaceId });
 });
 
 app.get("/interchange/capabilities", (c) =>
@@ -646,6 +654,51 @@ app.post("/conversation/turns/:id/retry", async (c) => {
 });
 app.post("/conversation/turns/:id/cancel", async (c) => c.json({ turn: await turns(c).cancel(c.req.param("id")) }));
 
+// ---- Agent capture (#42). A capture is received, never saved: it becomes a pending proposal in the Changes entry (K1, K7).
+const captures = (c: Context<AppEnv>) => new CaptureService(c.var.db, c.var.repo, { workspaceId: c.var.access.workspaceId });
+
+/** Processing is deterministic and never waits on a model; the response does not wait for it either, where the runtime allows. */
+async function processSoon(c: Context<AppEnv>, service: CaptureService, captureId: string): Promise<void> {
+  const run = service.process(captureId).then(
+    () => undefined,
+    (err) => console.error("capture processing failed", err instanceof Error ? err.message : err),
+  );
+  try {
+    c.executionCtx.waitUntil(run);
+  } catch {
+    await run;
+  }
+}
+
+app.post("/capture/manual", async (c) => {
+  const contentType = (c.req.header("content-type") ?? "application/json").split(";")[0]!.trim().toLowerCase();
+  if (contentType !== "application/json" && contentType !== "text/markdown") {
+    throw new CaptureError("Send the capture as application/json or text/markdown.", 422, "SCHEMA_INVALID", [{ path: "(body)", reason: "unsupported_content_type" }]);
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readCapped(c.req.raw, CAPTURE_LIMITS.bodyBytes);
+  } catch (err) {
+    if (err instanceof LimitExceededError) throw new CaptureError("This capture is over the size limit. Nothing was stored.", 413, "INPUT_TOO_LARGE", [{ path: "(body)", reason: "too_large", limit: CAPTURE_LIMITS.bodyBytes }]);
+    throw err;
+  }
+  const allow = c.req.header("x-capture-allow-secrets");
+  const service = captures(c);
+  const admitted = await service.admit({
+    body: new TextDecoder().decode(bytes),
+    contentType,
+    grantKey: "manual",
+    ...(allow ? { allowSecretPaths: new Set(allow.split(",").map((p) => p.trim()).filter(Boolean)) } : {}),
+  });
+  if (admitted.needsProcessing) await processSoon(c, service, admitted.captureId);
+  const { needsProcessing: _n, ...receipt } = admitted;
+  return c.json({ receipt, capture: await service.get(admitted.captureId) }, admitted.replayed ? 200 : 202);
+});
+app.get("/capture/captures", async (c) => c.json({ captures: await captures(c).list(Number(c.req.query("limit") ?? 20) || 20) }));
+app.get("/capture/captures/:id", async (c) => c.json({ capture: await captures(c).get(c.req.param("id")) }));
+app.post("/capture/captures/:id/process", async (c) => c.json({ capture: await captures(c).process(c.req.param("id")) }));
+app.post("/capture/captures/:id/discard", async (c) => c.json({ capture: await captures(c).discard(c.req.param("id")) }));
+
 // Graph-aware retrieval (#20). The trusted context comes from the shared access seam, never from the request body.
 const queryContext = (c: Context<AppEnv>): QueryContext => ({ workspaceId: c.var.access.workspaceId, principal: { kind: "user", id: c.var.access.actor } });
 async function graphBody(c: Context<AppEnv>): Promise<Record<string, unknown>> {
@@ -662,6 +715,8 @@ app.post("/graph/evidence", async (c) => c.json(await graphService(c).getEvidenc
 
 registerToolRoutes(app, tools);
 registerMcpRoute(root, tools);
+registerCaptureHumanRoutes(app, captureApi);
+registerCaptureApi(root, captureApi);
 
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));

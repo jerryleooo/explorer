@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "explorer-capture-1.0.schema.json",
+  "title": "Explorer exploration memory (explorer-capture 1.0)",
+  "description": "Typed envelope an agent uploads for the user to review. Size limits are enforced separately: see /capture-api/v1/limits.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "explorer-capture"
+    },
+    "formatVersion": {
+      "type": "string"
+    },
+    "clientCaptureId": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 100
+    },
+    "title": {
+      "type": "string"
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "client": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex",
+            "other",
+            "manual"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "sessionRef": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "period": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "transfer": {
+      "type": "object",
+      "properties": {
+        "previewedToUser": {
+          "type": "boolean"
+        },
+        "userEdited": {
+          "type": "boolean"
+        },
+        "excludedByUser": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "excerpts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant",
+              "tool",
+              "other"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "speaker",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "question",
+              "hypothesis",
+              "finding",
+              "evidence",
+              "decision",
+              "unresolved"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "validated",
+              "rejected",
+              "blocked",
+              "parked",
+              "low_roi",
+              "needs_more_evidence"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "external",
+              "ai",
+              "mixed",
+              "unknown"
+            ]
+          },
+          "speaker": {
+            "type": "string"
+          },
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "excerptId": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "excerptId",
+                "quote"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "citation": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "led_to",
+                    "supports",
+                    "contradicts",
+                    "derived_from",
+                    "requires",
+                    "blocked_by",
+                    "similar_to"
+                  ]
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "frontier": {
+            "type": "object",
+            "properties": {
+              "nextAction": {
+                "type": "string"
+              },
+              "uncertainty": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "blockedBy": {
+                "type": "string"
+              },
+              "reopenCondition": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "observedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "origin"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "markdown": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "clientCaptureId",
+    "title"
+  ],
+  "additionalProperties": false
+}

@@ -382,6 +382,11 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     return this.conversationPort;
   }
 
+  /** The conversation port bound to one dedicated thread, over the same database and workspace (#42: one thread per capture). */
+  conversationForThread(threadId: string): SqlConversationRepository {
+    return new SqlConversationRepository(this.db, this, { workspaceId: this.ws, now: this.now, newId: this.newId, lockTimeoutMs: this.lockTimeoutMs, threadId });
+  }
+
   /**
    * Accepted graph and evidence exactly as they stood at revision `seq` (the head by default), without writing
    * anything: a turn's proposal is normalized and validated against its pinned base (#9 §4.1 step 2).

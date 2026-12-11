@@ -15,8 +15,8 @@ function sqliteAt(upTo: string): DatabaseSync {
 const schema = (db: DatabaseSync) => db.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string }>;
 
 describe("AC5 migration 0010 (agent tool grants)", () => {
-  it("is the next free number and the last file", () => {
-    expect(files.at(-1)).toBe(MIGRATION);
+  it("is the only 0010 file (later migrations are numbered after it)", () => {
+    expect(files).toContain(MIGRATION);
     expect(files.filter((f) => f.startsWith("0010"))).toEqual([MIGRATION]);
   });
 

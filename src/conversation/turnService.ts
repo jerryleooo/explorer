@@ -2,6 +2,7 @@ import { guessSourceKind } from "../domain/guessSourceKind";
 import type { ExtractorInfo, SourceKind, SourceOrigin } from "../domain/types";
 import { hashSourceContent } from "../import/extractionToPatch";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
+import type { SqlConversationRepository } from "../storage/sqlConversationRepository";
 import type { AiAnswerer } from "./aiAnswerer";
 import { languageOf } from "./aiAnswerer";
 import { retrievalAnswerOutput, selectDraftSnapshot, buildEvidenceSet, draftContextText, validateAnswer, type DraftCandidate, type DraftEvidenceItem } from "./answerValidation";
@@ -84,6 +85,10 @@ export interface TurnServiceOptions {
   /** The `answer-from-graph` answerer. Without one an AI ask turn is refused; a structural ask never needs it. */
   answerer?: AiAnswerer;
   timeoutMs?: number;
+  /** A conversation port bound to a dedicated thread (#42: a capture owns one), instead of the workspace's own thread. */
+  conversation?: SqlConversationRepository;
+  /** Replaces the structural producer for turns of this service (#42: typed capture items compile without a model). */
+  structural?: { produce(sources: TurnSource[], domainHint: string, existingNodeIds: ReadonlySet<string>): Promise<ProducerOutput> };
 }
 
 const URL_RE = /https?:\/\/\S+/i;
@@ -104,7 +109,8 @@ async function requestHash(body: SubmitTurnBody): Promise<string> {
 }
 
 export class TurnService {
-  private readonly structural = new StructuralPatcher();
+  private readonly structural: NonNullable<TurnServiceOptions["structural"]> = new StructuralPatcher();
+  private readonly conversationOverride?: SqlConversationRepository;
   private readonly ai?: AiProducer;
   private readonly answerer?: AiAnswerer;
   private readonly timeoutMs: number;
@@ -114,8 +120,14 @@ export class TurnService {
     options: TurnServiceOptions = {},
   ) {
     this.ai = options.ai;
+    if (options.structural) this.structural = options.structural;
+    this.conversationOverride = options.conversation;
     this.answerer = options.answerer;
     this.timeoutMs = options.timeoutMs ?? PRODUCER_TIMEOUT_MS;
+  }
+
+  private get conv(): SqlConversationRepository {
+    return this.conversationOverride ?? this.repo.conversation;
   }
 
   get aiAvailable(): boolean {
@@ -123,21 +135,21 @@ export class TurnService {
   }
 
   getThread(opts?: { beforeSeq?: number; limit?: number }): Promise<ConversationThreadView> {
-    return this.repo.conversation.getThread(opts);
+    return this.conv.getThread(opts);
   }
 
   getTurn(id: string): Promise<ConversationTurn> {
-    return this.repo.conversation.getTurn(id);
+    return this.conv.getTurn(id);
   }
 
   findTurnByClientId(clientTurnId: string): Promise<ConversationTurn | null> {
-    return this.repo.conversation.findTurnByClientId(clientTurnId);
+    return this.conv.findTurnByClientId(clientTurnId);
   }
 
   // ---------------------------------------------------------------- submit
 
   async submit(body: SubmitTurnBody): Promise<SubmitResult> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     const hash = await requestHash(body);
 
     // A replay is answered from the stored turn before anything mutable (including which AI capabilities are configured now) is read (§4.0).
@@ -175,7 +187,7 @@ export class TurnService {
 
   /** Pre-admission validation and the admission plan. Nothing is written until `admitTurn` (§4.0). */
   private async plan(body: SubmitTurnBody, requestHash: string): Promise<AdmissionPlan> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     if (body.copyFromTurnId) {
       if (body.mode !== "structural" || body.intent !== "organize") {
         throw new ConversationError("A conversion is always a structural organize turn.", 422, "UNSUPPORTED_COMBINATION");
@@ -276,19 +288,24 @@ export class TurnService {
   // ---------------------------------------------------------------- retry / cancel
 
   async retry(turnId: string, attempt: number): Promise<SubmitResult> {
-    const { turn, replayed } = await this.repo.conversation.retryTurn(turnId, attempt);
+    const { turn, replayed } = await this.conv.retryTurn(turnId, attempt);
     if (replayed) return { turn, replayed: true };
     return { turn: await this.execute(turn), replayed: false };
   }
 
   cancel(turnId: string): Promise<ConversationTurn> {
-    return this.repo.conversation.cancelTurn(turnId);
+    return this.conv.cancelTurn(turnId);
   }
 
   // ---------------------------------------------------------------- run an attempt
 
+  /** Runs the producer for a turn that was already admitted elsewhere (#42 admits a capture turn in its own batch). */
+  run(turn: ConversationTurn): Promise<ConversationTurn> {
+    return this.execute(turn);
+  }
+
   private async execute(turn: ConversationTurn): Promise<ConversationTurn> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     try {
       return await this.produce(turn);
     } catch (err) {
@@ -323,7 +340,7 @@ export class TurnService {
 
   private async produce(turn: ConversationTurn): Promise<ConversationTurn> {
     if (turn.intent === "ask") return this.answerTurn(turn);
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     const sources = await conv.listTurnSources(turn.id);
     if (sources.length === 0) throw new ConversationError("This turn has no readable input.", 422, "NOTHING_READABLE");
     const unsupported = turn.messages.filter((m) => m.kind === "unsupported").length;
@@ -483,7 +500,7 @@ export class TurnService {
    * and validates the answer against what was actually served. No source, proposal or revision is written.
    */
   private async answerTurn(turn: ConversationTurn): Promise<ConversationTurn> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     const question = turn.messages.find((m) => m.role === "user" && m.kind === "text")?.body.trim() ?? "";
     if (!question) throw new ConversationError("This turn has no question.", 422, "NOTHING_READABLE");
     const ai = turn.mode === "ai";

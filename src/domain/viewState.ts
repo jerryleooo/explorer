@@ -14,6 +14,8 @@ export interface DiffViewState {
   ctx?: string;
   domain?: string;
   perspective?: string;
+  /** #61: what the Context panel holds. One value today; it never switches the main view (`view` alone does). Replace-mode. */
+  intent?: "capture";
 }
 
 const PUSH_KEYS = new Set(["view", "compare", "part", "segment"]);
@@ -40,6 +42,7 @@ export function parseViewState(search: string): DiffViewState {
     ctx: params.get("ctx") ?? undefined,
     domain: params.get("domain") ?? undefined,
     perspective: params.get("perspective") ?? undefined,
+    intent: params.get("intent") === "capture" ? "capture" : undefined,
   };
 }
 

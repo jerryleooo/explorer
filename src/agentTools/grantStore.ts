@@ -5,13 +5,17 @@ import {
   AUDIT_PURGE_PER_MINT,
   AUDIT_RETENTION_DAYS,
   BIND_WINDOW_S,
+  CAPTURE_AUDIENCE,
+  CAPTURE_GRANT,
+  CAPTURE_TOOL,
+  isReadTool,
   GRANT_TTL_DEFAULT_S,
   GRANT_TTL_MAX_S,
   LIMIT_DEFAULTS,
   LIMIT_HARD,
   SLOT_LEASE_GRACE_MS,
   TOOL_NAMES,
-  type ToolName,
+  type GrantToolName,
 } from "./catalog";
 import { base64url, canonicalJson, sha256Hex } from "./canonical";
 import { ToolError, type ToolErrorCode } from "./errors";
@@ -53,7 +57,7 @@ export function grantFromRow(r: GrantRow): ToolGrant {
     tokenHash: r.token_hash,
     workspaceId: r.workspace_id,
     principalId: r.principal_id,
-    tools: JSON.parse(r.tools) as ToolName[],
+    tools: JSON.parse(r.tools) as GrantToolName[],
     revision: { seq: r.revision_seq, revisionId: r.revision_id },
     runIssuer: r.run_issuer as ToolGrant["runIssuer"],
     runId: r.run_id,
@@ -93,16 +97,22 @@ export const hashToken = (token: string) => sha256Hex(token);
 export interface MintInput {
   workspaceId: string;
   principalId: string;
-  tools: readonly ToolName[];
+  tools: readonly GrantToolName[];
   /** Defaults to head (resolved here). */
   revision?: RevisionPin;
-  runRef: { issuer: "agentaab" | "local"; runId?: string | null; appSlug?: string | null; agentaabUserHash?: string | null };
+  runRef: { issuer: "agentaab" | "local" | "capture"; runId?: string | null; appSlug?: string | null; agentaabUserHash?: string | null };
   /** `explicit_bind_proof` only: set when `runRef.runId` is absent for an agentaab grant. */
   clientRunId?: string;
   limits?: Partial<GrantLimits>;
   ttlSeconds?: number;
   producingClaimOrigin?: ClaimOrigin;
   turnSourceIds?: readonly string[];
+}
+
+/** Statements that run in the mint's batch, and the condition (on rows they write) under which the grant row is inserted. */
+export interface AtomicMint {
+  before: (grantId: string) => SqlStatement[];
+  guard: (grantId: string) => { sql: string; params: SqlValue[] };
 }
 
 export interface MintedGrant {
@@ -148,11 +158,27 @@ export class GrantStore {
   // ---- mint ---------------------------------------------------------------------------------------------------
 
   async mint(input: MintInput): Promise<MintedGrant> {
+    return (await this.doMint(input))!;
+  }
+
+  /**
+   * #42 §5.3 step 4: mints only when `guard` (an `EXISTS`-style condition on rows written by `before`, in the same atomic
+   * batch) holds, so the plaintext token is delivered at most once. `null` when the guard failed and nothing was inserted.
+   */
+  async mintIf(input: MintInput, atomic: AtomicMint): Promise<MintedGrant | null> {
+    return this.doMint(input, atomic);
+  }
+
+  private async doMint(input: MintInput, atomic?: AtomicMint): Promise<MintedGrant | null> {
     const tools = [...new Set(input.tools)];
-    if (tools.length === 0 || tools.some((t) => !(TOOL_NAMES as readonly string[]).includes(t))) throw new ToolError("INVALID_ARGS", "tools must be a non-empty subset of the catalog");
-    const ttl = input.ttlSeconds ?? GRANT_TTL_DEFAULT_S;
-    if (!Number.isInteger(ttl) || ttl <= 0 || ttl > GRANT_TTL_MAX_S) throw new ToolError("LIMIT_EXCEEDED", `ttlSeconds must be 1..${GRANT_TTL_MAX_S}`);
-    const limits = clampLimits(input.limits);
+    const capture = input.runRef.issuer === "capture";
+    // #42: a capture grant holds exactly `capture_upload`; a read grant never holds it (K4, no widening in either direction).
+    const catalog: readonly string[] = capture ? [CAPTURE_TOOL] : TOOL_NAMES;
+    if (tools.length === 0 || tools.some((t) => !catalog.includes(t))) throw new ToolError("INVALID_ARGS", "tools must be a non-empty subset of the catalog");
+    const ttlMax = capture ? CAPTURE_GRANT.ttlMaxS : GRANT_TTL_MAX_S;
+    const ttl = input.ttlSeconds ?? (capture ? CAPTURE_GRANT.ttlDefaultS : GRANT_TTL_DEFAULT_S);
+    if (!Number.isInteger(ttl) || ttl <= 0 || ttl > ttlMax) throw new ToolError("LIMIT_EXCEEDED", `ttlSeconds must be 1..${ttlMax}`);
+    const limits = capture ? captureLimits(input.limits?.maxCalls) : clampLimits(input.limits);
     const turnSourceIds = [...new Set(input.turnSourceIds ?? [])];
     if (turnSourceIds.length > 20) throw new ToolError("LIMIT_EXCEEDED", "turnSourceIds is capped at 20");
     const issuer = input.runRef.issuer;
@@ -165,7 +191,7 @@ export class GrantStore {
     let deadline: string | null = null;
     const nowDate = this.now();
     const now = nowDate.toISOString();
-    if (issuer === "local") {
+    if (issuer === "local" || issuer === "capture") {
       if (input.runRef.runId || input.runRef.appSlug || input.runRef.agentaabUserHash || input.clientRunId) throw new ToolError("INVALID_ARGS", "a local grant has no run binding");
     } else {
       appSlug = input.runRef.appSlug ?? null;
@@ -181,7 +207,8 @@ export class GrantStore {
         deadline = new Date(nowDate.getTime() + BIND_WINDOW_S * 1000).toISOString();
       }
     }
-    const revision = await this.resolveRevision(input.workspaceId, input.revision);
+    // A capture grant reads nothing: the pin is the head when there is one and is otherwise ignored.
+    const revision = capture ? await this.captureRevision(input.workspaceId) : await this.resolveRevision(input.workspaceId, input.revision);
     if (turnSourceIds.length) {
       const found = await this.db.all<{ id: string }>(`SELECT id FROM sources WHERE workspace_id = ? AND id IN (${turnSourceIds.map(() => "?").join(", ")})`, [input.workspaceId, ...turnSourceIds]);
       if (found.length !== turnSourceIds.length) throw new ToolError("INVALID_ARGS", "a turn source is not in this workspace");
@@ -204,8 +231,8 @@ export class GrantStore {
       proofHash,
       deadline,
       runId ? now : null,
-      AUDIENCE,
-      issuer === "local" ? "ai" : (input.producingClaimOrigin ?? "ai"),
+      capture ? CAPTURE_AUDIENCE : AUDIENCE,
+      issuer === "local" || capture ? "ai" : (input.producingClaimOrigin ?? "ai"),
       JSON.stringify(turnSourceIds),
       limits.maxCalls,
       limits.maxResponseBytesTotal,
@@ -214,20 +241,28 @@ export class GrantStore {
       now,
       new Date(nowDate.getTime() + ttl * 1000).toISOString(),
     ];
+    const guard = atomic?.guard(id);
     const cutoff = new Date(nowDate.getTime() - AUDIT_RETENTION_DAYS * 86_400_000).toISOString();
     await this.db.batch([
       // Retention: at most 500 rows per mint, no cron (§8).
       { sql: `DELETE FROM agent_tool_audit WHERE id IN (SELECT id FROM agent_tool_audit WHERE created_at < ? LIMIT ${AUDIT_PURGE_PER_MINT})`, params: [cutoff] },
+      ...(atomic?.before(id) ?? []),
       {
         sql: `INSERT INTO agent_tool_grants (id, token_hash, workspace_id, principal_id, tools, revision_seq, revision_id, run_issuer, run_id, app_slug,
                 agentaab_user_hash, client_run_id, bind_proof_hash, bind_deadline_at, bound_at, audience, producing_claim_origin, turn_source_ids,
                 max_calls, max_response_bytes, max_call_ms, max_parallel_calls, created_at, expires_at)
-              VALUES (${row.map(() => "?").join(", ")})`,
-        params: row,
+              ${guard ? `SELECT ${row.map(() => "?").join(", ")} WHERE ${guard.sql}` : `VALUES (${row.map(() => "?").join(", ")})`}`,
+        params: guard ? [...row, ...guard.params] : row,
       },
     ]);
-    const grant = (await this.getById(id))!;
+    const grant = await this.getById(id);
+    if (!grant) return null;
     return { token, grant, scopeDigest: await scopeDigest(grant.workspaceId, grant.principalId), ...(bindSecret ? { bindSecret } : {}) };
+  }
+
+  private async captureRevision(workspaceId: string): Promise<RevisionPin> {
+    const row = await this.db.first<{ seq: number; id: string }>(`SELECT seq, id FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`, [workspaceId]);
+    return row ? { seq: row.seq, revisionId: row.id } : { seq: 0, revisionId: "none" };
   }
 
   private async resolveRevision(workspaceId: string, pin: RevisionPin | undefined): Promise<RevisionPin> {
@@ -271,7 +306,7 @@ export class GrantStore {
       audience: AUDIENCE,
       resource_scope_digest: await scopeDigest(grant.workspaceId, grant.principalId),
       revision: { seq: grant.revision.seq, revisionId: grant.revision.revisionId },
-      allowed_tool_ids: grant.tools,
+      allowed_tool_ids: grant.tools.filter(isReadTool),
       expires_at: grant.expiresAt,
     };
   }
@@ -298,6 +333,11 @@ export class GrantStore {
     else if (cur.bindDeadlineAt !== null && cur.bindDeadlineAt <= now) code = "GRANT_BINDING_EXPIRED";
     else code = "GRANT_BINDING_PROOF_INVALID";
     throw new ToolError(code);
+  }
+
+  /** Gives back one admitted call that turned out to be a replay (#42 §5.1.1). Never below zero. */
+  async refund(grantId: string): Promise<void> {
+    await this.db.batch([{ sql: `UPDATE agent_tool_grants SET calls_used = calls_used - 1 WHERE id = ? AND calls_used > 0`, params: [grantId] }]);
   }
 
   /** Idempotent. */
@@ -420,6 +460,14 @@ function auditRow(grant: ToolGrant, call: CallIdentity, status: string, now: str
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, 0, ?, ?)`,
     params: [call.callId, grant.id, grant.workspaceId, call.runId, call.toolCallId, call.caller.kind, call.caller.principalId, call.transport, call.tool, call.argsDigest, grant.revision.seq, status, now, now],
   };
+}
+
+/** #42 §5.1.1: uploads are the budget; a receipt is tiny; one upload at a time. */
+export function captureLimits(maxCalls?: number): GrantLimits {
+  const n = maxCalls ?? CAPTURE_GRANT.maxCallsDefault;
+  if (!Number.isInteger(n) || n <= 0) throw new ToolError("INVALID_ARGS", "maxCalls must be a positive integer");
+  const calls = Math.min(n, CAPTURE_GRANT.maxCallsHard);
+  return { maxCalls: calls, maxResponseBytesTotal: CAPTURE_GRANT.responseBytesPerCall * calls, maxCallMs: CAPTURE_GRANT.maxCallMs, maxParallelCalls: 1 };
 }
 
 export function clampLimits(input: Partial<GrantLimits> | undefined): GrantLimits {

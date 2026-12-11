@@ -20,3 +20,29 @@ describe("AC7: view state round trip", () => {
     for (const key of ["layer", "mode", "lens", "sel", "change", "op", "ctx", "domain"] as const) expect(historyMode(key)).toBe("replace");
   });
 });
+
+describe("#61: intent key", () => {
+  it("round-trips and is replace-mode", () => {
+    const query = "?intent=capture";
+    expect(parseViewState(query).intent).toBe("capture");
+    expect(serializeViewState(parseViewState(query))).toBe(query);
+    expect(historyMode("intent")).toBe("replace");
+  });
+
+  it("ignores unknown values", () => {
+    expect(parseViewState("?intent=review").intent).toBeUndefined();
+    expect(parseViewState("?intent=").intent).toBeUndefined();
+  });
+
+  it("never switches the main view: view decides it, intent only names the panel content", () => {
+    const both = parseViewState("?view=diff&compare=input:p1&intent=capture&sel=node:h");
+    expect(both).toMatchObject({ view: "diff", intent: "capture", compare: "input:p1", sel: "node:h" });
+    expect(serializeViewState(both)).toBe("?view=diff&compare=input%3Ap1&sel=node%3Ah&intent=capture");
+    expect(parseViewState("?intent=capture").view).toBe("map");
+  });
+
+  it("removing the intent leaves every other key alone", () => {
+    const next = { ...parseViewState("?view=diff&compare=last_seen&intent=capture"), intent: undefined };
+    expect(serializeViewState(next)).toBe("?view=diff&compare=last_seen");
+  });
+});
