@@ -5,6 +5,7 @@ import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
 import { HomePage } from "./pages/HomePage";
+import { DataPage } from "./interchange/DataPage";
 import { ClaimAtRevisionPage } from "./pages/ClaimAtRevisionPage";
 import { SourcePage } from "./pages/SourcePage";
 import { StoreProvider, useStore } from "./store";
@@ -27,9 +28,9 @@ export function App() {
             <SearchBox />
             <div className="topbar-right">
               <SessionControl />
-              <a className="btn ghost" href="/api/export" download>
-                Export JSON
-              </a>
+              <Link className="btn ghost" to="/data">
+                Import / Export
+              </Link>
             </div>
           </header>
           <DemoBanner />
@@ -37,6 +38,7 @@ export function App() {
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/list" element={<ListPage />} />
+            <Route path="/data" element={<DataPage />} />
             <Route path="/map" element={<GraphPage />} />
             <Route path="/map/:domain" element={<GraphPage />} />
             <Route path="/graph/:nodeId" element={<GraphPage />} />
