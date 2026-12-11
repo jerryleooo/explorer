@@ -32,7 +32,7 @@ const SHAPES: Array<[kind: string, re: RegExp]> = [
  * secrets but `API_KEY`, `aws_secret_access_key`, `clientSecret` and `db_password` are. A quoted name (`"api_key": "…"`, as in
  * JSON pasted into a field) counts too.
  */
-const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,60})["'`]?\s*[:=]\s*["'`]?([A-Za-z0-9+/_\-=.~!@#$%^&*]{12,})/g;
+const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,60})["'`]?\s*[:=]\s*(["'`]?)([A-Za-z0-9+/_\-=.~!@#$%^&*]{12,})/g;
 const SECRET_WORDS = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "passphrase"]);
 const PASSWORD_WORDS = new Set(["password", "passwd", "pwd", "passphrase"]);
 const KEY_QUALIFIERS = new Set(["api", "access", "secret", "private", "auth", "signing", "encryption", "master", "license", "ssh", "bearer", "session", "client", "service"]);
@@ -75,7 +75,10 @@ export function scanText(raw: string): string[] {
     const nameKind = nameIsSecret(m[1]!);
     if (!nameKind) continue;
     // A value ends where a sentence or a query string does: drop trailing punctuation and a following `&name=`.
-    const value = m[2]!.replace(/&[A-Za-z_][A-Za-z0-9_.-]*=.*$/s, "").replace(/[.,;:!?)\]]+$/, "");
+    // A value inside matching quotes is taken literally; only a bare value is cut at a sentence or query boundary.
+    const quote = m[2]!;
+    const quoted = quote !== "" && input[m.index + m[0].length] === quote;
+    const value = quoted ? m[3]! : m[3]!.replace(/&[A-Za-z_][A-Za-z0-9_.-]*=.*$/s, "").replace(/[.,;:!?)\]]+$/, "");
     if (/^(?:x{4,}|\*{4,}|\.{3,}|<.*>|your[_-]|example|changeme|placeholder|redacted|null|none|true|false)/i.test(value)) continue;
     // A field that says "password" is taken at its word; for token/key/secret a lowercase word with digits (`refactor2024plan`)
     // is prose, so there the value must look random: mixed case, a symbol, or long hex.

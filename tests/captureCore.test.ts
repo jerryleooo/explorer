@@ -375,6 +375,14 @@ describe("secret scanner shapes and names (#42 review P2)", () => {
   });
 });
 
+describe("secret scanner review round 3 (#83)", () => {
+  it("takes a quoted value literally, boundaries apply only to bare values", () => {
+    expect(scanText(JSON.stringify({ api_key: "Zq9Xv8Lm4Pw7Rt1Ys6k!" }))).toContain("secret-assignment");
+    expect(scanText(JSON.stringify({ api_key: "Zq9Xv8Lm4Pw7&mode=demo1" }))).toContain("secret-assignment");
+    expect(scanText("token: refactor2024plan. Next")).toEqual([]);
+  });
+});
+
 describe("secret scanner review round 2 (#83)", () => {
   it("takes a password field at its word, even single-case", () => {
     expect(scanText("password: correcthorse2024battery")).toContain("secret-assignment");
