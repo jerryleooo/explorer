@@ -204,13 +204,18 @@ additionally refuses ID collisions and non-empty workspaces. When structural che
 the result reports `level: "structural"` with the unrun checks in `deferred`; restore only writes an archive that is
 valid at level `full` with nothing deferred (`422 ARCHIVE_NOT_FULLY_VALIDATED` otherwise).
 
-### Reviewed import (Snapshot and Patch)
+### Reviewed import (Snapshot, Patch, archive head, legacy v1)
 
 ```
-POST /api/interchange/imports   (body: the artifact; Idempotency-Key; ?layout=keep|ignore; ?rebaseToCurrentHead=1)
+POST /api/interchange/imports   (body: the artifact, or an .egf.zip with Content-Type: application/zip; Idempotency-Key; ?layout=keep|ignore; ?rebaseToCurrentHead=1)
+POST /api/interchange/validate?preview=1   (same bodies; dry run, writes nothing)
 GET  /api/interchange/imports/<jobId>
-pnpm egf import <snapshot|patch file> --db <migrated sqlite file> [--ignore-layout] [--rebase-to-current-head]
+pnpm egf import <snapshot|patch|legacy v1 file | archive .egf.zip or directory> --db <migrated sqlite file> [--ignore-layout] [--rebase-to-current-head] [--dry-run]
 ```
+
+- **Archive:** only the accepted head is compiled, as a Snapshot (the archive is fully validated first). Its history, drafts and review log are not merged (loss report `history_not_merged`, `drafts_not_merged`). A restore of an archive into an empty workspace is a different operation (see Restore).
+- **Legacy `GraphExport v1`:** read as a Snapshot without a revision and compiled two-way (`legacy_v1_no_revision_history`). IDs are taken as local IDs, so re-importing an old export of the same workspace gives `no_change`. The job records `artifact_kind = legacy_v1`.
+- **Preview:** `validate?preview=1` runs the same validation and compile as an import and returns `preview: { level: "compiled", operations: { <kind>: n }, newSources, rebasedFromUnknownBase, base }` plus diagnostics and the loss report. It writes nothing (no job, proposal, source, baseline or namespace); a workspace with no revision history yet gets `previewNote` instead of a preview. The exact per-entity diff is the created proposal's own diff.
 
 Import creates exactly one draft proposal (`input_kind = interchange`) and accepts nothing; review it at `/proposals/<id>`. Importing the same file again is `ALREADY_PENDING` while the first proposal is open and `no_change` once accepted. A creating op that points at a node removed since the patch's base is refused as a whole (`422 REFERENCE_REMOVED_SINCE_BASE`). Archive-head and legacy v1 import are not available yet.
 

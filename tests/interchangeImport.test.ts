@@ -285,3 +285,97 @@ describe("import hardening", () => {
     expect((await h.json(await h.call("/interchange/capabilities"))).body.import).toMatchObject({ kinds: ["snapshot", "patch"], explicitBase: true });
   });
 });
+
+describe("reviewed import of an archive's head and of a legacy v1 export (#16 §4.7, §7.4)", () => {
+  const zipImport = (h: ReturnType<typeof harness>, bytes: Uint8Array, query = "", key?: string, path = "/interchange/imports") =>
+    h.call(`${path}${query}`, { method: "POST", headers: { "content-type": "application/zip", ...(key ? { "Idempotency-Key": key } : {}) }, body: bytes }).then(h.json);
+  const archiveOf = async (h: ReturnType<typeof harness>) => new Uint8Array(await (await h.call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
+
+  it("imports only the accepted head of a foreign archive as a reviewed proposal and is idempotent on re-import", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const zip = await archiveOf(source);
+    const target = harness();
+    await seedGraphA(target.repo);
+    const before = target.accepted();
+
+    const first = await zipImport(target, zip, "", "arc-1");
+    expect(first.status).toBe(201);
+    expect(first.body.job).toMatchObject({ status: "proposal_created", artifactKind: "archive" });
+    expect(first.body.proposal.inputKind).toBe("interchange");
+    expect(first.body.counts.operations).toBeGreaterThan(5);
+    expect(first.body.lossReport.map((l: any) => l.code)).toEqual(expect.arrayContaining(["history_not_merged", "drafts_not_merged"]));
+    expect(target.accepted()).toBe(before);
+    expect(target.count("interchange_jobs")).toBe(1);
+    const job = target.shim.sqlite.prepare(`SELECT artifact_kind FROM interchange_jobs`).get() as { artifact_kind: string };
+    expect(job.artifact_kind).toBe("archive");
+
+    const replay = await zipImport(target, zip, "", "arc-1");
+    expect(replay.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(replay.body.proposal.id).toBe(first.body.proposal.id);
+    expect(target.count("interchange_jobs")).toBe(1);
+    // A second keyless import while the first is under review adds no duplicate drafts.
+    const drafts = target.draftNodes();
+    const again = await zipImport(target, zip, "", "arc-2");
+    expect(again.body.counts.operations).toBe(0);
+    expect(target.draftNodes()).toBe(drafts);
+  });
+
+  it("rejects a tampered archive with the archive diagnostics and writes nothing", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const zip = await archiveOf(source);
+    const target = harness();
+    await seedGraphA(target.repo);
+    const bad = zip.slice();
+    bad[bad.length - 40] = (bad[bad.length - 40] ?? 0) ^ 0xff;
+    const res = await zipImport(target, bad);
+    expect([413, 422]).toContain(res.status);
+    expect(target.count("interchange_jobs")).toBe(0);
+    expect(target.draftNodes()).toBe(0);
+  });
+
+  it("imports a legacy GraphExport v1 as a two-way compile and reports the missing history", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const legacy = await (await source.call("/export")).text();
+    expect(JSON.parse(legacy).version).toBe(1);
+    const target = harness();
+    await seedGraphA(target.repo);
+    const before = target.accepted();
+    const res = await target.importText(legacy, "", "leg-1");
+    expect(res.status).toBe(201);
+    expect(res.body.job.artifactKind).toBe("legacy_v1");
+    expect(res.body.lossReport.map((l: any) => l.code)).toContain("legacy_v1_no_revision_history");
+    expect(res.body.counts.operations).toBeGreaterThan(5);
+    expect(target.accepted()).toBe(before);
+    const job = target.shim.sqlite.prepare(`SELECT artifact_kind, format_version FROM interchange_jobs`).get() as { artifact_kind: string; format_version: string };
+    expect(job).toEqual({ artifact_kind: "legacy_v1", format_version: "legacy-1" });
+    // Importing the same export into the workspace that produced it changes nothing.
+    const own = await source.importText(legacy);
+    expect(own.status).toBe(201);
+    expect(own.body.job.status).toBe("no_change");
+  });
+
+  it("previews without writing anything: valid, counts and compiled operations, and the same errors an import would give", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const text = await source.snapshot();
+    const zip = await archiveOf(source);
+    const target = harness();
+    await seedGraphA(target.repo);
+    const everything = () => ["interchange_jobs", "proposals", "sources", "nodes", "graph_revisions", "workspaces"].map((t) => target.table(t)).join("|");
+    const before = everything();
+
+    const json = await target.call("/interchange/validate?preview=1", { method: "POST", headers: { "content-type": "application/json" }, body: text }).then(target.json);
+    expect(json.status).toBe(200);
+    expect(json.body).toMatchObject({ valid: true, kind: "snapshot", preview: { level: "compiled" } });
+    expect(json.body.preview.operations.add_node).toBeGreaterThan(0);
+    const archive = await zipImport(target, zip, "?preview=1", undefined, "/interchange/validate");
+    expect(archive.body).toMatchObject({ valid: true, kind: "archive" });
+    expect(archive.body.preview.operations.add_node).toBeGreaterThan(0);
+    const bad = await target.call("/interchange/validate?preview=1", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then(target.json);
+    expect(bad.body.valid).toBe(false);
+    expect(everything()).toBe(before);
+  });
+});
