@@ -187,6 +187,28 @@ describe("reviewed import of a Patch", () => {
     expect(h.accepted()).toBe(before);
   });
 
+  it("two different patches that both use $n1 each get their own node; re-importing the same file is still deduplicated", async () => {
+    const h = harness();
+    await seedGraphA(h.repo);
+    const l = await lineage(h);
+    const mk = (title: string) =>
+      seal({ ...envelope, kind: "patch", namespace: l.namespace, base: { namespace: l.namespace, revisionId: l.revisionId, seq: l.seq }, sources: [], generatedAt: "2026-01-01T00:00:00.000Z", operations: [addNode("op1", "$n1", title)] });
+    const a = await mk("First patch node");
+    const b = await mk("Second, different node");
+    const ra = await h.importText(a);
+    expect(ra.status).toBe(201);
+    expect(ra.body.counts.operations).toBe(1);
+    const rb = await h.importText(b);
+    expect(rb.status).toBe(201);
+    expect(rb.body.counts.operations).toBe(1);
+    expect(rb.body.proposal.status).toBe("open");
+    expect(h.draftNodes()).toBe(2);
+    // The same file again is still recognised as already pending.
+    const again = await h.importText(a);
+    expect(again.body.counts.operations).toBe(0);
+    expect(h.draftNodes()).toBe(2);
+  });
+
   it("rejects, before any write, a creating op that points at a node removed since the base", async () => {
     const h = harness();
     const seed = await seedGraphA(h.repo);

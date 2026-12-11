@@ -471,9 +471,6 @@ export async function compilePatch(patch: PatchArtifact, ctx: CompileContext): P
   const rebase = !known && ctx.options.rebaseToCurrentHead;
   if (known) result.base = patch.base.seq;
   if (rebase) result.rebasedFromUnknownBase = true;
-  if (!known && ctx.options.rebaseToCurrentHead === false) {
-    // Reported per op below.
-  }
 
   // Which refs name something outside the patch?
   const isTemp = (ref: string) => ref.startsWith("$");
@@ -541,7 +538,7 @@ export async function compilePatch(patch: PatchArtifact, ctx: CompileContext): P
 
     switch (op.kind) {
       case "add_node": {
-        const externalId = op.nodeId.slice(1);
+        const externalId = `${ctx.artifactDigest}:${op.nodeId.slice(1)}`; // temp IDs are only meaningful inside one patch
         const accepted = c.externalAccepted("node", externalId);
         if (accepted) {
           tempToLocal.set(op.nodeId, accepted);
@@ -577,7 +574,7 @@ export async function compilePatch(patch: PatchArtifact, ctx: CompileContext): P
         return;
       }
       case "add_edge": {
-        const externalId = op.edgeId.slice(1);
+        const externalId = `${ctx.artifactDigest}:${op.edgeId.slice(1)}`;
         const accepted = c.externalAccepted("edge", externalId);
         if (accepted) {
           tempToLocal.set(op.edgeId, accepted);
