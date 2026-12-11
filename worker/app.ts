@@ -349,9 +349,11 @@ app.post("/interchange/imports", async (c) => {
     const zip = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
     const read = readZip(zip, API_LIMITS);
     if (!read.files) throw new ImportRejectedError(read.diagnostics, read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 422);
+    const rebaseParam = c.req.query("rebaseToCurrentHead");
+    if (rebaseParam !== undefined && rebaseParam !== "0" && rebaseParam !== "1") throw new ValidationError("rebaseToCurrentHead must be 0 or 1");
     const archived = await importArtifact(
       { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
-      { archive: read.files, idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined },
+      { archive: read.files, idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebaseParam === "1" },
     );
     return creationResponse(c, archived);
   }
