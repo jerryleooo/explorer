@@ -1,4 +1,5 @@
 import { LimitExceededError } from "../src/interchange/errors";
+import { ImportRejectedError, importArtifact } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
@@ -181,6 +182,7 @@ app.use(async (c, next) => {
 
 const onError = (err: Error, c: Context<AppEnv>) => {
   if (err instanceof ToolError) return errorResponse(c, err);
+  if (err instanceof ImportRejectedError) return c.json({ error: err.message, code: err.diagnostics.find((d) => d.severity === "error")?.code ?? "SCHEMA_INVALID", errors: err.diagnostics.slice(0, API_LIMITS.diagnostics) }, err.status);
   if (err instanceof LimitExceededError) return c.json({ error: err.message, code: err.code, limit: err.limit, max: err.max }, 413);
   if (err instanceof RetrievalError) return c.json({ error: err.code, code: err.code, ...err.details }, err.status as 400);
   if (err instanceof ConversationError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, err.status);
@@ -239,8 +241,9 @@ app.get("/interchange/capabilities", (c) =>
   c.json({
     formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch", "archive-manifest"], features: [...SUPPORTED_FEATURES] }],
     // Archives: export, full validation (structure, history replay, proposals, summaries) and restore into an empty workspace.
-    // Reviewed import is not available yet.
+    // Reviewed import (Snapshot and Patch) creates a draft proposal for review; Archive-head and legacy v1 import are not available yet.
     archive: { encodings: ["zip"], export: true, validation: "full", restore: true, restoreConfirmation: RESTORE_CONFIRMATION },
+    import: { kinds: ["snapshot", "patch"], options: { layout: ["keep", "ignore"], rebaseToCurrentHead: true }, explicitBase: true },
     legacy: [{ version: 1 }],
     limits: API_LIMITS,
   }),
@@ -315,6 +318,50 @@ app.post("/interchange/restores", async (c) => {
     { files: read.files, confirm: c.req.query("confirm"), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") },
   );
   return c.json(result, result.replayed ? 200 : 201);
+});
+
+/**
+ * Reviewed import (spec §7.1): the artifact (a Snapshot or Patch) is the request body, or `{ artifact, idempotencyKey, options }`.
+ * It creates ONE draft proposal through #6 and writes no accepted row, revision or cursor; the review is a separate step.
+ * `?layout=keep|ignore`, `?rebaseToCurrentHead=1` and `Idempotency-Key` travel beside a bare artifact.
+ */
+app.post("/interchange/imports", async (c) => {
+  const bytes = await readCapped(c.req.raw, API_LIMITS.documentBytes);
+  let body: string | Uint8Array = bytes;
+  let key = c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined;
+  let layout = c.req.query("layout");
+  let rebase = c.req.query("rebaseToCurrentHead");
+  const head = new TextDecoder().decode(bytes.subarray(0, 4096));
+  if (/^\s*\{/.test(head) && !/"format"\s*:/.test(head) && /"artifact"\s*:/.test(head)) {
+    let wrapper: unknown;
+    try {
+      wrapper = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      throw new ValidationError("the request is not valid JSON");
+    }
+    const w = wrapper as { artifact?: unknown; idempotencyKey?: unknown; options?: { layout?: unknown; rebaseToCurrentHead?: unknown } };
+    if (typeof w !== "object" || w === null || w.artifact === undefined) throw new ValidationError("artifact is required");
+    body = JSON.stringify(w.artifact);
+    if (typeof w.idempotencyKey === "string") key = w.idempotencyKey;
+    if (w.options?.layout !== undefined) layout = String(w.options.layout);
+    if (w.options?.rebaseToCurrentHead !== undefined) rebase = w.options.rebaseToCurrentHead === true ? "1" : "0";
+  }
+  if (layout !== undefined && layout !== "keep" && layout !== "ignore") throw new ValidationError("layout must be keep or ignore");
+  if (rebase !== undefined && rebase !== "0" && rebase !== "1") throw new ValidationError("rebaseToCurrentHead must be 0 or 1");
+  const result = await importArtifact(
+    { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
+    { body, idempotencyKey: key, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" },
+  );
+  return creationResponse(c, result);
+});
+
+app.get("/interchange/imports/:id", async (c) => {
+  const job = await c.var.db.first<{ id: string; status: string; proposal_id: string | null; artifact_kind: string; artifact_digest: string; created_at: string; report: string }>(
+    `SELECT id, status, proposal_id, artifact_kind, artifact_digest, created_at, report FROM interchange_jobs WHERE id = ? AND workspace_id = ? AND kind = 'import'`,
+    [c.req.param("id"), c.var.access.workspaceId],
+  );
+  if (!job) throw new NotFoundError("no such import");
+  return c.json({ jobId: job.id, status: job.status, proposalId: job.proposal_id, artifactKind: job.artifact_kind, artifactDigest: job.artifact_digest, createdAt: job.created_at, report: JSON.parse(job.report) });
 });
 
 /** The lineage of this workspace: where it came from when a restore wrote it (nothing is minted by reading). */

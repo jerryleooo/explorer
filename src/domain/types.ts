@@ -88,6 +88,15 @@ export interface Provenance {
   model?: string;
   traceId?: string;
   sessionId?: string;
+  /** Where this entity came from in another lineage (#16 §7.3); makes a re-import resolve to the same local entity. */
+  interchange?: InterchangeRef;
+}
+
+export interface InterchangeRef {
+  namespace: string;
+  externalId: string;
+  artifactDigest: string;
+  jobId: string;
 }
 
 /** Shared by nodes, edges and frontiers: authorship, approval and provenance stay separable. */
@@ -153,6 +162,8 @@ export interface Graph {
 }
 
 export const SOURCE_KINDS = ["markdown", "text", "conversation"] as const;
+/** What a stored source row may hold: the kinds above plus the synthetic source a reviewed import records for itself (#16 §7.1). Requests never carry it. */
+export const STORED_SOURCE_KINDS = [...SOURCE_KINDS, "interchange"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 export interface Source {
@@ -239,7 +250,7 @@ export interface MergeCandidate {
 }
 
 export type ProposalStatus = "open" | "accepted" | "discarded" | "no_change" | "superseded";
-export type ProposalInputKind = "import" | "explore_next" | "patch" | "conversation";
+export type ProposalInputKind = "import" | "explore_next" | "patch" | "conversation" | "interchange";
 
 export interface Proposal {
   id: string;

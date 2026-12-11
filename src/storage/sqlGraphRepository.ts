@@ -108,6 +108,7 @@ import {
   type SourceMetadataSnapshot,
   type SourcePatch,
   type SourcePatchResult,
+  type InterchangeRef,
 } from "../domain/types";
 import { sanitizeClaimAttribution } from "../import/extraction";
 import { deriveFromSourceOrigin, isQuotedLine } from "../import/heuristicExtractor";
@@ -289,6 +290,10 @@ export interface ProposalDraft {
    * base, and `previewContext` carries what the review reads at the head, exactly as a proposal that waited there would.
    */
   baseSeq?: number;
+  /** Rows of sources created by this very batch (a reviewed import's own sources); ops may reference them. */
+  extraSources?: Array<{ id: string; insert: SqlStatement; lineStmts: SqlStatement[] }>;
+  /** Statements committed with the proposal, after its rows and before the receipt (the interchange job row). */
+  withProposal?: (created: PatchProposalResult) => SqlStatement[];
   previewContext?: { graph: Graph; anchors: NodeSourceAnchor[]; changes: GraphRevisionChange[] };
   ts: string;
   source: ProposalSource;
@@ -2019,7 +2024,43 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   async createPatchProposal(input: NewPatchProposal): Promise<PatchProposalResult & { replayed?: boolean }> {
-    return this.withCreationKey(input.idempotencyKey, creationRequest(input), async (receipt) => {
+    return this.withCreationKey(input.idempotencyKey, creationRequest(input), (receipt) => this.createPatchProposalCore(input, receipt));
+  }
+
+  /** A source row that is always new: a reviewed import never reuses a source by content hash alone (#16 §7.1). */
+  async newSourceRow(
+    spec: { id?: string; kind: string; origin: Source["origin"]; name: string; content: string; contentHash?: string; author?: string | null; publisher?: string | null; originalUrl?: string | null; publishedAt?: string | null; createdAt?: string },
+    ts: string,
+  ): Promise<{ id: string; insert: SqlStatement; lineStmts: SqlStatement[]; contentHash: string }> {
+    const id = spec.id ?? this.newId();
+    const contentHash = spec.contentHash ?? (await hashSourceContent(spec.content));
+    return {
+      id,
+      contentHash,
+      lineStmts: (await this.hasSearchIndexSchema()) ? indexSourceLines(this.ws, id, spec.content) : [],
+      insert: {
+        sql: `INSERT INTO sources (id, workspace_id, kind, origin, name, content, content_hash, author, publisher, original_url, published_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [id, this.ws, spec.kind, normalizeSourceOrigin(spec.origin), spec.name, spec.content, contentHash, spec.author ?? null, spec.publisher ?? null, spec.originalUrl ?? null, spec.publishedAt ?? null, spec.createdAt ?? ts],
+      },
+    };
+  }
+
+  /**
+   * The creation path itself, callable inside a caller's own `withCreationKey` (the reviewed import hashes its artifact and options,
+   * not the ops it minted IDs for). `extras` adds what that import writes in the same batch: its own source rows, the proposal's
+   * fixed source and the job row, so that all of it commits or none of it does.
+   */
+  async createPatchProposalCore(
+    input: NewPatchProposal,
+    receipt: CreationReceipt | undefined,
+    extras: {
+      source?: ProposalSource;
+      extraSources?: ProposalDraft["extraSources"];
+      withProposal?: ProposalDraft["withProposal"];
+      receiptBody?: ProposalDraft["receiptBody"];
+    } = {},
+  ): Promise<PatchProposalResult> {
+    {
       if (input.base !== undefined) {
         // A base this workspace cannot have is refused before the lazy baseline/last_seen rows are written (zero-write).
         const latest = await this.db.first<{ seq: number }>(`SELECT seq FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`, [this.ws]);
@@ -2056,7 +2097,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       const baseGraph = graph;
 
       let source: ProposalSource;
-      if (input.sourceId) {
+      if (extras.source) {
+        source = extras.source;
+      } else if (input.sourceId) {
         const existing = await this.getSource(input.sourceId);
         source = { id: existing.id, name: existing.name, origin: existing.origin, insert: null };
       } else {
@@ -2084,14 +2127,16 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           mergeCandidates: input.mergeCandidates ?? [],
           producingClaimOrigin: input.producingClaimOrigin,
           producingSpeaker: input.producingSpeaker,
+          ...(extras.extraSources ? { extraSources: extras.extraSources } : {}),
+          ...(extras.withProposal ? { withProposal: extras.withProposal } : {}),
           receipt,
-          receiptBody: (result) => result,
+          receiptBody: extras.receiptBody ?? ((result) => result),
         });
       } catch (err) {
         if (isForeignKeyError(err) && input.base !== undefined && input.base < head.seq) return this.explainForeignKeyRace(input, baseGraph, baseSeq);
         throw err;
       }
-    });
+    }
   }
 
   /**
@@ -2116,7 +2161,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     const guardId = draft.expectedHeadSeq !== undefined ? this.newId() : null;
     if (guardId !== null) statements.push(headGuard(this.ws, guardId, draft.expectedHeadSeq!));
     if (draft.source.insert) statements.push(draft.source.insert, ...(draft.source.lineStmts ?? []));
+    for (const extra of draft.extraSources ?? []) statements.push(extra.insert, ...extra.lineStmts);
     statements.push(header, ...rows);
+    if (draft.withProposal) statements.push(...draft.withProposal(created));
     if (draft.receipt) {
       statements.push(this.creationReceipt(draft.receipt, created.proposal.id, draft.receiptBody?.(created) ?? created));
     }
@@ -2147,7 +2194,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     const session = await this.getActiveSession();
     const acceptedNodes = new Map(acceptedGraph.nodes.map((n) => [n.id, n]));
     const existingSources = await this.db.all<{ id: string }>(`SELECT id FROM sources WHERE workspace_id = ?`, [this.ws]);
-    const validSourceIds = new Set([...existingSources.map((s) => s.id), sourceId]);
+    const validSourceIds = new Set([...existingSources.map((s) => s.id), sourceId, ...(draft.extraSources ?? []).map((x) => x.id)]);
     const proposalId = draft.proposalId ?? this.newId();
     const retainedNodes = new Set(turn?.supersedes?.retainedNodeIds ?? []);
     const retainedEdges = new Set(turn?.supersedes?.retainedEdgeIds ?? []);
@@ -4367,6 +4414,35 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     const row = await this.db.first<SourceRow>(`SELECT * FROM sources WHERE workspace_id = ? AND id = ?`, [this.ws, id]);
     if (!row) throw new NotFoundError(`source ${id} not found`);
     return toSource(row);
+  }
+
+  /** The id of this workspace's accepted revision at `seq`, or null when there is none (never creates a baseline). */
+  async revisionIdAt(seq: number): Promise<string | null> {
+    const row = await this.db.first<{ id: string }>(`SELECT id FROM graph_revisions WHERE workspace_id = ? AND seq = ?`, [this.ws, seq]);
+    return row?.id ?? null;
+  }
+
+  /** Draft nodes and edges of every open proposal, with the interchange identity they carry (#16 §7.3 pending duplicates). */
+  async listOpenDrafts(): Promise<Array<{ type: "node" | "edge"; id: string; proposalId: string; interchange: InterchangeRef | null }>> {
+    const out: Array<{ type: "node" | "edge"; id: string; proposalId: string; interchange: InterchangeRef | null }> = [];
+    for (const [type, table] of [["node", "nodes"], ["edge", "edges"]] as const) {
+      const rows = await this.db.all<{ id: string; proposal_id: string; provenance: string | null }>(
+        `SELECT t.id, t.proposal_id, t.provenance FROM ${table} t JOIN proposals p ON p.id = t.proposal_id WHERE t.workspace_id = ? AND p.status = 'open'`,
+        [this.ws],
+      );
+      for (const row of rows) {
+        let interchange: InterchangeRef | null = null;
+        if (row.provenance?.includes('"interchange"')) {
+          try {
+            interchange = (JSON.parse(row.provenance) as { interchange?: InterchangeRef }).interchange ?? null;
+          } catch {
+            interchange = null;
+          }
+        }
+        out.push({ type, id: row.id, proposalId: row.proposal_id, interchange });
+      }
+    }
+    return out;
   }
 
   async listSources(): Promise<Source[]> {

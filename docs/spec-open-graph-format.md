@@ -413,6 +413,8 @@ The target therefore only ever becomes visible as the already-verified copy (F2)
 
 No accepted row, revision or cursor is written by any step (F1).
 
+**Landed with Phase C2 (Snapshot and Patch only).** `POST /api/interchange/imports` takes the artifact as the body (or `{ artifact, idempotencyKey, options }`), with `Idempotency-Key`, `?layout=keep|ignore` and `?rebaseToCurrentHead=1` beside a bare artifact; `GET /api/interchange/imports/:id` reads the job. The creation path is #6's `createPatchProposal` core, run inside the importer's own idempotency scope: the request hash is the artifact's `contentDigest`, its kind and the options, never the IDs this attempt minted. The proposal, the synthetic `interchange` source, the artifact's new sources and the `interchange_jobs` row commit in one batch. The `REFERENCE_REMOVED_SINCE_BASE` zero-write rejection of §7.4 applies to this path (`422`; a creation-batch race is `409`). Rejected artifacts return `422 { code, errors: Diagnostic[] }` (`413` for limits). `pnpm egf import <file> --db <sqlite> [--ignore-layout] [--rebase-to-current-head] [--idempotency-key k]` is the CLI form. **Not yet available:** Archive-head and legacy v1 import (C3), and the dry-run `preview` of `/validate`.
+
 ### 7.2 Compiling a Snapshot
 
 For each record, resolve the **local identity** (§7.3), then:
@@ -572,7 +574,7 @@ interface Diagnostic {
 }
 ```
 
-Codes (initial registry): `UNSUPPORTED_FORMAT`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_REQUIRED_FEATURE`, `UNKNOWN_FIELD`, `SCHEMA_INVALID`, `INVALID_ENUM`, `INVALID_ID`, `DUPLICATE_ID`, `DUPLICATE_OP_ID`, `UNKNOWN_REFERENCE`, `ID_TYPE_CONFLICT`, `ID_COLLISION`, `DEPENDENCY_REQUIRED`, `DEPENDENCY_CYCLE`, `EXPECT_MISMATCH`, `BASE_REVISION_UNKNOWN`, `REFERENCE_REMOVED_SINCE_BASE`, `FORGED_APPROVAL`, `DIGEST_MISMATCH`, `HASH_MISMATCH`, `HISTORY_MISMATCH`, `SUMMARY_MISMATCH`, `REVISION_CHAIN_BROKEN`, `PROPOSAL_INCONSISTENT`, `REFERENCE_CYCLE`, `UNSAFE_PATH`, `UNEXPECTED_ENTRY`, `LIMIT_EXCEEDED`, `INVALID_UTF8`, `LOSSY_RESTORE_REFUSED`, `WORKSPACE_NOT_EMPTY`, `ALREADY_PENDING` (info), `APPROVAL_NOT_TRANSFERRED` (info), `UNRESOLVED_BOUNDARY` (warning).
+Codes (initial registry): `UNSUPPORTED_FORMAT`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_REQUIRED_FEATURE`, `UNKNOWN_FIELD`, `SCHEMA_INVALID`, `INVALID_ENUM`, `INVALID_ID`, `DUPLICATE_ID`, `DUPLICATE_OP_ID`, `UNKNOWN_REFERENCE`, `ID_TYPE_CONFLICT`, `ID_COLLISION`, `DEPENDENCY_REQUIRED`, `DEPENDENCY_CYCLE`, `EXPECT_MISMATCH`, `BASE_REVISION_UNKNOWN`, `REFERENCE_REMOVED_SINCE_BASE`, `ATTRIBUTION_NOT_ALLOWED`, `CONFLICTING_CLAIM_ORIGIN`, `INVALID_PATCH`, `FORGED_APPROVAL`, `DIGEST_MISMATCH`, `HASH_MISMATCH`, `HISTORY_MISMATCH`, `SUMMARY_MISMATCH`, `REVISION_CHAIN_BROKEN`, `PROPOSAL_INCONSISTENT`, `REFERENCE_CYCLE`, `UNSAFE_PATH`, `UNEXPECTED_ENTRY`, `LIMIT_EXCEEDED`, `INVALID_UTF8`, `LOSSY_RESTORE_REFUSED`, `WORKSPACE_NOT_EMPTY`, `ALREADY_PENDING` (info), `APPROVAL_NOT_TRANSFERRED` (info), `UNRESOLVED_BOUNDARY` (warning).
 
 Error responses never reveal whether an ID exists in another workspace (`UNKNOWN_REFERENCE` for both), never include more than 200 diagnostics (with `truncated: true, total`), and never echo source content.
 

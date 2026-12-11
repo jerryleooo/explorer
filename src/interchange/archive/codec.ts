@@ -8,7 +8,7 @@
  * exactly what `JSON.stringify` of the parsed value produces, so restore can write back the identical text.
  */
 import { z } from "zod";
-import { CLAIM_BASES, CLAIM_ORIGINS, EDGE_TYPES, GENERATION_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, SOURCE_KINDS, SOURCE_ORIGINS } from "../../domain/types";
+import { CLAIM_BASES, CLAIM_ORIGINS, EDGE_TYPES, GENERATION_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, STORED_SOURCE_KINDS, SOURCE_ORIGINS } from "../../domain/types";
 import { canonicalize } from "../canonical";
 import { ID_PATTERN } from "../schema";
 
@@ -123,7 +123,7 @@ export const RECORD_SPECS: RecordSpec[] = [
     record: "source", table: "sources", path: "sources/sources.jsonl", feature: "core", sort: ["id"], key: ["id"],
     // `content` is carried once per distinct text in sources/contents.jsonl and joined through `contentDigest`.
     columns: [
-      id("id"), text("kind", false, SOURCE_KINDS), text("name"), text("created_at"), text("origin", false, SOURCE_ORIGINS), text("content_hash", true), text("author", true),
+      id("id"), text("kind", false, STORED_SOURCE_KINDS), text("name"), text("created_at"), text("origin", false, SOURCE_ORIGINS), text("content_hash", true), text("author", true),
       text("publisher", true), text("original_url", true), text("published_at", true), int("metadata_seq"),
     ],
   },

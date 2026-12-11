@@ -11,7 +11,7 @@ import {
   LEVELS,
   NODE_STATUSES,
   NODE_TYPES,
-  SOURCE_KINDS,
+  STORED_SOURCE_KINDS,
   SOURCE_ORIGINS,
 } from "../domain/types";
 import { API_LIMITS } from "./limits";
@@ -60,7 +60,7 @@ const level = z.enum(LEVELS);
 const generationType = z.enum(GENERATION_TYPES);
 const authorship = z.enum(["human", "ai", "mixed"]);
 const claimOrigin = z.enum(CLAIM_ORIGINS);
-const sourceKind = z.enum(SOURCE_KINDS);
+const sourceKind = z.enum(STORED_SOURCE_KINDS);
 const sourceOrigin = z.enum(SOURCE_ORIGINS);
 
 const title = z.string().max(L.titleChars);
