@@ -8,7 +8,7 @@ extensions are provisional.
 Implemented so far: the envelope, the **Snapshot** and **Patch** kinds, canonical serialization and digests,
 validation, the legacy `GraphExport v1` reader, snapshot export (API + CLI) and the lineage namespace (Phase A1), and
 the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2) and deep validation (Phase B1).
-Not yet implemented (later slices): restore, reviewed import, UI.
+Not yet implemented: nothing in #16 remains but polish.
 
 ## Envelope
 
