@@ -335,6 +335,11 @@ export class GrantStore {
     throw new ToolError(code);
   }
 
+  /** Gives back one admitted call that turned out to be a replay (#42 §5.1.1). Never below zero. */
+  async refund(grantId: string): Promise<void> {
+    await this.db.batch([{ sql: `UPDATE agent_tool_grants SET calls_used = calls_used - 1 WHERE id = ? AND calls_used > 0`, params: [grantId] }]);
+  }
+
   /** Idempotent. */
   async revoke(id: string): Promise<void> {
     await this.db.batch([{ sql: `UPDATE agent_tool_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, params: [this.iso(), id] }]);

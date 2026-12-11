@@ -202,6 +202,8 @@ export function registerCaptureApi(root: Hono<AppEnv>, options: CaptureApiOption
       if (admitted) {
         const code = await store.settle(g, id, { bytes: new TextEncoder().encode(payload).byteLength, refs: {}, resultCount: 1, latencyMs: now().getTime() - started });
         if (code) throw new ToolError(code);
+        // Another request may have stored this receipt between the check and the debit: a replay never costs an upload.
+        if (result.replayed) await store.refund(g.id);
       } else {
         // A replay: settled as a replay, no slot and no debit (§5.1.1).
         await store.audit(g, id, "ok");
@@ -274,7 +276,8 @@ export function registerCaptureHumanRoutes(app: Hono<AppEnv>, options: CaptureAp
     const origin = c.req.header("origin");
     if (!origin || origin !== new URL(c.req.url).origin) throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
     const site = c.req.header("sec-fetch-site");
-    if (site && site !== "same-origin") throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
+    // Browsers always send it on a same-origin fetch; a missing value is not accepted for a decision that creates authority.
+    if (site !== "same-origin") throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
     if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json") || c.req.header("x-explorer-intent") !== "capture-device") {
       throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
     }
@@ -294,9 +297,11 @@ export function registerCaptureHumanRoutes(app: Hono<AppEnv>, options: CaptureAp
     sameOriginIntent(c);
     return c.json({ request: await flow(c).deny(c.req.param("id")) });
   });
-  app.get("/capture/grants", async (c) => c.json({ grants: await flow(c).listGrants(c.var.access.workspaceId) }));
+  // Listing and revoking stay available with the switch off: switching off must never remove the owner's way to end a grant.
+  const manage = (c: Context<AppEnv>) => new DeviceFlowService(c.var.db, { now, random: options.random });
+  app.get("/capture/grants", async (c) => c.json({ grants: await manage(c).listGrants(c.var.access.workspaceId) }));
   app.post("/capture/grants/:id/revoke", async (c) => {
     sameOriginIntent(c);
-    return c.json({ grant: await flow(c).revokeGrant(c.var.access.workspaceId, c.req.param("id")) });
+    return c.json({ grant: await manage(c).revokeGrant(c.var.access.workspaceId, c.req.param("id")) });
   });
 }

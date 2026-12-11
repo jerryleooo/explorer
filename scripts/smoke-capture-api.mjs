@@ -32,7 +32,7 @@ async function step(name, fn) {
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const human = { origin: base, "x-explorer-intent": "capture-device" };
+const human = { origin: base, "x-explorer-intent": "capture-device", "sec-fetch-site": "same-origin" };
 const envelope = { format: "explorer-capture", formatVersion: "1.0", clientCaptureId: `${run}-0001`, title: `Smoke ${run}`, items: [{ id: "i1", kind: "question", title: `Does ${run} pass?`, origin: "unknown" }] };
 
 let start;

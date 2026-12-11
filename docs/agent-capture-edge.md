@@ -33,7 +33,7 @@ Simplest Access expression: one Bypass policy whose path rules are `/agents.md`,
 
 ## 4. Rollback (any step, no data loss)
 
-1. **Instant:** unset `CAPTURE_API_ENABLED` (or set `false`) on the Worker. Every capture route answers 503 immediately; outstanding tokens become useless.
+1. **Instant:** unset `CAPTURE_API_ENABLED` (or set `false`) on the Worker. Every `/capture-api/v1/*` route and the approval routes answer 503 immediately; outstanding tokens become useless. The owner's grant list and revoke (`/api/capture/grants*`, behind Access) keep working with the switch off.
 2. **Edge:** delete the Bypass policy. The three path groups return to "Jerry only".
 3. **Credentials:** every capture grant can be revoked from the Capture intent (owner), or in bulk with `UPDATE agent_tool_grants SET revoked_at = <now> WHERE run_issuer = 'capture' AND revoked_at IS NULL`.
 4. **Data:** pending proposals created by captures are ordinary drafts; discard them from Changes. Migration `0011` is additive; leaving it in place is harmless. Documentation-only revert: `DROP TABLE capture_receipts; DROP TABLE captures; DROP TABLE capture_device_requests; ALTER TABLE conversation_turns DROP COLUMN capture_id;` (this also drops capture history; run only if abandoning the feature).

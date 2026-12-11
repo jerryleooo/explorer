@@ -124,6 +124,8 @@ describe("device flow (#42 §5.3)", () => {
     expect((await attempt({})).body.code).toBe("CSRF_REJECTED");
     expect((await attempt({ ...h.human, origin: "https://evil.example" })).status).toBe(403);
     expect((await attempt({ ...h.human, "sec-fetch-site": "cross-site" })).status).toBe(403);
+    const { "sec-fetch-site": _s, ...noSite } = h.human;
+    expect((await attempt(noSite)).status).toBe(403);
     const { "x-explorer-intent": _x, ...noIntent } = h.human;
     expect((await attempt(noIntent)).status).toBe(403);
     expect((await attempt(h.human, { userCode: "ABCD-2345" })).status).toBe(404);
@@ -325,6 +327,22 @@ describe("capture upload with a grant (#42 §6, §5.1.1)", () => {
   });
 });
 
+describe("replay refund", () => {
+  it("a call debited before it was recognized as a replay is given back, never below zero", async () => {
+    const h = harness();
+    const { bearer } = await h.connect();
+    await h.upload(bearer, json("minimal.json"));
+    expect(h.used()).toBe(1);
+    const { GrantStore } = await import("../src/agentTools/grantStore");
+    const { D1SqlDatabase } = await import("../src/storage/d1");
+    const store = new GrantStore(new D1SqlDatabase(h.env.DB));
+    const id = (h.shim.sqlite.prepare("SELECT id FROM agent_tool_grants").get() as { id: string }).id;
+    await store.refund(id);
+    await store.refund(id);
+    expect(h.used()).toBe(0);
+  });
+});
+
 describe("route classes (#42 §5.5, K4)", () => {
   it("a capture grant opens nothing else, and nothing else opens the capture class", async () => {
     const h = harness();
@@ -386,6 +404,9 @@ describe("route classes (#42 §5.5, K4)", () => {
       expect(res.body.error.code).toBe("CAPTURE_DISABLED");
     }
     expect((await off.call("POST", "/api/capture/device/lookup", { userCode: "ABCD-2345" })).status).toBe(503);
+    // Switched off, the owner can still see and end grants.
+    expect((await off.call("GET", "/api/capture/grants")).status).toBe(200);
+    expect((await off.call("POST", "/api/capture/grants/grt_nope/revoke", {}, off.human)).status).toBe(404);
     expect((await off.call("GET", "/api/capabilities")).body.captureApi).toBe(false);
     const on = harness();
     expect((await on.call("GET", "/api/capabilities")).body.captureApi).toBe(true);
