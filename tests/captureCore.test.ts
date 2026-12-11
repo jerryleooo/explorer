@@ -377,9 +377,11 @@ describe("secret scanner shapes and names (#42 review P2)", () => {
 
 describe("secret scanner review round 3 (#83)", () => {
   it("takes a quoted value literally, boundaries apply only to bare values", () => {
-    expect(scanText(JSON.stringify({ api_key: "Zq9Xv8Lm4Pw7Rt1Ys6k!" }))).toContain("secret-assignment");
-    expect(scanText(JSON.stringify({ api_key: "Zq9Xv8Lm4Pw7&mode=demo1" }))).toContain("secret-assignment");
+    expect(scanText(JSON.stringify({ api_key: "zq9xv8lm4pw7rt1ys6k!" }))).toContain("secret-assignment");
+    expect(scanText(JSON.stringify({ api_key: "zq9xv8lm4pw7&mode=demo1" }))).toContain("secret-assignment");
+    // Single-case prefixes: only the kept symbol makes these look random, so trimming the value would lose the hit.
     expect(scanText("token: refactor2024plan. Next")).toEqual([]);
+    expect(scanText("api_key: zq9xv8lm4pw7rt1ys6k.")).toEqual([]);
   });
 });
 
