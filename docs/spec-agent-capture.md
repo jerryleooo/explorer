@@ -45,7 +45,7 @@ What exists today (checked against `main` @ `3fcab83`, 2026-12-11):
 | **Receipt** | One upload request. Many receipts can point at one capture (retry, or a second client sending the same content). Carries *this* client's provenance and its own idempotency key | `capture_receipts` |
 | **Capture grant** | A **#21 tool grant** (`agent_tool_grants`) whose only tool is `capture_upload`, minted by the human's approval (§5) | #21's `agent_tool_grants` (hash only), no new grant table |
 | **Device request** | A pending, unapproved request from an agent for a grant (§5.2) | `capture_device_requests` |
-| **Capture thread** | A deterministic #9 thread `thread:captures` (per workspace) that holds capture turns, so captures never interleave with or lock the user's own conversation | `conversation_threads` row, written on first capture |
+| **Capture thread** | A deterministic #9 thread `thread:capture:<captureId>` (one thread per capture, so concurrent uploads never contend for a #9 thread lock and nothing is queued) (per workspace) that holds capture turns, so captures never interleave with or lock the user's own conversation | `conversation_threads` row, written on first capture |
 | **Capture list** | A short "recent captures" section in the shell's **Capture intent** (§8) showing receipt state. Review itself is the existing **Changes** entry: capture proposals appear there as ordinary pending proposals | read model over the tables above and `proposals`; **no second inbox** |
 
 ## 3. Architecture Overview
@@ -119,7 +119,7 @@ One schema authority, following #16 §4.4: Zod in `src/capture/schema.ts`, JSON 
 8. **`transfer`** and **`limitations`** are stored on the receipt and shown with the proposal in Changes. `transfer.previewedToUser` is **agent-asserted** and shown as "the agent says it previewed this". Explorer never displays it as verified consent (K2, K7).
 9. **Secret screening (defense in depth, not a guarantee).** A deterministic scanner (`src/capture/secrets.ts`: private-key blocks, common provider token shapes, `Authorization:` values, high-entropy assignment to names like `*_KEY`/`*_TOKEN`/`password`) runs over **all** submitted strings. A hit → `422 POSSIBLE_SECRET` listing only `{field, kind}` locations, **never the matched text**; nothing is stored; the agent must redact and resubmit. The human upload (§9) can override per file after an explicit warning. Tests include evasion cases and state the scanner is best-effort.
 10. **Bounds** (constants in `src/capture/limits.ts`, reported by `GET /capture-api/v1/limits` and in the guide; same values everywhere): body ≤ 256 KB; ≤ 200 items; ≤ 50 excerpts, ≤ 120k total excerpt chars; title ≤ 160; item title ≤ 200, body ≤ 8k; ≤ 20 references/item; `markdown` ≤ 200k chars (below #9 `MAX_SOURCE_CHARS` 400k). Oversize → `413 INPUT_TOO_LARGE` with per-field reasons; all-or-nothing, nothing stored.
-11. **Canonical form & digest.** `envelope_digest = sha256(canonicalJson(envelope minus {clientCaptureId, createdAt, client.sessionRef, transfer}))` using #16 §4.3 canonicalization. Two uploads with the same content but different request ids or clients share a digest (§6.2).
+11. **Canonical form & digest.** `envelope_digest = sha256(canonicalJson(envelope minus {clientCaptureId, createdAt, client, limitations, transfer}))` (everything about *who sent it and how* lives on the receipt; the digest covers only the content: title, scope, excerpts, items, markdown) using #16 §4.3 canonicalization. Two uploads with the same content but different request ids or clients share a digest (§6.2).
 
 ### 4.2 Markdown fallback (`text/markdown`)
 
@@ -154,7 +154,7 @@ Everything about the credential itself is **#21's**, reused as written (`docs/sp
 | Concern | Reused from #21 | #42 adds |
 | --- | --- | --- |
 | Storage | `agent_tool_grants` (token SHA-256 only, workspace, principal, `tools`, expiry, revoke, counters), `agent_tool_audit` (metadata only), `grantStore`, token format `egt_…`, `Authorization: Bearer` only, `TOKEN_LOCATION_INVALID` | no new grant table, no new audit table |
-| Minting | `mintToolGrant(…)`, called only by Explorer server code **after a human action** (#21 §4.2, D4: agents never mint their own grants) | one more mint call site: the human's device-request approval (§5.2) |
+| Minting | `mintToolGrant(…)`, called only by Explorer server code **after a human action** (#21 §4.2, D4: agents never mint their own grants) | one more mint call site: the exchange batch of an **already human-approved** device request (§5.3). The agent never chooses scope, workspace, TTL or budget |
 | Checks | The #21 §4.4 order: enabled → caller class → token → revoked/expired → audience → tool in `tools` → live workspace check → atomic admission → settlement; the caller ↔ grant matrix | one matrix row (below) |
 | Limits | `maxCalls` (= max uploads), TTL ≤ 60 min, atomic admission/settlement (#21 §7.2) | none; the **byte budget is bounded by the per-request body cap × `maxCalls`**, so no new counter column |
 | Revocation | `POST /api/v1/grants/:id/revoke` (owner) and #21's self-revoke; revoke on terminal state | the agent's `DELETE /capture-api/v1/grant` calls the same function |
@@ -166,6 +166,17 @@ Additive entries in #21's vocabulary (a **small, reviewed amendment to #21**, li
 - `run_issuer = "capture"` (the column is `TEXT`; no schema change) with `audience = "explorer-capture/v1"`, `run_id`/`app_slug`/`agentaab_user_hash` null, and the revision pin set to the head at approval but **ignored** by the upload tool (the grant reads nothing).
 - Caller ↔ grant matrix row: `run_issuer = capture` → **no Access assertion is required or accepted**; the bearer is the only credential. A request that carries an Access assertion is treated as having none. Any `/api/*` or `/api/v1/tools` route presented with a capture grant → `403 GRANT_PRINCIPAL_MISMATCH` (K4).
 - Default limits for this class: `maxCalls` 5 (hard 20), TTL 30 min (hard 60), body ≤ 256 KB.
+
+### 5.1.1 Admission contract for `capture_upload` (normative for #42 until #21's spec carries it)
+
+- **Limit columns of a capture grant:** `revision_seq`/`revision_id` = head at exchange (stored, ignored); `max_calls` = approved uploads (default 5, hard 20); `max_response_bytes` = 64 KB × `max_calls` (receipts are tiny); `max_call_ms` = 10 000; `max_parallel_calls` = 1; `producing_claim_origin = 'ai'`, `turn_source_ids = []`, `app_slug`/`run_id`/`agentaab_user_hash`/bind columns null.
+- **What debits `calls_used`:** only an **admitted** `capture_upload` of a *new* receipt. `GET /captures/:id`, `DELETE /grant`, `limits`, `device` and `token` take **no call slot and no debit** (like #21 discovery/`revoke`), each writes one audit row, and the status GET is capped at 30/min per grant (`429 RATE_LIMITED`, counted from audit rows) so polling cannot exhaust anything or run unbounded.
+- **Order for `POST /captures`:** #21 §4.4 checks through the live workspace check → body-size gate (below) → parse the idempotency key → **receipt lookup `(workspace, grant, clientCaptureId)`**: same hash → return the stored receipt (`replayed: true`) with **no slot and no debit**; different hash → `409 IDEMPOTENCY_KEY_REUSED` (no debit) → validate schema, secrets and limits (a rejection here is audited, **not debited**, and counts toward a 20/min per-grant reject cap, `429 RATE_LIMITED`) → #21 admission (slot + debit) → admit batch (§6.1) → settlement. An admitted call whose batch then fails stays debited, exactly as #21 treats a retry ("a retry is another call"); the guide says so.
+- **Parallelism:** a second concurrent upload on the same grant gets `503 PARALLEL_LIMIT` + `Retry-After: 1` (retryable); the guide tells agents to upload sequentially.
+- **Body-size gate:** the bearer check precedes any body read; `Content-Length` over 256 KB (or a streamed body that crosses it) is refused with `413` before parsing. Missing length → streamed with a hard counter.
+- **Error codes** follow #21 §7.1 exactly: `GRANT_BUDGET_EXHAUSTED` is **429, not retryable** (budget gone), `TOOL_NOT_GRANTED` 403, `GRANT_REVOKED`/`GRANT_EXPIRED` 401, `PARALLEL_LIMIT` 503. Capture-only codes (`SCHEMA_INVALID`, `UNSUPPORTED_VERSION`, `POSSIBLE_SECRET`, `NOTHING_READABLE`, `IDEMPOTENCY_KEY_REUSED`, `CAPTURE_DISABLED`, device-flow codes) are additive.
+
+**Amendment text for #21.** S3 includes a PR to #21's spec (§3.2 route classes, §4.2 minting, §4.5 matrix, §5.1 catalog, §7.1 codes, §7.2 admission exception for replay-before-admission) containing exactly the entries above. It **preserves** #21 D4 (humans mint, agents never mint their own grants): the agent only requests and collects what a human already approved. It adds a route class and one tool; it changes no read behavior.
 
 **What #21 ruled and what changes.** #21 D4 and #9 §13.4 say agents never mint grants and there is no non-browser push. This design keeps both: the **human** mints the grant (approval click, typed code); the agent only *requests* and then *collects* it. The only widening is the narrow, upload-only entry in §5.5, and it needs Jerry's decision (D1, §14). Whichever of #21/#42 lands first owns the shared code.
 
@@ -188,10 +199,10 @@ Every network option except human-mediated upload needs **one edge change that o
    - `verificationUri`: the app origin with the Capture intent open (`/?intent=capture`), **no code in the URL**.
    - Public endpoint, so bounded: ≤ 20 live requests, ≤ 10 creations/minute (D1 counters, `429 RATE_LIMITED` + `Retry-After`), `client.name` ≤ 60 printable chars. The client text is **unverified** and displayed as such.
 2. **The agent tells the user:** "Open `<verificationUri>` → Capture → From an agent, and enter `ABCD-2345`." The guide requires showing the code and **waiting**.
-3. **Approve (human, Access session).** In the Capture intent the user types the code. The panel shows the client (unverified), request time, Cloudflare country when available, and the scope: "upload exploration memories to *this* workspace, nothing else", with TTL/uploads defaults (D4) the user can lower. **Approve** calls `POST /api/capture/device/:id/approve` which runs the #21 mint; **Deny** ends the request.
+3. **Approve (human, Access session).** In the Capture intent the user types the code. The panel shows the client (unverified), request time, Cloudflare country when available, and the scope: "upload exploration memories to *this* workspace, nothing else", with TTL/uploads defaults (D4) the user can lower. **Approve** calls `POST /api/capture/device/:id/approve`, which **mints nothing**: it stores the approved parameters on the request (`principal_id` from the verified Access identity, `workspace_id` from the trusted request context, approved TTL, uploads) and sets `approved`. **Deny** ends the request.
    - CSRF and phishing: approval needs the normal Access middleware, `Origin` equal to the app origin, `Sec-Fetch-Site: same-origin`, JSON content type, a custom header **and** the typed `userCode`. No link can auto-approve, and a cross-origin page cannot approve an attacker's code.
-   - The mint records `principal_id` from the verified Access identity and `workspace_id` from the trusted request context (K3).
-4. **Exchange.** The agent polls `POST /capture-api/v1/token { deviceCode }` no faster than `interval` (`slow_down` otherwise): `authorization_pending`, `access_denied`, `expired_token`, or `{ accessToken: "egt_…", expiresAt, tools: ["capture_upload"], limits }`. **Once only**: the request moves to `consumed` in the same atomic statement that releases the token; a repeat returns `409 already_issued`. Explorer keeps only the hash, as #21 does.
+   - `workspace_id` comes only from the trusted request context at approval (K3). An approved request must be exchanged within its own 10-minute expiry, else `expired_token`.
+4. **Exchange.** The agent polls `POST /capture-api/v1/token { deviceCode }` no faster than `interval` (`slow_down` otherwise): `authorization_pending`, `access_denied`, `expired_token`, or `{ accessToken: "egt_…", expiresAt, tools: ["capture_upload"], limits }`. **The grant is minted here, at exchange, and nowhere else.** One D1 batch (a) flips the request `approved → consumed` with a guarded `UPDATE … WHERE status = 'approved' AND expires_at > :now` whose row count is asserted, and (b) runs #21's `mintToolGrant` insert from the stored approved parameters. Because the plaintext exists only in that response, hash-only storage holds: if the batch loses the race (two concurrent polls) the loser gets `409 already_issued` and no token; if the response is lost after commit the user must start a new device request (the old one is consumed). The grant TTL starts at exchange. `GET /capture-api/v1/limits` is static (limits and supported versions) and independent of any request; `already_issued` and `expired_token` never reveal the token or the grant id. Explorer keeps only the hash, as #21 does.
 5. **Transfer consent (K2) in the agent client**, before upload: show the exact payload (or clearly scoped batch), allow edit/exclude, ask yes/no. The grant approval does **not** substitute for it.
 6. **Upload** (§6). **End:** expiry, exhausted uploads, revoke (Capture intent → grants list, or the agent's `DELETE /capture-api/v1/grant`). An ended grant cannot be extended.
 
@@ -218,8 +229,8 @@ OpenAPI 3.1 is generated from the same Zod schemas (`/agents/capture/v1/openapi.
 
 | Method & path | Auth | Purpose |
 | --- | --- | --- |
-| `POST /device` | none (rate-limited) | Start a device request (§5.2.1) |
-| `POST /token` | `deviceCode` in body | Exchange once for the grant token (§5.2.4) |
+| `POST /device` | none (rate-limited) | Start a device request (§5.3) |
+| `POST /token` | `deviceCode` in body | Exchange once for the grant token (§5.3) |
 | `POST /captures` | grant | Upload an envelope (`application/json`) or Markdown (`text/markdown`). `Idempotency-Key` header **or** `clientCaptureId` in the body (must agree if both) |
 | `GET /captures/:id` | grant, **same grant's receipts only** | Status of a capture the grant uploaded (§6.4). No graph, proposal, source or other-capture data |
 | `DELETE /grant` | grant | The agent ends its own grant |
@@ -231,8 +242,8 @@ OpenAPI 3.1 is generated from the same Zod schemas (`/agents/capture/v1/openapi.
 2. Secret scan (§4.1.9).
 3. Compute `request_hash` (canonical over the full body) and `envelope_digest`.
 4. **One atomic batch** (the #9 pattern, no interactive transaction):
-   - claim the receipt `(workspace_id, client_capture_id)`; same key + same `request_hash` → replay, same key + different hash → `409 IDEMPOTENCY_KEY_REUSED`;
-   - find the capture for `(workspace_id, dedupe_key = envelope_digest)`; if it exists add only a receipt (§6.2); otherwise insert the capture, the **rendered source** (§7.1), the `proposal`-less capture turn in `thread:captures` (§7.2) with the thread lock free, and the capture row in status `received`;
+   - claim the receipt `(workspace_id, grant_key, client_capture_id)`; same key + same `request_hash` → replay, same key + different hash → `409 IDEMPOTENCY_KEY_REUSED` (both only within the same grant);
+   - find the capture for `(workspace_id, dedupe_key = envelope_digest)`; if it exists add only a receipt (§6.2); otherwise insert the capture, the **rendered source** (§7.1), the `proposal`-less capture turn in its own capture thread (§7.2), and the capture row in status `received`;
    - the call runs inside #21's atomic **admission/settlement** (`calls_used < max_calls`, not revoked/expired, call slot), so the upload budget is enforced exactly as #21 enforces read budgets. A replay (same receipt) is settled as a replay and does not debit twice.
 5. Return `202 { receiptId, captureId, status: "received", inMap: false, duplicate: boolean, reviewUrl }`. `reviewUrl` is an Access-protected path; knowing it reveals nothing.
 6. Trigger processing (§7.4). The response does not wait for it.
@@ -245,6 +256,7 @@ OpenAPI 3.1 is generated from the same Zod schemas (`/agents/capture/v1/openapi.
 | Same `clientCaptureId`, different body | `409 IDEMPOTENCY_KEY_REUSED` |
 | New `clientCaptureId`, **same `envelope_digest`**, capture not discarded | New *receipt* on the **existing capture** (`duplicate: true`). No second turn, proposal or commit. The new client/grant/time are kept as independent provenance, so a second client sending the same content is visible |
 | New id, content differs in **any** typed item, excerpt or markdown | A new capture. Title alone never dedupes. Distinct claims and repeated exploration context are never merged here; the #9 §4.5 accepted-state rule decides at processing time whether anything is new |
+| Same digest resent after the first capture was **processed** (accepted, rejected or no-op) | Same as the row above: `duplicate: true`, the receipt text says "Already received (same content) — see Changes" and links to the existing proposal. No new proposal is created and the response must not be read as a lost upload; to propose again the user discards the old capture first |
 | Same content again after the user **discarded** the first capture | New capture (the `dedupe_key` was cleared on discard) |
 
 A new receipt counts against the grant budget; a replay does not.
@@ -264,7 +276,7 @@ Admission and automatic processing use **only deterministic code** (validator, s
              "details": [ { "path": "items[3].origin", "reason": "required" } ] } }
 ```
 
-`details` never contain submitted values or secrets (paths and reason codes only). Codes: `CAPTURE_DISABLED` 503, `TOKEN_MISSING`/`TOKEN_INVALID`/`TOKEN_LOCATION_INVALID`/`GRANT_EXPIRED`/`GRANT_REVOKED` 401, `GRANT_BUDGET_EXHAUSTED` 403, `WORKSPACE_FORBIDDEN` 403, `SCHEMA_INVALID`/`UNSUPPORTED_VERSION`/`POSSIBLE_SECRET`/`NOTHING_READABLE` 422, `IDEMPOTENCY_KEY_REUSED` 409, `INPUT_TOO_LARGE` 413, `RATE_LIMITED` 429, `authorization_pending`/`slow_down`/`access_denied`/`expired_token`/`already_issued` (device flow). `retryable: true` only for 429/5xx; the guide says to retry with the **same** `clientCaptureId`, bounded exponential backoff, at most 3 tries.
+`details` never contain submitted values or secrets (paths and reason codes only). Codes: `CAPTURE_DISABLED` 503, `TOKEN_MISSING`/`TOKEN_INVALID`/`TOKEN_LOCATION_INVALID`/`GRANT_EXPIRED`/`GRANT_REVOKED` 401, `GRANT_BUDGET_EXHAUSTED` 429 (not retryable), `PARALLEL_LIMIT` 503, `WORKSPACE_FORBIDDEN` 403, `SCHEMA_INVALID`/`UNSUPPORTED_VERSION`/`POSSIBLE_SECRET`/`NOTHING_READABLE` 422, `IDEMPOTENCY_KEY_REUSED` 409, `INPUT_TOO_LARGE` 413, `RATE_LIMITED` 429, `authorization_pending`/`slow_down`/`access_denied`/`expired_token`/`already_issued` (device flow). `retryable: true` only for `RATE_LIMITED`, `PARALLEL_LIMIT` and 5xx; the guide says to retry with the **same** `clientCaptureId`, bounded exponential backoff, at most 3 tries.
 
 ## 7. From Memory to a Reviewed Draft (reuse of #9)
 
@@ -274,7 +286,7 @@ The envelope is rendered by `src/capture/render.ts` into a **deterministic Markd
 
 ### 7.2 Capture turn
 
-A capture is admitted as a #9 turn: `intent: "organize"`, `mode: "structural"`, thread `thread:captures`, `client_turn_id = "capture:" + captureId`, `conversation_turns.capture_id` set (additive column). Reusing the turn gives, unchanged: the one-processing-attempt lock (per capture thread, so captures never block the user's own composer), failed/no_change/cancelled lifecycle, retry (`POST /api/conversation/turns/:id/retry`), atomic `completeTurnWithProposal`, `proposals.turn_id`, `proposal_sources`, stale/refresh and #7 review. The conversation panel's default thread view does **not** show the capture thread; the Inbox does.
+A capture is admitted as a #9 turn: `intent: "organize"`, `mode: "structural"`, thread `thread:capture:<captureId>` (one thread per capture, so concurrent uploads never contend for a #9 thread lock and nothing is queued), `client_turn_id = "capture:" + captureId`, `conversation_turns.capture_id` set (additive column). Reusing the turn gives, unchanged: the one-processing-attempt lock (per capture thread: a capture is only ever processed once, so there is no contention between captures or with the user's composer), failed/no_change/cancelled lifecycle, retry (`POST /api/conversation/turns/:id/retry`), atomic `completeTurnWithProposal`, `proposals.turn_id`, `proposal_sources`, stale/refresh and #7 review. The conversation panel's default thread view does **not** show capture threads; Recent captures and Changes do.
 
 **`CaptureStructuralPatcher`** (new, `src/capture/structuralPatcher.ts`, a producer next to `StructuralPatcher`) compiles typed items to #6 ops without a model:
 
@@ -295,7 +307,7 @@ Nothing is auto-merged. #9 §4.5 runs unchanged against **accepted** state: an e
 
 ### 7.4 Processing trigger and states
 
-After admission, processing runs **once, deterministically, with no model**: `ctx.waitUntil(processCapture(turnId))` (Workers) or inline after response in the dev entry. If the invocation dies, the capture stays `received` and the Inbox shows a **Process** button and also retries lazily when opened; both call the idempotent #9 retry. Bounded work: ≤ 200 items, no network. The five statuses are the whole of the capture-side state machine.
+After admission, processing runs **once, deterministically, with no model**: `ctx.waitUntil(processCapture(turnId))` (Workers) or inline after response in the dev entry. If the invocation dies, the capture stays `received` and Recent captures shows a **Process** button and also retries lazily when opened; both call the idempotent #9 retry. Bounded work: ≤ 200 items, no network. The five statuses are the whole of the capture-side state machine.
 
 | Capture status | Source of truth |
 | --- | --- |
@@ -330,6 +342,7 @@ A capture's draft is an ordinary #6 proposal (pending, partly accepted, stale, n
 ### 8.3 Discard and retention (kept minimal)
 
 - **Discard** (before any operation is accepted): marks the capture `discarded`, clears `dedupe_key`, deletes `raw_envelope` and the capture's unreferenced source, discards the draft through #6, no commit. Sources already referenced by **accepted** anchors stay (they are evidence); removing them is a #16/#18 retention action and the UI says so.
+- **Purge mechanism:** lazy purge on every admission and list call (`purgeExpired(now)`, bounded batch of 200), plus an optional Workers cron trigger; unit-tested by calling `purgeExpired` with an injected clock, no scheduler needed locally. Device requests are purged after 24 h by the same function.
 - **Retention (D3):** raw envelopes of captures that never reached an accepted operation are purged 30 days after their last state change. The #16 lossless archive includes `captures` and `capture_receipts` (with the existing sensitive-data warning); the implementation PR registers them in #16's coverage list (and #18's mirror).
 
 ## 9. Fallbacks and Client Reality
@@ -357,8 +370,10 @@ CREATE TABLE capture_device_requests (
   user_code TEXT NOT NULL,                 -- short, typed by a human; unique among live rows (checked in the insert batch)
   client_name TEXT NOT NULL, client_kind TEXT NOT NULL, client_version TEXT,
   status TEXT NOT NULL,                    -- pending | approved | denied | expired | consumed
-  workspace_id TEXT,                       -- set only by human approval
-  grant_id TEXT,
+  workspace_id TEXT,                       -- set only by human approval (K3)
+  principal_id TEXT,                       -- approving human, from the verified Access identity
+  approved_ttl_s INTEGER, approved_max_uploads INTEGER,   -- chosen at approval; consumed by the mint at exchange
+  grant_id TEXT,                           -- set by the exchange batch
   last_poll_at TEXT, cf_country TEXT,
   created_at TEXT NOT NULL, expires_at TEXT NOT NULL
 );
@@ -386,13 +401,13 @@ CREATE TABLE capture_receipts (
   id TEXT PRIMARY KEY,
   capture_id TEXT NOT NULL REFERENCES captures (id),
   workspace_id TEXT NOT NULL,
-  grant_id TEXT,                            -- NULL for manual upload
+  grant_key TEXT NOT NULL,                  -- the minting grant id, or 'manual' for the Access-session upload
   client_capture_id TEXT NOT NULL, request_hash TEXT NOT NULL,
   client TEXT NOT NULL,                     -- { name, kind, version, sessionRef } as declared (unverified)
   transfer TEXT NOT NULL DEFAULT '{}',      -- agent-asserted
   limitations TEXT NOT NULL DEFAULT '[]',
   received_at TEXT NOT NULL,
-  UNIQUE (workspace_id, client_capture_id)
+  UNIQUE (workspace_id, grant_key, client_capture_id)   -- idempotency is scoped per grant (K4): another grant reusing an id gets its own receipt
 );
 
 ALTER TABLE conversation_turns ADD COLUMN capture_id TEXT;   -- NULL for composer turns
@@ -419,18 +434,21 @@ Operational rows (`capture_device_requests`) are purged after 24 h. Revert is do
 
 ### 11.3 Independent acceptance scenarios (pilot; authorized isolated local environment only)
 
-Run by the independent reviewer on the implementation PR HEAD against `pnpm dev` (dev entry, local SQLite/D1, no Access, no AGENTAAB key, no model or paid call). Evidence: command output, receipt JSON with tokens redacted, screenshots of the Capture intent/Changes, DB row counts.
+Run by the independent reviewer on the implementation PR HEAD against `pnpm dev` (dev entry, local SQLite/D1, no Access, no AGENTAAB key). **Explorer makes no model or paid call in any scenario.** The only model use is the *owner's own* Codex/Claude Code subscription in AC1b, which is owner-run, needs Jerry's explicit go-ahead (D5) and is stated as a cost class there. Evidence: command output, receipt JSON with tokens redacted, screenshots of the Capture intent/Changes, the SQL oracle below.
 
-- **AC1 – URL-guided capture by a real client.** Real Codex and real Claude Code sessions, each given **only** the copied instruction, a synthetic exploration. *Pass:* the client reads `/agents.md`, runs the device flow, shows the user the exact payload before sending, uploads, and gets a receipt; after reload the capture is in Recent captures and a pending proposal is in Changes; accepted graph, revision and `last_seen` are unchanged; no string says "saved". *Failure path in the same run:* revoke the grant between two uploads → the second returns `401 GRANT_REVOKED` and creates nothing. A blocked client is recorded as blocked (client/version/sandbox) and AC4 is used for it; blocked is not pass.
-- **AC2 – Review loop and idempotency.** (a) Same `clientCaptureId` twice → one capture, one receipt, one budget debit. (b) Identical content from a second grant → one capture, two receipts with distinct provenance. (c) In Changes accept 2 of N ops, edit one, reject one, reload → exact semantic diff and accepted graph match; `last_seen` unchanged until its explicit action. (d) Edit a node manually while a capture is processing, then review → #6 stale/conflict handling, no silent merge. (e) A capture whose claims already exist → `no_change` with explanation, no revision.
-- **AC3 – Security negatives (two workspaces).** Expired, revoked, never-approved, replayed (`device_code` second exchange) and wrong-audience tokens; a forged `workspace`/`target` field (rejected as unknown key); a grant for workspace A targeting B's capture id (`404`); a capture grant calling every `/api/*`, `/api/v1/tools`, proposal, source, decision and graph route (all `401/403`); a read-tool grant calling `capture_upload` and vice versa (`TOOL_NOT_ALLOWED`); cross-origin/form-posted approval rejected (Origin, `Sec-Fetch-Site`, header); token in query/body/cookie (`401 TOKEN_LOCATION_INVALID`); oversize, malformed JSON, unsupported version, prompt-injected text (stored as text, no behavior change), embedded secrets (`422`, nothing stored, matched text absent from logs/audit/response); public docs/responses contain no token, workspace id or graph data. *Pass:* each case returns its specified code and writes no accepted rows.
+**Fixtures and oracle (all scenarios).** `tests/fixtures/capture/` holds `minimal.json`, `full.json` (every item kind, anchors, a frontier, a relation), `markdown.md` and `expected-ops.json` (the exact op list and the preview-diff summary `full.json` must compile to against `tests/fixtures/capture/base-graph.json`). "Unchanged" means these queries return the same values before and after receiving and listing a capture: `SELECT count(*) FROM graph_revisions`, `SELECT max(seq) FROM graph_revisions`, `SELECT count(*) FROM nodes WHERE proposal_id IS NULL`, `SELECT count(*) FROM edges WHERE proposal_id IS NULL` (accepted rows), and the `last_seen` cursor row. Pending state: `SELECT count(*) FROM proposals WHERE turn_id IN (SELECT id FROM conversation_turns WHERE capture_id IS NOT NULL)` equals the number of distinct captures. The two-workspace fixture creates workspace B through `worker/dev.ts`'s test membership fixture (#21 §3.5), the same mechanism #21's AC2 uses.
+
+- **AC1a – Scripted client (deterministic, CI-able).** `scripts/capture-client-sim.mjs` follows only `/agents.md`: device flow, approval through the test hook in the dev entry, upload, status. It verifies the API contract and guide accuracy; **it is not counted as a verified client integration.** *Pass:* receipt returned, capture in Recent captures, oracle unchanged, one failure path (revoke between two uploads → `401 GRANT_REVOKED`, nothing created).
+- **AC1b – URL-guided capture by real clients (owner-run, consent required).** Real Codex and real Claude Code sessions, each given **only** the copied instruction and a synthetic exploration. Cost class: the owner's own client subscription usage, none on Explorer. *Pass:* the client reads `/agents.md`, runs the device flow, shows the user the exact payload before sending, uploads, and gets a receipt; after reload the capture is in Recent captures and a pending proposal is in Changes; accepted graph, revision and `last_seen` are unchanged; no string says "saved". A blocked client is recorded as blocked (client/version/sandbox) and AC4 is used for it; blocked is not pass.
+- **AC2 – Review loop and idempotency.** (a) Same `clientCaptureId` twice → one capture, one receipt, one budget debit. (b) Identical content from a second grant → one capture, two receipts with distinct provenance. (c) Upload `full.json` against `base-graph.json`; in Changes accept 2 of N ops, edit one, reject one, reload → the semantic diff equals the one derived from `expected-ops.json` for exactly those decisions and the accepted graph equals the expected fixture; `last_seen` unchanged until its explicit action. (d) Edit a node manually while a capture is processing, then review → #6 stale/conflict handling, no silent merge. (e) A capture whose claims already exist → `no_change` with explanation, no revision.
+- **AC3 – Security negatives (two workspaces).** Expired, revoked, never-approved, replayed (`device_code` second exchange) and wrong-audience tokens; a forged `workspace`/`target` field (rejected as unknown key); a grant for workspace A targeting B's capture id (`404`); a capture grant calling each route in this table, **expected codes fixed in the test**: `/api/*` (no Access assertion) → `401 UNAUTHENTICATED`; `/api/v1/tools`, `/api/v1/tools/:name`, `/mcp` → `403 GRANT_PRINCIPAL_MISMATCH` (matrix); `/api/v1/grants/:id/{bind,verify,revoke}` of another grant → `401 TOKEN_INVALID`; `/capture-api/v1/captures/:id` of another grant's capture → `404`; a read-tool grant calling `capture_upload` and a capture grant calling any read tool (both `403 TOOL_NOT_GRANTED`/matrix) (`TOOL_NOT_GRANTED`); cross-origin/form-posted approval rejected (Origin, `Sec-Fetch-Site`, header); token in query/body/cookie (`401 TOKEN_LOCATION_INVALID`); oversize, malformed JSON, unsupported version, prompt-injected text (stored as text, no behavior change), embedded secrets (`422`, nothing stored, matched text absent from logs/audit/response); public docs/responses contain no token, workspace id or graph data. *Pass:* each case returns its specified code and writes no accepted rows.
 - **AC4 – No agent network, no AI.** With the capture class disabled, prepare a JSON and a Markdown file by hand, upload via Paste / upload, review and accept in Changes on the deterministic path (no `AGENTAAB_*`). *Pass:* both appear with correct status, the secret override needs the per-finding warning, discard purges the raw envelope, and the manual editor and `/api/imports` behave as before.
 
 Earlier-round evidence is carried forward only for files unchanged since (the reviewer states which).
 
 ### 11.4 Unit/integration cases (non-exhaustive)
 
-Validator (strict keys, `personal` without a user excerpt → `ai`, anchors, relations, limits); secret scanner positives/negatives; digest stability and request/digest separation; device-flow state machine (`slow_down`, expiry, single exchange, concurrent exchange: one wins); #21 admission with `capture_upload` (budget races, revoke in flight); capture-thread lock independent of the user thread; `CaptureStructuralPatcher` mapping and #6 validator; #9 §4.5 no-op against accepted state; discard/purge; archive coverage registration; Recent captures never disagrees with proposal state.
+Concurrency: two simultaneous uploads on one grant (second → `503 PARALLEL_LIMIT`, then succeeds on retry), two grants uploading identical content at once (one capture, two receipts), replay-before-admission debits once, concurrent `/token` polls (exactly one token). Validator (strict keys, `personal` without a user excerpt → `ai`, anchors, relations, limits); secret scanner positives/negatives; digest stability and request/digest separation; device-flow state machine (`slow_down`, expiry, single exchange, concurrent exchange: one wins); #21 admission with `capture_upload` (budget races, revoke in flight); capture-thread lock independent of the user thread; `CaptureStructuralPatcher` mapping and #6 validator; #9 §4.5 no-op against accepted state; discard/purge; archive coverage registration; Recent captures never disagrees with proposal state.
 
 ## 12. Phases, Boundaries and Threat Model
 
@@ -438,7 +456,7 @@ Validator (strict keys, `personal` without a user excerpt → `ai`, anchors, rel
 
 | Phase | Scope | Status here |
 | --- | --- | --- |
-| **P0** (this design, slices S1–S5, §13.1) | Envelope + validator, #21-grant upload authorization with device approval, capture API with receipt/status, the Capture-intent content, review through existing Changes, manual upload fallback, deterministic processing | Designed |
+| **P0** (this design, slices S1–S4, §13.1) | Envelope + validator, #21-grant upload authorization with device approval, capture API with receipt/status, the Capture-intent content, review through existing Changes, manual upload fallback, deterministic processing | Designed |
 | **P1** | Client Skills, separate read grants for recall (#21), typed patch artifacts, optional MCP capture tool, AI-assisted linking | **Not designed.** Constraint kept: read and upload stay separate grants/tools (no widening of an upload grant), no `graph.commit` |
 | **P2** | Opt-in session-end hooks | **Not designed**; only after P0 shows repeat manual use |
 
@@ -455,7 +473,7 @@ The envelope has `formatVersion` negotiation (#16 §4.5); `capture_upload` is on
 | Threat | Mitigation |
 | --- | --- |
 | Public `device`/`token` endpoints abused to spam requests | Pending cap, global rate limit, short expiry; requests carry no data and show only on the approve page after the code is typed |
-| Attacker tricks the user into approving the attacker's code | Code is typed from the user's own agent (not a link); approve page shows client (unverified) + scope; Origin/`Sec-Fetch-Site`/header checks; worst case is bounded inbox spam, revocable (K4) |
+| Attacker tricks the user into approving the attacker's code | Code is typed from the user's own agent (not a link); approve page shows client (unverified) + scope; Origin/`Sec-Fetch-Site`/header checks; worst case is bounded spam in the pending-review area, revocable (K4) |
 | Stolen/leaked `egt_` token | Short TTL, upload budget and body cap, upload-only, revocable, hash-only storage, never in URLs or logs |
 | Prompt injection in guide, payload or captured text | Guide is policy-subordinate to the client's safety rules (stated); payload is data (K5); no model runs on upload (§6.3); AI refinement keeps #9 C7 |
 | SSRF / link fetching | References are stored only; no server-side fetch anywhere in P0 |
@@ -490,13 +508,13 @@ These are comparators, not proof that they lack review/attribution. Differentiat
 
 ### 13.3 Observed vs hypothesis
 
-Everything in §13.2 is documentation reading. Whether Codex and Claude Code can fetch the guide and make the device-flow HTTP calls under their default sandbox/network settings is **unknown** and is the main purpose of AC1/S5. The design does not depend on it: §9 rung 2/3 always works.
+Everything in §13.2 is documentation reading. Whether Codex and Claude Code can fetch the guide and make the device-flow HTTP calls under their default sandbox/network settings is **unknown** and is the main purpose of AC1b/S4. The design does not depend on it: §9 rung 2/3 always works.
 
 ## 14. Decisions for Jerry
 
 | # | Decision | Options | Recommendation |
 | --- | --- | --- | --- |
-| **D1 – Auth** | How may an external agent reach Explorer at all? Also amends #21 D4 / #9 §13.4 ("no non-browser push") narrowly | **A.** #21 grant minted by a human-approved device flow; needs **path-scoped Access Bypass** for `/agents.md`, `/agents/capture/v1/*`, `/capture-api/v1/*`. **B.** One-time ticket pasted in the prompt (same bypass; secret in chat history). **C.** No edge change: manual upload only. **D.** Access service token or API key in the prompt/skill | **A**, behind `CAPTURE_API_ENABLED` (default off), with **C** always available. Reject D. Needed before S3 can run against the preview; S1–S2 need no decision. Until decided nothing is created and the preview stays "Jerry only" |
+| **D1 – Auth** | How may an external agent reach Explorer at all? Also narrows #9 §13.4 ("no non-browser push"); #21 D4 stays intact (humans mint) | **A.** #21 grant minted by a human-approved device flow; needs **path-scoped Access Bypass** for `/agents.md`, `/agents/capture/v1/*`, `/capture-api/v1/*`. **B.** One-time ticket pasted in the prompt (same bypass; secret in chat history). **C.** No edge change: manual upload only. **D.** Access service token or API key in the prompt/skill | **A**, behind `CAPTURE_API_ENABLED` (default off), with **C** always available. Reject D. Needed before S3 can run against the preview; S1–S2 need no decision. Until decided nothing is created and the preview stays "Jerry only" |
 | **D2 – Memory format** | What do agents send? | **A.** Typed JSON envelope + Markdown fallback. **B.** Markdown only. **C.** Typed EGF patch | **A.** B loses typed attribution and frontier; C needs read access and real ids (P1) |
 | **D3 – Privacy & retention** | (i) Retention of raw never-accepted envelopes. (ii) Secret-scan hit: reject or hold. (iii) Excerpts labelled "agent-reported". (iv) Analytics | (i) purge 30 days after last state change. (ii) reject, report locations only, never echo content. (iii) yes. (iv) counts and timings only | As written |
 | **D4 – Grant defaults** | TTL / uploads | 30 min / 5 uploads by default; hard max 60 min / 20; body ≤ 256 KB | As written; user can lower per approval |
@@ -505,7 +523,7 @@ Everything in §13.2 is documentation reading. Whether Codex and Claude Code can
 ## 15. Authorization Limits
 
 - **No deployment, no remote D1 migration** (`pnpm deploy`, `pnpm db:migrate:remote` not authorized), including the private preview at `explorer-preview.agentaab.com`. Verification is local only.
-- **No Cloudflare resources:** no Access application/policy/bypass, service token, WAF rule, Worker, D1 or DNS record is created or changed. The edge changes in §5.6 are **Jerry's actions after D1**.
+- **No Cloudflare resources:** no Access application/policy/bypass, service token, WAF rule, Worker, D1 or DNS record is created or changed. The edge changes in §5.5 are **Jerry's actions after D1**.
 - **No paid or provider calls.** No AGENTAAB secret is used; the deterministic path needs none; AI refinement stays #9's configured, human-initiated capability and is not exercised in this design or in the preview.
 - **No secrets** in repo, docs, prompts, URLs, QR codes, logs or tests; fixtures are synthetic. No private conversation is collected; client acceptance uses synthetic exploration only.
 - **Do not build** #21's read tools, #16's patch import, a Skill/plugin, a hook, or #7/#8/#6 internals inside #42. Extend #9 additively (one producer, one nullable column).
