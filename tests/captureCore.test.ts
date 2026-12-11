@@ -376,6 +376,11 @@ describe("secret scanner shapes and names (#42 review P2)", () => {
 });
 
 describe("secret scanner review round 2 (#83)", () => {
+  it("takes a password field at its word, even single-case", () => {
+    expect(scanText("password: correcthorse2024battery")).toContain("secret-assignment");
+    expect(scanText("db_passwd = zq9x2v8lm4pw7rt1ys6k")).toContain("secret-assignment");
+  });
+
   it("keeps acronym and plural names; finds a later assignment in the same string", () => {
     expect(scanText("myAPIKey = 'k9Zq2Xv8Lm4Pw7Rt1Ys6'")).toContain("secret-assignment");
     expect(scanText("access_tokens: k9Zq2Xv8Lm4Pw7Rt1Ys6")).toContain("secret-assignment");
@@ -383,7 +388,9 @@ describe("secret scanner review round 2 (#83)", () => {
   });
   it("does not flag lowercase prose after a secret-ish name, or hyphenated package names", () => {
     expect(scanText("token: refactor2024plan")).toEqual([]);
-    expect(scanText("password: correcthorse2024battery")).toEqual([]);
+    expect(scanText("token: refactor2024plan.")).toEqual([]);
+    expect(scanText("see https://x.test/cb?token=refactor2024plan&page=2")).toEqual([]);
+    expect(scanText("The api_key: migration2024notes, then rotate")).toEqual([]);
     expect(scanText("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" + "-utils")).toEqual([]);
     expect(scanText("my-npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")).toEqual([]);
     expect(scanText("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")).toContain("npm-token");

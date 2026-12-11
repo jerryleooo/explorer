@@ -34,9 +34,10 @@ const SHAPES: Array<[kind: string, re: RegExp]> = [
  */
 const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,60})["'`]?\s*[:=]\s*["'`]?([A-Za-z0-9+/_\-=.~!@#$%^&*]{12,})/g;
 const SECRET_WORDS = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "passphrase"]);
+const PASSWORD_WORDS = new Set(["password", "passwd", "pwd", "passphrase"]);
 const KEY_QUALIFIERS = new Set(["api", "access", "secret", "private", "auth", "signing", "encryption", "master", "license", "ssh", "bearer", "session", "client", "service"]);
 
-function nameIsSecret(name: string): boolean {
+function nameIsSecret(name: string): "password" | "other" | null {
   const words = name
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -44,9 +45,10 @@ function nameIsSecret(name: string): boolean {
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
   const last = words[words.length - 1]?.replace(/(?<=[a-z]{3})s$/, "");
-  if (!last) return false;
-  if (SECRET_WORDS.has(last)) return true;
-  return last === "key" && words.length > 1 && KEY_QUALIFIERS.has(words[words.length - 2]!);
+  if (!last) return null;
+  if (PASSWORD_WORDS.has(last)) return "password";
+  if (SECRET_WORDS.has(last)) return "other";
+  return last === "key" && words.length > 1 && KEY_QUALIFIERS.has(words[words.length - 2]!) ? "other" : null;
 }
 
 function entropy(value: string): number {
@@ -70,11 +72,14 @@ export function scanText(raw: string): string[] {
   const re = new RegExp(ASSIGNMENT.source, "g");
   for (let m = re.exec(input); m; m = re.exec(input)) {
     re.lastIndex = m.index + m[1]!.length;
-    if (!nameIsSecret(m[1]!)) continue;
-    const value = m[2]!;
+    const nameKind = nameIsSecret(m[1]!);
+    if (!nameKind) continue;
+    // A value ends where a sentence or a query string does: drop trailing punctuation and a following `&name=`.
+    const value = m[2]!.replace(/&[A-Za-z_][A-Za-z0-9_.-]*=.*$/s, "").replace(/[.,;:!?)\]]+$/, "");
     if (/^(?:x{4,}|\*{4,}|\.{3,}|<.*>|your[_-]|example|changeme|placeholder|redacted|null|none|true|false)/i.test(value)) continue;
-    // Random-looking: mixed case, a symbol, or long hex. Plain lowercase words with digits (`refactor2024plan`) are prose.
-    const shaped = (/[A-Z]/.test(value) && /[a-z]/.test(value)) || /[^A-Za-z0-9]/.test(value) || /^[0-9a-f]{20,}$/i.test(value);
+    // A field that says "password" is taken at its word; for token/key/secret a lowercase word with digits (`refactor2024plan`)
+    // is prose, so there the value must look random: mixed case, a symbol, or long hex.
+    const shaped = nameKind === "password" || (/[A-Z]/.test(value) && /[a-z]/.test(value)) || /[^A-Za-z0-9]/.test(value) || /^[0-9a-f]{20,}$/i.test(value);
     if (value.length >= 12 && shaped && entropy(value) >= 3.2 && /[0-9]/.test(value) && /[A-Za-z]/.test(value)) kinds.add("secret-assignment");
   }
   return [...kinds];
