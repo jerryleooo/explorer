@@ -343,6 +343,35 @@ describe("replay refund", () => {
   });
 });
 
+describe("parallel limit on the capture class (#42 §11.4)", () => {
+  it("an upload while another is still running gets 503 PARALLEL_LIMIT, stores and debits nothing, and succeeds once the slot is free", async () => {
+    const h = harness();
+    const { bearer } = await h.connect({ maxUploads: 5 });
+    const g = h.shim.sqlite.prepare("SELECT id, workspace_id w, revision_seq r FROM agent_tool_grants WHERE run_issuer = 'capture'").get() as { id: string; w: string; r: number };
+    // Another upload of this grant is in flight: a running audit row with a live lease holds the grant's only slot (max_parallel_calls = 1).
+    const lease = new Date(Date.parse("2026-12-11T10:00:00.000Z") + 60_000).toISOString();
+    h.shim.sqlite
+      .prepare(
+        `INSERT INTO agent_tool_audit (id, grant_id, workspace_id, run_id, tool_call_id, caller_kind, caller_id, transport, tool, args_digest, revision_seq, status, returned_refs, response_bytes, latency_ms, lease_until, created_at)
+         VALUES ('inflight', ?, ?, 'r', 't', 'agent', 'p', 'rest', 'capture_upload', 'd', ?, 'running', '{}', 0, 0, ?, ?)`,
+      )
+      .run(g.id, g.w, g.r, lease, "2026-12-11T10:00:00.000Z");
+    const usedBefore = h.used();
+    const captures = () => h.count("SELECT count(*) n FROM captures");
+    const refused = await h.upload(bearer, json("minimal.json"));
+    expect(refused.status).toBe(503);
+    expect(refused.body.error.code).toBe("PARALLEL_LIMIT");
+    expect(refused.headers.get("retry-after")).toBeTruthy();
+    expect(captures()).toBe(0);
+    expect(h.used()).toBe(usedBefore);
+
+    h.shim.sqlite.prepare("UPDATE agent_tool_audit SET status = 'ok' WHERE id = 'inflight'").run();
+    const retried = await h.upload(bearer, json("minimal.json"));
+    expect(retried.status).toBe(202);
+    expect(captures()).toBe(1);
+  });
+});
+
 describe("route classes (#42 §5.5, K4)", () => {
   it("a capture grant opens nothing else, and nothing else opens the capture class", async () => {
     const h = harness();

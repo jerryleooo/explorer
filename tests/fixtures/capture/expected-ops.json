@@ -1,0 +1,59 @@
+{
+  "_comment": "What tests/fixtures/capture/full.json must compile to on an empty map, and the review decisions AC2c applies to it (#42 \u00a711.3).",
+  "ops": [
+    {
+      "kind": "add_node",
+      "title": "Packaging capacity limits HBM output"
+    },
+    {
+      "kind": "add_node",
+      "title": "CoWoS capacity roughly doubles by 2027"
+    },
+    {
+      "kind": "add_node",
+      "title": "Track packaging, not wafer, capacity"
+    },
+    {
+      "kind": "add_node",
+      "title": "How much of the 2027 packaging capacity is already allocated?"
+    },
+    {
+      "kind": "add_node",
+      "title": "Packaging is the real constraint"
+    },
+    {
+      "kind": "add_edge",
+      "edge": "CoWoS capacity roughly doubles by 2027 -supports-> Packaging capacity limits HBM output"
+    },
+    {
+      "kind": "add_edge",
+      "edge": "Track packaging, not wafer, capacity -derived_from-> Packaging capacity limits HBM output"
+    }
+  ],
+  "decisions": {
+    "accept": [
+      "Packaging capacity limits HBM output",
+      "CoWoS capacity roughly doubles by 2027"
+    ],
+    "editThenAccept": {
+      "from": "Track packaging, not wafer, capacity",
+      "to": "Track packaging capacity, not wafer starts"
+    },
+    "reject": [
+      "How much of the 2027 packaging capacity is already allocated?"
+    ],
+    "leavePending": [
+      "Packaging is the real constraint"
+    ]
+  },
+  "expectedGraphTitles": [
+    "CoWoS capacity roughly doubles by 2027",
+    "Packaging capacity limits HBM output",
+    "Track packaging capacity, not wafer starts"
+  ],
+  "expectedEdgesAfterNodeDecisions": [],
+  "thenAcceptEdge": "CoWoS capacity roughly doubles by 2027 -supports-> Packaging capacity limits HBM output",
+  "expectedEdgesAfterEdgeAccept": [
+    "supports"
+  ]
+}
