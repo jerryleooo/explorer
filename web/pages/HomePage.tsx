@@ -1,3 +1,4 @@
+import { CaptureBadge } from "../diff/CaptureBadge";
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { countDescendants, indexGraph } from "../../src/domain/graph";
@@ -51,6 +52,7 @@ export function HomePage() {
                 <Link to={`/proposals/${p.id}`} className="proposal-row">
                   <span className="draft-badge">Proposed graph</span>
                   <span className="grow">{p.sourceName}</span>
+                  {p.capture && <CaptureBadge clientName={p.capture.clientName} />}
                   <span className="muted small">{p.domain || "—"} · {relativeTime(p.createdAt)}</span>
                   <span>Review →</span>
                 </Link>

@@ -510,7 +510,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               )}
             </div>
           )}
-          {data.proposal?.proposal.capture && (
+          {data.proposal?.proposal.capture && data.proposal.proposal.status === "open" && (
             <p className="muted small"><CaptureBadge clientName={data.proposal.proposal.capture.clientName} /> Review it like any other draft. Nothing changes until you accept.</p>
           )}
           {data.proposal?.proposal.status === "open" && (

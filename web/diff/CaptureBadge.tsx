@@ -3,6 +3,7 @@ export function CaptureBadge({ clientName }: { clientName: string | null }) {
   return (
     <span className="draft-badge capture-badge" data-testid="capture-badge" title="Uploaded by an agent. The client name is self-declared and not verified.">
       from agent capture{clientName ? ` · ${clientName}` : ""}
+      <span className="sr-only"> (the client name is self-declared and not verified)</span>
     </span>
   );
 }

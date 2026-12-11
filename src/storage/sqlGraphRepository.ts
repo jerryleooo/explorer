@@ -2744,7 +2744,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
               (SELECT r.client FROM capture_receipts r WHERE r.capture_id = t.capture_id ORDER BY r.received_at ASC, r.id ASC LIMIT 1) AS client
          FROM conversation_turns t WHERE t.workspace_id = ? AND t.capture_id IS NOT NULL AND t.id IN (${turnIds.map(() => "?").join(",")})`,
       [this.ws, ...turnIds],
-    ).catch(() => []);
+    );
     const byTurn = new Map(found.map((f) => [f.turn_id, f]));
     return rows.map((r) => {
       const hit = r.turn_id ? byTurn.get(r.turn_id) : undefined;
