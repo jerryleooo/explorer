@@ -13,7 +13,7 @@
       "step": "A1",
       "status": "pass",
       "evidence": {
-        "proposalId": "5742f065-19c5-467f-8d5d-9f04c9a4cd51",
+        "proposalId": "d8a061af-8df2-435c-840d-63f30c86f06f",
         "revisionSeq": 1,
         "acceptedNodes": 5,
         "addNodeOps": 5
@@ -23,9 +23,9 @@
       "step": "A2-structural",
       "status": "pass",
       "evidence": {
-        "proposalId": "8cc0b66c-9fa5-45ea-b947-3857b9a525dd",
+        "proposalId": "2d9fbc8e-59e8-4810-82ae-ddd3845cc1ef",
         "revisionSeq": 2,
-        "existingNodeId": "69382969-b753-4929-9d67-2c7b98184dad",
+        "existingNodeId": "62c0ee5a-b6b5-43d3-b4b1-98d80a82ae43",
         "attachSourceOps": 1,
         "edgesToExistingNode": 2,
         "draftEntriesOnExistingNode": [
@@ -46,9 +46,9 @@
       "evidence": {
         "label": "contract fixture — not a model run",
         "path": "#6 typed patch (POST /patches)",
-        "proposalId": "7b3d33cf-943d-4bb4-80ff-6ea70b82c4fa",
+        "proposalId": "21ddea2b-e564-4170-b85b-7f771e7b7228",
         "revisionSeq": 3,
-        "nodeId": "69382969-b753-4929-9d67-2c7b98184dad",
+        "nodeId": "62c0ee5a-b6b5-43d3-b4b1-98d80a82ae43",
         "set": {
           "status": "validated",
           "confidence": 0.75
@@ -67,11 +67,11 @@
       "step": "A3",
       "status": "pass",
       "evidence": {
-        "proposalId": "21920189-e067-4ccf-bc91-5724965e48e9",
+        "proposalId": "57d9d7e4-cbe5-44da-9d87-14e97a3891bc",
         "revisionSeq": 4,
-        "edited": "2885d23b-a17a-4bff-b1ea-21bcdb4feefc",
+        "edited": "149a9d10-a39a-4a2c-83b1-f6b82e8839b9",
         "rejected": {
-          "opId": "cea2e226-f7ea-49c6-a897-74f5043967c5",
+          "opId": "3aa2dfb3-1c4f-46a0-81c0-e09ab4f8b8f5",
           "kind": "attach_source"
         },
         "statuses": [
@@ -104,7 +104,7 @@
       "step": "A5",
       "status": "pass",
       "evidence": {
-        "frontierNodeId": "ddb1e5cc-006d-45cd-9c0f-ccf883bd6323",
+        "frontierNodeId": "0cb04db5-75d2-44e5-94db-2dc931cc20c8",
         "nextAction": "Run the 40 logged runs with tool output truncated at 2,000 characters",
         "revisionSeq": 7
       }
@@ -123,7 +123,7 @@
       "step": "A7-export",
       "status": "pass",
       "evidence": {
-        "bytes": 37296,
+        "bytes": 37469,
         "valid": true,
         "level": "full",
         "counts": {
@@ -136,14 +136,6 @@
           "sources": 4
         }
       }
-    },
-    {
-      "step": "A7-restore",
-      "status": "pending",
-      "evidence": {
-        "reason": "restore/import of an archive is #16 Phase B, not on main"
-      },
-      "pendingOn": "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)"
     }
   ]
 }

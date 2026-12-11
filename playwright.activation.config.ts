@@ -4,6 +4,7 @@
  *   api      tests/e2e/activation.app.spec.ts      A0–A7 through the HTTP API the UI calls (+ screenshots)
  *   browser  tests/e2e/activation.browser.spec.ts  the same journey clicked through in the browser
  *   demo     tests/e2e/activation.demo.spec.ts     `pnpm demo`: banner, separate database, seeded sample map
+ *   restore  tests/e2e/activation.restore.spec.ts  A7 restore: the api project's archive restored into this clean instance (runs after api)
  * Dev entry: fixed local identity, always-failing stand-in AI, structural mode only. Local only: no AI, no network.
  * Run with `pnpm e2e:activation` (all) or `pnpm e2e:activation --project browser`.
  */
@@ -13,6 +14,7 @@ import { defineConfig } from "@playwright/test";
 const apiPort = Number(process.env.E2E_ACTIVATION_PORT ?? 5196);
 const browserPort = apiPort + 1;
 const demoPort = apiPort + 2;
+const restorePort = apiPort + 10;
 const dir = "node_modules/.tmp";
 
 const devServer = (state: string, port: number) => ({
@@ -36,11 +38,13 @@ export default defineConfig({
   projects: [
     { name: "api", testMatch: "activation.app.spec.ts", use: { baseURL: `http://localhost:${apiPort}` } },
     { name: "browser", testMatch: "activation.browser.spec.ts", use: { baseURL: `http://localhost:${browserPort}` } },
+    { name: "restore", testMatch: "activation.restore.spec.ts", dependencies: ["api"], use: { baseURL: `http://localhost:${restorePort}` } },
     { name: "demo", testMatch: "activation.demo.spec.ts", use: { baseURL: `http://localhost:${demoPort}` } },
   ],
   webServer: [
     devServer(`${dir}/e2e-activation-d1`, apiPort),
     devServer(`${dir}/e2e-activation-browser-d1`, browserPort),
+    devServer(`${dir}/e2e-activation-restore-d1`, restorePort),
     {
       // The demo script resets its own database, migrates, serves the sample-workspace entry and seeds it; it prints
       // DEMO_READY only when the seed is in place.
