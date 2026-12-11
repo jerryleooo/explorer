@@ -42,7 +42,11 @@ export function ImportSection() {
     setPreview(null);
     setError(null);
     setDone(null);
-    if (!f) return setFile(null);
+    if (!f) {
+      checkId.current++;
+      setBusy(null);
+      return setFile(null);
+    }
     const bytes = new Uint8Array(await f.arrayBuffer());
     setFile({ name: f.name, bytes });
     await check(bytes);
