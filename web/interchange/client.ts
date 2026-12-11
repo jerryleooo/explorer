@@ -77,3 +77,23 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
+
+export interface RestoreResult {
+  jobId: string;
+  status: "published";
+  namespace: string;
+  head: { seq: number };
+  counts: Record<string, number>;
+  replayed: boolean;
+}
+
+/** Restore a whole-workspace archive into an EMPTY workspace. The key makes a retry replay instead of writing twice. */
+export async function restoreArchive(bytes: Uint8Array, idempotencyKey: string): Promise<RestoreResult> {
+  const res = await fetch("/api/interchange/restores?confirm=restore-into-empty-workspace", {
+    method: "POST",
+    headers: { "content-type": "application/zip", "Idempotency-Key": idempotencyKey },
+    body: bytes as BodyInit,
+  });
+  if (!res.ok) throw await problemOf(res);
+  return (await res.json()) as RestoreResult;
+}

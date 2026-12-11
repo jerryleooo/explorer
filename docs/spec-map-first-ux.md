@@ -44,7 +44,7 @@ Column order is Navigator (`MapSidebar` or `DiffNavigator`) + canvas + Conversat
 | Inspector column | **Always present**, 300 px (280 px in Review). With no selection it shows the generic shortcut help (`ShortcutHelp`). |
 | Navigator (`MapSidebar`) | Always present, 220 px: maps, frontiers, materials, Frontier-only, perspective, Import. |
 | Selection | None. `GraphPage` intends to preselect a frontier, but its effect runs before the graph has loaded (`[nodeId, mapDomain]` deps), so a fresh `/map` opens with nothing selected. |
-| Top bar | 4 links/buttons (brand link, Map, Start session, Export JSON) plus the Search `<input>` (`topbarControls` counts `button, a.btn, a[href]`; `topbarInputs` counts inputs). |
+| Top bar | 4 links/buttons (brand link, Map, Start session, Export JSON; the baseline before #61 moved it to Import / Export) plus the Search `<input>` (`topbarControls` counts `button, a.btn, a[href]`; `topbarInputs` counts inputs). |
 | Map toolbar | Explore: 5 (pending pill, Changes, History, + Node, Explore next layer). Changes (`compare=last_seen`): 9. Review one input: 17, which **include** the Review Bar's 4 decision buttons (Accept selected, Accept all, Reject selected, Discard input); they are not additional. |
 | Pending entry | The "✦ 2 pending review →" pill (text recorded as `pendingPillText`) opens **only `proposals[0]`**. Other pending inputs are on Home or in the Conversation thread. The Conversation header says "Pending drafts · 0" at the same time, because it counts only conversation drafts. |
 | Canvas chrome | Minimap on; every edge labelled; 240×92 Dagre cards (#8's to change). |

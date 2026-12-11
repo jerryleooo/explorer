@@ -15,25 +15,33 @@ export function ImportSection() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"check" | "import" | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  // Only the newest check may update the page: a slow earlier response must not overwrite it.
+  const checkId = useRef(0);
   // One key per (file, options): retrying after a lost response replays the import instead of doing it twice.
   const key = useRef<{ id: string; for: string } | null>(null);
 
   const options = { ignoreLayout, rebaseToCurrentHead: rebase };
   const check = async (bytes: Uint8Array, opts = options) => {
+    const mine = ++checkId.current;
     setBusy("check");
     setError(null);
+    setDone(null);
     try {
-      setPreview(await previewFile(bytes, opts));
+      const p = await previewFile(bytes, opts);
+      if (mine === checkId.current) setPreview(p);
     } catch (e) {
+      if (mine !== checkId.current) return;
       setPreview(null);
       setError(e instanceof InterchangeError ? e.message : "The file could not be checked.");
     } finally {
-      setBusy(null);
+      if (mine === checkId.current) setBusy(null);
     }
   };
   const choose = async (f: File | undefined) => {
     setPreview(null);
     setError(null);
+    setDone(null);
     if (!f) return setFile(null);
     const bytes = new Uint8Array(await f.arrayBuffer());
     setFile({ name: f.name, bytes });
@@ -66,7 +74,6 @@ export function ImportSection() {
       setBusy(null);
     }
   };
-  const [done, setDone] = useState<string | null>(null);
   const errors = preview?.diagnostics.filter((d) => d.severity === "error") ?? [];
   const needsRebase = errors.some((d) => d.code === "BASE_REVISION_UNKNOWN");
   const canImport = preview?.valid === true && busy === null && file !== null;
