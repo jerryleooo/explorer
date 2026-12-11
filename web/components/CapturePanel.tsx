@@ -21,6 +21,7 @@ function statusLabel(c: { status: CaptureStatus; proposal: { status: string; opC
   if (c.status === "ready" && c.proposal) {
     if (c.proposal.status === "accepted" || (c.proposal.status !== "open" && c.proposal.opCounts.accepted > 0)) return "Reviewed · accepted changes are in your map";
     if (c.proposal.status !== "open") return "Reviewed · nothing was added";
+    if (c.proposal.opCounts.accepted > 0) return "Partly reviewed · some accepted changes are in your map";
   }
   return STATUS_LABEL[c.status];
 }
@@ -157,7 +158,7 @@ export function CapturePanel() {
                   {c.status === "failed" ? "Try again" : "Process"}
                 </button>
               )}
-              {c.status !== "discarded" && c.proposal?.status !== "accepted" && (
+              {c.status !== "discarded" && c.proposal?.status !== "accepted" && !(c.proposal && c.proposal.opCounts.accepted > 0) && (
                 <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.discardCapture(c.id))}>
                   Discard
                 </button>
