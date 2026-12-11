@@ -1,5 +1,5 @@
 import type { ClaimOrigin } from "../domain/types";
-import type { ToolName } from "./catalog";
+import type { GrantToolName, ToolName } from "./catalog";
 
 export interface RevisionPin {
   seq: number;
@@ -29,9 +29,9 @@ export interface ToolGrant {
   tokenHash: string;
   workspaceId: string;
   principalId: string;
-  tools: ToolName[];
+  tools: GrantToolName[];
   revision: RevisionPin;
-  runIssuer: "agentaab" | "local";
+  runIssuer: "agentaab" | "local" | "capture";
   runId: string | null;
   appSlug: string | null;
   agentaabUserHash: string | null;

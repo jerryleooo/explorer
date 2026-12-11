@@ -36,6 +36,7 @@ import { accessSeam, type AccessContext } from "./access";
 import type { VerifiedCaller } from "../src/agentTools/types";
 import { ToolError } from "../src/agentTools/errors";
 import { registerMcpRoute } from "./mcp";
+import { DISABLED_CAPTURE, registerCaptureApi, registerCaptureHumanRoutes, type CaptureApiOptions } from "./captureApi";
 import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
 import {
   parseAcceptProposal,
@@ -78,6 +79,8 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_GUEST_ID?: string;
   /** #21: tool routes are off unless "1"/"true". */
   AGENT_API_ENABLED?: string;
+  /** #42: the capture route class (`/capture-api/v1`) is off unless "1"/"true". */
+  CAPTURE_API_ENABLED?: string;
   /** #21: comma-separated `Origin` allowlist for `/mcp` (empty = no browser origin). */
   MCP_ALLOWED_ORIGINS?: string;
   /** Conversation capabilities (#9 §6): a business slug per capability; token, guest and URL default to the shared values. */
@@ -155,8 +158,9 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean; tools?: ToolsOptions } = {}) {
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean; tools?: ToolsOptions; capture?: CaptureApiOptions } = {}) {
 const tools = options.tools ?? DISABLED_TOOLS;
+const captureApi = options.capture ?? DISABLED_CAPTURE;
 const root = new Hono<AppEnv>();
 const app = root.basePath("/api");
 
@@ -238,7 +242,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 app.get("/capabilities", (c) => {
   const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
   const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
-  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, workspaceId: c.var.access.workspaceId });
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, captureApi: captureApi.enabled(c.env), workspaceId: c.var.access.workspaceId });
 });
 
 app.get("/interchange/capabilities", (c) =>
@@ -709,6 +713,8 @@ app.post("/graph/evidence", async (c) => c.json(await graphService(c).getEvidenc
 
 registerToolRoutes(app, tools);
 registerMcpRoute(root, tools);
+registerCaptureHumanRoutes(app, captureApi);
+registerCaptureApi(root, captureApi);
 
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
 app.get("/sources/:id", async (c) => c.json(await c.var.repo.getSource(c.req.param("id"))));
