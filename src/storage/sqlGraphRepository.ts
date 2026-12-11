@@ -1,3 +1,4 @@
+import { relationsDigest } from "../domain/relationsDigest";
 import { assembleInputComparison, assembleRevisionComparison, parseCompare } from "../domain/comparisonView";
 import type { CompareSpec, ComparisonQuery, ComparisonView } from "../domain/comparisonView";
 import { snapshotHistory, type DiffProjection, type SnapshotHistory, type TimeResolution } from "../domain/canonicalDiff";
@@ -755,7 +756,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   async updateNode(id: string, input: NodePatch): Promise<ExplorationNode> {
-    const { claimAttribution: correction, attributionReason, expectedAttribution, ...patch } = input;
+    const { claimAttribution: correction, attributionReason, expectedAttribution, expectedUpdatedAt, ...patch } = input;
     if (correction?.origin !== undefined && normalizeClaimOrigin(correction.origin) !== correction.origin) {
       throw new ValidationError(`invalid claimAttribution.origin ${String(correction.origin)}`);
     }
@@ -776,6 +777,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     return this.withManualRetry(async () => {
       const pinned = spatialOnly ? null : await this.pinHead();
       const before = await this.requireNode(id);
+      this.assertNodeVersion(before, expectedUpdatedAt);
       const ts = this.timestamp();
       const after: ExplorationNode = { ...before, ...knowledgePatch, title: knowledgePatch.title?.trim() ?? before.title, updatedAt: ts };
       const textChanged = after.title !== before.title || after.body !== before.body;
@@ -948,11 +950,29 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     return row?.version ?? 0;
   }
 
-  async deleteNode(id: string): Promise<void> {
+  /** A caller that confirmed an older version of a node (a stale form or dialog) must not overwrite what changed since. */
+  private assertNodeVersion(node: ExplorationNode, expectedUpdatedAt: string | undefined): void {
+    if (expectedUpdatedAt !== undefined && node.updatedAt !== expectedUpdatedAt) {
+      throw new ConflictError("the node changed since you opened it; reload it and try again", "STALE_ENTITY", { id: node.id, expectedUpdatedAt, currentUpdatedAt: node.updatedAt });
+    }
+  }
+
+  /** The confirmation showed these relations; if the accepted set around the node differs now, nothing is written. */
+  private assertRelations(node: ExplorationNode, edges: ExplorationEdge[], expected: string | undefined): void {
+    if (expected === undefined) return;
+    const current = relationsDigest(edges.filter((e) => e.proposalId === null && (e.sourceId === node.id || e.targetId === node.id)));
+    if (current !== expected) {
+      throw new ConflictError("the relationships of this node changed since you opened it; reload it and try again", "STALE_ENTITY", { id: node.id, expectedRelations: expected, currentRelations: current });
+    }
+  }
+
+  async deleteNode(id: string, expect: { updatedAt?: string; relations?: string } = {}): Promise<void> {
     await this.withManualRetry(async () => {
       const pinned = await this.pinHead();
       const before = await this.requireNode(id);
+      this.assertNodeVersion(before, expect.updatedAt);
       const edges = await this.edgesTouching([id]);
+      this.assertRelations(before, edges, expect.relations);
       const acceptedEdges = edges.filter((e) => e.proposalId === null);
       const anchorRows = await this.db.all<NodeSourceAnchorRow>(
         `SELECT * FROM node_source_anchors WHERE workspace_id = ? AND node_id = ? AND proposal_id IS NULL`,
@@ -1056,12 +1076,15 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     });
   }
 
-  async mergeNodes(fromId: string, intoId: string, options: { confirm?: MergeConflictConfirmation } = {}): Promise<ExplorationNode> {
+  async mergeNodes(fromId: string, intoId: string, options: { confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = {}): Promise<ExplorationNode> {
+    const expect = options;
     if (fromId === intoId) throw new ValidationError("cannot merge a node into itself");
 
     return this.withManualRetry(async () => {
       const pinned = await this.pinHead();
       const [from, into] = await Promise.all([this.requireNode(fromId), this.requireNode(intoId)]);
+      this.assertNodeVersion(from, expect.updatedAt);
+      this.assertNodeVersion(into, expect.intoUpdatedAt);
       if (into.proposalId !== null && into.proposalId !== from.proposalId) {
         throw new ValidationError("a draft node can only absorb drafts from the same proposal");
       }
@@ -1082,6 +1105,8 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       const session = await this.getActiveSession();
 
       const edges = await this.edgesTouching([fromId, intoId]);
+      this.assertRelations(from, edges, expect.relations);
+      this.assertRelations(into, edges, expect.intoRelations);
       const kept = new Set(edges.filter((e) => e.sourceId !== fromId && e.targetId !== fromId).map(edgeKey));
 
       const entityStmts: SqlStatement[] = [];
@@ -1405,10 +1430,13 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     });
   }
 
-  async updateEdge(id: string, type: EdgeType): Promise<ExplorationEdge> {
+  async updateEdge(id: string, type: EdgeType, expect: { type?: EdgeType } = {}): Promise<ExplorationEdge> {
     return this.withManualRetry(async () => {
       const pinned = await this.pinHead();
       const before = await this.requireEdge(id);
+      if (expect.type !== undefined && before.type !== expect.type) {
+        throw new ConflictError("the relationship changed since you opened it; reload it and try again", "STALE_ENTITY", { id, expectedType: expect.type, currentType: before.type });
+      }
       const after = { ...before, type };
       const changed = before.type !== type;
       const useRevisions = before.proposalId === null && changed && (await this.hasRevisionSchema());
@@ -3584,6 +3612,27 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   async getHead(): Promise<{ seq: number; revision: GraphRevision }> {
     const revision = await this.ensureBaseline();
     return { seq: revision.seq, revision };
+  }
+
+  async peekHistory(proposalId?: string): Promise<{ baselined: boolean; proposalExists: boolean; proposalBackfilled: boolean }> {
+    const baselined =
+      (await this.hasRevisionSchema()) &&
+      (await this.db.first<{ id: string }>(`SELECT id FROM graph_revisions WHERE workspace_id = ? LIMIT 1`, [this.ws])) !== null;
+    if (proposalId === undefined) return { baselined, proposalExists: true, proposalBackfilled: true };
+    const proposal = await this.db.first<{ status: string; base_revision_seq: number | null }>(
+      `SELECT status, base_revision_seq FROM proposals WHERE workspace_id = ? AND id = ?`,
+      [this.ws, proposalId],
+    );
+    if (!proposal) return { baselined, proposalExists: false, proposalBackfilled: true };
+    // Same condition ensureProposalOperations uses to decide whether a legacy draft still has to be backfilled.
+    if (!baselined || proposal.base_revision_seq !== null || proposal.status !== "open") return { baselined, proposalExists: true, proposalBackfilled: true };
+    const ops = await this.db.first<{ id: string }>(`SELECT id FROM proposal_operations WHERE workspace_id = ? AND proposal_id = ? LIMIT 1`, [this.ws, proposalId]);
+    return { baselined, proposalExists: true, proposalBackfilled: ops !== null };
+  }
+
+  async getLiveSnapshot(): Promise<Graph & { anchors: NodeSourceAnchor[] }> {
+    const [graph, anchors] = await Promise.all([this.getGraph(), this.loadAcceptedAnchors()]);
+    return { ...graph, anchors };
   }
 
   async listGraphRevisions(opts: { beforeSeq?: number; limit?: number } = {}): Promise<GraphRevision[]> {
