@@ -70,7 +70,7 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
   );
 }
 
-export function IntentSwitch({ className }: { className?: string }) {
+export function IntentSwitch({ className, direction = "down" }: { className?: string; direction?: "down" | "up" }) {
   const shell = useShell();
   const explorePressed = (shell.surface === "map" || shell.surface === "list") && !shell.intentCapture;
   return (
@@ -87,7 +87,48 @@ export function IntentSwitch({ className }: { className?: string }) {
       >
         Capture
       </button>
+      <ReviewMenu direction={direction} />
     </div>
+  );
+}
+
+/** §4.2 Review menu: since-last-visit, every pending input, and History. Opening the menu decides nothing and writes nothing. */
+function ReviewMenu({ direction }: { direction: "down" | "up" }) {
+  const shell = useShell();
+  const { proposals } = useStore();
+  const inReview = shell.surface === "diff";
+  const count = proposals.length;
+  return (
+    <Menu
+      label="Review"
+      align="left"
+      direction={direction}
+      buttonLabel={`Review${count > 0 ? `, ${count} pending` : ""}`}
+      button={
+        <>
+          Review{count > 0 && <span className="intent-count" data-testid="intent-review-count"> {count}</span>}
+        </>
+      }
+      buttonClassName={`intent-btn${inReview ? " active" : ""}`}
+      testId="intent-review"
+    >
+      {(close) => (
+        <>
+          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview("last_seen"); }}>
+            Since last visit
+          </button>
+          {proposals.map((p) => (
+            <button key={p.id} type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview(`input:${p.id}`); }}>
+              Pending: {p.sourceName}
+            </button>
+          ))}
+          <div className="menu-sep" role="separator" />
+          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.requestHistory(); }}>
+            History
+          </button>
+        </>
+      )}
+    </Menu>
   );
 }
 

@@ -331,3 +331,45 @@ test("the panel closes without losing the draft, and its width persists across r
   await page.getByTestId("conversation-panel").waitFor();
   await expect(page.getByRole("separator", { name: "Resize panel" })).toHaveAttribute("aria-valuenow", String(before + 40));
 });
+
+test("#61: switching Explore, Capture, List, Map and Review while a send is in flight neither drops nor repeats it (one POST per Send)", async ({ page, request }) => {
+  const before = (await get(request, "/conversation")).turns.length;
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/conversation/turns") posts.push(r.url());
+  });
+  await openMap(page);
+  let hold = true;
+  let notifyAdmitted!: () => void;
+  let release!: () => void;
+  const admitted = new Promise<void>((resolve) => { notifyAdmitted = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/conversation/turns", async (route) => {
+    if (route.request().method() !== "POST" || !hold) return route.continue();
+    hold = false;
+    const response = await route.fetch();
+    notifyAdmitted();
+    await released;
+    await route.fulfill({ response });
+  });
+  await textbox(page).fill("Question: Does a send in flight survive intent switches?");
+  await send(page).click();
+  try {
+    await admitted;
+    await page.getByTestId("intent-explore").click();
+    await page.getByTestId("intent-capture").click();
+    await page.getByRole("link", { name: "List", exact: true }).click();
+    await expect(page).toHaveURL(/\/list/);
+    await page.getByRole("link", { name: "Map", exact: true }).click();
+    await page.getByTestId("intent-review").click();
+    await page.getByRole("menuitem", { name: "Since last visit" }).click();
+    await expect(page).toHaveURL(/view=diff/);
+    await page.getByTestId("intent-explore").click();
+    await page.getByTestId("intent-capture").click();
+  } finally {
+    release();
+  }
+  await expect(cards(page)).toHaveCount(before + 1);
+  expect(posts, "exactly one request for the one Send").toHaveLength(1);
+  expect((await get(request, "/conversation")).turns).toHaveLength(before + 1);
+});

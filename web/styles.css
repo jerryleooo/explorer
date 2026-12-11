@@ -1068,6 +1068,9 @@ ol.plain {
 .comparison-label {
   overflow: hidden;
   text-overflow: ellipsis;
+  /* On a phone the row is crowded: the label shortens, it never shrinks to nothing. */
+  flex: 0 1 auto;
+  min-width: 9ch;
 }
 .inline-field {
   display: flex;
@@ -1484,6 +1487,21 @@ ol.plain {
   .workspace.diff-workspace {
     grid-template-columns: 200px minmax(0, 1fr) 280px;
   }
+}
+/* #61 S2, below 768 px: Review is one column — the comparison bars, the map, then the Navigator and the Change
+   Inspector below it — and scrolls vertically; it never scrolls the page sideways. */
+@media (max-width: 767px) {
+  .workspace.diff-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    align-content: start;
+  }
+  .workspace.diff-workspace > .toolbar { order: 0; }
+  .workspace.diff-workspace > .canvas { order: 1; height: 60vh; min-height: 320px; }
+  .workspace.diff-workspace > .left-sidebar { order: 2; border-right: 0; border-top: 1px solid var(--border); overflow: visible; }
+  .workspace.diff-workspace > .side { order: 3; border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
 }
 
 .convo {
@@ -2104,9 +2122,15 @@ ol.plain {
   display: inline-flex;
   border: 1px solid var(--border);
   border-radius: 8px;
-  overflow: hidden;
   flex: none;
 }
+.intent-switch > :first-child,
+.view-switch > :first-child { border-radius: 7px 0 0 7px; }
+.intent-switch > :last-child .intent-btn,
+.intent-switch > .intent-btn:last-child,
+.view-switch > :last-child { border-radius: 0 7px 7px 0; }
+.intent-switch .menu-root + .menu-root, .intent-switch .intent-btn + .menu-root .intent-btn { border-left: 1px solid var(--border); }
+.intent-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
 .intent-btn,
 .view-btn {
   padding: 5px 12px;

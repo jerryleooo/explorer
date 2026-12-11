@@ -1,6 +1,6 @@
 /**
  * #61 S1 — shell layout: AC-W1 (canvas share), AC-W2 (no sideways scroll, controls reachable, drawers return focus),
- * AC-W3 (at most two expanded side regions), AC-W4 (axe). Explore and Capture legs only; Review legs arrive with S2.
+ * AC-W3 (at most two expanded side regions), AC-W4 (axe). Explore, Capture and (S2) Review legs.
  *
  *   pnpm exec playwright test --project workspace e2e/map-first-shell.spec.ts
  */
@@ -63,7 +63,8 @@ test.describe("AC-W2 narrower windows", () => {
       await expect(page.getByPlaceholder(/Search the graph/)).toBeVisible();
       await expect(page.getByRole("navigation", { name: "View" })).toBeVisible();
       await expect(page.getByTestId("overflow-menu")).toBeVisible();
-      await expect(page.locator(".pending-pill")).toBeVisible();
+      await expect(page.getByTestId("intent-review")).toBeVisible();
+      await expect(page.getByTestId("intent-review-count")).toBeVisible(); // S2: the Review button carries the pending count, at every width
       await expect(page.getByTestId("hud-menu")).toBeVisible();
 
       const reachable = async (name: string) => {
@@ -75,9 +76,9 @@ test.describe("AC-W2 narrower windows", () => {
         return "menu";
       };
       const where: Record<string, string> = {};
-      for (const name of ["Changes", "History", "+ Node", "✦ Explore next layer"]) where[name] = await reachable(name);
+      for (const name of ["+ Node", "✦ Explore next layer"]) where[name] = await reachable(name);
       console.log(`AC-W2 ${width}:`, JSON.stringify(where));
-      if (width >= 768) for (const name of ["Changes", "History", "+ Node"]) expect(where[name], `${name} at ${width}`).toBe("visible");
+      if (width >= 768) for (const name of ["+ Node"]) expect(where[name], `${name} at ${width}`).toBe("visible");
       else for (const name of Object.keys(where)) expect(where[name], `${name} at ${width}`).toBe("menu");
 
       // A selected node adds Focus / Collapse to the HUD: they move into the menu rather than push the page sideways.
@@ -229,6 +230,8 @@ test.describe("AC-W4 axe, light and dark", () => {
         ["navigator open", async () => { await openMap(page); await page.getByTestId("rail-maps").click(); await expect(page.locator("[data-shell=navigator]")).toBeVisible(); }],
         ["capture", async () => { await openMap(page, "/map?intent=capture"); await expect(page.getByTestId("capture-pane")).toBeVisible(); }],
         ["overflow menu", async () => { await openMap(page); await page.getByTestId("overflow-menu").click(); await expect(page.getByRole("menu")).toBeVisible(); }],
+        ["review menu", async () => { await openMap(page); await page.getByTestId("intent-review").click(); await expect(page.getByRole("menu", { name: "Review" })).toBeVisible(); }],
+        ["review open", async () => { await page.goto(`${ctx.url}/map?view=diff&compare=input:${ctx.seed.proposals.plain}&layer=all&mode=diff`); await expect(page.getByTestId("comparison-label")).toBeVisible(); await page.waitForTimeout(400); }],
         ["map actions menu", async () => { await openMap(page); await page.getByTestId("hud-menu").click().catch(() => undefined); }],
       ];
       for (const [name, reach] of states) {
