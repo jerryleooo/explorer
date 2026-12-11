@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/api/v1/grants/<grant_id>/verify",
+  "headers": {
+    "authorization": "Bearer <token>",
+    "x-agentaab-run-id": "<run_id>",
+    "x-agentaab-user-hash": "<hash>"
+  },
+  "body": {
+    "run_id": "<run_id>",
+    "app_slug": "explorer-organize",
+    "runtime_user_hash": "<hash>"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "verified": true,
+    "grant_id": "<grant_id>",
+    "run_id": "<run_id>",
+    "app_slug": "explorer-organize",
+    "runtime_user_hash": "<hash>",
+    "audience": "explorer-tools/v1",
+    "resource_scope_digest": "<digest>",
+    "revision": {
+      "seq": 55,
+      "revisionId": "<revision_id>"
+    },
+    "allowed_tool_ids": [
+      "graph_search",
+      "graph_get_nodes",
+      "graph_get_neighborhood",
+      "graph_get_evidence"
+    ],
+    "expires_at": "<timestamp>"
+  }
+}

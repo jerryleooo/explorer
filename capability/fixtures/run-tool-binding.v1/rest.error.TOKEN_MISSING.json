@@ -1,0 +1,25 @@
+{
+  "code": "TOKEN_MISSING",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {},
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "content-type": "application/json",
+      "www-authenticate": "Bearer error=\"invalid_token\""
+    },
+    "body": {
+      "error": "TOKEN_MISSING",
+      "code": "TOKEN_MISSING"
+    }
+  }
+}
