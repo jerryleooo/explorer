@@ -61,6 +61,13 @@ export function memoryJsonSchema(): Record<string, unknown> {
   };
 }
 
+/** The upload body: the envelope, but clientCaptureId may be left out when the Idempotency-Key header carries it. */
+function uploadBodySchema(): Record<string, unknown> {
+  const { $schema: _s, $id: _i, title: _t, ...rest } = memoryJsonSchema();
+  const required = Array.isArray(rest.required) ? (rest.required as string[]).filter((k) => k !== "clientCaptureId") : rest.required;
+  return { ...rest, required, description: "Same as memory.schema.json, except clientCaptureId may be omitted when the Idempotency-Key header is sent. With neither, 422 SCHEMA_INVALID." };
+}
+
 export const EXAMPLE_MINIMAL = {
   format: CAPTURE_FORMAT,
   formatVersion: CAPTURE_FORMAT_VERSION,
@@ -118,7 +125,7 @@ export function openApi(): Record<string, unknown> {
           security: bearer,
           description: "The upload key is clientCaptureId in the body or the Idempotency-Key header (required for Markdown without one). If both are sent they must be identical, else 422 SCHEMA_INVALID. An identical replay returns 200 and costs nothing.",
           parameters: [{ name: "Idempotency-Key", in: "header", required: false, description: "Must equal clientCaptureId when both are sent.", schema: { type: "string" } }],
-          requestBody: { required: true, content: { "application/json": { schema: { $ref: "memory.schema.json" } }, "text/markdown": { schema: { type: "string" } } } },
+          requestBody: { required: true, content: { "application/json": { schema: uploadBodySchema() }, "text/markdown": { schema: { type: "string" } } } },
           responses: {
             "202": { description: "Received (not in the map)", content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } } },
             "200": { description: "Replay of a stored receipt", content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } } },
