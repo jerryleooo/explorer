@@ -56,8 +56,8 @@ pnpm dev                # http://localhost:5173
    exploring** with the reason you stopped.
 6. **Come back.** Home shows **What's changed** since your last **Mark as seen**. Review it, then mark it seen. The
    cursor only moves when you press the button; opening the app never moves it.
-7. **Export.** `GET /api/interchange/archive?acknowledgeSensitive=1` downloads a ZIP of the whole workspace
-   (**Export JSON** in the top bar gives the older single-file export).
+7. **Export and import.** **Import / Export** in the top bar (`/data`) downloads a map snapshot, a ZIP of the whole workspace
+   (also `GET /api/interchange/archive?acknowledgeSensitive=1`) or the older single-file JSON, and imports a file for review.
 
 The first-run checklist on Home is stored in your browser only and disappears after the second source.
 
