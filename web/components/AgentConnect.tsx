@@ -53,6 +53,8 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     const text = captureInstruction({ origin: window.location.origin, scope, variant });
     try {
       await navigator.clipboard.writeText(text);
+      setError(null);
+      setShown(null);
       setNotice("Instruction copied. Paste it into your agent.");
     } catch {
       setError("Could not copy automatically. Select the text in the box below and copy it.");
