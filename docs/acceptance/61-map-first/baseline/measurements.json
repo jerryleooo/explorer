@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-12-11T01:44:40.996Z",
+  "measuredAt": "2026-12-11T05:14:46.739Z",
   "gitHead": "3fcab83053b308bd10e68c065d5d1214605f5408",
   "environment": {
     "os": "darwin 27.0.0",
@@ -11,7 +11,18 @@
     "name": "seedSmall (scripts/seed-diff-fixture.mjs)",
     "nodes": 10,
     "edges": 8,
-    "pendingProposals": 3
+    "seededInputs": 3,
+    "b3ImportStatus": "no_change",
+    "proposalsFromApi": [
+      {
+        "id": "8799b4e6-57d7-4daa-850b-488a3a8ffd83",
+        "status": "open"
+      },
+      {
+        "id": "fd78d023-c91c-453c-bcd2-68e35594c90c",
+        "status": "open"
+      }
+    ]
   },
   "results": [
     {
@@ -30,6 +41,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -122,6 +135,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -214,6 +229,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -306,6 +323,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -398,6 +417,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -490,6 +511,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -582,6 +605,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -674,6 +699,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -766,6 +793,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -858,6 +887,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -950,6 +981,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1042,6 +1075,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1134,6 +1169,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1226,6 +1263,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1318,6 +1357,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1410,6 +1451,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1502,6 +1545,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1594,6 +1639,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1686,6 +1733,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1778,6 +1827,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1870,6 +1921,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -1962,6 +2015,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2054,6 +2109,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2146,6 +2203,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2238,6 +2297,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2323,6 +2384,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2415,6 +2478,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2507,6 +2572,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2592,6 +2659,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2677,6 +2746,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2769,6 +2840,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2861,6 +2934,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -2946,6 +3021,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3031,6 +3108,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3116,6 +3195,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3201,6 +3282,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3286,6 +3369,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3371,6 +3456,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3456,6 +3543,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": null,
       "toolbar": {
         "x": 0,
         "y": 56,
@@ -3541,6 +3630,8 @@
         "h": 56
       },
       "topbarControls": 4,
+      "topbarInputs": 1,
+      "pendingPillText": "✦ 2 pending review →",
       "toolbar": {
         "x": 0,
         "y": 56,

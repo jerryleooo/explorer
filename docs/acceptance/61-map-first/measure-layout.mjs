@@ -92,6 +92,8 @@ async function measure(page) {
       viewport: { w: window.innerWidth, h: window.innerHeight },
       topbar: r(topbar),
       topbarControls: visibleButtons(topbar),
+      topbarInputs: topbar ? [...topbar.querySelectorAll("input")].filter((i) => i.getBoundingClientRect().width > 0).length : 0,
+      pendingPillText: document.querySelector(".pending-pill")?.textContent?.trim() ?? null,
       toolbar: r(toolbar),
       toolbarControls: visibleButtons(toolbar),
       workspace: r(ws),
@@ -123,6 +125,7 @@ try {
   const api = httpApi(app.url);
   const seed = await seedSmall(api);
   const pending = seed.proposals.b1;
+  const openProposals = (await api("GET", "/proposals")).body.map((p) => ({ id: p.id, status: p.status }));
   const states = [
     { name: "map-default", path: "/map" },
     { name: "map-review", path: `/map?view=diff&compare=input:${pending}&layer=all&mode=diff` },
@@ -166,7 +169,15 @@ try {
         measuredAt: new Date().toISOString(),
         gitHead: head,
         environment: { os: `${platform()} ${release()}`, cpu: cpus()[0]?.model, chromium: version, deviceScaleFactor: 1 },
-        fixture: { name: "seedSmall (scripts/seed-diff-fixture.mjs)", nodes: seed.stats.nodes, edges: seed.stats.edges, pendingProposals: 3 },
+        fixture: {
+          name: "seedSmall (scripts/seed-diff-fixture.mjs)",
+          nodes: seed.stats.nodes,
+          edges: seed.stats.edges,
+          seededInputs: Object.keys(seed.proposals).length,
+          b3ImportStatus: seed.b3Status,
+          // Measured from the API, not assumed: every seeded input and its status after seeding.
+          proposalsFromApi: openProposals,
+        },
         results,
       },
       null,
