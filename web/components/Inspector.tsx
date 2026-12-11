@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router";
+import { useDirtyGuard } from "../shell/ShellContext";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
@@ -63,6 +64,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
   const saved = JSON.stringify(formOf(node));
   useEffect(() => setForm(formOf(node)), [saved]); // eslint-disable-line react-hooks/exhaustive-deps -- formOf(node) is what `saved` encodes
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(node));
+  useDirtyGuard(dirty);
   const source = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId) : undefined;
 
   const save = async (e?: FormEvent) => {

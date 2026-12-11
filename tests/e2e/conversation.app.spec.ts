@@ -20,7 +20,8 @@ async function openMap(page: Page, lang: "en" | "zh" = "en") {
   await page.addInitScript((l) => {
     if (!localStorage.getItem("explorer.lang")) localStorage.setItem("explorer.lang", l);
   }, lang);
-  await page.goto("/map");
+  // #61: the composer lives in the Capture panel, which is closed until asked for; `?intent=capture` is its deep link.
+  await page.goto("/map?intent=capture");
   await page.getByTestId("conversation-panel").waitFor();
 }
 
@@ -310,12 +311,23 @@ test("Chinese: labels, summary templates and input are shown in Chinese; user co
   await page.screenshot({ path: `${out}/S5-zh-thread.png` });
 });
 
-test("the panel collapses to a rail and the layout persists across reload", async ({ page }) => {
+test("the panel closes without losing the draft, and its width persists across reload", async ({ page }) => {
+  // #61: the old collapse-to-a-rail became close-and-reopen; the composer stays mounted, so the draft survives.
   await openMap(page);
-  await page.getByTestId("convo-collapse").click();
-  await expect(page.getByTestId("conversation-panel")).toHaveAttribute("data-collapsed", "true");
-  await page.reload();
-  await expect(page.getByTestId("conversation-panel")).toHaveAttribute("data-collapsed", "true");
-  await page.getByTestId("convo-expand").click();
+  await textbox(page).fill("Question: kept while the panel is closed");
+  await page.getByTestId("panel-close").click();
+  await expect(page.getByTestId("conversation-panel")).toBeHidden();
+  await expect(page).not.toHaveURL(/intent=/);
+  await page.getByTestId("intent-capture").click();
   await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(textbox(page)).toHaveValue("Question: kept while the panel is closed");
+  const handle = page.getByRole("separator", { name: "Resize panel" });
+  const before = Number(await handle.getAttribute("aria-valuenow"));
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(handle).toHaveAttribute("aria-valuenow", String(before + 40));
+  await page.reload();
+  await page.getByTestId("conversation-panel").waitFor();
+  await expect(page.getByRole("separator", { name: "Resize panel" })).toHaveAttribute("aria-valuenow", String(before + 40));
 });
