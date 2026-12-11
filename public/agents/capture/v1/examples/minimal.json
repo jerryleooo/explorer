@@ -1,0 +1,55 @@
+{
+  "format": "explorer-capture",
+  "formatVersion": "1.0",
+  "clientCaptureId": "00000000-0000-4000-8000-000000000001",
+  "title": "Example: where the exploration stands",
+  "client": {
+    "name": "example-agent",
+    "kind": "other"
+  },
+  "limitations": [
+    "Synthetic example; not a real conversation."
+  ],
+  "transfer": {
+    "previewedToUser": true,
+    "userEdited": false
+  },
+  "excerpts": [
+    {
+      "id": "x1",
+      "speaker": "user",
+      "text": "I think packaging, not wafers, is the bottleneck."
+    }
+  ],
+  "items": [
+    {
+      "id": "i1",
+      "kind": "question",
+      "title": "Is packaging the binding constraint?",
+      "origin": "unknown"
+    },
+    {
+      "id": "i2",
+      "kind": "hypothesis",
+      "title": "Packaging capacity limits output more than wafer supply",
+      "origin": "personal",
+      "speaker": "user",
+      "anchors": [
+        {
+          "excerptId": "x1",
+          "quote": "packaging, not wafers, is the bottleneck"
+        }
+      ],
+      "relations": [
+        {
+          "type": "supports",
+          "to": "i1"
+        }
+      ],
+      "frontier": {
+        "nextAction": "Compare packaging and wafer lead times",
+        "uncertainty": "high"
+      }
+    }
+  ]
+}
