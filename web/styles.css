@@ -2487,6 +2487,8 @@ ol.plain {
   text-decoration: none;
   cursor: pointer;
 }
+.menu-item-meta { display: block; }
+.menu-empty { margin: 0; padding: 6px 12px; }
 .menu-item:hover,
 .menu-item:focus-visible {
   background: var(--surface-2);

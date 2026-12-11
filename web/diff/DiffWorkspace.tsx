@@ -263,6 +263,16 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     [reread, setNotice, persistTicks],
   );
   const review = useReview({ proposalId, version: comparison.ready && !rereadError ? (data?.reviewSeq ?? null) : null }, ops, onDecided);
+  // AC-R3: leaving Review with a dependency or perspective confirmation open drops the prompt; say that nothing was applied.
+  const openPrompt = review.dependencies ? "dependency" : review.perspective ? "perspective" : null;
+  const promptRef = useRef(openPrompt);
+  promptRef.current = openPrompt;
+  useEffect(
+    () => () => {
+      if (promptRef.current) setNotice(`Nothing was applied: the ${promptRef.current} confirmation was closed. Your selection is kept.`);
+    },
+    [setNotice],
+  );
 
   const nameOf = useCallback(
     (id: string) => model?.union.nodes.find((n) => n.id === id)?.title ?? live.get(id)?.title ?? data?.originalNames.get(id) ?? id,

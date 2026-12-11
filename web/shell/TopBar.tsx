@@ -1,4 +1,7 @@
 import { Link, useLocation } from "react-router";
+import { SOURCE_ORIGIN_LABEL } from "../../src/domain/attribution";
+import { viewChanges } from "../../src/domain/diffView";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { SearchBox } from "../components/SearchBox";
 import { useLang } from "../conversation/i18n";
@@ -112,23 +115,52 @@ function ReviewMenu({ direction }: { direction: "down" | "up" }) {
       buttonClassName={`intent-btn${inReview ? " active" : ""}`}
       testId="intent-review"
     >
-      {(close) => (
-        <>
-          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview("last_seen"); }}>
-            Since last visit
-          </button>
-          {proposals.map((p) => (
-            <button key={p.id} type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview(`input:${p.id}`); }}>
-              Pending: {p.sourceName}
-            </button>
-          ))}
-          <div className="menu-sep" role="separator" />
-          <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.requestHistory(); }}>
-            History
-          </button>
-        </>
-      )}
+      {(close) => <ReviewMenuItems close={close} />}
     </Menu>
+  );
+}
+
+/** Rendered only while the menu is open, so the since-last-visit count is a GET made on demand (it never moves the cursor). */
+function ReviewMenuItems({ close }: { close: () => void }) {
+  const shell = useShell();
+  const { proposals } = useStore();
+  // null while loading: the row is offered (without a count) so the first item never jumps; zero removes it.
+  const [changes, setChanges] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.comparisonView("compare=last_seen").then(
+      (result) => live && setChanges("available" in result ? 0 : viewChanges(result).length),
+      () => live && setChanges(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const nothing = proposals.length === 0 && changes === 0;
+  return (
+    <>
+      {changes !== 0 && (
+        <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview("last_seen"); }}>
+          Since last visit{changes !== null && ` · ${changes} ${changes === 1 ? "change" : "changes"}`}
+        </button>
+      )}
+      {proposals.map((p) => {
+        // The list payload carries only open inputs; partly accepted / stale / no-op need the per-input diff (not read here).
+        const state = "pending";
+        const origin = p.capture ? `from agent capture${p.capture.clientName ? ` (${p.capture.clientName})` : ""}` : SOURCE_ORIGIN_LABEL[p.sourceOrigin];
+        return (
+          <button key={p.id} type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview(`input:${p.id}`); }}>
+            <span className="menu-item-title">Pending: {p.sourceName}</span>
+            <span className="menu-item-meta muted small"> {state} · {origin}</span>
+          </button>
+        );
+      })}
+      {nothing && <p className="menu-empty muted small" role="status">Nothing to review</p>}
+      <div className="menu-sep" role="separator" />
+      <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.requestHistory(); }}>
+        History
+      </button>
+    </>
   );
 }
 

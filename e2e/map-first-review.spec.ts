@@ -243,3 +243,42 @@ test.describe("AC-W2 Review at narrower windows", () => {
     });
   }
 });
+
+test("§4.2: menu rows carry state and origin, and the since-last-visit row its change count; G then R opens the menu", async ({ page }) => {
+  await openMap(page);
+  const view = (await ctx.get("/comparisons/view?compare=last_seen")) as { available?: boolean; changes?: unknown };
+  const names = (await ctx.get("/proposals")) as { id: string; sourceName: string }[];
+  await page.keyboard.press("g");
+  await page.keyboard.press("r");
+  await expect(page.getByRole("menu", { name: "Review" })).toBeVisible();
+  const plain = names.find((p) => p.id === ctx.seed.proposals.plain)!;
+  await expect(page.getByRole("menuitem", { name: new RegExp(`Pending: ${plain.sourceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} pending · `) })).toBeVisible();
+  expect(view).toBeTruthy();
+  await expect(page.getByRole("menuitem", { name: /^Since last visit · \d+ changes?$/ })).toBeVisible();
+});
+
+test("§4.2: with nothing pending and nothing changed the menu says so and still offers History", async ({ page }) => {
+  await page.route("**/api/proposals", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.continue()));
+  await page.route("**/api/comparisons/view?compare=last_seen*", (route) => route.fulfill({ json: { available: false, reason: "nothing since your last visit" } }));
+  await openMap(page);
+  await reviewMenu(page).click();
+  await expect(page.getByRole("menu", { name: "Review" }).getByText("Nothing to review")).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Since last visit/ })).toHaveCount(0);
+});
+
+test("AC-R3: leaving Review with a dependency prompt open says nothing was applied, and applies nothing", async ({ page }) => {
+  const writes = watchKnowledgeWrites(page);
+  const headBefore = (await ctx.get("/revisions/head")).seq as number;
+  await openMap(page, `/map?view=diff&compare=input:${ctx.seed.proposals.plain}&layer=all&mode=diff`);
+  await settle(page);
+  await page.locator('[data-change-type^="edge-added"] .check').first().click();
+  await page.getByRole("region", { name: "Review" }).getByRole("button", { name: "Accept selected" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Dependencies required" })).toBeVisible();
+  await page.getByTestId("intent-explore").click();
+  await expect(page.locator(".react-flow__node").first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /Nothing was applied/ })).toBeVisible();
+  expect((await ctx.get("/revisions/head")).seq, "nothing applied").toBe(headBefore);
+  // The only request is the Accept the server answered with "dependencies required" (no write); head proves it.
+  expect(writes.filter((w) => !w.includes("/api/pilot/review-opened")).map((w) => w.replace(/[0-9a-f-]{36}/, ":id"))).toEqual(["POST /api/proposals/:id/decisions"]);
+});
