@@ -27,6 +27,7 @@ import { EdgeInspector, NodeInspector } from "../components/Inspector";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
 import { Workspace } from "../components/Workspace";
 import { isEditingText } from "../labels";
+import { useShell } from "../shell/ShellContext";
 import { useStore } from "../store";
 import { ChangeInspector, MergeCandidates, OperationInspector } from "./ChangeInspector";
 import { ComparisonBar, ComparisonNotices } from "./ComparisonBar";
@@ -104,6 +105,23 @@ function pathToShown(graph: Graph, id: string, shown: ReadonlySet<string>): stri
   return [id];
 }
 
+const TICKS_KEY = (proposalId: string) => `explorer.review.ticks.${proposalId}`;
+function loadTicks(proposalId: string): { seq: string; ops: string[] } | null {
+  try {
+    const raw = sessionStorage.getItem(TICKS_KEY(proposalId));
+    return raw ? (JSON.parse(raw) as { seq: string; ops: string[] }) : null;
+  } catch {
+    return null;
+  }
+}
+function saveTicks(proposalId: string, seq: string, ops: Set<string>) {
+  try {
+    sessionStorage.setItem(TICKS_KEY(proposalId), JSON.stringify({ seq, ops: [...ops] }));
+  } catch {
+    // Private mode: the selection simply is not remembered.
+  }
+}
+
 export function DiffWorkspace(props: DiffWorkspaceProps) {
   const { nodeId, mapDomain, state, update, depth, setDepth, expanded, collapsed, revealed, setRevealed, runs } = props;
   const { graph: liveGraph, proposals, mutate, refresh, setNotice } = useStore();
@@ -121,11 +139,42 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   const [rect, setRect] = useState<ViewportRect | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const { historyPending, ackHistory } = useShell();
+  useEffect(() => {
+    if (!historyPending) return;
+    setHistoryOpen(true);
+    ackHistory();
+  }, [historyPending, ackHistory]);
   const [selectedOps, setSelectedOps] = useState<Set<string>>(new Set());
   const [liveHead, setLiveHead] = useState(0);
 
-  // A selection is a judgement about one version; a new one starts unselected.
-  useEffect(() => setSelectedOps(new Set()), [proposalId, data?.reviewSeq]);
+  // A selection is a judgement about one version (§5 P7): leaving Review and coming back restores the ticks while the
+  // input is unchanged; a changed input drops them, with a notice.
+  const reviewSeq = data?.reviewSeq ?? null;
+  // The version is the input's review seq AND the head it was read at: the same key reads, writes and clears.
+  const ticksVersion = reviewSeq === null || !data ? null : `${data.basis.comparison.headSeq}.${reviewSeq}`;
+  useEffect(() => {
+    if (!proposalId || ticksVersion === null) {
+      setSelectedOps(new Set());
+      return;
+    }
+    const stored = loadTicks(proposalId);
+    if (!stored) {
+      setSelectedOps(new Set());
+    } else if (stored.seq === ticksVersion) {
+      setSelectedOps(new Set(stored.ops));
+    } else {
+      saveTicks(proposalId, ticksVersion, new Set());
+      setSelectedOps(new Set());
+      if (stored.ops.length > 0) setNotice("This input changed since you ticked operations; your selection was dropped.");
+    }
+  }, [proposalId, ticksVersion, setNotice]);
+  const persistTicks = useCallback(
+    (next: Set<string>) => {
+      if (proposalId && ticksVersion !== null) saveTicks(proposalId, ticksVersion, next);
+    },
+    [proposalId, ticksVersion],
+  );
   useEffect(() => setHint(null), [data?.identity, mode]);
   useEffect(() => {
     api.head().then((head) => setLiveHead(head.seq), () => undefined);
@@ -208,9 +257,10 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     async (message: string) => {
       await reread();
       setSelectedOps(new Set());
+      persistTicks(new Set());
       if (message) setNotice(message);
     },
-    [reread, setNotice],
+    [reread, setNotice, persistTicks],
   );
   const review = useReview({ proposalId, version: comparison.ready && !rereadError ? (data?.reviewSeq ?? null) : null }, ops, onDecided);
 
@@ -588,6 +638,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                   if (remove) next.delete(id);
                   else next.add(id);
                 }
+                persistTicks(next);
                 return next;
               })
             }

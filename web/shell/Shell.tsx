@@ -13,7 +13,7 @@ function BottomBar() {
   const shell = useShell();
   return (
     <nav className="shell-bottombar" data-shell="bottombar" aria-label="Primary">
-      <IntentSwitch className="bottom-intents" />
+      <IntentSwitch className="bottom-intents" direction="up" />
       {shell.surface === "map" && (
         <button
           type="button"

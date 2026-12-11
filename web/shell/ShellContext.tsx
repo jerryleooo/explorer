@@ -60,6 +60,12 @@ export interface ShellApi {
   goExplore: () => void;
   goMap: () => void;
   goList: () => void;
+  /** §4.2: open a comparison in the Diff Workspace (`last_seen`, `input:<id>`) from the map or the List; carries `sel`. */
+  openReview: (compare: string) => void;
+  /** The Review menu's History entry: a request the map or the Diff Workspace picks up and acknowledges. */
+  historyPending: boolean;
+  requestHistory: () => void;
+  ackHistory: () => void;
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
 }
@@ -93,6 +99,10 @@ const FALLBACK: ShellApi = {
   goExplore: noop,
   goMap: noop,
   goList: noop,
+  openReview: noop,
+  historyPending: false,
+  requestHistory: noop,
+  ackHistory: noop,
   shortcutsOpen: false,
   setShortcutsOpen: noop,
 };
@@ -216,6 +226,38 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     navigate({ pathname: "/list", search: listSearch(location.search, selectionKey) });
   }, [confirmLeave, location.search, navigate, selectionKey]);
 
+  const [historyPending, setHistoryPending] = useState(false);
+  const requestHistory = useCallback(() => {
+    if (!confirmLeave()) return;
+    setHistoryPending(true);
+    if (!/^\/(map|graph)(\/|$)/.test(location.pathname)) navigate({ pathname: "/map", search: exploreSearch(location.search) });
+  }, [confirmLeave, location.pathname, location.search, navigate]);
+  const ackHistory = useCallback(() => setHistoryPending(false), []);
+
+  const openReview = useCallback(
+    (compare: string) => {
+      if (!confirmLeave()) return;
+      const current = parseViewState(location.search);
+      // On the map the run starts here (Back to context); from the List there is no map camera to come back to.
+      const ctx = startRunRef.current?.();
+      const fromDiff = surface === "diff";
+      navigate({
+        pathname: "/map",
+        search: serializeViewState({
+          view: "diff",
+          compare,
+          layer: fromDiff || compare === "last_seen" ? undefined : "all",
+          mode: fromDiff || compare === "last_seen" ? undefined : "diff",
+          sel: current.sel ?? selectionKey ?? undefined,
+          perspective: current.perspective,
+          intent: current.intent,
+          ctx,
+        }),
+      });
+    },
+    [confirmLeave, location.search, navigate, selectionKey, surface],
+  );
+
   // Leaving the map for another surface forgets what the map published.
   useEffect(() => {
     if (surface !== "map" && surface !== "diff") {
@@ -254,10 +296,14 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       goExplore,
       goMap,
       goList,
+      openReview,
+      historyPending,
+      requestHistory,
+      ackHistory,
       shortcutsOpen,
       setShortcutsOpen,
     }),
-    [mode, surface, intentCapture, content, panelOpen, panelWidth, setPanelWidth, navOpen, setNavOpen, railCounts, selectionKey, navSlot, nodeSlot, contextCandidate, publish, startRun, setDirty, confirmLeave, openCapture, closeCapture, closeNodePanel, reopenNodePanel, goExplore, goMap, goList, shortcutsOpen],
+    [mode, surface, intentCapture, content, panelOpen, panelWidth, setPanelWidth, navOpen, setNavOpen, railCounts, selectionKey, navSlot, nodeSlot, contextCandidate, publish, startRun, setDirty, confirmLeave, openCapture, closeCapture, closeNodePanel, reopenNodePanel, goExplore, goMap, goList, openReview, historyPending, requestHistory, ackHistory, shortcutsOpen],
   );
 
   return <ShellContext.Provider value={api}>{children}</ShellContext.Provider>;

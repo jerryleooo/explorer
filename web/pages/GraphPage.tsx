@@ -53,7 +53,7 @@ export function GraphPage() {
   const mapDomain = rawDomain ? decodeURIComponent(rawDomain) : null;
   const isFocusMode = Boolean(nodeId);
 
-  const { graph, proposals, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
+  const { graph, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [viewState, update] = useViewState();
@@ -79,6 +79,14 @@ export function GraphPage() {
   );
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [showHistory, setShowHistory] = useState(false);
+  // The Review menu's History entry (§4.2) is a request on the shell; the map answers it and clears it.
+  const { historyPending, ackHistory } = shell;
+  useEffect(() => {
+    // In Review the Diff Workspace answers it; answering here too would reopen History after leaving Review.
+    if (!historyPending || isDiff) return;
+    setShowHistory(true);
+    ackHistory();
+  }, [historyPending, ackHistory, isDiff]);
   const [centerTarget, setCenterTarget] = useState<{ id: string; seq: number } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -338,13 +346,8 @@ export function GraphPage() {
     if (result?.notice) setNotice(result.notice);
   };
   const hudActions: HudAction[] = [
-    {
-      id: "changes",
-      label: "Changes",
-      ghost: true,
-      onClick: () => (viewState.compare ? update({ view: "diff" }) : openWithRun("/map?view=diff&compare=last_seen")),
-    },
-    { id: "history", label: "History", ghost: true, onClick: () => setShowHistory(true) },
+    // §4.2: Review (and its menu) is the way in. Only a comparison already in the URL leaves a way back to it here.
+    ...(viewState.compare ? [{ id: "changes", label: "Changes", ghost: true, onClick: () => update({ view: "diff" }) } satisfies HudAction] : []),
     { id: "add-node", label: "+ Node", onClick: () => setShowAddModal(true) },
     ...(exploreTargetId
       ? [{ id: "explore-next", label: exploring ? "Exploring…" : "✦ Explore next layer", primary: true, disabled: exploring, onClick: () => void handleExploreNext(exploreTargetId) } satisfies HudAction]
@@ -445,7 +448,6 @@ export function GraphPage() {
             onlyFrontiers={onlyFrontiers}
             depth={isFocusMode ? { value: depth, less: () => setDepth((d) => Math.max(d - 1, 1)), more: () => setDepth((d) => Math.min(d + 1, 8)) } : undefined}
             cameraSlot={runs.canBack ? <button className="btn small" onClick={goBack}>← Back to context</button> : undefined}
-            pending={proposals.length > 0 ? { count: proposals.length, open: () => openWithRun(inputPath(proposals[0]!.id)) } : null}
             actions={hudActions}
           />
           <div className="canvas-notices">
