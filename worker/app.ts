@@ -1,5 +1,5 @@
 import { LimitExceededError } from "../src/interchange/errors";
-import { ImportRejectedError, importArtifact } from "../src/interchange/importer";
+import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
@@ -286,6 +286,21 @@ const ZIP_TYPES = new Set(["application/zip", "application/x-zip-compressed", "a
 /** Dry run: validates a JSON artifact or a `.egf.zip` archive and writes nothing (spec §7.5). */
 app.post("/interchange/validate", async (c) => {
   const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (c.req.query("preview") === "1") {
+    // `?preview=1`: also compile what a reviewed import would propose (counts only), still writing nothing.
+    const layout = c.req.query("layout");
+    if (layout !== undefined && layout !== "keep" && layout !== "ignore") throw new ValidationError("layout must be keep or ignore");
+    const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
+    const options = { layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: c.req.query("rebaseToCurrentHead") === "1" };
+    if (ZIP_TYPES.has(contentType)) {
+      const read = readZip(await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes), API_LIMITS);
+      if (!read.files) return c.json({ valid: false, kind: null, formatVersion: null, counts: {}, diagnostics: read.diagnostics, lossReport: [] }, read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+      const previewed = await previewImport(deps, { archive: read.files, ...options });
+      return c.json(previewed, previewed.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+    }
+    const previewed = await previewImport(deps, { body: await readCapped(c.req.raw, API_LIMITS.documentBytes), ...options });
+    return c.json(previewed, previewed.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
+  }
   if (ZIP_TYPES.has(contentType)) {
     const bytes = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
     const read = readZip(bytes, API_LIMITS);
@@ -326,6 +341,20 @@ app.post("/interchange/restores", async (c) => {
  * `?layout=keep|ignore`, `?rebaseToCurrentHead=1` and `Idempotency-Key` travel beside a bare artifact.
  */
 app.post("/interchange/imports", async (c) => {
+  const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (ZIP_TYPES.has(contentType)) {
+    // An archive: only its accepted head is compiled (§7.4); history, drafts and the review log are never merged.
+    const layout = c.req.query("layout");
+    if (layout !== undefined && layout !== "keep" && layout !== "ignore") throw new ValidationError("layout must be keep or ignore");
+    const zip = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
+    const read = readZip(zip, API_LIMITS);
+    if (!read.files) throw new ImportRejectedError(read.diagnostics, read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 422);
+    const archived = await importArtifact(
+      { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
+      { archive: read.files, idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined },
+    );
+    return creationResponse(c, archived);
+  }
   const bytes = await readCapped(c.req.raw, API_LIMITS.documentBytes);
   let body: string | Uint8Array = bytes;
   let key = c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined;

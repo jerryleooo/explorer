@@ -8,7 +8,10 @@ import type { GraphDiff, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { canonicalize, digestOf } from "./canonical";
-import { compilePatch, compileSnapshot, type CompiledImport, type CompileContext } from "./compile";
+import { compilePatch, compileSnapshot, type CompiledImport, type CompileContext, type ImportableSnapshot } from "./compile";
+import { archiveHeadSnapshot } from "./archive/head";
+import { validateArchiveFiles } from "./archive/validate";
+import type { ArchiveFiles } from "./archive/zip";
 import { boundDiagnostics, diag, type Diagnostic, type LossEntry } from "./diagnostics";
 import type { NamespaceStore } from "./export";
 import type { InterchangeLimits } from "./limits";
@@ -25,8 +28,10 @@ export interface ImportDeps {
 }
 
 export interface ImportRequest {
-  /** The artifact JSON (bytes or text). */
-  body: string | Uint8Array;
+  /** The artifact JSON (bytes or text). Absent when `archive` is given. */
+  body?: string | Uint8Array;
+  /** The files of a `.egf.zip` archive: only its accepted head is compiled (spec §7.4). */
+  archive?: ArchiveFiles;
   idempotencyKey?: string;
   layout?: "keep" | "ignore";
   rebaseToCurrentHead?: boolean;
@@ -60,13 +65,14 @@ export interface ImportResponse {
 const MAX_SUMMARY_CHARS = 4000;
 
 /** The bounded text of the proposal's own source: what the file was, never the file (spec §7.1). */
-function envelopeSummary(artifact: Snapshot | PatchArtifact, digest: string): string {
+function envelopeSummary(prepared: Prepared, digest: string): string {
+  const artifact = prepared.artifact;
   const base = artifact.kind === "snapshot" ? { revision: artifact.revision } : { base: artifact.base };
   const counts =
     artifact.kind === "snapshot"
       ? { nodes: artifact.nodes.length, edges: artifact.edges.length, anchors: artifact.anchors.length, sources: artifact.sources.length }
       : { operations: artifact.operations.length, sources: artifact.sources.length };
-  const text = canonicalize({ format: artifact.format, formatVersion: artifact.formatVersion, kind: artifact.kind, namespace: artifact.namespace, contentDigest: digest, generator: artifact.generator, features: artifact.features, ...base, counts });
+  const text = canonicalize({ artifactKind: prepared.label, formatVersion: prepared.formatVersion, namespace: prepared.namespace, contentDigest: digest, ...(prepared.generator ? { generator: prepared.generator } : {}), ...base, counts });
   return text.length > MAX_SUMMARY_CHARS ? text.slice(0, MAX_SUMMARY_CHARS) : text;
 }
 
@@ -92,54 +98,142 @@ function patchErrors(error: UnprocessableError, artifactOpIds: Record<string, st
   return errors.map((e) => diag(PATCH_ERROR_CODES[e.code ?? ""] ?? "INVALID_PATCH", "", e.message.slice(0, 200), { ...(artifactOpIds[e.opId] ? { opId: artifactOpIds[e.opId]! } : {}) }));
 }
 
-export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
-  const validated = await validateArtifact(request.body, { limits: deps.limits });
-  if (!validated.valid || !validated.artifact || !validated.kind) {
-    throw new ImportRejectedError(validated.diagnostics, validated.diagnostics.every((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 422);
+/** What is compiled, whichever file it came from: a Snapshot, a Patch, an archive's head or a legacy v1 export. */
+interface Prepared {
+  /** `namespace: null` marks a lineage-less legacy export; the importing workspace's own namespace is used. */
+  artifact: (Omit<ImportableSnapshot, "namespace"> & { namespace: string | null }) | PatchArtifact;
+  label: "snapshot" | "patch" | "archive" | "legacy_v1";
+  formatVersion: string;
+  namespace: string | null;
+  digest: string;
+  generator?: unknown;
+  loss: LossEntry[];
+}
+
+const limitStatus = (diagnostics: Diagnostic[]): 422 | 413 => (diagnostics.length > 0 && diagnostics.every((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 422);
+
+async function prepare(deps: ImportDeps, request: ImportRequest): Promise<Prepared> {
+  if (request.archive) {
+    const result = await validateArchiveFiles(request.archive, { limits: deps.limits, keepRecords: true });
+    if (!result.valid || !result.parsed || !result.manifest) throw new ImportRejectedError(result.diagnostics, limitStatus(result.diagnostics));
+    const { snapshot, lossReport } = await archiveHeadSnapshot(result.parsed, result.manifest);
+    return { artifact: snapshot, label: "archive", formatVersion: result.manifest.formatVersion, namespace: snapshot.namespace, digest: result.manifest.manifestDigest, generator: result.manifest.generator, loss: lossReport };
   }
+  const validated = await validateArtifact(request.body ?? "", { limits: deps.limits });
+  if (!validated.valid || !validated.artifact || !validated.kind) throw new ImportRejectedError(validated.diagnostics, limitStatus(validated.diagnostics));
   if (validated.kind === "legacy_v1") {
-    throw new ImportRejectedError([diag("UNSUPPORTED_FORMAT", "", "importing a legacy GraphExport v1 for review is not available yet")]);
+    const legacy = validated.artifact as unknown as Omit<ImportableSnapshot, "namespace">;
+    const digest = await digestOf(JSON.parse(typeof request.body === "string" ? request.body : new TextDecoder().decode(request.body)));
+    const artifact = { ...legacy, namespace: null };
+    return { artifact, label: "legacy_v1", formatVersion: "legacy-1", namespace: null, digest, loss: validated.lossReport };
   }
   const artifact = validated.artifact as Snapshot | PatchArtifact;
-  const digest = validated.contentDigest ?? artifact.contentDigest;
+  return { artifact, label: artifact.kind, formatVersion: artifact.formatVersion, namespace: artifact.namespace, digest: validated.contentDigest ?? artifact.contentDigest, generator: artifact.generator, loss: [] };
+}
+
+/** Compiles an artifact against the accepted head. Reads only; the caller decides whether anything is written. */
+async function compileArtifact(
+  deps: ImportDeps,
+  artifact: ImportableSnapshot | PatchArtifact,
+  o: { namespace: string; headSeq: number; jobId: string; digest: string; layout: "keep" | "ignore"; rebase: boolean },
+): Promise<CompiledImport> {
+  const repo = deps.repo;
+  const [atHead, sources, drafts] = await Promise.all([repo.getGraphAt(o.headSeq), repo.listSources(), repo.listOpenDrafts()]);
+  const used = new Set<string>([...atHead.nodes.map((n) => n.id), ...atHead.edges.map((e) => e.id), ...drafts.map((d) => d.id)]);
+  const ctx: CompileContext = {
+    namespace: o.namespace,
+    headSeq: o.headSeq,
+    revisionIdAt: (seq) => repo.revisionIdAt(seq),
+    graphAt: async (seq) => {
+      const at = await repo.getGraphAt(seq);
+      return { graph: { nodes: at.nodes, edges: at.edges }, anchors: at.anchors };
+    },
+    headGraph: { nodes: atHead.nodes, edges: atHead.edges },
+    headAnchors: atHead.anchors,
+    localSources: sources,
+    openDrafts: drafts,
+    usedIds: used,
+    mint: () => crypto.randomUUID(),
+    jobId: o.jobId,
+    artifactDigest: o.digest,
+    options: { layout: o.layout, rebaseToCurrentHead: o.rebase },
+  };
+  return artifact.kind === "snapshot" ? compileSnapshot(artifact, ctx) : compilePatch(artifact, ctx);
+}
+
+export interface ImportPreview {
+  valid: boolean;
+  kind: Prepared["label"] | null;
+  formatVersion: string | null;
+  counts: Record<string, number>;
+  diagnostics: Diagnostic[];
+  lossReport: LossEntry[];
+  /** What the import would propose. Absent when the artifact is invalid or the workspace has no history to compare with. */
+  /** Why `preview` is absent although the artifact is valid. */
+  previewNote?: string;
+  preview?: { level: "compiled"; operations: Record<string, number>; newSources: number; rebasedFromUnknownBase: boolean; base: number | null };
+}
+
+/**
+ * Dry run of a reviewed import (spec §7.5): the same validation and compile as `importArtifact`, writing NOTHING: no job, no
+ * proposal, no source, no cursor, no baseline and no namespace. A workspace that was never baselined has no revision to compile
+ * against, so its preview is left out rather than creating one.
+ */
+export async function previewImport(deps: ImportDeps, request: ImportRequest & { digestOnly?: never }): Promise<ImportPreview> {
+  let prepared: Prepared;
+  try {
+    prepared = await prepare(deps, request);
+  } catch (error) {
+    if (error instanceof ImportRejectedError) return { valid: false, kind: null, formatVersion: null, counts: {}, diagnostics: error.diagnostics, lossReport: [] };
+    throw error;
+  }
+  const a = prepared.artifact;
+  const counts: Record<string, number> = a.kind === "snapshot" ? { nodes: a.nodes.length, edges: a.edges.length, anchors: a.anchors.length, sources: a.sources.length } : { operations: a.operations.length, sources: a.sources.length };
+  const base = { valid: true, kind: prepared.label, formatVersion: prepared.formatVersion, counts, diagnostics: [] as Diagnostic[], lossReport: prepared.loss };
+  const history = await deps.repo.peekHistory();
+  if (!history.baselined) return { ...base, previewNote: "this workspace has no revision history yet; the import preview needs one to compare with" };
+  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
+  const namespace = stored?.namespace ?? crypto.randomUUID();
+  const head = await deps.repo.getHead();
+  const layout = request.layout ?? "keep";
+  const rebase = request.rebaseToCurrentHead === true;
+  const artifact = { ...a, namespace: a.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
+  const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId: "dry-run", digest: prepared.digest, layout, rebase });
+  const bounded = boundDiagnostics(compiled.diagnostics, deps.limits.diagnostics);
+  const byKind: Record<string, number> = {};
+  for (const op of compiled.operations) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
+  const valid = !compiled.diagnostics.some((d) => d.severity === "error");
+  return {
+    ...base,
+    valid,
+    diagnostics: bounded.diagnostics,
+    lossReport: [...prepared.loss, ...compiled.lossReport],
+    ...(valid ? { preview: { level: "compiled" as const, operations: byKind, newSources: compiled.newSources.length, rebasedFromUnknownBase: compiled.rebasedFromUnknownBase, base: compiled.base ?? null } } : {}),
+  };
+}
+
+export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
+  const prepared = await prepare(deps, request);
+  const digest = prepared.digest;
   const layout = request.layout ?? "keep";
   const rebase = request.rebaseToCurrentHead === true;
   // §7.3: the request hash covers what the file is and how it is read, never the IDs this attempt happens to mint.
-  const identity = { endpoint: "POST /api/interchange/imports", artifactIdentity: digest, kind: artifact.kind, options: { layout, rebaseToCurrentHead: rebase } };
+  const identity = { endpoint: "POST /api/interchange/imports", artifactIdentity: digest, kind: prepared.label, options: { layout, rebaseToCurrentHead: rebase } };
   const requestHash = await digestOf(identity);
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
 
   return repo.withCreationKey(request.idempotencyKey, identity, async (receipt) => {
     const namespace = await deps.namespaces.getOrCreateNamespace();
+    const artifact = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
     const head = await repo.getHead();
-    const [atHead, sources, drafts] = await Promise.all([repo.getGraphAt(head.seq), repo.listSources(), repo.listOpenDrafts()]);
     const jobId = crypto.randomUUID();
-    const used = new Set<string>([...atHead.nodes.map((n) => n.id), ...atHead.edges.map((e) => e.id), ...drafts.map((d) => d.id)]);
-    const ctx: CompileContext = {
-      namespace,
-      headSeq: head.seq,
-      revisionIdAt: (seq) => repo.revisionIdAt(seq),
-      graphAt: async (seq) => {
-        const at = await repo.getGraphAt(seq);
-        return { graph: { nodes: at.nodes, edges: at.edges }, anchors: at.anchors };
-      },
-      headGraph: { nodes: atHead.nodes, edges: atHead.edges },
-      headAnchors: atHead.anchors,
-      localSources: sources,
-      openDrafts: drafts,
-      usedIds: used,
-      mint: () => crypto.randomUUID(),
-      jobId,
-      artifactDigest: digest,
-      options: { layout, rebaseToCurrentHead: rebase },
-    };
-    const compiled = artifact.kind === "snapshot" ? await compileSnapshot(artifact, ctx) : await compilePatch(artifact, ctx);
+    const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId, digest, layout, rebase });
     if (compiled.diagnostics.some((d) => d.severity === "error")) throw new ImportRejectedError(compiled.diagnostics);
 
     const ts = now().toISOString();
     const summary = await repo.newSourceRow(
-      { kind: "interchange", origin: "unknown", name: `Interchange import ${artifact.kind} ${digest.slice(7, 19)}`, content: envelopeSummary(artifact, digest) },
+      { kind: "interchange", origin: "unknown", name: `Interchange import ${prepared.label} ${digest.slice(7, 19)}`, content: envelopeSummary(prepared, digest) },
       ts,
     );
     const extraSources = await Promise.all(compiled.newSources.map((s) => repo.newSourceRow(s, ts)));
@@ -150,22 +244,23 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
       ...(compiled.base !== undefined ? { base: compiled.base } : {}),
     };
     const bounded = boundDiagnostics(compiled.diagnostics, deps.limits.diagnostics);
+    const lossReport = [...prepared.loss, ...compiled.lossReport];
     const declaredBase = artifact.kind === "snapshot" ? artifact.revision : artifact.base;
     const body = (created: { proposal: Proposal; operations: unknown[]; preview: GraphDiff }): ImportResponse => ({
-      job: { id: jobId, status: created.proposal.status === "no_change" ? "no_change" : "proposal_created", kind: "import", artifactKind: artifact.kind, artifactDigest: digest },
+      job: { id: jobId, status: created.proposal.status === "no_change" ? "no_change" : "proposal_created", kind: "import", artifactKind: prepared.label, artifactDigest: digest },
       proposal: created.proposal,
       preview: created.preview,
       reviewSeq: 0,
       rebasedFromUnknownBase: compiled.rebasedFromUnknownBase,
       diagnostics: bounded.diagnostics,
-      lossReport: compiled.lossReport,
+      lossReport,
       sourceMapping: compiled.sourceMapping,
       counts: { operations: created.operations.length, newSources: compiled.newSources.length },
       reviewPath: `/proposals/${created.proposal.id}`,
     });
     try {
       const created = await repo.createPatchProposalCore(input, receipt, {
-        source: { id: summary.id, name: `Interchange import ${artifact.kind}`, origin: "unknown", insert: summary.insert, lineStmts: summary.lineStmts },
+        source: { id: summary.id, name: `Interchange import ${prepared.label}`, origin: "unknown", insert: summary.insert, lineStmts: summary.lineStmts },
         extraSources: extraSources.map((s) => ({ id: s.id, insert: s.insert, lineStmts: s.lineStmts })),
         receiptBody: (created) => body(created),
         withProposal: (created): SqlStatement[] => [
@@ -176,10 +271,10 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
               jobId,
               deps.workspaceId,
               created.proposal.status === "no_change" ? "no_change" : "proposal_created",
-              artifact.kind,
-              artifact.formatVersion,
+              prepared.label,
+              prepared.formatVersion,
               digest,
-              artifact.namespace,
+              prepared.namespace ?? namespace,
               JSON.stringify(declaredBase),
               request.idempotencyKey ?? null,
               requestHash,
@@ -187,7 +282,7 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
               JSON.stringify({
                 counts: { operations: created.operations.length, newSources: compiled.newSources.length },
                 diagnostics: bounded.diagnostics,
-                lossReport: compiled.lossReport,
+                lossReport,
                 sourceMapping: compiled.sourceMapping,
                 rebasedFromUnknownBase: compiled.rebasedFromUnknownBase,
                 options: { layout, rebaseToCurrentHead: rebase },

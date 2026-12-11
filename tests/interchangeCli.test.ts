@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import { main } from "../scripts/egf";
 import { FileSqliteDatabase } from "../scripts/lib/nodeSqliteDb";
+import { seedGraphA } from "./fixtures/graphA";
 import { seedGraphF } from "./fixtures/graphF";
 import { readdirSync } from "node:fs";
 
@@ -65,6 +66,35 @@ describe("egf CLI", () => {
     // Refuses to write into a directory that already has content.
     expect(await main(["export", "archive", "--db", dbPath, "-o", folder])).toBe(1);
     expect(await main(["export", "archive", "--db", dbPath])).toBe(2);
+  });
+
+  it("imports an archive's head into another database for review, with a dry run first that writes nothing", async () => {
+    const zip = join(dir, "head.egf.zip");
+    expect(await main(["export", "archive", "--db", dbPath, "--deterministic", "-o", zip])).toBe(0);
+    const targetPath = join(dir, "target.sqlite");
+    const raw = new DatabaseSync(targetPath);
+    const migrations = join(import.meta.dirname, "..", "migrations");
+    for (const file of readdirSync(migrations).sort()) raw.exec(readFileSync(join(migrations, file), "utf8"));
+    raw.close();
+    const seeded = new FileSqliteDatabase(targetPath);
+    await seedGraphA(new SqlGraphRepository(seeded));
+    seeded.close();
+    const count = (table: string) => {
+      const d = new DatabaseSync(targetPath);
+      const n = (d.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+      d.close();
+      return n;
+    };
+    const jobs = count("interchange_jobs");
+    const proposals = count("proposals");
+    expect(await main(["import", zip, "--db", targetPath, "--dry-run"])).toBe(0);
+    expect([count("interchange_jobs"), count("proposals")]).toEqual([jobs, proposals]);
+    expect(await main(["import", zip, "--db", targetPath])).toBe(0);
+    expect(count("interchange_jobs")).toBe(jobs + 1);
+    expect(count("proposals")).toBe(proposals + 1);
+    const dir2 = join(dir, "archive-dir-import");
+    await main(["export", "archive", "--db", dbPath, "--deterministic", "-o", dir2]);
+    expect(await main(["import", dir2, "--db", targetPath, "--idempotency-key", "again"])).toBe(0);
   });
 
   it("validates a directory archive strictly: edits, extra files and symlinks are reported", async () => {

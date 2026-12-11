@@ -188,19 +188,23 @@ function anchorExists(anchors: readonly NodeSourceAnchor[], nodeId: string, sour
 
 // ----------------------------------------------------------------------------------------------- Snapshot (§7.2)
 
-export async function compileSnapshot(snapshot: Snapshot, ctx: CompileContext): Promise<CompiledImport> {
+/** A Snapshot, or a legacy v1 export seen as one: no revision, and the lineage is the workspace it is imported into (§4.7). */
+export type ImportableSnapshot = Omit<Snapshot, "revision"> & { revision: Snapshot["revision"] | null };
+
+export async function compileSnapshot(snapshot: ImportableSnapshot, ctx: CompileContext): Promise<CompiledImport> {
   const c = new Compiler(ctx, snapshot.namespace);
   const sources = sourceRecordsById(snapshot.sources);
   const sameLineage = !c.foreign;
-  const knownRevision = sameLineage && snapshot.revision.seq <= ctx.headSeq && (await ctx.revisionIdAt(snapshot.revision.seq)) === snapshot.revision.revisionId;
-  const at = knownRevision ? await ctx.graphAt(snapshot.revision.seq) : null;
+  const declared = snapshot.revision;
+  const knownRevision = sameLineage && declared !== null && declared.seq <= ctx.headSeq && (await ctx.revisionIdAt(declared.seq)) === declared.revisionId;
+  const at = knownRevision && declared ? await ctx.graphAt(declared.seq) : null;
   const baseNodes = new Map((at?.graph.nodes ?? []).map((n) => [n.id, n]));
   const baseEdges = new Map((at?.graph.edges ?? []).map((e) => [e.id, e]));
   const headNodes = new Map(ctx.headGraph.nodes.map((n) => [n.id, n]));
   const headEdges = new Map(ctx.headGraph.edges.map((e) => [e.id, e]));
   const result: CompiledImport = { operations: c.operations, newSources: c.newSources, rebasedFromUnknownBase: false, sourceMapping: [], artifactOpIds: {}, diagnostics: c.diagnostics, lossReport: [] };
-  if (knownRevision) result.base = snapshot.revision.seq;
-  if (sameLineage && !knownRevision) c.note("revision_unknown", "the snapshot's revision is not in this workspace's history; it was compared with the current graph", 1);
+  if (knownRevision && declared) result.base = declared.seq;
+  if (sameLineage && declared !== null && !knownRevision) c.note("revision_unknown", "the snapshot's revision is not in this workspace's history; it was compared with the current graph", 1);
 
   /** artifact node id → local node id (null: skipped, with the reason already reported). */
   const nodeLocal = new Map<string, string | null>();

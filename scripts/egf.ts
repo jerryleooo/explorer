@@ -7,7 +7,7 @@
  *   pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <archive.egf.zip | new directory>
  *   pnpm egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace default]
  *                    --confirm restore-into-empty-workspace [--idempotency-key <key>]
- *   pnpm egf import <snapshot|patch file> --db <sqlite file> [--workspace default] [--ignore-layout]
+ *   pnpm egf import <snapshot|patch|legacy v1 file | archive> --db <sqlite file> [--workspace default] [--ignore-layout] [--dry-run]
  *                   [--rebase-to-current-head] [--idempotency-key <key>]
  *   pnpm egf cleanup --db <sqlite file>
  *   pnpm egf schemas
@@ -19,7 +19,7 @@ import { cleanupExpiredJobs, restoreArchive } from "../src/interchange/archive/r
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
 import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
-import { ImportRejectedError, importArtifact } from "../src/interchange/importer";
+import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
 import { EGF_VERSION } from "../src/interchange/schema";
@@ -34,7 +34,7 @@ interface Parsed {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["layout", "deterministic", "help", "json", "ignore-layout", "rebase-to-current-head"]);
+const BOOLEAN_FLAGS = new Set(["layout", "deterministic", "help", "json", "ignore-layout", "rebase-to-current-head", "dry-run"]);
 
 function parseArgs(args: string[]): Parsed {
   const positional: string[] = [];
@@ -62,7 +62,7 @@ const USAGE = `usage:
   egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] [--features <a,b>] -o <archive.egf.zip | new directory>
   egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace <id>] --confirm restore-into-empty-workspace
               [--idempotency-key <key>]
-  egf import <snapshot|patch file> --db <sqlite file> [--workspace <id>] [--ignore-layout] [--rebase-to-current-head]
+  egf import <snapshot|patch|legacy v1 file | archive .egf.zip or dir> --db <sqlite file> [--workspace <id>] [--ignore-layout] [--rebase-to-current-head] [--dry-run]
              [--idempotency-key <key>]   (creates ONE draft proposal for review; accepts nothing)
   egf cleanup --db <sqlite file>
   egf schemas`;
@@ -155,17 +155,34 @@ export async function main(args: string[]): Promise<number> {
     }
     if (command === "import") {
       const file = sub;
-      if (!file || !existsSync(file)) throw new ValidationError("import needs an existing Snapshot or Patch file");
+      if (!file || !existsSync(file)) throw new ValidationError("import needs an existing Snapshot, Patch, legacy v1 export or archive");
       const dbPath = flag("db");
       if (!dbPath || !existsSync(dbPath)) throw new ValidationError("--db must name an existing, migrated SQLite file (run `pnpm db:migrate:local` first)");
       const layout = flags.has("ignore-layout") ? "ignore" : "keep";
+      const isDir = lstatSync(file).isDirectory();
+      const bytes = isDir ? null : new Uint8Array(readFileSync(file));
+      const isZip = bytes !== null && bytes.length > 3 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+      let input: { body?: Uint8Array; archive?: Map<string, Uint8Array> };
+      if (isDir || isZip) {
+        const read = isDir ? readArchiveDir(file, CLI_LIMITS) : readZip(bytes!, CLI_LIMITS);
+        if (!read.files) {
+          for (const d of read.diagnostics) console.error(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
+          return 1;
+        }
+        input = { archive: read.files };
+      } else {
+        input = { body: bytes! };
+      }
       const db = new FileSqliteDatabase(dbPath);
       try {
         const workspaceId = flag("workspace") ?? "default";
-        const result = await importArtifact(
-          { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS },
-          { body: new Uint8Array(readFileSync(file)), layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` },
-        );
+        const deps = { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS };
+        if (flags.has("dry-run")) {
+          const preview = await previewImport(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head") });
+          console.log(JSON.stringify(preview, null, 2));
+          return preview.valid ? 0 : 1;
+        }
+        const result = await importArtifact(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
         console.log(`${result.job.status}  proposal=${result.proposal.id}  operations=${result.counts.operations}  newSources=${result.counts.newSources}  digest=${result.job.artifactDigest}`);
         for (const d of result.diagnostics) console.error(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
         console.error(`nothing was accepted: review the proposal at ${result.reviewPath}`);
