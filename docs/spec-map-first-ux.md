@@ -2,9 +2,9 @@
 
 - **Issue:** [jerryleooo/explorer#61](https://github.com/jerryleooo/explorer/issues/61) (body as of 2026-12-10)
 - **Status:** design for review, 2026-12-11. **Docs only.** Nothing is implemented. No API, schema or migration change is proposed (§12). No deployment.
-- **Baseline:** measured in a real browser on `main` @ `3fcab830` (§2). The artifacts are in [`docs/acceptance/61-map-first/baseline/`](./acceptance/61-map-first/baseline/), produced by [`measure-layout.mjs`](./acceptance/61-map-first/measure-layout.mjs). Each slice re-runs the same script for its "after" numbers.
-- **Builds on (on `main`):** #6 revisions, proposals and decisions ([spec](./spec-versioned-graph-diff.md)); #7 Diff Workspace and Review Bar ([spec](./spec-graph-diff-workspace.md)); #9 conversation slices 1–4b ([spec](./spec-conversation-map-ingestion.md)); #3 attribution; #29 slice 1 activation; #65 Inspector keeps unsaved input; #42 agent-capture design ([spec](./spec-agent-capture.md) §8, merged as #68; its implementation slices are not on `main`); #21 tool API (#56).
-- **Coordinates with (not on `main`):** #8 natural map (PR #53 = 8C; 8C.1 evidence command; 8D map integration; [spec](./spec-natural-exploration-map.md) §8.4, §13.1); #29 pilot measurement ([design](./design-pilot-measurement.md), #66 merged, #67 open; slice 3 is design-only, nothing is implemented); #42 implementation slices S1–S5.
+- **Baseline:** measured in a real browser on `main` @ `3fcab830` (§2), before #53 added the List link (so today's top bar has one more link than §2.2 records; S1's after-run reports it). The artifacts are in [`docs/acceptance/61-map-first/baseline/`](./acceptance/61-map-first/baseline/), produced by [`measure-layout.mjs`](./acceptance/61-map-first/measure-layout.mjs). Each slice re-runs the same script for its "after" numbers.
+- **Builds on (on `main`):** #6 revisions, proposals and decisions ([spec](./spec-versioned-graph-diff.md)); #7 Diff Workspace and Review Bar ([spec](./spec-graph-diff-workspace.md)); #9 conversation slices 1–4b ([spec](./spec-conversation-map-ingestion.md)); #3 attribution; #29 slice 1 activation; #65 Inspector keeps unsaved input; #42 agent-capture design ([spec](./spec-agent-capture.md) §8, merged as #68; its implementation slices are not on `main`); #21 tool API (#56); #8 8C shared projection + Compact List (#53, merged as `d9713b47`: `/list`, a top-bar List link, `web/list/*`).
+- **Coordinates with (not on `main`):** #8 natural map (8C.1 evidence command; 8D map integration; [spec](./spec-natural-exploration-map.md) §8.4, §13.1); #29 pilot measurement ([design](./design-pilot-measurement.md), #66 merged, #67 open; slice 3 is design-only, nothing is implemented); #42 implementation slices S1–S5.
 
 This is a UI and interaction architecture task. It adds no graph engine, layout algorithm, review semantics, storage or runtime. Every number called a *target* below is a design target. Only §2 holds measurements.
 
@@ -81,9 +81,21 @@ Screenshots: `map-{default,review,changes,import}-{1440,1280,1024,768,390}-{ligh
 └──┴───────────────────────────────────────────────────────────────┴──────────────────┘
 ```
 
-- **Top bar** (`web/App.tsx` + new `web/shell/`): brand; the **intent switch** Explore · Capture · Review (Review shows the count of open inputs); Search; a Map | List view switch once #53 has merged (D5); an **overflow menu** `⋯` with Start/Stop session, Export JSON, History, Keyboard shortcuts, Language. Nothing is removed, only moved. Every control keeps a visible text label or an `aria-label`.
+- **Top bar** (`web/App.tsx` + new `web/shell/`): brand; the **intent switch** Explore · Capture · Review (Review shows the count of open inputs); Search; a Map | List view switch replacing #53's top-bar List link (D5); an **overflow menu** `⋯` with Start/Stop session, Export JSON, History, Keyboard shortcuts, Language. Nothing is removed, only moved. Every control keeps a visible text label or an `aria-label`.
 - **Rail** (48 px, `web/shell/Rail.tsx`): icon buttons with counts that open the **Navigator drawer** (today's `MapSidebar` content: maps, frontiers, materials, Frontier-only, perspective). Fresh default: closed (D3).
-- **Map toolbar → Map HUD** (`web/shell/MapHud.tsx`, owned by #61). A pure-DOM overlay positioned over the top-left of the `.canvas` container as a **sibling** of the canvas element; it does not render inside `GraphCanvas` and does not edit it. It shows the scope label and counts (or breadcrumbs in focus mode) and the perspective status. It has one **camera slot**: until 8D merges, #61 puts today's existing "← Back to context" button there, with today's handler (`runs.back` in `GraphPage`) unchanged; after 8D, 8D fills the slot with its `NavigationContextStack` Back to Context (#8 §7) and any offscreen pills (#8 §13.1), and #61 does not touch the slot's content. React Flow's zoom/fit controls stay where #8 puts them. Focus and Collapse move to the node reader's actions; Depth (focus mode only) moves into the HUD next to the breadcrumbs. The keyboard equivalents (`↵`, `[`, `]`) stay. (Resolves review SD3.) "+ Node" moves into the canvas empty-area action and the `N` shortcut; "Explore next layer" moves to the node reader and Capture (§6, §7).
+- **Map toolbar → Map HUD** (`web/shell/MapHud.tsx`, owned by #61). A pure-DOM overlay positioned over the top-left of the `.canvas` container as a **sibling** of the canvas element; it does not render inside `GraphCanvas` and does not edit it. It shows the scope label and counts (or breadcrumbs in focus mode) and the perspective status. It has one **camera slot**: until 8D merges, #61 puts today's existing "← Back to context" button there, with today's handler (`runs.back` in `GraphPage`) unchanged; after 8D, 8D fills the slot with its `NavigationContextStack` Back to Context (#8 §7) and any offscreen pills (#8 §13.1), and #61 does not touch the slot's content. React Flow's zoom/fit controls stay where #8 puts them. Depth (focus mode only) sits in the HUD next to the breadcrumbs. The keyboard equivalents (`↵`, `[`, `]`) stay. (Resolves review SD3.)
+- **Where today's toolbar actions go, per slice (resolves review SD5).** Nothing is removed before its replacement exists, and no step needs a `GraphCanvas` change:
+
+  | Control today | S1 | S2 | S3 | Later |
+  | --- | --- | --- | --- | --- |
+  | + Node | HUD button | HUD | HUD | A canvas empty-area action is an ask for 8D (§9); the HUD button stays either way |
+  | Explore next layer | HUD button (acts on the selection, as today) | HUD | Node reader action; the HUD keeps it only with no selection in focus mode | — |
+  | Focus, Collapse | HUD buttons, shown with a selection, as today | HUD | Node reader actions; removed from the HUD in the same PR | — |
+  | Depth | HUD (focus mode) | HUD | HUD | — |
+  | Pending pill, Changes | HUD, unchanged behaviour | Replaced by the Review intent and menu | — | — |
+  | History | HUD (A1 pending) | Overflow + Review menu (A1) | — | — |
+
+  The HUD is a pure-DOM sibling of the canvas, so S1 keeps every current action reachable with today's handlers.
 - **Context panel** (`web/shell/ContextPanel.tsx`): **one** right-side region, closed by default. It hosts exactly one of: *Node* (read-first Inspector, §6), *Capture* (§7), *Change* (the #7 Change Inspector in Review, §8). Conversation history is a tab of Capture, not a column of its own. User-resizable 320–560 px (the existing range), width remembered; closing it never discards content (§5).
 - **Review intent** keeps #7's layout of Comparison Bar + Review Bar on top and the Diff Navigator on the left, but the Navigator and the Context panel are the only side regions. **Never three expanded side regions.**
 
@@ -91,10 +103,12 @@ Screenshots: `map-{default,review,changes,import}-{1440,1280,1024,768,390}-{ligh
 
 | State | 1440 | 1280 | 1024 |
 | --- | --- | --- | --- |
-| Fresh Explore (rail + canvas) | 1392 px — **96.7%** | 1232 px — **96.3%** | 976 px — 95.3% |
+| Fresh Explore (rail + canvas; the HUD overlays the canvas and takes no width) | 1392 px — **96.7%** | 1232 px — **96.3%** | 976 px — 95.3% |
 | Node selected (panel docked, 360 px) | 1032 px — 71.7% | 872 px — 68.1% | overlay drawer, canvas stays 976 px |
 | Navigator drawer open (240 px) | 1152 px — 80.0% | 992 px — 77.5% | overlay |
-| Review one input (Diff Navigator 240 replaces the rail + panel 360) | 840 px — 58.3% (baseline 41.7%) | 680 px — 53.1% (baseline 34.4%) | Navigator and panel are overlays: 976 px while closed (baseline 46.9%) |
+| Review one input, Navigator drawer + panel open (240 + 360, A2) | 840 px — 58.3% (baseline 41.7%) | 680 px — 53.1% (baseline 34.4%) | Navigator and panel are overlays: 976 px while closed (baseline 46.9%) |
+| Review one input, Navigator open, panel closed (A2) | 1200 px — 83.3% | 1040 px — 81.3% | overlay |
+| Review one input **without A2** (#7's docked 220 px Navigator and 280 px Change Inspector column kept; only the Conversation column leaves) | 940 px — 65.3% | 780 px — 60.9% | as today minus the 44 px rail: 524 px — 51.2% |
 
 The ≥ 80% contract (AC-W1) applies to **fresh default Explore** at 1280 and 1440. Panels the user opens on purpose may reduce map space. The table shows they still leave more map than today.
 
@@ -119,6 +133,8 @@ No control depends on hover alone. Everything is reachable by keyboard and works
 | **Explore** (default) | Map; the Context panel opens to the Node reader on selection (D2) | `/map`, `/map/:domain`, `/graph/:nodeId` (unchanged) |
 | **Capture** | Map plus the Context panel's Capture content (§7) | same path + `?intent=capture` |
 | **Review** | The **Review menu** first (§4.2), then #7's Diff Workspace for the chosen comparison | `view=diff&compare=…` (unchanged #7 URLs) |
+
+**`/list` (resolves review SD6).** `/list` renders inside the shell: the same top bar (intent switch, Search, Map | List, overflow), no rail and no Map HUD; the List page's body, including its own detail and `ReviewPanel`, stays #8's and is not restyled by #61. Both renderers already share `compare` and `sel` through `useViewState`, so the switch carries them (P9). On `/list`: Explore is the list itself; Capture opens the Context panel's Capture content over the list's right edge as an overlay (the List's own panes keep their width); Review opens the same Review menu, whose rows stay on `/list` and set `compare` (the List's own review of that input, #8 §8.4) — the map Diff Workspace is one more action away via Map | List. #61 does not edit `web/list/*`; if mounting Capture over the list needs a slot there, that is an 8C-owner ack (A6).
 
 **Precedence.** The main view is decided by `view` alone, as today: `view=diff` is the Diff Workspace (the Review intent), anything else is the map. `intent` only says what the Context panel holds and takes one value, `capture`; it never switches the main view. So `view=diff&compare=…&intent=capture` is Review with the Capture panel open in place of the Change Inspector, and a reload restores exactly that. Opening Capture from Review adds `intent=capture` and keeps `view`, `compare` and `sel`; closing Capture removes it and the Change Inspector returns. The intent switch highlights Review whenever `view=diff`, and Capture as a secondary highlight when `intent=capture`. Switching to Explore from Review removes `view`, `compare` and `intent` (P5/P7 restore what is needed on return).
 
@@ -150,7 +166,7 @@ Switching intent or view, opening or closing a panel or drawer, resizing, or rel
 
 **Knowledge writes vs presentation writes (resolves review SD2).** A raw "zero non-GET requests" cannot hold: #29's `POST /api/pilot/review-opened` (#67, once implemented) fires when the Diff Workspace opens `compare=last_seen`, and #8 8B's layout/pin and view-state writes are non-GET too. The E2E helper therefore classifies every non-GET `/api/` request (new `watchKnowledgeWrites` in `e2e/helpers.ts`, next to today's `watchWrites`):
 
-- **Allowed presentation/measurement writes** (an explicit allowlist, kept in the helper): `POST /api/pilot/*` (#29), `PATCH /api/layout` and the pin and view-state presentation routes of #8 §8.1 as they land. Each entry names its owning issue. These never move revision head, decisions or `last_seen`; #8 §8.1 already asserts that for layout.
+- **Allowed presentation/measurement writes** (an explicit allowlist of exact method + route patterns, kept in the helper, each naming its owning issue): `PATCH /api/layout` and `PATCH /api/nodes/:id/layout` (#8, on `main`, `worker/app.ts`); `POST /api/pilot/review-opened` (#29, added to the list in the PR that implements it). A further #8 view-state or pin route is added by exact route in the PR that introduces it, never by prefix. These never move revision head, decisions or `last_seen`; #8 §8.1 already asserts that for layout.
 - **Everything else is a knowledge write**, fail-closed: any non-GET under `/api/` that is not on the allowlist counts, including `POST /api/cursors/last_seen/ack`, so a new route is a knowledge write until someone deliberately allowlists it.
 
 The state checks below are the primary proof; the request watcher is the early signal.
@@ -160,11 +176,11 @@ The state checks below are the primary proof; the request watcher is the early s
 | P1 | No knowledge write | Shell code calls no mutating API. Only explicit buttons in the Node editor, Capture and Review Bar do, unchanged. | `watchKnowledgeWrites` records **0** entries during switching; `GET /api/revisions/head` `seq` unchanged. (AC-P1) |
 | P2 | No acknowledgment | `last_seen` moves only through Mark as seen (`POST /api/cursors/last_seen/ack`), as in #6/#7. Opening the Review menu or a comparison never calls it. | `GET /api/cursors/last_seen` body unchanged; no `.../ack` request. (AC-P2) |
 | P3 | Pending state unchanged | Proposals keep status and decisions; the shell never calls decisions, discard, refresh, accept or merge-candidates. | `GET /api/proposals` and, for each open input, `GET /api/proposals/:id` and `GET /api/proposals/:id/diff` are deep-equal before and after (operation decision states, review-log sequence and preview head included). (AC-P3) |
-| P4 | Camera kept (resolves review SD1, option a) | **Within a view** (Explore ↔ Capture, panel or drawer open/close, resize): `GraphCanvas` is not remounted, because Capture is the same route and the panel only changes the canvas container width; its `key` does not include intent or panel state. **Across the Explore ↔ Review swap**, a canvas instance swap still happens, exactly as today (`GraphPage` renders `DiffWorkspace`, which owns its own canvas); #61 does **not** hoist one shared canvas, because that is a change to 8D's canvas subtree and to #7's `DiffWorkspace` internals. Instead the camera `{x, y, zoom}` is restored per view: Review already persists its camera by comparison key (#7 §4.5); Explore today persists only while a comparison is in the URL (`cameraId` is `null` on plain `/map`), so S2 sets `cameraId = map.explore.<pathname>` for plain Explore too, a one-line change to camera wiring that needs the 8D owner's ack (§10). After 8D, #8 §7's per-view camera replaces it. | Viewport transform equal after panel toggle and Explore↔Capture, plus a `data-canvas-instance` marker unchanged (AC-P4a); transform restored after Explore→Review→Explore and Review→Explore→Review (AC-P4b). |
+| P4 | Camera kept (resolves review SD1, option a) | **Within a view** (Explore ↔ Capture, panel or drawer open/close, resize): `GraphCanvas` is not remounted, because Capture is the same route and the panel only changes the canvas container width; its `key` does not include intent or panel state. **Across the Explore ↔ Review swap**, a canvas instance swap still happens, exactly as today (`GraphPage` renders `DiffWorkspace`, which owns its own canvas); #61 does **not** hoist one shared canvas, because that is a change to 8D's canvas subtree and to #7's `DiffWorkspace` internals. Instead the camera `{x, y, zoom}` is restored per view: Review already persists its camera by comparison key (#7 §4.5); Explore today persists only while a comparison is in the URL (`cameraId` is `null` on plain `/map`), so S2 sets `cameraId = map.explore.<pathname>` for plain Explore too, a one-line change to camera wiring that needs the 8D owner's ack (§10). After 8D, #8 §7's per-view camera replaces it. | Viewport transform equal after panel toggle and Explore↔Capture, plus the same React Flow root still mounted: the test holds an `ElementHandle` to `.react-flow` taken before the switch and asserts `isConnected` after it; a remount replaces the element (no source marker needed) (AC-P4a); transform restored after Explore→Review→Explore and Review→Explore→Review (AC-P4b). |
 | P5 | Selection kept | Explore→Review carries the selected canonical ID into `sel` if it resolves there (#8 §8.4 "View switching"); Review→Explore restores the Explore selection. If it no longer resolves, the existing missing-entity notice shows. | AC-P5 |
 | P6 | Draft, attachments, in-flight turn kept | The conversation composer is **mounted once**, in the shell, for the whole map route, and is hidden (`hidden` + `inert`) rather than unmounted when the panel closes or the intent changes. The draft is still persisted to IndexedDB (`composerStore`), so it also survives reload. A turn in flight continues; the client never resubmits on remount. | Type + attach, switch Explore→Review→Capture and reload: text and attachment present; `POST /api/conversation/turns` count equals Send clicks. (AC-P6) |
 | P7 | Review selection kept | The per-operation checkboxes of an open review (`selectedOps`) are stored in `sessionStorage` keyed by proposal ID **and** preview identity (head seq + review-log seq). Leaving and coming back restores them; if the preview changed they are dropped and the user is told so. Open confirmations (dependencies, perspective, conflict) close as "Nothing was applied" when the user leaves. (D4) | AC-P7 (and AC-R3 for the confirmations) |
-| P8 | Unsaved Node edit kept | The Node editor keeps #65's behaviour. Closing the panel, switching intent or switching Map↔List with a dirty form asks "Discard changes?"; Cancel keeps the form and stays; Discard drops only the local form; nothing is saved implicitly. On reload a dirty form is not persisted (today's behaviour) and the browser's `beforeunload` prompt appears. | AC-P8: dirty form × {close panel, switch to Capture, switch to Review, switch to List, reload}, each with Cancel and Discard; zero knowledge writes. |
+| P8 | Unsaved Node edit kept | The Node editor keeps #65's behaviour. Closing the panel, switching intent or switching Map↔List with a dirty form asks "Discard changes?"; Cancel keeps the form and stays; Discard drops only the local form; nothing is saved implicitly. On reload a dirty form is not persisted, as today. **New behaviour (S3, in `Inspector.tsx`, #61's):** while the editor is dirty, a `beforeunload` handler asks the browser to confirm leaving; `web/` has none today. S1 asserts only the in-app legs of P8 against today's Inspector. | AC-P8: dirty form × {close panel, switch to Capture, switch to Review, switch to List, reload}, each with Cancel and Discard; zero knowledge writes. |
 | P9 | Map ↔ List switch (#8 §8.4 "View switching") | Map → List passes the active comparison reference and selected canonical ID to `/list`; List → Map passes them back. Each renderer restores its own state: the map its camera (P4), the List its expansion and scroll (#53's `listState`). An ID that does not resolve shows the missing-entity notice. Neither direction writes. | AC-P9 (once #53 is on `main`) |
 | P10 | Navigation context kept | Focus node (`/graph/:id`), domain filter (`/map/:domain`), depth, expanded and collapsed branches, and the Back-to-context stack (today `runs`, after 8D #8 §7's `NavigationContextStack`) survive panel open/close, drawer open/close and Explore ↔ Capture (same mount). Across Explore ↔ Review they survive as today: path and URL keys are kept, `runs` lives above the swap. #61 adds no second stack. | AC-P10: Back to context after a Review round trip returns to the pre-jump camera and selection. |
 | P11 | Navigator filters kept | The perspective filter (`usePerspective`, URL) and "Frontier only" survive drawer close/reopen, intent switches and reload. "Frontier only" is local state today; S1 moves it to `localStorage` (`explorer.nav.frontierOnly`) because the drawer now unmounts when closed. | AC-P11 |
@@ -247,10 +263,11 @@ The canvas itself is #8's: §5.1 already specifies low-noise cards, progressive 
 | Ack | From | Needed before | Fallback if refused |
 | --- | --- | --- | --- |
 | A1: History moves from the map toolbar to the overflow menu and the Review menu (#7 §4.4 lists it as a map-toolbar control) | #7 owner | S1 merge | Keep a History button in the Map HUD; AC-R1 still holds |
-| A2: Diff Navigator becomes a collapsible drawer (#7 §4.4 slot `Workspace.leftSidebar`), Change Inspector moves into the Context panel | #7 owner | S2 merge | Keep the Navigator docked in Review; Review width target becomes 50.0% at 1440 instead of 58.3% |
+| A2: Diff Navigator becomes a collapsible drawer (#7 §4.4 slot `Workspace.leftSidebar`), Change Inspector moves into the Context panel | #7 owner | S2 merge | Keep #7's docked 220 px Navigator and 280 px Change Inspector column in Review; only the Conversation column leaves. Canvas 940 px (65.3%) at 1440 and 780 px (60.9%) at 1280 (§3.2) |
 | A3: `intent` key in `src/domain/viewState.ts` | #7 owner | S1 merge | Keep `intent` in a shell-local URL parser that preserves unknown keys |
 | A4: Explore `cameraId` on plain `/map` (P4) and the HUD camera slot (§3.1) | #8 owner (8D) | S2 merge | AC-P4b is deferred to 8D, which delivers #8 §7's per-view camera |
 | A5: merge order between #61 S1/S2 and 8D (§11) | #8 owner | S1 start | Whichever merges second rebases; see §11 |
+| A6: `/list` inside the shell top bar; the top-bar List link becomes the Map \| List switch; a Capture overlay over `/list` (§4.1) | #8 owner (8C) | S1 merge (top bar); S4 merge (Capture on `/list`) | `/list` keeps its own page under the shell top bar, and Capture from `/list` navigates to `/map?intent=capture` carrying `sel` |
 
 ---
 
@@ -259,7 +276,7 @@ The canvas itself is #8's: §5.1 already specifies low-noise cards, progressive 
 **#8 (task `6fd6f036-…`, PR #53 = 8C, then 8C.1, then 8D).**
 - #61 respects #8 §8.4: both renderers use the same commands; view switching passes the comparison and selected canonical ID; navigation and reload never touch head, decisions or `last_seen`. #61 adds no read model or command.
 - #61 respects §13.1: 8D owns the canvas, camera stack and offscreen indicators; #61 builds no second camera or review UI.
-- **Order:** #53 (8C) merges before #61 S1 starts editing `App.tsx`/`styles.css`. #61 S1 then rebases on it and puts List into the Map | List switch. 8C.1 (evidence command) is independent; its Inspector UI goes into the Evidence section #61 S3 creates: if 8C.1 lands first, S3 moves its control there; if S3 lands first, 8C.1/8D add to that section.
+- **Order:** #53 (8C) is on `main` (`d9713b47`), so S1 starts from it and replaces its top-bar List link with the Map | List switch (A6). 8C.1 (evidence command) is independent; its Inspector UI goes into the Evidence section #61 S3 creates: if 8C.1 lands first, S3 moves its control there; if S3 lands first, 8C.1/8D add to that section.
 - **#61 S1/S2 vs 8D (needs the #8 owner's ack, A5).** #8 §13.1 lets 8D start after 8A–8C and says nothing about #61, so #61 does not impose an order. **Proposed:** whichever of #61 S1 and 8D is ready first merges first, and the other rebases. If 8D is first, #61 S1 builds the Map HUD around 8D's controls and fills the camera slot with 8D's Back to Context from the start. If #61 S1 is first, 8D moves its Back to Context and offscreen pills into the HUD slot. #61 does not touch the `canvas={…}` subtree, so either way the conflict is limited to imports, props threading and the HUD slot.
 
 **#7 (Review Bar and canvas encodings).** Review Bar and Change Inspector semantics, diff encodings and URL keys stay #7's. #61 S2's DiffWorkspace edits are layout-only and are reviewed against #7 §4.4; the moves that change #7 §4.4's placement (History, Diff Navigator, Change Inspector, the `intent` key) need A1–A3. The existing #7 E2E suite (`e2e/diff-*.spec.ts`) stays green; where only a selector changes because a column moved, the PR says so line by line, and no assertion is weakened.
@@ -286,8 +303,8 @@ The canvas itself is #8's: §5.1 already specifies low-noise cards, progressive 
 
 | Slice | Scope | Depends on | Exit gate |
 | --- | --- | --- | --- |
-| **S1 Shell** | Top bar + overflow + intent switch (Explore/Capture only), rail + Navigator drawer, single Context panel (Node reader placeholder = today's Inspector), Map HUD replacing the map toolbar, ConversationPanel layout hoist (mounted once), breakpoints, `intent` URL key, `watchKnowledgeWrites`, F100 fixture, measure-script states; preservation P1–P3, P4a, P5, P6, P8 (current Inspector), P9–P11 | #53 merged; A1, A3, A5 | AC-W1–W4, AC-P1–P3, AC-P4a, AC-P5, AC-P6, AC-P8–P11, existing suites green, `after-S1` measurements |
-| **S2 Review intent** | Review menu (all inputs + since last visit + History), Diff Workspace in the shell (no conversation column, Change Inspector in the panel), Explore `cameraId`, P4b, P7 | S1; A2, A4 | AC-R1–R3, AC-F1–F4, AC-P4b, AC-P7 |
+| **S1 Shell** | Top bar + overflow + intent switch (Explore/Capture only), rail + Navigator drawer, single Context panel (Node reader placeholder = today's Inspector), Map HUD replacing the map toolbar, ConversationPanel layout hoist (mounted once), breakpoints, `intent` URL key, `watchKnowledgeWrites`, F100 fixture, measure-script states; HUD keeps today's pending pill, Changes and History (SD5); preservation | #53 (on `main`); A1, A3, A5, A6 | **Explore/Capture legs only**, because the Review intent and menu arrive in S2: AC-W1, AC-W2; AC-W3 and AC-W4 for Explore, node-selected, Navigator-open and Capture states; AC-P1–P3 and AC-P4a over Explore ↔ Capture, panel/drawer toggles and reload; AC-P6 (Explore ↔ Capture ↔ today's Changes entry ↔ reload); AC-P8 in-app legs against today's Inspector (close panel, Capture, List); AC-P9; AC-P11; existing suites green; `after-S1` measurements and the axe baseline |
+| **S2 Review intent** | Review menu (all inputs + since last visit + History), Diff Workspace in the shell (no conversation column, Change Inspector in the panel), Explore `cameraId`, P4b, P7 | S1; A2, A4 | AC-R1–R3, AC-F1–F4, AC-P4b, AC-P5, AC-P7, AC-P10, and the **Review legs** of AC-W3, AC-W4, AC-P1–P3 and AC-P8 |
 | **S3 Read-first Inspector** | NodeReader, editor split, disclosure, Evidence section slot, edge reader | S1 (parallel with S2 after S1; serial merge) | AC-M1–M3, AC-F2, AC-F3 |
 | **S4 Capture intent** | Capture panel with Paste/upload + Recent, truthful states, #42 mount point | S1 | AC-C1–C3, AC-P6 |
 | **S5 Quiet canvas asks** | Minimap toggle / legend, if #8 agrees | 8D merged | AC-Q1 |
@@ -322,8 +339,8 @@ All in `e2e/map-first*.spec.ts` (workspace project: one fresh dev server and D1 
 | --- | --- | --- |
 | AC-W1 | Fresh context, `/map`, 1280×800 and 1440×900, F100 | canvas ÷ workspace ≥ 0.80; Context panel and Navigator closed; no side column with generic help |
 | AC-W2 | Same at 1024, 768, 390 | no sideways page scroll (`scrollWidth ≤ clientWidth`); every critical control (intent switch, Review count, Search, overflow) visible and operable; drawers open/close and return focus |
-| AC-W3 | Open Node panel, Navigator, Review | at most two expanded side regions at any width |
-| AC-W4 | Light and dark, axe (`@axe-core/playwright`, already a dev dependency) | (1) **no** serious/critical violations whose target is inside the new shell regions (`[data-shell]`: top bar, rail, Map HUD, Context panel, drawers, Review menu); (2) elsewhere, **no new** serious/critical violations compared with a baseline axe run that S1's first commit records against its merge-base with `measure-layout.mjs --axe` (rule id + target, committed as `after-S0/axe.json`). No axe baseline exists today, so pre-existing violations outside the shell are reported, not gating |
+| AC-W3 | Open Node panel and Navigator (S1); then in Review, Navigator and Change panel (S2) | at most two expanded side regions at any width |
+| AC-W4 | Light and dark, axe (`@axe-core/playwright`, already a dev dependency) | (1) **no** serious/critical violations whose target is inside the new shell regions (`[data-shell]`: top bar, rail, Map HUD, Context panel, drawers, Review menu); (2) elsewhere, **no new** serious/critical violations compared with a baseline axe run that S1's first commit records, before any UI change, against its merge-base with `measure-layout.mjs --axe` (rule id + target, committed as `docs/acceptance/61-map-first/baseline-axe/axe.json`). No axe baseline exists today, so pre-existing violations outside the shell are reported, not gating |
 | AC-R1 | From fresh Explore, count clicks | Since-last-visit diff in 2; each of ≥ 3 pending inputs in 2 (menu lists all); History in 2 |
 | AC-R2 | Review an input: select ops, accept selected with source evidence visible, reject one, edit one, accept with dependencies | decisions applied exactly as today; head advances once per decision batch; nothing auto-approved |
 | AC-R3 | Leave Review mid-selection, switch to Explore and Capture, return | selection restored (P7); open confirmations show "Nothing was applied"; `last_seen` unchanged |
@@ -338,7 +355,7 @@ All in `e2e/map-first*.spec.ts` (workspace project: one fresh dev server and D1 
 | AC-P6 | Type + attach, switch intents, reload | text and attachment present; `POST /api/conversation/turns` count = Send clicks |
 | AC-P7 | Tick ops, leave Review, return; then change the input via API and return | ticks restored; after the change they are dropped with a notice |
 | AC-P8 | Dirty Node form × {close panel, Capture, Review, List, reload} × {Cancel, Discard} | Cancel keeps text and stays; Discard drops only the form; `watchKnowledgeWrites` = 0 |
-| AC-P9 | (after #53) Select in Map, switch to List and back, with and without a comparison | comparison and selection carried; List expansion/scroll and map camera restored; 0 knowledge writes |
+| AC-P9 | Select in Map, switch to List and back, with and without a comparison | comparison and selection carried; List expansion/scroll and map camera restored; 0 knowledge writes |
 | AC-P10 | Focus a deep node, set depth, collapse a branch, jump via the Review menu, Back to context | camera, focus, depth, collapse and selection as before the jump |
 | AC-P11 | Set perspective filter and Frontier only, close/reopen drawer, switch intents, reload | both filters still applied |
 | AC-M1 | AI disabled (dev entry): create on empty canvas, add branch, edit fields, connect, retype and remove relation, delete with confirm, merge with impact confirm, set/clear frontier, perspective correction, inspect sources/history, drag/pin, reload | all succeed via the new UI in ≤ 2 actions from a selected node; positions persist |
@@ -370,7 +387,7 @@ All in `e2e/map-first*.spec.ts` (workspace project: one fresh dev server and D1 
 | No regression: #7 | `pnpm exec playwright test --project workspace 'e2e/diff-.*\.spec\.ts'` (the filter excludes the new `map-first-*` specs) |
 | No regression: #9, #3, Inspector, merge | `pnpm e2e:app` |
 | No regression: #29 activation | `pnpm e2e:activation` |
-| No regression: #8 (once 8C/8D are on main) | `pnpm exec playwright test tests/e2e/naturalExplorationMap.spec.ts` |
+| No regression: #8 | `pnpm exec playwright test tests/e2e/naturalExplorationMap.spec.ts` (8C's spec, on `main` since #53; 8D extends it) |
 
 Each implementation PR pastes the command outputs, the measurement table for its slice, and the screenshots.
 
@@ -380,7 +397,7 @@ Each implementation PR pastes the command outputs, the measurement table for its
 
 | Risk | Mitigation |
 | --- | --- |
-| Hot-file conflicts with #53 (`App.tsx`, `styles.css`), 8D (`GraphPage.tsx`), #42 S2 (Capture), #29 slice 3 (`DiffWorkspace`, `api.ts`) | §10 ownership, §11 order, #61 stays out of `canvas={…}`, `api.ts` and review semantics |
+| Hot-file conflicts with 8C's code on `main` (`App.tsx` List link, `styles.css`, `web/list/*`), 8D (`GraphPage.tsx`), #42 S2 (Capture), #29 slice 3 (`DiffWorkspace`, `api.ts`) | §10 ownership, §11 order, #61 stays out of `canvas={…}`, `api.ts` and review semantics |
 | Hoisting the composer creates two live instances or a resubmit | Mounted once in the shell; AC-P6 counts turn requests per Send |
 | Moving columns breaks existing #7/#9 E2E selectors | Change selectors only, listed per line in the PR; never weaken assertions |
 | Docked panel hides the selected node at the canvas edge | No auto-pan (camera invariant); the reader offers "◎ Center" as today |
@@ -391,9 +408,9 @@ Each implementation PR pastes the command outputs, the measurement table for its
 
 ---
 
-## 16. Review round 1: spec decisions taken in this document
+## 16. Review rounds 1–2: spec decisions taken in this document
 
-The first review ([#70 review](https://github.com/jerryleooo/explorer/pull/70#pullrequestreview-6293342255)) raised four spec decisions. They are design choices inside #61's scope, so this document takes them and says where; the owner acknowledgments they depend on are listed in §10 (A1–A5) and are prerequisites of the named slices, not of this PR.
+The first review ([round 1](https://github.com/jerryleooo/explorer/pull/70#pullrequestreview-6293342255)) raised four spec decisions and the second ([round 2](https://github.com/jerryleooo/explorer/pull/70#pullrequestreview-6293600006)) two more. They are design choices inside #61's scope, so this document takes them and says where; the owner acknowledgments they depend on are listed in §10 (A1–A6) and are prerequisites of the named slices, not of this PR.
 
 | SD | Question | Taken | Where |
 | --- | --- | --- | --- |
@@ -401,6 +418,8 @@ The first review ([#70 review](https://github.com/jerryleooo/explorer/pull/70#pu
 | SD2 | "0 non-GET" vs pilot beacon and layout writes | **Fail-closed allowlist** of presentation/measurement writes; everything else is a knowledge write; state checks are primary | §5, `watchKnowledgeWrites` |
 | SD3 | HUD and Back-to-context ownership | **#61 owns a DOM HUD beside the canvas; 8D owns its camera slot**; React Flow controls untouched | §3.1, §9, §10 |
 | SD4 | #8 order and #7 History placement | **Owner acks A1–A5 with fallbacks**; no imposed order with 8D | §10, §11 |
+| SD5 (round 2) | Where + Node, Explore next layer, Focus, Collapse go between S1 and S3 | **HUD buttons from S1, with today's handlers**; Focus/Collapse/Explore move to the Node reader in S3; + Node stays in the HUD; a canvas empty-area action is only an ask for 8D | §3.1 table |
+| SD6 (round 2) | Is `/list` inside the shell | **Yes for the top bar and intents; the List body stays #8's** (A6 with fallback) | §4.1, §10 |
 
 ---
 
@@ -412,7 +431,7 @@ The first review ([#70 review](https://github.com/jerryleooo/explorer/pull/70#pu
 | **D2** | What selecting a node does | (a) Opens the docked Context panel with the reader (canvas narrows, ~72% at 1440). (b) A small peek card on the canvas; "Details" opens the panel. (c) The panel always overlays the canvas. | **(a) at ≥ 1280, overlay below**: one consistent place for detail, accessible, no camera move. |
 | **D3** | Navigator (maps, frontiers, materials, perspective) default | (a) Closed rail with counts on a fresh session; remembers the user's choice. (b) Open by default: 80.0% at 1440 but **77.5% at 1280**, so it misses AC-W1 there. (c) Open only on the first visit (then the first visit misses AC-W1 at 1280). | **(a)**: compact navigation, meets AC-W1 at both widths, and the frontier count stays visible on the rail. (b) would need the 1280 target relaxed. |
 | **D4** | Leaving Review mid-review | (a) Restore the per-op selection on return within the session if the preview is unchanged. (b) Always start fresh. | **(a)**: no lost work; stale previews are dropped and said so. |
-| **D5** | Where Map/List (from #53) lives | (a) Map \| List switch in the top bar. (b) In the overflow menu. (c) In the Navigator. | **(a)**: List is #8's accessible equivalent of the map and should be one action away. |
+| **D5** | Where Map/List (from #53, today a top-bar List link) lives | (a) Map \| List switch in the top bar. (b) In the overflow menu. (c) In the Navigator. | **(a)**: List is #8's accessible equivalent of the map and should be one action away. |
 
 ---
 
