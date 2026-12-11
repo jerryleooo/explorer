@@ -378,4 +378,29 @@ describe("reviewed import of an archive's head and of a legacy v1 export (#16 §
     expect(bad.body.valid).toBe(false);
     expect(everything()).toBe(before);
   });
+  it("covers the option and edge cases of the archive, legacy and preview paths", async () => {
+    const source = harness();
+    await seedGraphF(source.repo);
+    const zip = await archiveOf(source);
+    const legacy = await (await source.call("/export")).text();
+    const target = harness();
+    await seedGraphA(target.repo);
+    // Archive options are validated like a bare artifact's, and rebaseToCurrentHead is accepted.
+    expect((await zipImport(target, zip, "?layout=sideways")).status).toBe(400);
+    expect((await zipImport(target, zip, "?rebaseToCurrentHead=2")).status).toBe(400);
+    expect((await zipImport(target, zip, "?layout=ignore&rebaseToCurrentHead=1", "arc-opt")).status).toBe(201);
+    // A legacy export previews like any artifact, and an invalid one says so without writing.
+    const lp = await target.call("/interchange/validate?preview=1", { method: "POST", headers: { "content-type": "application/json" }, body: legacy }).then(target.json);
+    expect(lp.body).toMatchObject({ valid: true, kind: "legacy_v1", preview: { level: "compiled" } });
+    const garbage = await target.call("/interchange/validate?preview=1", { method: "POST", headers: { "content-type": "application/zip" }, body: new Uint8Array([1, 2, 3]) }).then(target.json);
+    expect(garbage.body.valid).toBe(false);
+    // A workspace that was never baselined: valid, but no preview and nothing created.
+    const fresh = harness();
+    const none = await fresh.call("/interchange/validate?preview=1", { method: "POST", headers: { "content-type": "application/json" }, body: legacy }).then(fresh.json);
+    expect(none.body.valid).toBe(true);
+    expect(none.body.preview).toBeUndefined();
+    expect(none.body.previewNote).toMatch(/no revision history/);
+    expect(fresh.count("graph_revisions")).toBe(0);
+    expect(fresh.count("workspaces")).toBe(0);
+  });
 });
