@@ -158,9 +158,15 @@ export function DetailPane(props: DetailPaneProps) {
       const page: ProjectionResponse = await api.projection(workspaceId, { scope: "detail", focus: intoId, ...cmp });
       const survivor = page.detail;
       if (!survivor) throw new Error("the merge target is no longer in this view");
-      setConfirm((now) => (now?.kind === "merge" && now.intoId === intoId ? { ...now, into: { updatedAt: survivor.updatedAt, relations: survivor.impact.relationsDigest } } : now));
+      // Title and version come from the same read, so the dialog names exactly what the write is checked against.
+      // A result for a pick that was cancelled or replaced is ignored.
+      setConfirm((now) =>
+        now?.kind === "merge" && now.intoId === intoId
+          ? { ...now, intoTitle: survivor.entity.title, into: { updatedAt: survivor.updatedAt, relations: survivor.impact.relationsDigest } }
+          : now,
+      );
     } catch (e) {
-      setConfirm(null);
+      setConfirm((now) => (now?.kind === "merge" && now.intoId === intoId ? null : now));
       setError((e as Error).message);
     }
   };

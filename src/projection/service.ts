@@ -146,8 +146,14 @@ export class ProjectionService {
     const view = await this.repo.getComparisonView(comparisonQuery(q, pins));
     if ("available" in view) return { head, revision: derived, pins, view: null, unavailable: view.reason };
     const pendingStamp =
-      view.inputReview && view.comparison.afterKind === "draft"
-        ? { proposalId: view.inputReview.proposal.proposal.id, headSeq: view.comparison.headSeq, reviewSeq: view.inputReview.seq }
+      // Every view of an input is bound to its review log position, so a partial acceptance between two pages is a 409,
+      // never a continuation over a different result. A draft view also follows head; a committed one its result revision.
+      view.inputReview
+        ? {
+            proposalId: view.inputReview.proposal.proposal.id,
+            headSeq: view.comparison.afterKind === "draft" ? view.comparison.headSeq : view.comparison.contextSeq,
+            reviewSeq: view.inputReview.seq,
+          }
         : undefined;
     if (token?.p.pending && pendingStamp && (token.p.pending.headSeq !== pendingStamp.headSeq || token.p.pending.reviewSeq !== pendingStamp.reviewSeq)) {
       throw new ConflictError("the pending view changed since the first page; reload it", "STALE_PROJECTION", {

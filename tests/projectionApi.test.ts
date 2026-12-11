@@ -251,6 +251,25 @@ describe("AC10: shared projection contract", () => {
     expect(await read({ ...query, cursor: again.page.nextCursor! })).toMatchObject({ status: 409, body: { code: "STALE_PROJECTION" } });
   });
 
+  it("AC10: a committed-layer page of an open input is a 409 once another partial acceptance moved its result", async () => {
+    const h = apiHarness();
+    const seed = await seedSmall(h.api, "cm");
+    const { read, ok } = reader(h);
+    const b1 = seed.proposals.b1;
+    const first = await h.api("POST", `/proposals/${b1}/decisions`, { accept: [`cm-b1-e2h`], includeDependencies: true, idempotencyKey: "cm-1", expectedReviewSeq: 0 });
+    expect(first.status).toBe(200);
+    const query = { scope: "changes", compare: `input:${b1}`, part: "committed", limit: 1 };
+    const page = await ok(query);
+    expect(page.page.nextCursor, "the first acceptance has more than one change").toBeTruthy();
+    expect((await read({ ...query, cursor: page.page.nextCursor! })).status).toBe(200);
+    const review = await reader(h).ok({ scope: "changes", compare: `input:${b1}`, part: "pending", limit: 1 });
+    const second = await h.api("POST", `/proposals/${b1}/decisions`, { accept: [`cm-b1-qe1`], idempotencyKey: "cm-2", expectedReviewSeq: review.identity.comparison!.reviewSeq });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(await read({ ...query, cursor: page.page.nextCursor! })).toMatchObject({ status: 409, body: { code: "STALE_PROJECTION" } });
+    // A fresh first page reads the new result.
+    expect((await ok(query)).page.nextCursor).toBeTruthy();
+  });
+
   it("AC10: another workspace can neither read this workspace nor see its IDs", async () => {
     const h = apiHarness();
     const seed = await seedSmall(h.api, "w");
