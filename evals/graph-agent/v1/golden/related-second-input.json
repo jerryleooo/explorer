@@ -1,0 +1,80 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-e",
+          "type": "evidence",
+          "title": "Team-account pilot: 58% day-30 retention versus 44% control",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "The team-account pilot also showed 58% day-30 retention versus 44% for the control."
+          }
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-e",
+          "targetId": "@n:h",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      }
+    ]
+  },
+  "oracleAlt": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-e",
+          "type": "evidence",
+          "title": "Team-account pilot: 58% day-30 retention versus 44% control",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "The team-account pilot also showed 58% day-30 retention versus 44% for the control."
+          }
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-e",
+          "targetId": "@n:h",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      },
+      {
+        "kind": "update_node",
+        "nodeId": "@n:h",
+        "set": {
+          "confidence": 0.65
+        }
+      }
+    ]
+  }
+}

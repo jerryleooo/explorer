@@ -16,7 +16,15 @@ import {
   type NodeType,
   type Source,
 } from "../../src/domain/types";
-import { attributionViolation, describeMergedAnchor, originallyExtractedAs } from "../../src/domain/attribution";
+import {
+  attributionConflict,
+  attributionViolation,
+  describeMergedAnchor,
+  formatPerspective,
+  originallyExtractedAs,
+  perspectiveOf,
+} from "../../src/domain/attribution";
+import type { KeptSeparatePair } from "../../src/domain/repository";
 import { api } from "../api";
 import { SourceDetailRows } from "./SourceDetails";
 import {
@@ -50,7 +58,10 @@ interface NodeInspectorProps {
 export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onDeleted }: NodeInspectorProps) {
   const { sources } = useStore();
   const [form, setForm] = useState(() => formOf(node));
-  useEffect(() => setForm(formOf(node)), [node]);
+  // Reset only when the node's own form fields change, not whenever the graph reloads and hands over a new object for the same
+  // content (a layout write, a frontier toggle, a refresh): that used to throw away what the reader was typing.
+  const saved = JSON.stringify(formOf(node));
+  useEffect(() => setForm(formOf(node)), [saved]); // eslint-disable-line react-hooks/exhaustive-deps -- formOf(node) is what `saved` encodes
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(node));
   const source = node.provenance.sourceId ? sources.find((s) => s.id === node.provenance.sourceId) : undefined;
 
@@ -134,6 +145,8 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
       <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
       <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
       <ProvenanceSection node={node} source={source} mutate={mutate} />
+      <MakeMyOwnVersion node={node} mutate={mutate} onCreated={onSelectNode} />
+      <KeptSeparate node={node} mutate={mutate} onSelectNode={onSelectNode} />
       <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
       <Revisions node={node} />
 
@@ -175,7 +188,8 @@ function frontierFormOf(node: ExplorationNode) {
 
 function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
   const [form, setForm] = useState(() => frontierFormOf(node));
-  useEffect(() => setForm(frontierFormOf(node)), [node]);
+  const savedFrontier = JSON.stringify(frontierFormOf(node));
+  useEffect(() => setForm(frontierFormOf(node)), [savedFrontier]); // eslint-disable-line react-hooks/exhaustive-deps -- same: reset on content, not identity
   const f = node.frontier;
   const level = (v: string) => (v === "" ? null : (v as Level));
   const payload = () => ({
@@ -521,29 +535,165 @@ function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate
 
 function MergeInto({ node, graph, mutate, onMerged }: { node: ExplorationNode; graph: Graph; mutate: Mutate; onMerged: (id: string) => void }) {
   const [target, setTarget] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const options = graph.nodes.filter((n) => n.id !== node.id);
   if (options.length === 0) return null;
+  const into = options.find((n) => n.id === target);
+  const from = perspectiveOf(node.claimAttribution);
+  const intoView = into ? perspectiveOf(into.claimAttribution) : null;
+  const differs = intoView !== null && attributionConflict(from, intoView);
+  const doMerge = async (confirm?: Parameters<typeof api.mergeNode>[2]) => {
+    const merged = await mutate(() => api.mergeNode(node.id, target, confirm));
+    setConfirming(false);
+    if (merged) onMerged(merged.id);
+  };
   return (
     <section className="section">
       <h3>Merge duplicate</h3>
       <div className="row">
-        <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Merge into">
+        <select
+          value={target}
+          onChange={(e) => {
+            setTarget(e.target.value);
+            setConfirming(false);
+          }}
+          aria-label="Merge into"
+        >
           <option value="">Merge this node into…</option>
           {options.map((n) => (
             <option key={n.id} value={n.id}>{n.title}</option>
           ))}
         </select>
-        <button
-          className="btn"
-          disabled={!target}
-          onClick={async () => {
-            const merged = await mutate(() => api.mergeNode(node.id, target));
-            if (merged) onMerged(merged.id);
-          }}
-        >
+        <button className="btn" disabled={!target} onClick={() => (differs ? setConfirming(true) : void doMerge())}>
           Merge
         </button>
       </div>
+      {differs && intoView && (
+        <p className="small" role="note">
+          <strong>Different perspectives:</strong> {formatPerspective(from)} vs {formatPerspective(intoView)}
+        </p>
+      )}
+      {confirming && differs && intoView && (
+        <div className="stack" role="alertdialog" aria-label="Merge across perspectives">
+          <span className="small">
+            Merging blends the two perspectives into Mixed. Both originals stay in history. To keep your own claim separate, cancel and use
+            "Make my own version" instead.
+          </span>
+          <div className="row">
+            <button className="btn primary small" type="button" onClick={() => void doMerge({ fromId: node.id, intoId: target, from, into: intoView })}>
+              Merge anyway (result: Mixed)
+            </button>
+            <button className="btn ghost small" type="button" onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A claim that is not mine stays untouched; the user writes their own stance beneath it (S4). */
+function MakeMyOwnVersion({ node, mutate, onCreated }: { node: ExplorationNode; mutate: Mutate; onCreated: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState<NodeType>(node.type);
+  const [title, setTitle] = useState(node.title);
+  if (node.claimAttribution.origin === "personal" || node.proposalId !== null) return null;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    const created = await mutate(() =>
+      api.createNode({
+        type,
+        title,
+        domain: node.domain,
+        claimAttribution: { origin: "personal" },
+        parent: { nodeId: node.id, edgeType: "derived_from" },
+      }),
+    );
+    if (created) {
+      setOpen(false);
+      onCreated(created.node.id);
+    }
+  };
+  return (
+    <section className="section">
+      <h3>My own version</h3>
+      {!open ? (
+        <button
+          className="btn small"
+          type="button"
+          onClick={() => {
+            setType(node.type);
+            setTitle(node.title);
+            setOpen(true);
+          }}
+        >
+          Make my own version
+        </button>
+      ) : (
+        <form className="stack" onSubmit={submit}>
+          <span className="small muted">Creates a new claim labelled "My thinking", linked beneath this one. This claim stays as it is.</span>
+          <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label="My version type">
+            {NODE_TYPES.map((t) => (
+              <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
+            ))}
+          </select>
+          <textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="My version title" />
+          <div className="row">
+            <button className="btn primary small" type="submit" disabled={!title.trim()}>Save my version</button>
+            <button className="btn ghost small" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+const LINK_AS: EdgeType[] = ["contradicts", "supports", "similar_to"];
+
+/** Pairs a review kept apart (or a rejected merge), offered once both nodes are on the map. */
+function KeptSeparate({ node, mutate, onSelectNode }: { node: ExplorationNode; mutate: Mutate; onSelectNode: (id: string) => void }) {
+  const [pairs, setPairs] = useState<KeptSeparatePair[]>([]);
+  const [linked, setLinked] = useState<Record<string, EdgeType>>({});
+  useEffect(() => {
+    let live = true;
+    if (node.proposalId !== null) {
+      setPairs([]);
+      return;
+    }
+    api.keptSeparate(node.id).then((p) => live && setPairs(p), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [node.id, node.updatedAt, node.proposalId]);
+  if (pairs.length === 0) return null;
+  return (
+    <section className="section">
+      <h3>Kept separate</h3>
+      {pairs.map((pair) => (
+        <div key={pair.otherNodeId} className="stack">
+          <span className="small">
+            Kept separate from{" "}
+            <button type="button" className="link" onClick={() => onSelectNode(pair.otherNodeId)}>{pair.otherTitle}</button>
+            {pair.otherAttribution && <span className="muted"> ({formatPerspective(pair.otherAttribution)})</span>}
+          </span>
+          <div className="row">
+            <span className="small muted">Link as…</span>
+            {LINK_AS.map((edgeType) => (
+              <button
+                key={edgeType}
+                type="button"
+                className={`btn small ${linked[pair.otherNodeId] === edgeType ? "primary" : "ghost"}`}
+                onClick={async () => {
+                  const edge = await mutate(() => api.createEdge({ sourceId: node.id, targetId: pair.otherNodeId, type: edgeType }));
+                  if (edge) setLinked((now) => ({ ...now, [pair.otherNodeId]: edgeType }));
+                }}
+              >
+                {EDGE_TYPE_LABEL[edgeType]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
     </section>
   );
 }

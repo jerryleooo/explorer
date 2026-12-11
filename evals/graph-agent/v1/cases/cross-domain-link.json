@@ -1,0 +1,72 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "cross-domain-link",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "cross-domain",
+    "link"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "two-domains"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Cross-team note",
+      "file": "cross-team-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "Relate the two existing nodes as this note says. Do not move either node's domain.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "edge_added",
+        "from": "@n:x",
+        "to": "@n:y",
+        "type": [
+          "requires",
+          "blocked_by"
+        ]
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

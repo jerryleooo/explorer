@@ -1,0 +1,35 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:e",
+      "type": "evidence",
+      "title": "The retry policy is capped at 3 attempts",
+      "domain": "Platform",
+      "claimAttribution": {
+        "origin": "personal"
+      },
+      "anchors": [
+        {
+          "ref": "@a:cap",
+          "source": "@s:design",
+          "lineStart": 2,
+          "lineEnd": 2,
+          "claimAttribution": {
+            "origin": "personal"
+          }
+        }
+      ]
+    },
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "Retries should stay capped",
+      "domain": "Platform",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

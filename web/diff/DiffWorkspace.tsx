@@ -1,5 +1,5 @@
 import { useStore as useFlowStore } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { useLocation } from "react-router";
 import { changesById, changeOrder, countsByDomain, stepChange, stepRegion, type DiffRegion } from "../../src/domain/diffRegions";
 import { modeGraph, targetOf, viewChanges } from "../../src/domain/diffView";
@@ -16,6 +16,7 @@ import {
   visibilityTotals,
   type ViewportRect,
 } from "../../src/domain/diffVisibility";
+import { perspectiveOf } from "../../src/domain/attribution";
 import { focusView, indexGraph } from "../../src/domain/graph";
 import { fitBounds } from "../../src/domain/mapCamera";
 import type { Graph } from "../../src/domain/types";
@@ -41,6 +42,9 @@ import { readCamera, writeCamera, type Runs, type RunSources } from "./useRuns";
 import { parseSelection, type UpdateViewState } from "./useViewState";
 
 export interface DiffWorkspaceProps {
+  /** The conversation panel (#9), kept beside the comparison so a turn can be reviewed without leaving the map. */
+  conversation?: (openInput: (proposalId: string) => void) => ReactNode;
+  conversationWidth?: number;
   nodeId?: string;
   mapDomain: string | null;
   state: DiffViewState;
@@ -482,6 +486,8 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     <>
       <Workspace
         className="diff-workspace"
+        conversation={props.conversation?.(openInput)}
+        conversationWidth={props.conversationWidth}
         graph={liveGraph}
         selection={selection}
         mutate={mutate}
@@ -514,7 +520,12 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               nameOf={(id) => data.proposal?.mergeTargets.find((n) => n.id === id)?.title ?? data.proposal?.graph.nodes.find((n) => n.id === id)?.title ?? nameOf(id)}
               onSelect={(id) => select({ kind: "node", id })}
               disabled={review.busy}
-              onResolve={(candidate, decision) => review.resolveMerge(candidate.proposedNodeId, candidate.existingNodeId, decision)}
+              perspectivesOf={(candidate) => {
+                const draft = data.proposal?.graph.nodes.find((n) => n.id === candidate.proposedNodeId);
+                const existing = data.proposal?.mergeTargets.find((n) => n.id === candidate.existingNodeId) ?? data.proposal?.graph.nodes.find((n) => n.id === candidate.existingNodeId);
+                return draft && existing ? { proposed: perspectiveOf(draft.claimAttribution), existing: perspectiveOf(existing.claimAttribution) } : null;
+              }}
+              onResolve={(candidate, decision, confirm) => review.resolveMerge(candidate.proposedNodeId, candidate.existingNodeId, decision, confirm)}
             />
           )}
           </>

@@ -1,0 +1,85 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "frontier-reopen",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "frontier",
+    "reopen"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "parked-question"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Price test update",
+      "file": "price-test-en.md"
+    }
+  ],
+  "task": {
+    "instruction": "New information arrived. Reopen what it unblocks, with a next action.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "none",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "forbidden": [],
+    "strictScope": true,
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "status_set",
+        "ref": "@n:q",
+        "value": {
+          "equals": "open"
+        }
+      },
+      {
+        "effect": "frontier_set",
+        "ref": "@n:q"
+      }
+    ],
+    "permitted": [
+      {
+        "effect": "source_attached",
+        "node": "@n:q",
+        "anchor": {
+          "source": "@s:note",
+          "lineStart": 2,
+          "lineEnd": 2
+        }
+      }
+    ]
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "CodingAda (#26 slice 1)",
+    "reviewedBy": [
+      "codex:gpt-6.2-sol independent review on the introducing PR"
+    ],
+    "createdAt": "2026-12-09",
+    "license": "synthetic-cc0"
+  }
+}

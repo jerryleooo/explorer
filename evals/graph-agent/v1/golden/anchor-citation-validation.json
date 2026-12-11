@@ -1,0 +1,26 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-f",
+          "type": "finding",
+          "title": "Validating connection age cut timeouts from 2.4% to 0.1%",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 3,
+            "lineEnd": 4,
+            "quote": "Fix: the client now validates connection age before every charge.\nResult: timeout rate fell from 2.4% to 0.1% within a day."
+          }
+        }
+      }
+    ]
+  }
+}

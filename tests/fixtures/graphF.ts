@@ -1,4 +1,5 @@
 import type { GraphRepository } from "../../src/domain/repository";
+import { mergeConfirmed } from "./confirmMerge";
 
 export interface GraphFSeed {
   ids: Record<string, string>;
@@ -111,7 +112,7 @@ export async function seedGraphF(repo: GraphRepository): Promise<GraphFSeed> {
   await repo.updateNode(ids.a!, { confidence: 0.6, body: "Edited body 𝒳" });
   await repo.updateNode(ids.q!, { title: "HBM 供应会紧张到 2027 吗? (edited)" });
   await make("dup", { type: "hypothesis", title: "Packaging limits ramp (dup)", domain: "chips" });
-  await repo.mergeNodes(ids.dup!, ids.a!);
+  await mergeConfirmed(repo, ids.dup!, ids.a!);
   await make("gone", { type: "question", title: "Temporary node", domain: "power" });
   await repo.deleteNode(ids.gone!);
 

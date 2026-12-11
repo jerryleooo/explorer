@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
+    "demo": "node scripts/demo.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "e2e:app": "playwright test -c playwright.app.config.ts",
+    "e2e:activation": "playwright test -c playwright.activation.config.ts",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
@@ -20,7 +22,8 @@
     "gen:expectations": "vitest run --config vitest.tools.config.ts tests/tools/genExpectations.tool.ts",
     "accept:retrieval": "node scripts/run-tool.mjs accept",
     "bench:retrieval": "node scripts/run-tool.mjs bench",
-    "search:rebuild:local": "node scripts/run-tool.mjs rebuild"
+    "search:rebuild:local": "node scripts/run-tool.mjs rebuild",
+    "eval:graph": "node scripts/run-ts.mjs scripts/eval-graph.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.3",

@@ -1,0 +1,25 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:h1",
+      "type": "hypothesis",
+      "title": "The new report improves satisfaction",
+      "domain": "Reports",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    },
+    {
+      "ref": "@n:h2",
+      "type": "hypothesis",
+      "title": "Report export speed matters",
+      "domain": "Reports",
+      "confidence": 0.3,
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

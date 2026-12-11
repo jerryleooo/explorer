@@ -80,6 +80,10 @@ migrations/     plain SQLite-subset schema (D1 now, local SQLite for a future Ta
 
 Tests run the same repository against Node's built-in SQLite (`tests/nodeSqlite.ts`), which keeps the schema portable.
 
+## Try it
+
+New here? [`docs/getting-started.md`](docs/getting-started.md) walks through the first map and a second related source. `pnpm demo` opens a separate, banner-marked sample workspace on its own local database.
+
 ## Develop
 
 ```bash

@@ -20,7 +20,9 @@ import {
   type NewEdge,
   type NewNode,
   type NodePatch,
+  type MergeConflictConfirmation,
   type PatchOp,
+  type PerspectiveView,
   type SourceAnchor,
   type SourcePatch,
 } from "../src/domain/types";
@@ -276,19 +278,52 @@ export function parseImport(body: unknown): ImportRequest & { extractor?: "ai" |
   };
 }
 
-export function parseMergeDecision(body: unknown): { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep" } {
+function parsePerspective(value: unknown, field: string): PerspectiveView {
+  const o = object(value);
+  return { origin: oneOf(CLAIM_ORIGINS, o.origin, `${field}.origin`), speaker: o.speaker === undefined ? null : nullableStr(o.speaker, `${field}.speaker`) };
+}
+
+/** What the user saw before confirming a merge across perspectives; matched exactly on the server. */
+export function parseConfirmation(value: unknown, field: string, requireOpId: boolean): MergeConflictConfirmation {
+  const o = object(value);
+  return {
+    fromId: str(o.fromId, `${field}.fromId`),
+    intoId: str(o.intoId, `${field}.intoId`),
+    ...(requireOpId ? { opId: str(o.opId, `${field}.opId`) } : o.opId !== undefined ? { opId: str(o.opId, `${field}.opId`) } : {}),
+    from: parsePerspective(o.from, `${field}.from`),
+    into: parsePerspective(o.into, `${field}.into`),
+  };
+}
+
+/** `confirmMergeConflicts` of a decision-like body, each naming the op it authorizes. */
+export function parseConfirmations(body: unknown): { confirmMergeConflicts?: MergeConflictConfirmation[] } {
+  if (body === undefined || body === null) return {};
+  const raw = object(body).confirmMergeConflicts;
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) throw new ValidationError("confirmMergeConflicts must be an array");
+  return { confirmMergeConflicts: raw.map((item: unknown, i: number) => parseConfirmation(item, `confirmMergeConflicts[${i}]`, true)) };
+}
+
+export function parseMergeDecision(body: unknown): {
+  proposedNodeId: string;
+  existingNodeId: string;
+  decision: "merge" | "keep";
+  confirm?: MergeConflictConfirmation;
+} {
   const o = object(body);
   return {
     proposedNodeId: str(o.proposedNodeId, "proposedNodeId"),
     existingNodeId: str(o.existingNodeId, "existingNodeId"),
     decision: oneOf(["merge", "keep"] as const, o.decision, "decision"),
+    ...(o.confirm !== undefined && o.confirm !== null ? { confirm: parseConfirmation(o.confirm, "confirm", false) } : {}),
   };
 }
 
-export function parseMergeInto(body: unknown): { intoId: string; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } {
+export function parseMergeInto(body: unknown): { intoId: string; confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } {
   const o = object(body);
   const opt = (key: string) => (o[key] === undefined ? undefined : str(o[key], key));
-  const out: { intoId: string; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = { intoId: str(o.intoId, "intoId") };
+  const out: { intoId: string; confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = { intoId: str(o.intoId, "intoId") };
+  if (o.confirm !== undefined && o.confirm !== null) out.confirm = parseConfirmation(o.confirm, "confirm", false);
   const updatedAt = opt("expectedUpdatedAt");
   const relations = opt("expectedRelations");
   const intoUpdatedAt = opt("intoExpectedUpdatedAt");
@@ -552,6 +587,7 @@ export function parseDecideOperations(body: unknown): DecideOperationsInput {
     idempotencyKey: requiredKey(o.idempotencyKey),
     ...parseExpectedReviewSeq(o),
     reason: o.reason === undefined ? undefined : str(o.reason, "reason"),
+    ...parseConfirmations(o),
   };
 }
 

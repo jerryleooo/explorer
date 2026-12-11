@@ -1,6 +1,8 @@
+import type React from "react";
 import { Link } from "react-router";
 import type { ConversationMessage, ConversationTurn } from "../../src/conversation/types";
 import type { DiffSummary, SourceOrigin } from "../../src/domain/types";
+import { AnswerView, type AnswerPayload } from "./AnswerView";
 import { describeSummary, langForText, STRINGS, timeAgo, type Lang, type T } from "./i18n";
 
 const ORIGIN_KEY: Record<SourceOrigin, keyof T> = {
@@ -19,6 +21,11 @@ interface SummaryPayload {
   alreadyAccepted?: Array<{ nodeId: string; title: string }>;
 }
 
+/** New tab / window / download clicks keep the link's own behaviour. */
+export function isModified(e: React.MouseEvent): boolean {
+  return e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+}
+
 export interface TurnActions {
   cancel: (turn: ConversationTurn) => void;
   retry: (turn: ConversationTurn) => void;
@@ -26,6 +33,10 @@ export interface TurnActions {
   sendStructural: (turn: ConversationTurn) => void;
   refine: (turn: ConversationTurn) => void;
   discard: (turn: ConversationTurn) => void;
+  /** From an answer: switch the composer to "Add to map" with the question as the starting text. */
+  addToMap: (turn: ConversationTurn) => void;
+  /** Inside the Diff workspace: switch its input instead of navigating away (keeps Back to Context). */
+  review?: (proposalId: string) => void;
 }
 
 export function originChip(origin: SourceOrigin, t: T) {
@@ -66,6 +77,14 @@ function UserMessage({ m, t }: { m: ConversationMessage; t: T }) {
     );
   }
   const src = m.source;
+  if (!src && m.kind === "text") {
+    // An ask turn's question: stored as the message body, with no source row.
+    return (
+      <p className="msg-question" data-testid="user-question">
+        {m.body}
+      </p>
+    );
+  }
   return (
     <div className="msg-input" data-testid="user-input">
       <div className="msg-input-head">
@@ -83,7 +102,8 @@ function UserMessage({ m, t }: { m: ConversationMessage; t: T }) {
 }
 
 export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; ui: Lang; actions: TurnActions; busy: boolean }) {
-  const inputText = turn.messages.find((m) => m.kind === "text")?.source?.preview ?? "";
+  const firstText = turn.messages.find((m) => m.kind === "text");
+  const inputText = firstText?.source?.preview ?? firstText?.body ?? "";
   const lang = langForText(inputText, ui);
   const t = STRINGS[lang];
   const tui = STRINGS[ui];
@@ -92,12 +112,15 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
   const payload = (outcome?.payload ?? {}) as SummaryPayload;
   const commits = turn.messages.filter((m) => m.kind === "commit");
   const structural = turn.mode === "structural";
+  const answer = turn.messages.find((m) => m.kind === "answer");
+  const answerPayload = answer?.payload as unknown as AnswerPayload | undefined;
 
   let state: { label: string; tone: string };
   if (turn.status === "processing") state = { label: t.reading, tone: "busy" };
   else if (turn.status === "failed") state = { label: t.failed, tone: "danger" };
   else if (turn.status === "cancelled") state = { label: t.cancelled, tone: "muted" };
   else if (turn.status === "no_change") state = { label: t.noChange, tone: "muted" };
+  else if (turn.status === "answered") state = { label: answerPayload?.coverage === "none" ? t.answerNone : answerPayload?.coverage === "partial" ? t.answerPartial : t.askAnswered, tone: answerPayload?.coverage === "none" ? "muted" : "ok" };
   else if (proposal?.status === "superseded") state = { label: t.superseded, tone: "muted" };
   else if (proposal?.status === "accepted") state = { label: t.accepted(proposal.resultRevisionSeqs.at(-1) ?? null), tone: "ok" };
   else if (proposal?.status === "discarded") state = { label: t.discarded, tone: "muted" };
@@ -141,7 +164,7 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
         <section className="stratum stratum-assistant" aria-live="polite">
           <div className="row">
             <div className="spinner small" aria-hidden />
-            <span>{tui.reading}</span>
+            <span>{turn.intent === "ask" ? tui.answering : tui.reading}</span>
             <button className="btn ghost small" disabled={busy} onClick={() => actions.cancel(turn)}>
               {tui.cancel}
             </button>
@@ -196,6 +219,18 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
         </section>
       )}
 
+      {turn.status === "answered" && answerPayload && (
+        <section className="stratum stratum-assistant" data-testid="assistant-message" data-kind="answer">
+          <div className="stratum-label">{tui.answerSection}</div>
+          <AnswerView payload={answerPayload} t={tui} noAiLabel={tui.noAiLabel} at={turn.baseRevisionSeq} />
+          <div className="row wrap">
+            <button className="btn ghost small" disabled={busy} onClick={() => actions.addToMap(turn)} data-testid="add-to-map-followup">
+              {tui.addToMapFollowUp}
+            </button>
+          </div>
+        </section>
+      )}
+
       {outcome && (turn.status === "completed" || turn.status === "no_change") && (
         <section className="stratum stratum-assistant" data-testid="assistant-message">
           <div className="stratum-label">{tui.assistant}</div>
@@ -218,7 +253,15 @@ export function TurnCard({ turn, ui, actions, busy }: { turn: ConversationTurn; 
           )}
           {proposal && open && (
             <div className="row wrap">
-              <Link className="btn primary small" to={`/proposals/${proposal.id}`}>
+              <Link
+                className="btn primary small"
+                to={`/proposals/${proposal.id}`}
+                onClick={(e) => {
+                  if (!actions.review || isModified(e)) return;
+                  e.preventDefault();
+                  actions.review(proposal.id);
+                }}
+              >
                 {tui.review}
               </Link>
               <button className="btn ghost small" disabled={busy} onClick={() => actions.refine(turn)}>

@@ -1,0 +1,38 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "opId": "n1",
+        "kind": "add_node",
+        "node": {
+          "id": "tmp-e",
+          "type": "evidence",
+          "title": "Cohort B: 73% satisfied with the new report",
+          "generationType": "ai_extracted",
+          "claimAttribution": {
+            "origin": "personal"
+          },
+          "anchor": {
+            "lineStart": 2,
+            "lineEnd": 2,
+            "quote": "Interview cohort B reported 73% satisfaction with the new report."
+          }
+        }
+      },
+      {
+        "kind": "add_edge",
+        "edge": {
+          "sourceId": "tmp-e",
+          "targetId": "@n:h1",
+          "type": "supports",
+          "generationType": "ai_extracted"
+        },
+        "dependsOn": [
+          "n1"
+        ]
+      }
+    ]
+  }
+}

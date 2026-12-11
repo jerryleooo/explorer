@@ -4,6 +4,7 @@ import { edgeKnowledge, frontierKnowledge, nodeKnowledge } from "../src/domain/d
 import { buildDiffView } from "../src/domain/diffView";
 import type { Graph } from "../src/domain/types";
 import { apiHarness, stable } from "./fixtures/apiHarness";
+import { postDecisionConfirmed } from "./fixtures/confirmMerge";
 
 const knowledge = (graph: Graph) => ({
   nodes: graph.nodes
@@ -78,7 +79,10 @@ async function interleaving() {
     (await createPatch(harness.api, { source: { kind: "text", name, content: name }, operations })).proposal.id as string;
   const accept = async (proposalId: string, ops: string[]) => {
     await harness.api("POST", `/proposals/${proposalId}/refresh`, { idempotencyKey: crypto.randomUUID() });
-    const res = await harness.api("POST", `/proposals/${proposalId}/decisions`, { accept: ops, idempotencyKey: crypto.randomUUID() });
+    const res = await postDecisionConfirmed(
+      (body) => harness.api("POST", `/proposals/${proposalId}/decisions`, body),
+      { accept: ops, idempotencyKey: crypto.randomUUID() },
+    );
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body.revision.seq as number;
   };

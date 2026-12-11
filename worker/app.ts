@@ -1,5 +1,6 @@
 import { LimitExceededError } from "../src/interchange/errors";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
+import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
 import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
@@ -12,7 +13,10 @@ import { ConversationError } from "../src/conversation/errors";
 import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
 import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
+import { AgentaabAnswerer, type AiAnswerer } from "../src/conversation/aiAnswerer";
+import { AgentaabPatchProducer } from "../src/conversation/aiPatcher";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
+import { configIsUsable, conversationConfigFrom } from "../src/import/agentaabRuntime";
 import { exploreNextLayer } from "../src/import/exploreNext";
 import type { GraphExtractor } from "../src/import/extraction";
 import { HeuristicExtractor } from "../src/import/heuristicExtractor";
@@ -38,6 +42,7 @@ import {
   parseExplore,
   parseFrontier,
   parseImport,
+  parseConfirmations,
   parseMergeDecision,
   parseMergeInto,
   parseNewEdge,
@@ -62,9 +67,34 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_BUSINESS_SLUG?: string;
   AGENTAAB_RUNTIME_TOKEN?: string;
   AGENTAAB_GUEST_ID?: string;
+  /** Conversation capabilities (#9 §6): a business slug per capability; token, guest and URL default to the shared values. */
+  AGENTAAB_PATCH_BUSINESS_SLUG?: string;
+  AGENTAAB_PATCH_RUNTIME_TOKEN?: string;
+  AGENTAAB_PATCH_GUEST_ID?: string;
+  AGENTAAB_PATCH_RELEASE?: string;
+  AGENTAAB_ANSWER_BUSINESS_SLUG?: string;
+  AGENTAAB_ANSWER_RUNTIME_TOKEN?: string;
+  AGENTAAB_ANSWER_GUEST_ID?: string;
+  AGENTAAB_ANSWER_RELEASE?: string;
 };
 export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase } };
 
+
+/**
+ * History that came from a restored archive is labelled (spec §6.6): revisions up to the archive's head were restored,
+ * not independently verified here; later ones were made in this workspace. Native workspaces get no extra fields.
+ */
+async function restoredHistory(c: Context<AppEnv>): Promise<{ archiveDigest: string; restoredAt: string | null; archiveHeadSeq: number; notice: string } | null> {
+  const row = await c.var.db.first<{ origin: string; restored_from: string | null }>(`SELECT origin, restored_from FROM workspaces WHERE workspace_id = ?`, [c.var.access.workspaceId]);
+  if (row?.origin !== "restored" || !row.restored_from) return null;
+  const from = JSON.parse(row.restored_from) as { contentDigest: string; restoredAt?: string; archiveHead: { seq: number } };
+  return {
+    archiveDigest: from.contentDigest,
+    restoredAt: from.restoredAt ?? null,
+    archiveHeadSeq: from.archiveHead.seq,
+    notice: `History restored from archive ${from.contentDigest}${from.restoredAt ? ` on ${from.restoredAt.slice(0, 10)}` : ""}; not independently verified`,
+  };
+}
 
 /** Reads a body with a hard byte cap, aborting as soon as it is exceeded (never buffers an oversized upload). */
 async function readCapped(request: Request, max: number): Promise<Uint8Array> {
@@ -112,7 +142,7 @@ function describeArchive(result: Awaited<ReturnType<typeof validateArchiveFiles>
 
 /** The whole API. The caller supplies how identity is established, so the deployed entry cannot be built without it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the auth middleware brings its own narrow env type
-export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer } = {}) {
+export function createApp(authenticate: MiddlewareHandler<any>, options: { ai?: AiProducer; answerer?: AiAnswerer; demo?: boolean } = {}) {
 const app = new Hono<AppEnv>().basePath("/api");
 
 // Identity first: an unauthenticated request never reaches the database.
@@ -176,13 +206,19 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
   return new AgentaabGraphExtractor(agentaab);
 }
 
-app.get("/capabilities", (c) => c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiConversation: options.ai !== undefined, workspaceId: c.var.access.workspaceId }));
+// `demo` is true only for the sample-workspace entry (worker/demo.ts, `pnpm demo`); the deployed entry never sets it (#29 §3.3).
+app.get("/capabilities", (c) => {
+  const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
+  const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, workspaceId: c.var.access.workspaceId });
+});
 
 app.get("/interchange/capabilities", (c) =>
   c.json({
     formats: [{ format: EGF_FORMAT, versions: [EGF_VERSION], kinds: ["snapshot", "patch", "archive-manifest"], features: [...SUPPORTED_FEATURES] }],
-    // Archives: export and structural validation only. Restore and reviewed import are not available yet.
-    archive: { encodings: ["zip"], export: true, validation: "structural", restore: false },
+    // Archives: export, full validation (structure, history replay, proposals, summaries) and restore into an empty workspace.
+    // Reviewed import is not available yet.
+    archive: { encodings: ["zip"], export: true, validation: "full", restore: true, restoreConfirmation: RESTORE_CONFIRMATION },
     legacy: [{ version: 1 }],
     limits: API_LIMITS,
   }),
@@ -206,9 +242,11 @@ app.get("/interchange/archive", async (c) => {
   }
   const deterministic = c.req.query("deterministic");
   if (deterministic !== undefined && deterministic !== "0" && deterministic !== "1") throw new ValidationError("deterministic must be 0 or 1");
+  const featuresParam = c.req.query("features");
+  const features = featuresParam === undefined ? undefined : featuresParam.split(",").filter(Boolean);
   const { files, manifest } = await exportArchiveFiles(
     { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
-    { deterministic: deterministic === "1" },
+    { deterministic: deterministic === "1", ...(features ? { features } : {}) },
   );
   const zip = encodeZip(files, API_LIMITS);
   c.header("Content-Type", "application/zip");
@@ -236,6 +274,50 @@ app.post("/interchange/validate", async (c) => {
   return c.json(body, result.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED") ? 413 : 200);
 });
 
+/**
+ * Restore (spec §6): the `.egf.zip` is the request body; the confirmation and the idempotency key travel beside it
+ * (`?confirm=restore-into-empty-workspace`, `Idempotency-Key` header) because a binary body cannot carry JSON fields.
+ * Access (the shared `/api/*` middleware above) is the only authorization; restore adds no machine access.
+ */
+app.post("/interchange/restores", async (c) => {
+  const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (!ZIP_TYPES.has(contentType)) throw new ValidationError("send the .egf.zip archive as the request body (Content-Type: application/zip)");
+  const bytes = await readCapped(c.req.raw, API_LIMITS.archiveCompressedBytes);
+  const read = readZip(bytes, API_LIMITS);
+  if (!read.files) {
+    const limit = read.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED");
+    return c.json({ error: "the archive could not be read; nothing was written", code: read.diagnostics[0]?.code ?? "SCHEMA_INVALID", errors: read.diagnostics }, limit ? 413 : 422);
+  }
+  const result = await restoreArchive(
+    { db: c.var.db, workspaceId: c.var.access.workspaceId, limits: API_LIMITS },
+    { files: read.files, confirm: c.req.query("confirm"), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") },
+  );
+  return c.json(result, result.replayed ? 200 : 201);
+});
+
+/** The lineage of this workspace: where it came from when a restore wrote it (nothing is minted by reading). */
+app.get("/interchange/workspace", async (c) => {
+  const row = await c.var.db.first<{ namespace: string; origin: string; restored_from: string | null }>(
+    `SELECT namespace, origin, restored_from FROM workspaces WHERE workspace_id = ?`,
+    [c.var.access.workspaceId],
+  );
+  return c.json({
+    workspaceId: c.var.access.workspaceId,
+    namespace: row?.namespace ?? null,
+    origin: row?.origin ?? "native",
+    restoredFrom: row?.restored_from ? JSON.parse(row.restored_from) : null,
+  });
+});
+
+app.get("/interchange/restores/:id", async (c) => {
+  const job = await c.var.db.first<{ id: string; status: string; created_at: string; finished_at: string | null; report: string; verified_digest: string | null }>(
+    `SELECT id, status, created_at, finished_at, report, verified_digest FROM interchange_jobs WHERE id = ? AND workspace_id = ? AND kind = 'restore'`,
+    [c.req.param("id"), c.var.access.workspaceId],
+  );
+  if (!job) throw new NotFoundError("no such restore");
+  return c.json({ jobId: job.id, status: job.status, createdAt: job.created_at, finishedAt: job.finished_at, verifiedDigest: job.verified_digest, report: JSON.parse(job.report) });
+});
+
 app.get("/graph", async (c) => {
   const revParam = c.req.query("revision");
   if (revParam !== undefined) {
@@ -251,7 +333,9 @@ app.get("/revisions", async (c) => {
   const limitRaw = c.req.query("limit");
   const beforeSeq = beforeSeqRaw !== undefined ? parseNonNegativeInt(beforeSeqRaw, "beforeSeq") : undefined;
   const limit = limitRaw !== undefined ? parseNonNegativeInt(limitRaw, "limit") : undefined;
-  return c.json(await c.var.repo.listGraphRevisions({ beforeSeq, limit }));
+  const revisions = await c.var.repo.listGraphRevisions({ beforeSeq, limit });
+  const restored = await restoredHistory(c);
+  return c.json(restored ? revisions.map((r) => ({ ...r, restored: r.seq <= restored.archiveHeadSeq })) : revisions);
 });
 app.get("/revisions/at", async (c) => {
   const time = c.req.query("time");
@@ -260,7 +344,11 @@ app.get("/revisions/at", async (c) => {
 });
 app.get("/revisions/:seq", async (c) => {
   const seq = parseNonNegativeInt(c.req.param("seq"), "seq");
-  return c.json(await c.var.repo.getGraphRevision(seq));
+  const detail = await c.var.repo.getGraphRevision(seq);
+  const restored = await restoredHistory(c);
+  if (!restored) return c.json(detail);
+  // The notice belongs to restored revisions only; a revision made here afterwards carries no restore label at all.
+  return c.json(seq <= restored.archiveHeadSeq ? { ...detail, restored: true, restoredFrom: restored } : { ...detail, restored: false });
 });
 
 app.get("/diff", async (c) => {
@@ -346,9 +434,10 @@ app.delete("/nodes/:id", async (c) => {
   return c.body(null, 204);
 });
 app.post("/nodes/:id/merge", async (c) => {
-  const { intoId, ...expect } = parseMergeInto(await c.req.json());
-  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, expect));
+  const { intoId, confirm, ...expect } = parseMergeInto(await c.req.json());
+  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, { confirm, ...expect }));
 });
+app.get("/nodes/:id/kept-separate", async (c) => c.json(await c.var.repo.listKeptSeparate(c.req.param("id"))));
 app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await optionalBody(c));
   const agentaab = agentaabConfigFrom(c.env);
@@ -400,7 +489,7 @@ app.post("/proposals/:id/refresh", async (c) => {
 });
 app.post("/proposals/:id/accept", async (c) => {
   const body = await optionalBody(c);
-  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body), ...parseConfirmations(body) };
   return c.json(await c.var.repo.acceptProposal(c.req.param("id"), parseAcceptProposal(body), options));
 });
 app.post("/proposals/:id/discard", async (c) => {
@@ -409,12 +498,23 @@ app.post("/proposals/:id/discard", async (c) => {
 });
 app.post("/proposals/:id/merge-candidates", async (c) => {
   const body: unknown = await c.req.json();
-  const { proposedNodeId, existingNodeId, decision } = parseMergeDecision(body);
-  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body) };
+  const { proposedNodeId, existingNodeId, decision, confirm } = parseMergeDecision(body);
+  const options = { ...headerKey(c), ...parseExpectedReviewSeq(body), confirm };
   return c.json(await c.var.repo.resolveMergeCandidate(c.req.param("id"), proposedNodeId, existingNodeId, decision, options));
 });
 // ---- Conversation turns (#9 §8). A turn never writes accepted knowledge; review goes through the #6 endpoints above.
-const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: options.ai });
+/** The AI organize producer: an injected one (dev, tests) or the agentaab `propose-graph-patch` capability from the environment. */
+function aiProducerFor(c: Context<AppEnv>): AiProducer | undefined {
+  if (options.ai) return options.ai;
+  const config = conversationConfigFrom(c.env, "patch");
+  return configIsUsable(config) ? new AgentaabPatchProducer(c.var.repo, config) : undefined;
+}
+function answererFor(c: Context<AppEnv>): AiAnswerer | undefined {
+  if (options.answerer) return options.answerer;
+  const config = conversationConfigFrom(c.env, "answer");
+  return configIsUsable(config) ? new AgentaabAnswerer(config) : undefined;
+}
+const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: aiProducerFor(c), answerer: answererFor(c) });
 
 app.get("/conversation", async (c) => {
   const beforeSeq = c.req.query("beforeSeq");

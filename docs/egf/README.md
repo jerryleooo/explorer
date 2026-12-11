@@ -7,7 +7,7 @@ extensions are provisional.
 
 Implemented so far: the envelope, the **Snapshot** and **Patch** kinds, canonical serialization and digests,
 validation, the legacy `GraphExport v1` reader, snapshot export (API + CLI) and the lineage namespace (Phase A1), and
-the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2).
+the **Workspace Archive** export with its ZIP and directory encodings and structural validation (Phase A2) and deep validation (Phase B1).
 Not yet implemented (later slices): restore, reviewed import, UI.
 
 ## Envelope
@@ -103,7 +103,7 @@ encodings with the same relative paths: a ZIP (`.egf.zip`, manifest first) and a
 
 ```
 GET  /api/interchange/archive?acknowledgeSensitive=1[&deterministic=1]     → application/zip
-POST /api/interchange/validate   (Content-Type: application/zip)           → structural validation, writes nothing
+POST /api/interchange/validate   (Content-Type: application/zip)           → full validation, writes nothing
 pnpm egf export archive --db <sqlite file> [--workspace default] [--deterministic] -o <file.egf.zip | new dir>
 pnpm egf validate <file.egf.zip | archive directory>
 ```
@@ -149,13 +149,125 @@ feature, or any other file, are `UNEXPECTED_ENTRY`):
   is neither mapped nor excluded, or a foreign key has no declared reference, so a new migration cannot silently make
   archives lossy.
 
-**Validation level: `structural`.** It checks the ZIP (path safety, entry set, compression/size limits enforced while
-inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked, per-entry and total
-ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry sha256/bytes/count,
-the record schemas, canonical form and sort order, duplicate keys, source text coverage, every declared reference
-(real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving inside the archive, and the dense revision chain with its head. It does
-**not** yet replay history, check proposal consistency, summaries or historical references (listed in `deferred` in
-every result), so a `valid: true` result is not a claim that the archive is restorable. Restore is not implemented.
+**Validation level: `full`.** Structural checks come first: the ZIP (path safety, entry set, compression/size limits
+enforced while inflating in 4 KiB input steps, so one step expands to at most a few MiB before the limit is checked,
+per-entry and total ratio caps, link/encryption/ZIP64/trailing-data refusal), the manifest and both digests, per-entry
+sha256/bytes/count, the record schemas, canonical form and sort order, duplicate keys, source text coverage, every
+declared reference (real foreign keys, `sourceRefs`, current `provenance.sourceId`, and the other logical ones) resolving
+inside the archive, and the dense revision chain with its head. Only an archive that passes them is checked in depth
+(spec §6.2), by recomputing what the application itself wrote, never trusting the archive:
+
+- **History replay** (`HISTORY_MISMATCH`). Every change is typed (entity and kind known, `baseline` only in revision 0,
+  before/after present exactly as its kind requires, snapshots describe the entity they are filed under and are not
+  drafts), sits at one `(seq, ord)` and is the one net change of its entity in that revision. Each `before` is the state
+  the previous change of that entity left, and replaying the whole stream yields exactly the accepted nodes, edges and
+  evidence rows of the head. Excluded from that comparison, because they change in place without a change row: layout
+  (`x`, `y`, `pinned`), the frontier copy embedded in a node snapshot, and a frontier's `lastExploredAt`. The attribution
+  `basis` that migration 0006 backfilled (`source`, `merge`) onto rows without touching any snapshot is accepted
+  only where the node's own provenance and evidence support it (the migration's own predicate); any other difference in
+  attribution is a mismatch. A change's `opId` and `cause.opIds` name accepted operations of the revision's proposal that
+  were committed in that very revision (a manual revision names none); `cause.statusOpIds` ⊆ `cause.opIds`, and only on a
+  node change several operations wrote.
+- **Proposal consistency** (`PROPOSAL_INCONSISTENT`, `HASH_MISMATCH`). `inputPatchHash` is recomputed from the operations
+  the proposal was created with, in order (operations added by hand later, `originalKind: "hand"`, are not part of the
+  input); a missing hash is only valid when the proposal has no operations at all. An accepted operation names the `decide`
+  entry that accepted it (a `legacy` decision, from an operation synthesized for a pre-#6 proposal, still does) and, when it
+  wrote a revision, that revision is of kind `proposal`, names the same entry, and the entry names the revision back (an
+  operation with no effect has a decide with no revision); nothing else is committed; every proposal revision is the product of exactly
+  one decision; review-log slots run 1..n without gaps; a proposal that is not open waits for no operation; every draft
+  node and edge is introduced by an undecided or rejected `add_*` operation of its proposal (rejected ones keep their
+  drafts), and every undecided `add_node` operation has its draft (a draft edge may be missing only when an endpoint of the operation is gone. The operation's current payload keeps the
+  edge content for hand-made and edited operations and is the authority on where the edge hangs now, since an edit may
+  have re-pointed it; the original endpoints and the drafts it depends on are only a fallback for an operation that was
+  never edited. Deleting a node removes the draft edges on it. With no current endpoint recorded for an edited operation
+  the loss cannot be explained or refuted, and the result lists `draft-edge-endpoints` in `deferred` instead of claiming
+  `full`).
+- **Summaries** (`SUMMARY_MISMATCH`). Each revision summary is recomputed with the diff engine from the state before the
+  revision (kept running, so a step costs the revision's own changes plus the size of that state) and compared field by
+  field; a summary must be an object of the defined counts, a field it does not carry counts as 0. The work is counted
+  before any of it is done: above `replayWork` (50 000 000 at the API, 5 000 000 000 in the CLI) the result is a
+  `LIMIT_EXCEEDED` failure (HTTP 413) with `summaries` left in `deferred` (level `structural`), never a skipped check
+  reported as passed.
+- **Historical references** (`UNKNOWN_REFERENCE`, `REFERENCE_CYCLE`). Source references inside history snapshots and
+  operation payloads resolve to a source of the archive. An accepted operation's targets (nodes, edges, merge ends)
+  existed in the revision before its commit, or are introduced by its own proposal; later deletion does not matter. An
+  undecided or rejected operation's targets exist in the history, as drafts, or in its own proposal. The immutable
+  original payload is resolved against the proposal's input base and its own original additions (an `add_edge`'s
+  endpoints included), so a later rewrite of an operation does not change what it was created with. An accepted
+  `attach_source` that took effect is matched by a `created` anchor change of its revision attributed to that very
+  operation (`opId` / `cause.opIds`), on the named node or the one that absorbed it, from the named source (one batched with the removal of its target has
+  none); an undecided one has a draft anchor unless its target is gone. Every edge or anchor snapshot hangs on nodes that
+  are part of the graph at its revision. `copiedFromTurnId` chains do not loop.
+
+A result of `valid: true, level: "full"` is a claim about the archive, not about a target database: restore
+additionally refuses ID collisions and non-empty workspaces. When structural checks fail the deep checks are not run and
+the result reports `level: "structural"` with the unrun checks in `deferred`; restore only writes an archive that is
+valid at level `full` with nothing deferred (`422 ARCHIVE_NOT_FULLY_VALIDATED` otherwise).
+
+### Restore
+
+```
+POST /api/interchange/restores?confirm=restore-into-empty-workspace   (Content-Type: application/zip, Idempotency-Key: <key>)
+GET  /api/interchange/restores/<jobId>
+GET  /api/interchange/workspace      → { namespace, origin: native|restored, restoredFrom }
+pnpm egf restore <file.egf.zip | archive directory> --db <migrated sqlite file> [--workspace default]
+                 --confirm restore-into-empty-workspace [--idempotency-key <key>]
+pnpm egf cleanup --db <sqlite file>
+```
+
+A restore writes a whole workspace, so the request must say so (`confirm`) and carry an idempotency key. The archive is
+the request body (a binary body cannot hold JSON fields, so `confirm` and the key travel beside it: query/header, or
+`--confirm`/`--idempotency-key` on the CLI). Authorization is the same Cloudflare Access gate as every other `/api/*`
+route; restore adds no machine access.
+
+**Where it can be restored.** The target workspace must be *empty*: no rows in any workspace table except an untouched
+fresh baseline revision and its `last_seen` cursor (`409 WORKSPACE_NOT_EMPTY`; reviewed import is for workspaces that
+have data). Table primary keys are global, so an archive cannot be restored into a database that holds any of its rows in
+**any** workspace, for example the database it came from (`409 ID_COLLISION`, a count only, no IDs). Restore into a
+separate database. The archive's features must have tables in the target (`422 FEATURE_UNAVAILABLE`).
+
+**How it is written.** Nothing becomes visible until the copy is verified:
+
+1. The archive is validated in full (nothing is written, and nothing is read from the database).
+2. A job row reserves the idempotency key and a private staging workspace id (`__egf_staging__:<jobId>`). Records are
+   inserted under it in guarded batches (at most 100 bound parameters per statement), in the topological order of the
+   real foreign keys; rows that reference their own table (`copiedFromTurnId`) are ordered per row. Every batch starts
+   with a guard row that fails the whole batch if the job lost its lease or changed state, and renews the lease.
+3. The staged workspace is re-exported and its `contentDigest` and per-table row counts must equal the archive's
+   (`422 RESTORE_VERIFY_FAILED` otherwise; the target was never touched).
+4. One atomic batch checks that the target is still empty and the staged copy still has the verified counts, deletes the
+   target's fresh baseline, moves the staged rows to the target (`UPDATE … SET workspace_id`), records the lineage
+   (`workspaces.origin = 'restored'`, `restored_from`) and marks the job published. If the guard fails, nothing happens.
+
+A restore that fails, or loses its lease, leaves the target as it was and its staged rows are removed. The derived
+search index (#20) is not restored: the restored workspace starts with an uninitialized index and rebuilds it.
+Restored approvals, decisions and review history are historical record; open proposals stay `pending`/`conflict` and
+need new decisions.
+
+**Across schema levels.** An archive carries the optional feature sets its source database had (`manifest.features`). Restored
+into a newer schema, the workspace re-exports to the *same* digest when exported with that feature set
+(`GET /api/interchange/archive?features=<list>`, `egf export archive --features <list>`; the list is recorded in
+`restored_from.features`, and the verification step uses exactly this projection). The default export of the newer
+database also carries the (empty) sets its tables allow, which is another archive of the same data with another digest.
+Leaving a feature out is only allowed while it holds no data in the same read snapshot (its tables, and its gated columns of
+core tables such as `proposals.turn_id`); otherwise the export is refused with `422 FEATURE_NOT_EMPTY`, never sealed as lossless.
+
+**Restored history is labelled.** Once a workspace has `origin = 'restored'`, `GET /api/revisions` adds `restored: true|false`
+to each revision, and `GET /api/revisions/:seq` adds `restored`, and for restored revisions only `restoredFrom { archiveDigest, restoredAt,
+archiveHeadSeq, notice }` ("History restored from archive <digest> on <date>; not independently verified"). Revisions up to the
+archive's head are restored; later ones were made in this workspace. Native workspaces get no extra fields. Showing the
+notice in the history panel is a UI-phase item.
+
+**Idempotency and cleanup.** The same key with the same archive replays the finished job (`200`, `replayed: true`); the
+same key with a different archive (the manifest digest tells them apart, so a different namespace or head counts) is
+`422 IDEMPOTENCY_KEY_REUSED`; while a job is running it is `409 JOB_IN_PROGRESS`. A job that never finishes (a crashed
+process) keeps its staged rows and key until its lease (10 minutes, renewed by every batch) expires; any later restore
+request and `egf cleanup` then claim it, remove its staged rows in guarded chunks, and release the key. A cleaner that
+crashes is itself taken over after its lease. Publication and cleanup cannot both commit: the one that loses fails its
+guard (`409 JOB_LOST` for an owner whose job was cleaned).
+
+**Limits.** The API stages at most `restoreBatches` (400, in `GET /interchange/capabilities`) batches of up to 200 rows,
+because every batch is a database round trip; larger archives answer `413 LIMIT_EXCEEDED` and are restored with the CLI.
 
 ## Legacy `GraphExport v1`
 
@@ -171,6 +283,10 @@ stubs; and a patch.
 
 ## Known limitations of this slice
 
+- A restored workspace lists rows in ID order, not in the order the source created them; reads without an explicit
+  ordering (for example the draft nodes of a proposal) can therefore list in a different order. Diff locators sort the
+  ids they carry for this reason.
+- Production restore into the *same* database is not possible by design (global primary keys); see §10 of the spec.
 - The historical-layout fallback for nodes without a recorded hint (#8 §4.3 ghost cascade) is not on `main`; such
   nodes simply carry no `layout`.
 - `FrontierRecord` has no `createdAt`: the domain model does not carry it, so it cannot be exported faithfully. The

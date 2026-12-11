@@ -7,6 +7,7 @@ import type {
   Graph,
   GraphEvent,
   GraphRevision,
+  MergeConflictConfirmation,
   NewEdge,
   NewNode,
   NodePatch,
@@ -30,6 +31,7 @@ import type {
   DecideOperationsInput,
   DecideOperationsResult,
   EditOperationInput,
+  KeptSeparatePair,
   RefreshProposalResult,
 } from "../src/domain/repository";
 
@@ -80,6 +82,7 @@ async function request<T>(method: string, path: string, body?: unknown, extraHea
 
 export const api = {
   graph: () => request<Graph>("GET", "/graph"),
+  graphAt: (revision: number) => request<Graph>("GET", `/graph?revision=${revision}`),
   comparisonView: (query: string) => request<ComparisonView | { available: false; reason: string }>("GET", `/comparisons/view?${query}`),
   proposalDiff: (id: string) => request<ProposalDiff>("GET", `/proposals/${id}/diff`),
   decide: (id: string, input: DecideOperationsInput & ReviewPrecondition) => request<DecideOperationsResult>("POST", `/proposals/${id}/decisions`, input),
@@ -104,17 +107,19 @@ export const api = {
   createEdge: (input: NewEdge) => request<ExplorationEdge>("POST", "/edges", input),
   updateEdge: (id: string, type: EdgeType, expectedType?: EdgeType) => request<ExplorationEdge>("PATCH", `/edges/${id}`, { type, ...(expectedType === undefined ? {} : { expectedType }) }),
   deleteEdge: (id: string) => request<void>("DELETE", `/edges/${id}`),
-  mergeNode: (id: string, intoId: string, expect: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = {}) =>
+  mergeNode: (id: string, intoId: string, confirm?: MergeConflictConfirmation, expect: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = {}) =>
     request<ExplorationNode>("POST", `/nodes/${id}/merge`, {
       intoId,
+      ...(confirm ? { confirm } : {}),
       ...(expect.updatedAt === undefined ? {} : { expectedUpdatedAt: expect.updatedAt }),
       ...(expect.relations === undefined ? {} : { expectedRelations: expect.relations }),
       ...(expect.intoUpdatedAt === undefined ? {} : { intoExpectedUpdatedAt: expect.intoUpdatedAt }),
       ...(expect.intoRelations === undefined ? {} : { intoExpectedRelations: expect.intoRelations }),
     }),
+  keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; workspaceId: string }>("GET", "/capabilities"),
+  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean; workspaceId: string }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),
@@ -141,7 +146,7 @@ export const api = {
     request<Proposal>("POST", `/proposals/${id}/discard`, input, { "Idempotency-Key": idempotencyKey }),
   resolveMerge: (
     id: string,
-    input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep" },
+    input: ReviewPrecondition & { proposedNodeId: string; existingNodeId: string; decision: "merge" | "keep"; confirm?: MergeConflictConfirmation },
     idempotencyKey: string,
   ) => request<ProposalView>("POST", `/proposals/${id}/merge-candidates`, input, { "Idempotency-Key": idempotencyKey }),
   sources: () => request<Source[]>("GET", "/sources"),

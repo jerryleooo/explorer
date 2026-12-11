@@ -3,6 +3,7 @@ import type { DiffProjection, TimeResolution } from "./canonicalDiff";
 import type {
   ClaimAttribution,
   ClaimBasis,
+  ClaimOrigin,
   ConflictInfo,
   EdgeType,
   ExplorationEdge,
@@ -20,6 +21,7 @@ import type {
   GraphRevision,
   GraphRevisionChange,
   Level,
+  MergeConflictConfirmation,
   MergeCandidate,
   NewEdge,
   NewNode,
@@ -203,11 +205,23 @@ export interface PatchProposalResult {
   preview: GraphDiff;
 }
 
+export interface KeptSeparatePair {
+  otherNodeId: string;
+  otherTitle: string;
+  /** Perspectives as they were when the review kept them apart. */
+  thisAttribution: { origin: ClaimOrigin; speaker: string | null } | null;
+  otherAttribution: { origin: ClaimOrigin; speaker: string | null } | null;
+  proposalId: string;
+  keptAt: string;
+}
+
 export interface DecideOperationsInput extends ReviewOptions {
   accept?: string[] | "all";
   reject?: string[];
   includeDependencies?: boolean;
   reason?: string;
+  /** Confirmations of cross-perspective merges/attaches, each naming the op it authorizes. */
+  confirmMergeConflicts?: MergeConflictConfirmation[];
 }
 
 export interface DecideOperationsResult {
@@ -260,7 +274,7 @@ export interface GraphRepository {
   /** `expect.updatedAt` is the node version the caller confirmed; a different one is 409 STALE_ENTITY and nothing is written. */
   deleteNode(id: string, expect?: { updatedAt?: string; relations?: string }): Promise<void>;
   /** Folds `fromId` into `intoId`: edges are re-pointed, the source reference kept, `fromId` removed. */
-  mergeNodes(fromId: string, intoId: string, expect?: { updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string }): Promise<ExplorationNode>;
+  mergeNodes(fromId: string, intoId: string, options?: { confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string }): Promise<ExplorationNode>;
   listRevisions(nodeId: string): Promise<NodeRevision[]>;
 
   createEdge(input: NewEdge): Promise<ExplorationEdge>;
@@ -280,15 +294,21 @@ export interface GraphRepository {
   getProposal(id: string): Promise<ProposalView>;
   listProposals(): Promise<Proposal[]>;
   /** Merges all (or selected) draft nodes into the long-term graph; approval is recorded, authorship is untouched. */
-  acceptProposal(id: string, nodeIds?: string[], options?: ReviewOptions): Promise<Proposal & { replayed?: boolean }>;
+  acceptProposal(
+    id: string,
+    nodeIds?: string[],
+    options?: ReviewOptions & { confirmMergeConflicts?: MergeConflictConfirmation[] },
+  ): Promise<Proposal & { replayed?: boolean }>;
   discardProposal(id: string, options?: ReviewOptions): Promise<Proposal & { replayed?: boolean }>;
   resolveMergeCandidate(
     proposalId: string,
     proposedNodeId: string,
     existingNodeId: string,
     decision: "merge" | "keep",
-    options?: ReviewOptions,
+    options?: ReviewOptions & { confirm?: MergeConflictConfirmation },
   ): Promise<ProposalView>;
+  /** Accepted node pairs a review kept separate (or a rejected typed merge) that are both still accepted: offer Link as. */
+  listKeptSeparate(nodeId: string): Promise<KeptSeparatePair[]>;
   getSource(id: string): Promise<Source>;
   listSources(): Promise<Source[]>;
   /** Auditable source reclassification and citation details (S3). */
@@ -355,7 +375,8 @@ export class ConflictError extends Error {
     message: string,
     readonly code:
       | "STALE_CONFLICT" | "HEAD_MOVED" | "CONFLICT" | "REVIEW_CONFLICT" | "REVIEW_CHANGED" | "ALREADY_DECIDED"
-      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "STALE_PROJECTION" | "STALE_ENTITY",
+      | "STALE_LAYOUT" | "NODE_PINNED" | "STALE_SOURCE" | "STALE_HEAD" | "STALE_ATTRIBUTION" | "TURN_IN_PROGRESS" | "ATTRIBUTION_CONFLICT"
+      | "WORKSPACE_NOT_EMPTY" | "ID_COLLISION" | "JOB_IN_PROGRESS" | "JOB_LOST" | "STALE_PROJECTION" | "STALE_ENTITY",
     readonly details?: Record<string, unknown>,
   ) {
     super(message);

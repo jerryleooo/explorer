@@ -8,10 +8,13 @@ import {
   type DiffEntry,
   type EdgeType,
   type MergeCandidate,
+  type MergeConflictConfirmation,
   type NodeStatus,
   type PatchOperation,
+  type PerspectiveView,
   type ProposalView,
 } from "../../src/domain/types";
+import { attributionConflict, formatPerspective } from "../../src/domain/attribution";
 import type { EditOperationInput } from "../../src/domain/repository";
 import { AUTHORSHIP_LABEL, EDGE_TYPE_LABEL, GENERATION_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, formatClaimAttribution } from "../labels";
 import { changeMeta, changeSubject, nodeTitle, showValue, type ReviewOp } from "./format";
@@ -365,25 +368,66 @@ export function MergeCandidates(props: {
   nameOf: (id: string) => string;
   onSelect: (id: string) => void;
   disabled: boolean;
-  onResolve: (candidate: MergeCandidate, decision: "merge" | "keep") => void;
+  /** The perspectives of the new claim and the existing node, so a cross-perspective candidate is never merged silently. */
+  perspectivesOf?: (candidate: MergeCandidate) => { proposed: PerspectiveView; existing: PerspectiveView } | null;
+  onResolve: (candidate: MergeCandidate, decision: "merge" | "keep", confirm?: MergeConflictConfirmation) => void;
 }) {
+  const [confirming, setConfirming] = useState<string | null>(null);
   if (props.candidates.length === 0) return null;
   return (
     <section className="merges">
       <h3>Possible merges</h3>
-      {props.candidates.map((c) => (
-        <div key={`${c.proposedNodeId}-${c.existingNodeId}`} className="merge">
-          <div className="small muted">New</div>
-          <button type="button" className="link" onClick={() => props.onSelect(c.proposedNodeId)}>{props.nameOf(c.proposedNodeId)}</button>
-          <div className="small muted">≈ Existing · {Math.round(c.likelihood * 100)}% likely same concept</div>
-          <div>{props.nameOf(c.existingNodeId)}</div>
-          {c.reason && <div className="small muted">{c.reason}</div>}
-          <div className="row">
-            <button type="button" className="btn small" disabled={props.disabled} onClick={() => props.onResolve(c, "merge")}>Merge</button>
-            <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
+      {props.candidates.map((c) => {
+        const key = `${c.proposedNodeId}-${c.existingNodeId}`;
+        const views = props.perspectivesOf?.(c) ?? null;
+        const differs = views !== null && attributionConflict(views.proposed, views.existing);
+        return (
+          <div key={key} className="merge" data-testid={differs ? "merge-candidate-conflict" : "merge-candidate"}>
+            <div className="small muted">New</div>
+            <button type="button" className="link" onClick={() => props.onSelect(c.proposedNodeId)}>{props.nameOf(c.proposedNodeId)}</button>
+            <div className="small muted">≈ Existing · {Math.round(c.likelihood * 100)}% likely same concept</div>
+            <div>{props.nameOf(c.existingNodeId)}</div>
+            {c.reason && <div className="small muted">{c.reason}</div>}
+            {differs && views && (
+              <div className="small" role="note">
+                <strong>Different perspectives:</strong> {formatPerspective(views.proposed)} vs {formatPerspective(views.existing)}
+              </div>
+            )}
+            {differs && views && confirming === key ? (
+              <div className="stack" role="alertdialog" aria-label="Attach anyway">
+                <span className="small">
+                  The claim will be attached to the existing node as evidence with a different perspective. The existing node's perspective is
+                  unchanged, and the original stays in history.
+                </span>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    disabled={props.disabled}
+                    onClick={() => {
+                      setConfirming(null);
+                      props.onResolve(c, "merge", { fromId: c.proposedNodeId, intoId: c.existingNodeId, from: views.proposed, into: views.existing });
+                    }}
+                  >
+                    Confirm: attach as evidence
+                  </button>
+                  <button type="button" className="btn ghost small" onClick={() => setConfirming(null)}>Cancel</button>
+                </div>
+              </div>
+            ) : differs ? (
+              <div className="row">
+                <button type="button" className="btn small primary" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
+                <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => setConfirming(key)}>Attach anyway…</button>
+              </div>
+            ) : (
+              <div className="row">
+                <button type="button" className="btn small" disabled={props.disabled} onClick={() => props.onResolve(c, "merge")}>Merge</button>
+                <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
+              </div>
+            )}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </section>
   );
 }

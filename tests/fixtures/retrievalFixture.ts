@@ -4,6 +4,7 @@ import type { NewPatchOpInput } from "../../src/domain/repository";
 import type { EdgeType, NodeType } from "../../src/domain/types";
 import { SqlGraphRepository } from "../../src/storage/sqlGraphRepository";
 import type { SqlDatabase } from "../../src/storage/sql";
+import { decideConfirmed, mergeConfirmed } from "./confirmMerge";
 
 /** Deterministic PRNG (mulberry32); seed 20 = issue #20. */
 export function rng(seed: number): () => number {
@@ -118,7 +119,7 @@ export async function buildRetrievalFixture(db: SqlDatabase, options: RetrievalF
       domain: "fixture",
       operations,
     });
-    await repo.decideOperations(created.proposal.id, { accept: "all", idempotencyKey: `fx-${created.proposal.id}` });
+    await decideConfirmed(repo, created.proposal.id, { accept: "all", idempotencyKey: `fx-${created.proposal.id}` });
     return created.proposal;
   };
   const commitChunks = async (ops: NewPatchOpInput[], size: number, opts: Parameters<typeof commit>[1] = {}) => {
@@ -343,7 +344,7 @@ export async function buildRetrievalFixture(db: SqlDatabase, options: RetrievalF
   ]);
   await mark("before_merge_delete");
   seqs.r_before_merge = seqs.before_merge_delete!;
-  await repo.mergeNodes("merge-from", "merge-into");
+  await mergeConfirmed(repo, "merge-from", "merge-into");
   await mark("after_merge");
   seqs.r_before_delete = seqs.after_merge!;
   await repo.deleteNode("deleted-solo");

@@ -342,7 +342,7 @@ export function DetailPane(props: DetailPaneProps) {
                       () =>
                         confirm.kind === "delete"
                           ? commands.deleteNode(entity.id, { updatedAt: detail.updatedAt, relations: detail.impact.relationsDigest })
-                          : commands.mergeNode(entity.id, confirm.intoId, {
+                          : commands.mergeNode(entity.id, confirm.intoId, undefined, {
                               updatedAt: detail.updatedAt,
                               relations: detail.impact.relationsDigest,
                               intoUpdatedAt: confirm.into!.updatedAt,

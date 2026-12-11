@@ -15,6 +15,7 @@ import type { RetrievalPort } from "../src/retrieval/port";
 import { createApp } from "../worker/app";
 import { D1Shim } from "./d1Shim";
 import { NodeSqliteDatabase } from "./nodeSqlite";
+import { decideConfirmed, mergeConfirmed } from "./fixtures/confirmMerge";
 
 const app = createApp(async (_c, next) => next());
 
@@ -89,7 +90,7 @@ describe("claim basis is assigned by the writer", () => {
     const a = (await repo.createNode({ type: "hypothesis", title: "A" })).node;
     const b = (await repo.createNode({ type: "hypothesis", title: "B", claimAttribution: { origin: "external", speaker: "X" } })).node;
     expect(a.claimAttribution.basis).toBe("human");
-    expect((await repo.mergeNodes(b.id, a.id)).claimAttribution).toMatchObject({ origin: "mixed", basis: "merge" });
+    expect((await mergeConfirmed(repo, b.id, a.id)).claimAttribution).toMatchObject({ origin: "mixed", basis: "merge" });
   });
 });
 
@@ -677,7 +678,7 @@ describe.each(DRIVERS)("[%s] C5: merging never makes an AI-generated survivor pe
       ],
     });
     expect(patch.proposal.status).toBe("open");
-    await repo.decideOperations(patch.proposal.id, { accept: "all", idempotencyKey: "reverse-legal" });
+    await decideConfirmed(repo, patch.proposal.id, { accept: "all", idempotencyKey: "reverse-legal" });
     const survivor = (await repo.getNode("ai-survivor"))!;
     expect(survivor.claimAttribution.origin).not.toBe("personal");
     expect(await repo.getNode(mine.id)).toBeNull();

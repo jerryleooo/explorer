@@ -1,9 +1,11 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from "react-router";
+import { DemoBanner } from "./components/FirstRun";
 import { SearchBox } from "./components/SearchBox";
 import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
 import { HomePage } from "./pages/HomePage";
+import { ClaimAtRevisionPage } from "./pages/ClaimAtRevisionPage";
 import { SourcePage } from "./pages/SourcePage";
 import { StoreProvider, useStore } from "./store";
 
@@ -30,6 +32,7 @@ export function App() {
               </a>
             </div>
           </header>
+          <DemoBanner />
           <Notice />
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -39,6 +42,7 @@ export function App() {
             <Route path="/graph/:nodeId" element={<GraphPage />} />
             <Route path="/proposals/:proposalId" element={<ProposalRedirect />} />
             <Route path="/sources/:sourceId" element={<SourcePage />} />
+            <Route path="/claims/:nodeId/at/:seq" element={<ClaimAtRevisionPage />} />
           </Routes>
         </div>
       </BrowserRouter>

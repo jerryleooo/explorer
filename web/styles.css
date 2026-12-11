@@ -2002,3 +2002,158 @@ ol.plain {
     grid-template-columns: 1fr;
   }
 }
+
+/* #29 first run: empty state, steps, demo banner */
+.empty-state h2 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  font-size: 22px;
+  margin: 0 0 10px;
+}
+.empty-state p {
+  margin: 0 0 14px;
+}
+.empty-state code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.first-run {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 18px;
+}
+.first-run .section-head h2 {
+  margin-bottom: 6px;
+}
+.first-run-steps {
+  margin: 0 0 8px;
+  display: grid;
+  gap: 4px;
+}
+.first-run-steps .done {
+  color: var(--muted);
+}
+.empty-map-hint {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  max-width: 320px;
+  z-index: 4;
+  pointer-events: none;
+}
+.empty-map-hint p {
+  margin: 0 0 6px;
+}
+.demo-banner {
+  padding: 6px 20px;
+  background: var(--surface-2);
+  border-bottom: 2px solid var(--accent);
+  font-size: 13px;
+}
+.convo-hint {
+  margin: 6px 12px 0;
+}
+
+/* conversation panel beside the Diff comparison (#9 slice 3b).
+   The canvas keeps at least 420px: the panel shrinks first, and below 1240px it is only a rail (see GraphPage). */
+.workspace.diff-workspace.with-conversation {
+  grid-template-columns: 260px minmax(420px, 1fr) min(var(--convo-w, 340px), max(300px, calc(100vw - 1020px))) 340px;
+}
+@media (max-width: 1500px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 220px minmax(420px, 1fr) min(var(--convo-w, 340px), max(300px, calc(100vw - 920px))) 280px;
+  }
+}
+@media (max-width: 1239px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 220px minmax(0, 1fr) 44px 280px;
+  }
+}
+@media (max-width: 980px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 200px minmax(0, 1fr) 44px 280px;
+  }
+}
+@media (max-width: 880px) {
+  .workspace.diff-workspace.with-conversation {
+    grid-template-columns: 180px minmax(0, 1fr) 44px 240px;
+  }
+}
+
+/* narrow Diff: the expanded conversation is a drawer over the inspector column, never over the canvas centre */
+.convo.convo-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(360px, 100vw);
+  z-index: 40;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+}
+
+/* Ask turns: verified quotes, labelled scopes (#9 §5.2). Colour is never the only signal; every scope has a text label. */
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.answer-label {
+  align-self: flex-start;
+  margin: 0;
+}
+.quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--t-evidence);
+  background: var(--surface);
+  border-radius: 0 6px 6px 0;
+}
+.quote blockquote {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.quote figcaption {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.quote-related {
+  border-left-style: dotted;
+  border-left-color: var(--muted);
+}
+.quote-conflict {
+  border-left-color: var(--e-contradicts);
+}
+.quote-draft {
+  border-left-style: dashed;
+  border-left-color: var(--t-experiment);
+}
+.answer-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+}
+.answer-inference p,
+.answer-unknown {
+  margin: 4px 0;
+  font-style: italic;
+}
+.answer-related {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.answer-report summary {
+  cursor: pointer;
+}
+.origin-ai {
+  border-color: var(--t-hypothesis);
+}
