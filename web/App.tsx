@@ -1,53 +1,51 @@
-import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import { parseViewState, serializeViewState } from "../src/domain/viewState";
 import { DemoBanner } from "./components/FirstRun";
-import { SearchBox } from "./components/SearchBox";
-import { SessionControl } from "./components/SessionControl";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
 import { HomePage } from "./pages/HomePage";
 import { ClaimAtRevisionPage } from "./pages/ClaimAtRevisionPage";
 import { SourcePage } from "./pages/SourcePage";
+import { Shell } from "./shell/Shell";
+import { ShellProvider } from "./shell/ShellContext";
+import { TopBar } from "./shell/TopBar";
 import { StoreProvider, useStore } from "./store";
 
 export function App() {
   return (
     <StoreProvider>
       <BrowserRouter>
-        <div className="app">
-          <header className="topbar">
-            <Link to="/" className="brand">
-              <span className="brand-mark" aria-hidden>◇</span> Explorer
-            </Link>
-            <Link to="/map" className="btn ghost small">
-              Map
-            </Link>
-            <Link to="/list" className="btn ghost small">
-              List
-            </Link>
-            <SearchBox />
-            <div className="topbar-right">
-              <SessionControl />
-              <a className="btn ghost" href="/api/export" download>
-                Export JSON
-              </a>
-            </div>
-          </header>
-          <DemoBanner />
-          <Notice />
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/list" element={<ListPage />} />
-            <Route path="/map" element={<GraphPage />} />
-            <Route path="/map/:domain" element={<GraphPage />} />
-            <Route path="/graph/:nodeId" element={<GraphPage />} />
-            <Route path="/proposals/:proposalId" element={<ProposalRedirect />} />
-            <Route path="/sources/:sourceId" element={<SourcePage />} />
-            <Route path="/claims/:nodeId/at/:seq" element={<ClaimAtRevisionPage />} />
-          </Routes>
-        </div>
+        <ShellProvider>
+          <div className="app">
+            <TopBar />
+            <DemoBanner />
+            <Notice />
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route element={<Shell />}>
+                <Route path="/list" element={<ListPage />} />
+                <Route path="/map" element={<GraphPage />} />
+                <Route path="/map/:domain" element={<GraphPage />} />
+                <Route path="/graph/:nodeId" element={<GraphPage />} />
+              </Route>
+              <Route path="/proposals/:proposalId" element={<ProposalRedirect />} />
+              <Route path="/sources/:sourceId" element={<SourcePage />} />
+              <Route path="/claims/:nodeId/at/:seq" element={<ClaimAtRevisionPage />} />
+            </Routes>
+          </div>
+        </ShellProvider>
       </BrowserRouter>
     </StoreProvider>
   );
+}
+
+/** `/?intent=capture` is the deep link #42 uses; it opens Capture on the map. Plain `/` stays Home (D1 is decided in S6). */
+function Landing() {
+  const location = useLocation();
+  if (parseViewState(location.search).intent === "capture") {
+    return <Navigate to={{ pathname: "/map", search: serializeViewState({ view: "map", intent: "capture" }) }} replace />;
+  }
+  return <HomePage />;
 }
 
 function ProposalRedirect() {

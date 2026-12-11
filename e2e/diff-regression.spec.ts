@@ -108,11 +108,13 @@ for (const view of ["Exploration", "Diff"] as const) {
     await expect.poll(async () => Boolean((await live(ids.h)).frontier)).toBe(!had);
     expect(await head()).toBe(beforeFrontier + 1);
 
-    const side = page.locator(".side");
+    // #61: in Exploration the node's details are the shell's Context panel; the Diff workspace keeps its `.side` column.
+    const sideSelector = view === "Diff" ? ".side" : "[data-shell=context-panel]";
+    const side = page.locator(sideSelector);
     for (const term of ["Perspective", "Created by", "Generation", "Approval"]) await expect(side).toContainText(term);
 
     // "/" search focuses a node and keeps the view.
-    await page.locator(".side").click({ position: { x: 5, y: 5 } });
+    await page.locator(sideSelector).click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("/");
     await page.keyboard.type("Solver latency");
     await page.keyboard.press("Enter");

@@ -38,7 +38,8 @@ const rows = (page: Page) => page.locator("[data-change-id][data-change-type]");
 
 /** Sends one file through the composer (structural mode, per-source origin) and waits for its draft card. */
 async function sendFile(page: Page, request: APIRequestContext, name: string, origin: "personal" | "mixed" | "external") {
-  await page.goto("/map");
+  // #61: the composer lives in the Capture panel, which is closed until asked for; `?intent=capture` is its deep link.
+  await page.goto("/map?intent=capture");
   await page.getByTestId("conversation-panel").waitFor();
   const turns = (await get(request, "/conversation")).turns.length as number;
   await page.getByTestId("file-input").setInputFiles({ name, mimeType: "text/markdown", buffer: Buffer.from(trail(name)) });
@@ -68,6 +69,8 @@ test("A0 clean workspace: friendly empty state with one next step, a hint on the
   await empty.getByRole("link", { name: "Paste a note or AI conversation" }).click();
   await expect(page).toHaveURL(/\/map$/);
   await expect(page.getByTestId("empty-map-hint")).toBeVisible();
+  // #61: the composer's panel is closed until Capture is chosen.
+  await page.getByTestId("intent-capture").click();
   await expect(page.getByTestId("thread-empty")).toBeVisible();
   await expect(page.getByTestId("add-related-hint-panel")).toHaveCount(0);
   await page.screenshot({ path: `${out}/B-A0-map-empty.png` });

@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { ReactFlowProvider } from "@xyflow/react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { PERSPECTIVE_BUCKETS, PERSPECTIVE_SHORT_LABEL, matchesPerspective } from "../../src/domain/attribution";
 import { ancestorPath, focusView } from "../../src/domain/graph";
 import type { CameraContext } from "../../src/domain/mapCamera";
-import { NODE_TYPES, type NodeType } from "../../src/domain/types";
+import { NODE_TYPES, type Graph, type NodeType } from "../../src/domain/types";
 import { filterView } from "../../src/domain/viewFilter";
 import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { EmptyMapHint } from "../components/FirstRun";
 import { ImportPanel } from "../components/ImportPanel";
 import { MapSidebar } from "../components/MapSidebar";
-import { DIFF_PANEL_MIN_VIEWPORT, useMediaQuery, ConversationPanel, usePanelLayout } from "../conversation/ConversationPanel";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
-import { ShortcutHelp, Workspace } from "../components/Workspace";
+import { EdgeInspector, NodeInspector } from "../components/Inspector";
+import { MapHud, type HudAction } from "../shell/MapHud";
+import { useShell } from "../shell/ShellContext";
+import { STORAGE } from "../shell/shellState";
+import { usePersistentBool } from "../shell/useShellStorage";
 import { focusPath, inputPath, watchInteraction } from "../diff/arrival";
 import { ArrivalBanner } from "../diff/ArrivalBanner";
 import { DiffWorkspace } from "../diff/DiffWorkspace";
@@ -23,6 +27,26 @@ import { WhatsChangedChip } from "../diff/WhatsChanged";
 import { NODE_TYPE_LABEL } from "../labels";
 import { usePerspective } from "../perspective";
 import { useStore } from "../store";
+
+/** Arriving from the List with a selection puts keyboard focus on that node once the canvas has drawn it. */
+function focusNodeWhenDrawn(id: string) {
+  let tries = 0;
+  const attempt = () => {
+    const el = [...document.querySelectorAll<HTMLElement>(".react-flow__node")].find((n) => n.getAttribute("data-id") === id);
+    // React Flow keeps a node `visibility: hidden` until it has measured it, and a hidden element cannot take focus.
+    el?.focus({ preventScroll: true });
+    if (el && document.activeElement === el) return;
+    if (tries++ < 300) requestAnimationFrame(attempt);
+  };
+  requestAnimationFrame(attempt);
+}
+
+function urlSelectionTarget(graph: Graph, raw: string | undefined): Selection {
+  const wanted = parseSelection(raw);
+  if (!wanted) return null;
+  const found = wanted.kind === "node" ? graph.nodes.some((n) => n.id === wanted.id) : graph.edges.some((e) => e.id === wanted.id);
+  return found ? wanted : null;
+}
 
 export function GraphPage() {
   const { nodeId, domain: rawDomain } = useParams();
@@ -41,7 +65,9 @@ export function GraphPage() {
   const [depth, setDepth] = useState(2);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [onlyFrontiers, setOnlyFrontiers] = useState(false);
+  // Local state before #61; now remembered, because the Navigator drawer unmounts when it is closed (P11).
+  const [onlyFrontiers, setOnlyFrontiers] = usePersistentBool(STORAGE.frontierOnly, false);
+  const shell = useShell();
   const [localSelection, setLocalSelection] = useState<Selection>(nodeId ? { kind: "node", id: nodeId } : null);
   const selection: Selection = urlSelection ? parseSelection(viewState.sel) : localSelection;
   const setSelection = useCallback(
@@ -57,12 +83,6 @@ export function GraphPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [exploring, setExploring] = useState(false);
-  const panel = usePanelLayout();
-  // Below this width the Diff workspace keeps the canvas usable by showing the conversation as a rail.
-  const narrow = useMediaQuery(`(max-width: ${DIFF_PANEL_MIN_VIEWPORT - 1}px)`);
-  // On a narrow window the panel is a rail that opens as a drawer; this choice is not the saved desktop layout.
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const diffPanel = narrow ? { ...panel, collapsed: !drawerOpen, setCollapsed: (c: boolean | ((v: boolean) => boolean)) => setDrawerOpen(!(typeof c === "function" ? c(!drawerOpen) : c)) } : panel;
 
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<NodeType>("question");
@@ -96,12 +116,30 @@ export function GraphPage() {
       setCollapsed(new Set());
       setRevealed(new Set());
     } else if (graph) {
-      const scoped = mapDomain ? graph.nodes.filter((n) => (n.domain || "General") === mapDomain) : graph.nodes;
-      const matching = scoped.filter((n) => matchesPerspective(n.claimAttribution, perspective));
-      const preferred = matching.find((n) => n.frontier) ?? matching[0];
-      setLocalSelection(preferred ? { kind: "node", id: preferred.id } : null);
+      // #61: arriving on the map selects only what the URL names (Map ↔ List carries `sel`). A selection opens the
+      // Context panel, so preselecting a frontier would open it on every arrival.
+      const wanted = urlSelectionTarget(graph, viewState.sel);
+      setLocalSelection(wanted);
+      if (wanted?.kind === "node") focusNodeWhenDrawn(wanted.id);
     }
   }, [nodeId, mapDomain]);
+  // A hard load has no graph yet when the effect above runs; apply the URL's `sel` once it arrives.
+  const urlSelApplied = useRef(false);
+  useEffect(() => {
+    if (urlSelApplied.current || !graph) return;
+    urlSelApplied.current = true;
+    if (nodeId) return;
+    const wanted = urlSelectionTarget(graph, viewState.sel);
+    if (urlSelection) {
+      // The selection already lives in the URL; arriving from the List still puts focus on that node.
+      if (wanted?.kind === "node") focusNodeWhenDrawn(wanted.id);
+      return;
+    }
+    if (wanted) {
+      setLocalSelection(wanted);
+      if (wanted.kind === "node") focusNodeWhenDrawn(wanted.id);
+    }
+  }, [graph]); // eslint-disable-line react-hooks/exhaustive-deps -- once, when the graph first loads
 
   const domains = useMemo(() => [...new Set((graph?.nodes ?? []).map((n) => n.domain).filter(Boolean))].sort(), [graph]);
   const focusNode = nodeId ? graph?.nodes.find((n) => n.id === nodeId) : undefined;
@@ -244,6 +282,19 @@ export function GraphPage() {
     : activeDomain && activeDomain !== "General"
       ? { key: `domain:${activeDomain}`, label: activeDomain, domain: activeDomain }
       : null;
+
+  // What the shell needs to know about this page: the selection (opens the node reader), rail counts, composer focus.
+  const selectionKey = !isDiff && selectedNode ? `node:${selectedNode.id}` : !isDiff && selection?.kind === "edge" && graph?.edges.some((e) => e.id === selection.id) ? `edge:${selection.id}` : null;
+  const domainCount = domains.length;
+  const frontierTotal = graph?.nodes.filter((n) => n.frontier !== null).length ?? 0;
+  const materialTotal = sources.length;
+  const { publish } = shell;
+  useEffect(() => publish({ selectionKey }), [publish, selectionKey]);
+  useEffect(() => publish({ railCounts: graph ? { maps: domainCount + 1, frontiers: frontierTotal, materials: materialTotal } : null }), [publish, graph, domainCount, frontierTotal, materialTotal]);
+  const candidateKey = contextCandidate ? `${contextCandidate.key}|${contextCandidate.label}` : "";
+  useEffect(() => publish({ contextCandidate }), [publish, candidateKey]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed by value, the object is rebuilt every render
+  useEffect(() => () => publish({ selectionKey: null, railCounts: null, contextCandidate: null }), [publish]);
+
   if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
   if (isDiff) {
     return (
@@ -263,8 +314,6 @@ export function GraphPage() {
         onOpen={openNode}
         runs={runs}
         runSources={runSources}
-        conversationWidth={narrow || diffPanel.collapsed ? 44 : panel.width}
-        conversation={(openInput) => <ConversationPanel layout={diffPanel} contextCandidate={contextCandidate} drawer={narrow} onReview={(id) => { setDrawerOpen(false); openInput(id); }} />}
       />
     );
   }
@@ -287,27 +336,46 @@ export function GraphPage() {
     );
     if (result?.notice) setNotice(result.notice);
   };
-  const perspectiveStatus = perspective && (
-    <span className="muted small" role="status">
-      Showing {visibleNodes.length} of {laidOut.size} nodes · Perspective:{" "}
-      {PERSPECTIVE_BUCKETS.filter((b) => perspective.has(b)).map((b) => PERSPECTIVE_SHORT_LABEL[b]).join(", ")} ·{" "}
-      <button className="link" onClick={() => setPerspective(null)}>Show all</button>
-    </span>
-  );
+  const hudActions: HudAction[] = [
+    {
+      id: "changes",
+      label: "Changes",
+      ghost: true,
+      onClick: () => (viewState.compare ? update({ view: "diff" }) : openWithRun("/map?view=diff&compare=last_seen")),
+    },
+    { id: "history", label: "History", ghost: true, onClick: () => setShowHistory(true) },
+    { id: "add-node", label: "+ Node", onClick: () => setShowAddModal(true) },
+    ...(exploreTargetId
+      ? [{ id: "explore-next", label: exploring ? "Exploring…" : "✦ Explore next layer", primary: true, disabled: exploring, onClick: () => void handleExploreNext(exploreTargetId) } satisfies HudAction]
+      : []),
+    ...(selectedNode && selectedNode.id !== nodeId ? [{ id: "focus", label: "Focus", ghost: true, onClick: () => openNode(selectedNode.id) } satisfies HudAction] : []),
+    ...(isFocusMode && selectedNode ? [{ id: "collapse", label: "Collapse", ghost: true, onClick: collapseSelected } satisfies HudAction] : []),
+  ];
 
-  return (
-    <>
-      <Workspace
-        graph={graph}
-        selection={selection}
-        mutate={mutate}
-        onSelect={setSelection}
-        onCenterNode={centerNode}
-        onExploreNext={(id) => void handleExploreNext(id)}
-        emptyInspector={<ShortcutHelp />}
-        conversationWidth={panel.collapsed ? 44 : panel.width}
-        conversation={<ConversationPanel layout={panel} contextCandidate={contextCandidate} />}
-        leftSidebar={
+  const nodeReader =
+    shell.content === "node" && shell.nodeSlot
+      ? createPortal(
+          selectedNode ? (
+            <NodeInspector
+              key={selectedNode.id}
+              node={selectedNode}
+              graph={graph}
+              mutate={mutate}
+              onSelectNode={(id) => setSelection({ kind: "node", id })}
+              onCenterNode={centerNode}
+              onExploreNext={(id) => void handleExploreNext(id)}
+              onDeleted={() => setSelection(null)}
+            />
+          ) : selection?.kind === "edge" && graph.edges.find((e) => e.id === selection.id) ? (
+            <EdgeInspector key={selection.id} edge={graph.edges.find((e) => e.id === selection.id)!} graph={graph} mutate={mutate} onDeleted={() => setSelection(null)} />
+          ) : null,
+          shell.nodeSlot,
+        )
+      : null;
+
+  const navigator =
+    shell.navOpen && shell.navSlot
+      ? createPortal(
           <MapSidebar
             graph={graph}
             sources={sources}
@@ -325,110 +393,68 @@ export function GraphPage() {
             perspective={perspective}
             onPerspectiveChange={setPerspective}
             onOpenImport={() => setShowImportModal(true)}
-          />
-        }
-        toolbar={
-          <>
-            <div className="row grow" style={{ minWidth: 0 }}>
-              {isFocusMode ? (
-                <nav className="breadcrumbs" aria-label="Exploration path">
-                  {path.map((id, i) => (
-                    <span key={id}>
-                      {i > 0 && <span className="sep">›</span>}
-                      {id === nodeId ? <strong>{titleOf(id)}</strong> : <Link to={focusPath(id, location.search)}>{titleOf(id)}</Link>}
-                    </span>
-                  ))}
-                </nav>
-              ) : (
-                <div className="row">
-                  <strong>{mapDomain ?? "All maps"}</strong>
-                  {perspectiveStatus || (
-                    <span className="muted small">
-                      {visibleNodes.length} nodes · {frontierCount} frontiers
-                    </span>
-                  )}
-                </div>
-              )}
-              {isFocusMode && perspectiveStatus}
-              {proposals.length > 0 && (
-                <button type="button" onClick={() => openWithRun(inputPath(proposals[0]!.id))} className="pending-pill">
-                  ✦ {proposals.length} pending review →
-                </button>
-              )}
-              <ArrivalBanner onOpen={openWithRun} />
-            </div>
-            <div className="row">
-              {runs.canBack && <button className="btn small" onClick={goBack}>← Back to context</button>}
-              <button
-                className="btn small ghost"
-                onClick={() => (viewState.compare ? update({ view: "diff" }) : openWithRun("/map?view=diff&compare=last_seen"))}
-              >
-                Changes
-              </button>
-              <button className="btn small ghost" onClick={() => setShowHistory(true)}>History</button>
-              <button className="btn small" onClick={() => setShowAddModal(true)}>+ Node</button>
-              {exploreTargetId && (
-                <button
-                  className="btn primary small"
-                  disabled={exploring}
-                  onClick={() => void handleExploreNext(exploreTargetId)}
-                >
-                  {exploring ? "Exploring…" : "✦ Explore next layer"}
-                </button>
-              )}
-              {selectedNode && selectedNode.id !== nodeId && (
-                <button className="btn ghost small" onClick={() => openNode(selectedNode.id)}>Focus</button>
-              )}
-              {isFocusMode && selectedNode && (
-                <button className="btn ghost small" onClick={collapseSelected}>Collapse</button>
-              )}
-              {isFocusMode && (
-                <>
-                  <span className="muted small">Depth</span>
-                  <button className="btn ghost small" onClick={() => setDepth((d) => Math.max(d - 1, 1))} aria-label="Less depth">−</button>
-                  <span>{depth}</span>
-                  <button className="btn ghost small" onClick={() => setDepth((d) => Math.min(d + 1, 8))} aria-label="More depth">+</button>
-                </>
-              )}
-            </div>
-          </>
-        }
-        canvas={
-          <>
-          {graph.nodes.length === 0 && <EmptyMapHint />}
-          <GraphCanvas
-            key={`${nodeId ? `focus-${nodeId}` : `map-${mapDomain ?? "all"}`}-${runs.restoreSeq}`}
-            camera={runs.camera}
-            initialViewport={runs.restore.current ?? savedCamera}
-            onReady={() => {
-              if (!runs.restore.current) return;
-              runs.camera.current?.setViewport(runs.restore.current, 0);
-              runs.restore.current = null;
-            }}
-            onCameraChange={(viewport, byUser) => {
-              if (byUser) runs.userMoved.current = true;
-              if (cameraId) writeCamera(cameraId, viewport);
-            }}
-            graph={graph}
-            visible={visible}
-            laidOut={laidOut}
-            hiddenBelow={focusResult?.hiddenBelow}
-            collapsed={isFocusMode ? collapsed : undefined}
-            focusId={nodeId}
-            selection={selection}
-            centerTarget={centerTarget}
-            onSelect={setSelection}
-            onOpen={openNode}
-            onConnect={(sourceId, targetId) => void mutate(() => api.createEdge({ sourceId, targetId, type: "led_to" }))}
-            onNodeMove={(id, x, y) => void mutate(() => api.updateNode(id, { x, y }))}
-            onToggleBranch={isFocusMode ? toggleBranch : undefined}
+          />,
+          shell.navSlot,
+        )
+      : null;
+
+  return (
+    <>
+      <main className="map-page">
+        <div className="canvas map-canvas">
+          <ReactFlowProvider>
+            {graph.nodes.length === 0 && <EmptyMapHint />}
+            <GraphCanvas
+              key={`${nodeId ? `focus-${nodeId}` : `map-${mapDomain ?? "all"}`}-${runs.restoreSeq}`}
+              camera={runs.camera}
+              initialViewport={runs.restore.current ?? savedCamera}
+              onReady={() => {
+                if (!runs.restore.current) return;
+                runs.camera.current?.setViewport(runs.restore.current, 0);
+                runs.restore.current = null;
+              }}
+              onCameraChange={(viewport, byUser) => {
+                if (byUser) runs.userMoved.current = true;
+                if (cameraId) writeCamera(cameraId, viewport);
+              }}
+              graph={graph}
+              visible={visible}
+              laidOut={laidOut}
+              hiddenBelow={focusResult?.hiddenBelow}
+              collapsed={isFocusMode ? collapsed : undefined}
+              focusId={nodeId}
+              selection={selection}
+              centerTarget={centerTarget}
+              onSelect={(next) => {
+                setSelection(next);
+                if (next) shell.reopenNodePanel();
+              }}
+              onOpen={openNode}
+              onConnect={(sourceId, targetId) => void mutate(() => api.createEdge({ sourceId, targetId, type: "led_to" }))}
+              onNodeMove={(id, x, y) => void mutate(() => api.updateNode(id, { x, y }))}
+              onToggleBranch={isFocusMode ? toggleBranch : undefined}
+            />
+          </ReactFlowProvider>
+          <MapHud
+            scope={mapDomain ?? "All maps"}
+            breadcrumbs={isFocusMode ? path.map((id) => ({ id, title: titleOf(id), to: focusPath(id, location.search), current: id === nodeId })) : undefined}
+            counts={{ shown: visibleNodes.length, total: laidOut.size, frontiers: frontierCount }}
+            perspective={perspective}
+            onShowAll={() => setPerspective(null)}
+            onlyFrontiers={onlyFrontiers}
+            depth={isFocusMode ? { value: depth, less: () => setDepth((d) => Math.max(d - 1, 1)), more: () => setDepth((d) => Math.min(d + 1, 8)) } : undefined}
+            cameraSlot={runs.canBack ? <button className="btn small" onClick={goBack}>← Back to context</button> : undefined}
+            pending={proposals.length > 0 ? { count: proposals.length, open: () => openWithRun(inputPath(proposals[0]!.id)) } : null}
+            actions={hudActions}
           />
           <div className="canvas-notices">
+            <ArrivalBanner onOpen={openWithRun} />
             <WhatsChangedChip onOpen={openWithRun} />
           </div>
-          </>
-        }
-      />
+        </div>
+      </main>
+      {navigator}
+      {nodeReader}
 
       {showHistory && (
         <HistoryPanel

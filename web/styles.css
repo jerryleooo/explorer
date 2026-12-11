@@ -589,6 +589,9 @@ ol.plain {
   color: var(--muted);
   flex: 0 0 auto;
 }
+.sidebar-nav.active .sidebar-count {
+  color: inherit; /* --muted on the accent tint fails contrast; the label's own colour passes (#61 axe gate) */
+}
 .sidebar-list {
   display: flex;
   flex-direction: column;
@@ -1471,27 +1474,18 @@ ol.plain {
     transition-duration: 0.001ms !important;
   }
 }
+/* The conversation column left the Diff workspace (#61 S1), so its ≤1500px column widths now live here. */
+@media (max-width: 1500px) {
+  .workspace.diff-workspace {
+    grid-template-columns: 220px minmax(0, 1fr) 280px;
+  }
+}
 @media (max-width: 980px) {
   .workspace.diff-workspace {
     grid-template-columns: 200px minmax(0, 1fr) 280px;
   }
 }
 
-/* conversation panel (#9 slice 3a) */
-.workspace.with-conversation {
-  grid-template-columns: 1fr var(--convo-w, 340px) 360px;
-}
-.workspace.with-sidebar.with-conversation {
-  grid-template-columns: 240px 1fr var(--convo-w, 340px) 360px;
-}
-@media (max-width: 1500px) {
-  .workspace.with-conversation {
-    grid-template-columns: 1fr var(--convo-w, 340px) 300px;
-  }
-  .workspace.with-sidebar.with-conversation {
-    grid-template-columns: 220px 1fr var(--convo-w, 340px) 300px;
-  }
-}
 .convo {
   position: relative;
   border-left: 1px solid var(--border);
@@ -1504,32 +1498,6 @@ ol.plain {
 .convo.dragging {
   outline: 2px dashed var(--accent);
   outline-offset: -4px;
-}
-.convo-rail {
-  align-items: center;
-  padding: 8px 0;
-  gap: 10px;
-}
-.rail-label {
-  writing-mode: vertical-rl;
-  font-size: 12px;
-  color: var(--muted);
-}
-.rail-count {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-radius: 999px;
-  font-size: 11px;
-  padding: 1px 6px;
-}
-.convo-resize {
-  position: absolute;
-  left: -3px;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  cursor: col-resize;
-  z-index: 2;
 }
 .convo-head {
   display: flex;
@@ -2057,43 +2025,6 @@ ol.plain {
   margin: 6px 12px 0;
 }
 
-/* conversation panel beside the Diff comparison (#9 slice 3b).
-   The canvas keeps at least 420px: the panel shrinks first, and below 1240px it is only a rail (see GraphPage). */
-.workspace.diff-workspace.with-conversation {
-  grid-template-columns: 260px minmax(420px, 1fr) min(var(--convo-w, 340px), max(300px, calc(100vw - 1020px))) 340px;
-}
-@media (max-width: 1500px) {
-  .workspace.diff-workspace.with-conversation {
-    grid-template-columns: 220px minmax(420px, 1fr) min(var(--convo-w, 340px), max(300px, calc(100vw - 920px))) 280px;
-  }
-}
-@media (max-width: 1239px) {
-  .workspace.diff-workspace.with-conversation {
-    grid-template-columns: 220px minmax(0, 1fr) 44px 280px;
-  }
-}
-@media (max-width: 980px) {
-  .workspace.diff-workspace.with-conversation {
-    grid-template-columns: 200px minmax(0, 1fr) 44px 280px;
-  }
-}
-@media (max-width: 880px) {
-  .workspace.diff-workspace.with-conversation {
-    grid-template-columns: 180px minmax(0, 1fr) 44px 240px;
-  }
-}
-
-/* narrow Diff: the expanded conversation is a drawer over the inspector column, never over the canvas centre */
-.convo.convo-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(360px, 100vw);
-  z-index: 40;
-  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
-}
-
 /* Ask turns: verified quotes, labelled scopes (#9 §5.2). Colour is never the only signal; every scope has a text label. */
 .answer {
   display: flex;
@@ -2156,4 +2087,427 @@ ol.plain {
 }
 .origin-ai {
   border-color: var(--t-hypothesis);
+}
+
+/* shell (#61): top bar, rail, Navigator drawer, Context panel, Map HUD, bottom bar */
+.shell-topbar {
+  gap: 12px;
+  padding: 6px 16px;
+  min-height: 48px;
+  flex-wrap: nowrap;
+}
+.shell-topbar .search {
+  min-width: 0;
+}
+.intent-switch,
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+.intent-btn,
+.view-btn {
+  padding: 5px 12px;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.intent-btn + .intent-btn,
+.view-btn + .view-btn {
+  border-left: 1px solid var(--border);
+}
+.intent-btn:hover,
+.view-btn:hover {
+  background: var(--surface-2);
+}
+.intent-btn.active,
+.view-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.session-chip {
+  flex: none;
+  max-width: 200px;
+}
+.session-chip .session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-workspace {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+.shell-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.shell-main > .workspace {
+  flex: 1;
+}
+.shell-main > .clist {
+  height: auto;
+  flex: 1;
+}
+.map-page {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.map-page > .canvas {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.shell-rail {
+  width: 48px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.rail-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-size: 16px;
+  cursor: pointer;
+}
+.rail-btn:hover,
+.rail-btn.active {
+  background: var(--surface-2);
+}
+.rail-count-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.shell-drawer {
+  width: 240px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.shell-drawer-head,
+.shell-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 6px 14px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--border);
+}
+.shell-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.shell-drawer-body .left-sidebar {
+  border-right: 0;
+  overflow: visible;
+}
+.shell-drawer.overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 48px;
+  z-index: 40;
+  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.18);
+}
+.shell-drawer.mobile,
+.shell-panel.mobile {
+  position: absolute;
+  inset: 0 0 56px 0;
+  left: 0;
+  width: auto;
+  z-index: 40;
+  box-shadow: none;
+}
+
+.shell-panel {
+  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.shell-panel[hidden],
+.shell-panel-pane[hidden] {
+  display: none;
+}
+.shell-panel.overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: min(400px, 100%);
+  z-index: 40;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+}
+.shell-panel-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.shell-panel .convo {
+  border-left: 0;
+  flex: 1;
+}
+.shell-panel-resize {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 3;
+}
+.shell-panel-resize:hover,
+.shell-panel-resize:focus-visible {
+  background: var(--accent);
+  opacity: 0.35;
+}
+
+.shell-bottombar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 8px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.shell-workspace[data-mode="mobile"] .shell-main {
+  padding-bottom: 56px;
+}
+
+/* Map HUD: one row, never wraps, transparent between its two groups */
+.map-canvas {
+  position: relative;
+}
+.map-hud {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  height: 40px;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.hud-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  pointer-events: auto;
+}
+.hud-context {
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.hud-actions {
+  flex: none;
+  padding: 0 6px;
+}
+.hud-scope {
+  max-width: 220px;
+}
+.hud-status,
+.hud-crumb {
+  white-space: nowrap;
+}
+.hud-breadcrumbs {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-filtered {
+  font-weight: 500;
+  color: var(--accent);
+}
+.hud-depth {
+  gap: 4px;
+}
+.hud-camera {
+  flex: none;
+}
+.hud-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  gap: 8px;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.map-canvas .canvas-notices {
+  top: 56px;
+}
+
+/* Menus */
+.menu-root {
+  position: relative;
+  display: inline-flex;
+}
+.menu-root > button {
+  position: relative;
+}
+.menu-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.menu-list {
+  position: absolute;
+  z-index: 60;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.menu-list.right {
+  right: 0;
+}
+.menu-list.left {
+  left: 0;
+}
+.menu-list.down {
+  top: calc(100% + 4px);
+}
+.menu-list.up {
+  bottom: calc(100% + 4px);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface-2);
+}
+.menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+.menu-text {
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.menu-depth {
+  cursor: default;
+}
+
+@media (max-width: 767px) {
+  .shell-topbar {
+    gap: 8px;
+    padding: 6px 10px;
+  }
+  .shell-topbar .search {
+    flex: 1 1 0;
+  }
+  .session-chip {
+    display: none;
+  }
+  .shell-topbar .topbar-right {
+    margin-left: 0;
+  }
+  .hud-group {
+    padding: 0 6px;
+  }
+  .hud-scope {
+    max-width: 120px;
+  }
+  .view-btn,
+  .intent-btn {
+    padding: 5px 9px;
+  }
 }
