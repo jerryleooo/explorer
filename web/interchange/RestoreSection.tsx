@@ -19,6 +19,7 @@ export function RestoreSection() {
   const choose = async (f: File | undefined) => {
     setError(null);
     setResult(null);
+    setConfirmed(false);
     if (!f) return setFile(null);
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (!isZip(bytes)) {
@@ -35,12 +36,14 @@ export function RestoreSection() {
     setError(null);
     try {
       setResult(await restoreArchive(file.bytes, key.current.id));
-      await refresh();
+      setConfirmed(false);
     } catch (e) {
       setError(e instanceof InterchangeError ? [e.message, ...e.problem.errors.slice(0, 3).map((d) => `${d.code}: ${d.message}`)].join(" — ") : "The restore failed.");
     } finally {
       setBusy(false);
     }
+    // The restore is done; a failed reload of the map must not read as a failed restore.
+    await refresh().catch(() => undefined);
   };
   return (
     <section className="data-section" aria-labelledby="restore-heading">
