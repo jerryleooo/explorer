@@ -352,7 +352,7 @@ describe("archive validation", () => {
   });
 });
 
-describe("ZIP encoding and hostile archives", () => {
+describe("AC3 — ZIP encoding and hostile archives", () => {
   async function zipped() {
     const { deps } = await setup();
     const { files } = await exportArchiveFiles(deps, { deterministic: true });

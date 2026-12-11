@@ -224,7 +224,7 @@ describe.each(DRIVERS)("[%s] restore: AC1 lossless round trip into a separate em
 
 // ---------------------------------------------------------------- target rules
 
-describe("restore: the target", () => {
+describe("AC1 — restore: the target", () => {
   it("needs the confirmation and an idempotency key, and writes nothing without them", async () => {
     const source = await sourceWorkspace();
     const { files } = await exportOf(source.db);
@@ -300,7 +300,7 @@ describe("restore: the target", () => {
 
 // ---------------------------------------------------------------- hostile archives
 
-describe("restore: hostile archives write nothing", () => {
+describe("AC3 — restore: hostile archives write nothing", () => {
   it("rejects a forged proposal link with its diagnostic and no job row", async () => {
     const source = await lifecycleWorkspace();
     const { files } = await exportOf(source.db);
@@ -344,7 +344,7 @@ describe("restore: hostile archives write nothing", () => {
 
 // ---------------------------------------------------------------- idempotency
 
-describe("restore: idempotency (spec §6.7)", () => {
+describe("AC1 — restore: idempotency (spec §6.7)", () => {
   it("replays the finished job for the same key and archive, and refuses the key for a different archive", async () => {
     const source = await sourceWorkspace();
     const { files } = await exportOf(source.db);
@@ -383,7 +383,7 @@ describe("restore: idempotency (spec §6.7)", () => {
 
 // ---------------------------------------------------------------- failures leave no trace
 
-describe("restore: a failure before publication leaves the target untouched and the key reusable", () => {
+describe("AC3 — restore: a failure before publication leaves the target untouched and the key reusable", () => {
   it("cleans staged rows after an injected staging failure, then a retry with the same key restores", async () => {
     const source = await sourceWorkspace();
     const { files, manifest } = await exportOf(source.db);
@@ -446,7 +446,7 @@ describe("restore: a failure before publication leaves the target untouched and 
 
 // ---------------------------------------------------------------- ownership, races, crashes
 
-describe("restore: ownership and cleanup (spec §6.3)", () => {
+describe("AC1 — restore: ownership and cleanup (spec §6.3)", () => {
   it("cleanup first: a cleaner that takes the job before publication wins, and the owner's publish fails its guard", async () => {
     const source = await sourceWorkspace();
     const { files } = await exportOf(source.db);
@@ -549,7 +549,7 @@ describe("restore: ownership and cleanup (spec §6.3)", () => {
 
 // ---------------------------------------------------------------- the schema stays covered
 
-describe("restore: table coverage", () => {
+describe("AC1 — restore: table coverage", () => {
   const db = new NodeSqliteDatabase();
   const all = (sql: string) => db.db.prepare(sql).all() as Array<Record<string, any>>;
 
@@ -582,7 +582,7 @@ describe("restore: table coverage", () => {
 
 // ---------------------------------------------------------------- across schema levels
 
-describe("restore: an archive from an older schema", () => {
+describe("AC1 — restore: an archive from an older schema", () => {
   /** A database migrated only up to `last` (e.g. 0007: before the conversation and index migrations). */
   const migratedThrough = (last: string) => {
     const raw = new DatabaseSync(":memory:");

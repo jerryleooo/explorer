@@ -17,7 +17,7 @@ const drivers: Array<[string, () => SqlDatabase]> = [
   ["d1 shim", () => new D1SqlDatabase(new D1Shim() as unknown as D1Database)],
 ];
 
-describe.each(drivers)("snapshot export (%s)", (_name, create) => {
+describe.each(drivers)("AC2 — snapshot export (%s)", (_name, create) => {
   const setup = async () => {
     const db = create();
     const repo = new SqlGraphRepository(db);

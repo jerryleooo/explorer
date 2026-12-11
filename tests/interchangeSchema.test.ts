@@ -15,7 +15,7 @@ import { NodeSqliteDatabase } from "./nodeSqlite";
 const root = join(import.meta.dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
-describe("EGF schemas", () => {
+describe("AC4 — EGF schemas", () => {
   it("published JSON Schemas match the zod source (regenerate with `pnpm schemas:generate`)", () => {
     const generated = generateJsonSchemas();
     expect(Object.keys(generated).length).toBeGreaterThanOrEqual(4);
@@ -83,7 +83,7 @@ describe("EGF schemas", () => {
   });
 });
 
-describe("version negotiation (spec §4.5)", () => {
+describe("AC4 — version negotiation (spec §4.5)", () => {
   const base = JSON.parse(read("docs/egf/examples/patch-example.egf.json")) as Record<string, unknown>;
   const reseal = async (mutate: (doc: Record<string, unknown>) => void) => {
     const doc = structuredClone(base);
@@ -139,7 +139,7 @@ describe("version negotiation (spec §4.5)", () => {
   });
 });
 
-describe("legacy GraphExport v1 (spec §4.7)", () => {
+describe("AC4 — legacy GraphExport v1 (spec §4.7)", () => {
   it("maps a real exportAll() to a revision-less snapshot with a loss report", async () => {
     const repo = new SqlGraphRepository(new NodeSqliteDatabase());
     const seed = await seedGraphF(repo);

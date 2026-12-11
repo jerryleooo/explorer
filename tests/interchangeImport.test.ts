@@ -33,7 +33,7 @@ async function seal(body: Record<string, unknown>): Promise<string> {
 
 const envelope = { format: "explorer-graph", formatVersion: "1.0", features: [] as string[], requires: [] as string[], generator: { name: "test", version: "1", schemaLevel: "0007" }, profile: "knowledge" };
 
-describe("reviewed import of a foreign Snapshot (#16 §7)", () => {
+describe("AC2 — reviewed import of a foreign Snapshot (#16 §7)", () => {
   it("creates one draft proposal, writes no accepted row, and a second import is ALREADY_PENDING then no_change", async () => {
     const source = harness();
     await seedGraphF(source.repo);
@@ -123,7 +123,7 @@ async function edited(text: string, change: (doc: any) => void): Promise<string>
   return seal(doc);
 }
 
-describe("reviewed import of a Snapshot from the same lineage (three-way)", () => {
+describe("AC2 — reviewed import of a Snapshot from the same lineage (three-way)", () => {
   it("imports only what the author changed since the exported revision, expects the value they saw, and marks a stale field conflict", async () => {
     const h = harness();
     const seed = await seedGraphA(h.repo);
@@ -164,7 +164,7 @@ describe("reviewed import of a Snapshot from the same lineage (three-way)", () =
   });
 });
 
-describe("reviewed import of a Patch", () => {
+describe("AC2 — reviewed import of a Patch", () => {
   async function patchFor(h: ReturnType<typeof harness>, build: (ctx: { namespace: string; seq: number; revisionId: string; seed: Awaited<ReturnType<typeof seedGraphA>> }) => any[]): Promise<string> {
     const seed = await seedGraphA(h.repo);
     const l = await lineage(h);
@@ -258,7 +258,7 @@ describe("reviewed import of a Patch", () => {
   });
 });
 
-describe("import hardening", () => {
+describe("AC2 — import hardening", () => {
   it("rejects an unverifiable or oversized document before touching storage", async () => {
     const h = harness();
     await seedGraphA(h.repo);
@@ -286,7 +286,7 @@ describe("import hardening", () => {
   });
 });
 
-describe("reviewed import of an archive's head and of a legacy v1 export (#16 §4.7, §7.4)", () => {
+describe("AC2 — reviewed import of an archive's head and of a legacy v1 export (#16 §4.7, §7.4)", () => {
   const zipImport = (h: ReturnType<typeof harness>, bytes: Uint8Array, query = "", key?: string, path = "/interchange/imports") =>
     h.call(`${path}${query}`, { method: "POST", headers: { "content-type": "application/zip", ...(key ? { "Idempotency-Key": key } : {}) }, body: bytes }).then(h.json);
   const archiveOf = async (h: ReturnType<typeof harness>) => new Uint8Array(await (await h.call("/interchange/archive?acknowledgeSensitive=1&deterministic=1")).arrayBuffer());
@@ -402,5 +402,45 @@ describe("reviewed import of an archive's head and of a legacy v1 export (#16 §
     expect(none.body.previewNote).toMatch(/no revision history/);
     expect(fresh.count("graph_revisions")).toBe(0);
     expect(fresh.count("workspaces")).toBe(0);
+  });
+});
+
+describe("AC2 — import, then a partial decision (spec §12.3 P2)", () => {
+  it("writes no accepted row until a decision, then commits exactly one revision holding only the accepted op", async () => {
+    const h = harness();
+    await seedGraphF(h.repo);
+    const legacy = JSON.parse(await (await h.call("/export")).text());
+    const titles = legacy.nodes.slice(0, 2).map((n: any) => n.title);
+    legacy.nodes[0].title = `${titles[0]} (edited by the file)`;
+    legacy.nodes[1].title = `${titles[1]} (edited by the file)`;
+
+    const head = async () => (await (await h.call("/revisions/head")).json()) as any;
+    // `head` is derived (it follows the new revision); what must not move is the person's own position.
+    const cursor = async () => { const c = (await (await h.call("/cursors/last_seen")).json()) as any; return JSON.stringify({ name: c.name, revisionSeq: c.revisionSeq, updatedAt: c.updatedAt }); };
+    const before = { head: (await head()).seq, accepted: h.accepted(), cursor: await cursor(), graph: JSON.stringify(await (await h.call("/graph")).json()) };
+
+    const imported = await h.importText(JSON.stringify(legacy), "", "p2-key");
+    expect(imported.status).toBe(201);
+    // Importing wrote a draft proposal and a job, and nothing accepted.
+    expect([(await head()).seq, h.accepted(), await cursor(), JSON.stringify(await (await h.call("/graph")).json())]).toEqual([before.head, before.accepted, before.cursor, before.graph]);
+
+    const id = imported.body.proposal.id;
+    const ops = ((await (await h.call(`/proposals/${id}`)).json()) as any).operations as Array<{ id: string; op: { kind: string; nodeId?: string } }>;
+    expect(ops).toHaveLength(4);
+    // Accept ONE new claim alone; reject everything else.
+    const accept = ops.find((o) => o.op.kind === "add_node")!;
+    const decided = await h.json(
+      await h.call(`/proposals/${id}/decisions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ accept: [accept.id], reject: ops.filter((o) => o !== accept).map((o) => o.id), idempotencyKey: "p2-decide" }) }),
+    );
+    expect(decided.status).toBe(200);
+
+    // Exactly one new revision, holding only the accepted op's change; the cursor still did not move.
+    expect((await head()).seq).toBe(before.head + 1);
+    const changes = h.shim.sqlite.prepare(`SELECT entity_id FROM graph_revision_changes WHERE revision_id = ?`).all(decided.body.revision.id) as Array<{ entity_id: string }>;
+    expect(changes).toEqual([{ entity_id: accept.op.nodeId }]);
+    const graph = (await (await h.call("/graph")).json()) as any;
+    const edited = graph.nodes.filter((n: any) => String(n.title).endsWith("(edited by the file)"));
+    expect(edited.map((n: any) => n.id)).toEqual([accept.op.nodeId]);
+    expect(await cursor()).toBe(before.cursor);
   });
 });
