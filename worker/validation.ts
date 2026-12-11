@@ -2,6 +2,7 @@ import { UnprocessableError, ValidationError, type DecideOperationsInput, type E
 import type { SubmitTurnBody } from "../src/conversation/turnService";
 import { TURN_INTENTS, TURN_MODES, type TurnFocus } from "../src/conversation/types";
 import { MAX_SOURCE_CHARS, type ImportRequest } from "../src/import/importSource";
+import type { ProjectionQuery } from "../src/projection/contract";
 import { LAYOUT_MODES, type LayoutBatchInput, type LayoutTarget, type NodeLayoutInput, type PlacementQuery, type SpatialChange } from "../src/domain/spatial";
 import {
   CLAIM_ORIGINS,
@@ -146,6 +147,7 @@ export function parseNodePatch(body: unknown): NodePatch {
     patch.claimAttribution = ca;
   }
   if (o.attributionReason !== undefined) patch.attributionReason = boundedText(o.attributionReason, "attributionReason", MAX_REASON);
+  if (o.expectedUpdatedAt !== undefined) patch.expectedUpdatedAt = str(o.expectedUpdatedAt, "expectedUpdatedAt");
   if (o.expectedAttribution !== undefined) {
     const expected = object(o.expectedAttribution);
     patch.expectedAttribution = {
@@ -238,6 +240,11 @@ export function parseEdgeType(body: unknown): EdgeType {
   return oneOf(EDGE_TYPES, object(body).type, "type");
 }
 
+export function parseEdgeRetype(body: unknown): { type: EdgeType; expectedType?: EdgeType } {
+  const o = object(body);
+  return { type: oneOf(EDGE_TYPES, o.type, "type"), ...(o.expectedType === undefined ? {} : { expectedType: oneOf(EDGE_TYPES, o.expectedType, "expectedType") }) };
+}
+
 export function parseFrontier(body: unknown): FrontierInput {
   const o = object(body);
   const level = (v: unknown, field: string) => (v === null ? null : oneOf(LEVELS, v, field));
@@ -312,12 +319,20 @@ export function parseMergeDecision(body: unknown): {
   };
 }
 
-export function parseMergeInto(body: unknown): { intoId: string; confirm?: MergeConflictConfirmation } {
+export function parseMergeInto(body: unknown): { intoId: string; confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } {
   const o = object(body);
-  return {
-    intoId: str(o.intoId, "intoId"),
-    ...(o.confirm !== undefined && o.confirm !== null ? { confirm: parseConfirmation(o.confirm, "confirm", false) } : {}),
-  };
+  const opt = (key: string) => (o[key] === undefined ? undefined : str(o[key], key));
+  const out: { intoId: string; confirm?: MergeConflictConfirmation; updatedAt?: string; relations?: string; intoUpdatedAt?: string; intoRelations?: string } = { intoId: str(o.intoId, "intoId") };
+  if (o.confirm !== undefined && o.confirm !== null) out.confirm = parseConfirmation(o.confirm, "confirm", false);
+  const updatedAt = opt("expectedUpdatedAt");
+  const relations = opt("expectedRelations");
+  const intoUpdatedAt = opt("intoExpectedUpdatedAt");
+  const intoRelations = opt("intoExpectedRelations");
+  if (updatedAt !== undefined) out.updatedAt = updatedAt;
+  if (relations !== undefined) out.relations = relations;
+  if (intoUpdatedAt !== undefined) out.intoUpdatedAt = intoUpdatedAt;
+  if (intoRelations !== undefined) out.intoRelations = intoRelations;
+  return out;
 }
 
 export function parseAcceptProposal(body: unknown): string[] | undefined {
@@ -757,4 +772,65 @@ export function parsePlacementQuery(query: { viewId?: string; proposalId?: strin
     ...(query.cursor ? { cursor: query.cursor } : {}),
     ...(query.limit !== undefined ? { limit: parseNonNegativeInt(query.limit, "limit") } : {}),
   };
+}
+
+const PROJECTION_SCOPES = ["overview", "neighborhood", "detail", "changes"] as const;
+const PROJECTION_MODES = ["before", "diff", "after"] as const;
+const PROJECTION_PARTS = ["proposed", "pending", "committed"] as const;
+const DETAIL_SECTIONS = ["body", "edges", "evidence"] as const;
+const DIFF_KINDS = ["added", "changed", "removed", "merged"] as const;
+const CHANGE_ENTITY_TYPES = ["node", "edge", "frontier", "anchor"] as const;
+
+function optionalOneOf<T extends string>(raw: string | undefined, allowed: readonly T[], field: string): T | undefined {
+  if (raw === undefined) return undefined;
+  if (!(allowed as readonly string[]).includes(raw)) throw new ValidationError(`${field} must be one of ${allowed.join(", ")}`);
+  return raw as T;
+}
+
+function listOf<T extends string>(raw: string | undefined, allowed: readonly T[], field: string): T[] | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  return raw.split(",").map((part) => optionalOneOf(part.trim(), allowed, field)!);
+}
+
+function intQuery(raw: string | undefined, field: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) throw new ValidationError(`${field} must be a non-negative integer`);
+  return Number.parseInt(raw, 10);
+}
+
+/** Query of `GET /api/workspaces/:workspaceId/projection` (#8 spec §8.4). Unknown parameters are ignored. */
+export function parseProjectionQuery(workspaceId: string, query: Record<string, string | undefined>): ProjectionQuery {
+  const scope = optionalOneOf(query.scope, PROJECTION_SCOPES, "scope");
+  if (!scope) throw new ValidationError(`scope is required (${PROJECTION_SCOPES.join(", ")})`);
+  const revisionRaw = query.revision;
+  const revision = revisionRaw === undefined || revisionRaw === "head" ? (revisionRaw as "head" | undefined) : intQuery(revisionRaw, "revision");
+  const layer = optionalOneOf(query.layer, ["all", "accepted", "pending"] as const, "layer");
+  const focus = query.focus === "" ? undefined : query.focus;
+  if ((scope === "neighborhood" || scope === "detail") && focus === undefined) throw new ValidationError(`focus is required for the ${scope} scope`);
+  const limit = intQuery(query.limit, "limit");
+  if (limit !== undefined && limit < 1) throw new ValidationError("limit must be at least 1");
+  const depth = intQuery(query.depth, "depth");
+  if (depth !== undefined && (depth < 1 || depth > 2)) throw new ValidationError("depth must be 1 or 2");
+  return {
+    workspaceId,
+    ...(revision === undefined ? {} : { revision }),
+    ...(query.compare ? { compare: query.compare } : {}),
+    ...(query.from === undefined ? {} : { from: intQuery(query.from, "from") }),
+    ...(query.to === undefined ? {} : { to: intQuery(query.to, "to") }),
+    ...(layer ? { layer } : {}),
+    ...(query.part ? { part: optionalOneOf(query.part, PROJECTION_PARTS, "part") } : {}),
+    ...(query.segment === undefined ? {} : { segment: intQuery(query.segment, "segment") }),
+    ...(query.mode ? { mode: optionalOneOf(query.mode, PROJECTION_MODES, "mode") } : {}),
+    scope,
+    ...(focus ? { focus } : {}),
+    ...(depth === undefined ? {} : { depth }),
+    ...(query.group === undefined ? {} : { group: query.group }),
+    ...(query.domain === undefined ? {} : { domain: query.domain }),
+    ...(query.nodeTypes ? { nodeTypes: listOf(query.nodeTypes, NODE_TYPES, "nodeTypes") } : {}),
+    ...(query.changeKinds ? { changeKinds: listOf(query.changeKinds, DIFF_KINDS, "changeKinds") } : {}),
+    ...(query.changeEntityTypes ? { changeEntityTypes: listOf(query.changeEntityTypes, CHANGE_ENTITY_TYPES, "changeEntityTypes") } : {}),
+    ...(query.section ? { section: optionalOneOf(query.section, DETAIL_SECTIONS, "section") } : {}),
+    ...(limit === undefined ? {} : { limit }),
+    ...(query.cursor ? { cursor: query.cursor } : {}),
+  } as ProjectionQuery;
 }

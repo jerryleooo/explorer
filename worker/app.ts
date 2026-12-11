@@ -24,6 +24,7 @@ import { importSource } from "../src/import/importSource";
 import { RetrievalError } from "../src/retrieval/errors";
 import { GraphQueryService } from "../src/retrieval/service";
 import type { QueryContext } from "../src/retrieval/types";
+import { ProjectionService } from "../src/projection";
 import { D1SqlDatabase } from "../src/storage/d1";
 import { isSchemaMigrationError } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
@@ -40,7 +41,7 @@ import {
   parseDiffFrom,
   parseDiffPart,
   parseDiffTo,
-  parseEdgeType,
+  parseEdgeRetype,
   parseEditOperation,
   parseExplore,
   parseFrontier,
@@ -55,6 +56,7 @@ import {
   parseNodePatch,
   parseSourcePatch,
   parsePlacementQuery,
+  parseProjectionQuery,
   parseNonNegativeInt,
   parsePatchProposal,
   parseRefresh,
@@ -229,7 +231,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 app.get("/capabilities", (c) => {
   const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
   const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
-  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true });
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, workspaceId: c.var.access.workspaceId });
 });
 
 app.get("/interchange/capabilities", (c) =>
@@ -404,6 +406,13 @@ app.get("/comparisons/view", async (c) => {
     segment: segmentRaw === undefined ? undefined : parseNonNegativeInt(segmentRaw, "segment"),
   }));
 });
+/** The renderer-neutral read model both the map and the Compact List use (#8 §8.4). A foreign workspace is simply not found. */
+app.get("/workspaces/:workspaceId/projection", async (c) => {
+  const { workspaceId } = c.var.access;
+  if (c.req.param("workspaceId") !== workspaceId) throw new NotFoundError("workspace not found");
+  const query = parseProjectionQuery(workspaceId, c.req.query());
+  return c.json(await new ProjectionService(c.var.repo, workspaceId).read(query));
+});
 app.get("/cursors/last_seen", async (c) => c.json(await c.var.repo.getCursor("last_seen")));
 app.post("/cursors/last_seen/ack", async (c) => {
   const { revisionSeq } = parseAckCursor(await c.req.json());
@@ -442,12 +451,12 @@ app.get("/layout", async (c) => c.json(await c.var.repo.getPlacements(parsePlace
 app.patch("/layout", async (c) => c.json(await c.var.repo.applyLayout(parseLayoutBatch(await c.req.json()))));
 app.patch("/nodes/:id/layout", async (c) => c.json(await c.var.repo.setNodeLayout(c.req.param("id"), parseNodeLayout(await c.req.json()))));
 app.delete("/nodes/:id", async (c) => {
-  await c.var.repo.deleteNode(c.req.param("id"));
+  await c.var.repo.deleteNode(c.req.param("id"), { updatedAt: c.req.query("expectedUpdatedAt"), relations: c.req.query("expectedRelations") });
   return c.body(null, 204);
 });
 app.post("/nodes/:id/merge", async (c) => {
-  const { intoId, confirm } = parseMergeInto(await c.req.json());
-  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, { confirm }));
+  const { intoId, confirm, ...expect } = parseMergeInto(await c.req.json());
+  return c.json(await c.var.repo.mergeNodes(c.req.param("id"), intoId, { confirm, ...expect }));
 });
 app.get("/nodes/:id/kept-separate", async (c) => c.json(await c.var.repo.listKeptSeparate(c.req.param("id"))));
 app.post("/nodes/:id/explore", async (c) => {
@@ -462,7 +471,10 @@ app.put("/nodes/:id/frontier", async (c) => c.json(await c.var.repo.setFrontier(
 app.delete("/nodes/:id/frontier", async (c) => c.json(await c.var.repo.clearFrontier(c.req.param("id"))));
 
 app.post("/edges", async (c) => c.json(await c.var.repo.createEdge(parseNewEdge(await c.req.json())), 201));
-app.patch("/edges/:id", async (c) => c.json(await c.var.repo.updateEdge(c.req.param("id"), parseEdgeType(await c.req.json()))));
+app.patch("/edges/:id", async (c) => {
+  const { type, expectedType } = parseEdgeRetype(await c.req.json());
+  return c.json(await c.var.repo.updateEdge(c.req.param("id"), type, { type: expectedType }));
+});
 app.delete("/edges/:id", async (c) => {
   await c.var.repo.deleteEdge(c.req.param("id"));
   return c.body(null, 204);
