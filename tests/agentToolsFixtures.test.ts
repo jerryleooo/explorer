@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildRunToolBinding, releaseSlot, type BindingTransport } from "../src/agentTools/binding";
+import { isReadTool } from "../src/agentTools/catalog";
 import { TOOL_ERROR_CODES, TOOL_ERROR_STATUS, type ToolErrorCode } from "../src/agentTools/errors";
 import { revisionMatches } from "../src/agentTools/revision";
 import { createApp } from "../worker/app";
@@ -298,7 +299,7 @@ describe("§10.5 binding, bind, verify, read and validate fixtures", () => {
         expect(entry.tool_source).toBe(transport === "mcp_streamable_http" ? `${ORIGIN}/mcp` : `${ORIGIN}/api/v1/tools`);
         expect(entry.binding_proof.mode).toBe(name === "binding.prebound.json" ? "prebound_run_id" : "explicit_bind_proof");
         entries[transport] = entry;
-        slots[transport] = releaseSlot(ORIGIN, transport, minted.grant.tools);
+        slots[transport] = releaseSlot(ORIGIN, transport, minted.grant.tools.filter(isReadTool));
       }
       revisionIds.add(minted.grant.revision.revisionId);
       expectFixture(name, { schema_version: "agentaab.run-tool-binding.v1", entries, release_slots: slots });

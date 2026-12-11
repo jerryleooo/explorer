@@ -1,4 +1,4 @@
-import { AUDIENCE, resolveToolName, type ToolName } from "./catalog";
+import { AUDIENCE, CAPTURE_AUDIENCE, resolveToolName, type ToolName } from "./catalog";
 import { ToolError } from "./errors";
 import type { GrantStore } from "./grantStore";
 import type { ToolGrant, VerifiedCaller, WorkspaceAuthorizer } from "./types";
@@ -74,6 +74,8 @@ function decodeSafe(s: string): string {
 
 /** §4.5. `local` ↔ its owner's user assertion; `agentaab` ↔ an allowed dispatcher service caller. */
 export function checkMatrix(grant: ToolGrant, caller: VerifiedCaller, rt: ToolsRuntime): void {
+  // #42: a capture grant belongs to the capture class only; no read or grant route accepts it (K4).
+  if (grant.runIssuer === "capture") throw new ToolError("GRANT_PRINCIPAL_MISMATCH");
   if (grant.runIssuer === "local") {
     if (caller.kind !== "user" || caller.principalId !== grant.principalId) throw new ToolError("GRANT_PRINCIPAL_MISMATCH");
     return;
@@ -106,7 +108,7 @@ export async function authenticateGrant(
 export function assertUsable(grant: ToolGrant, now: Date): void {
   if (grant.revokedAt) throw new ToolError("GRANT_REVOKED");
   if (grant.expiresAt <= now.toISOString()) throw new ToolError("GRANT_EXPIRED");
-  if (grant.audience !== AUDIENCE) throw new ToolError("TOKEN_INVALID");
+  if (grant.audience !== (grant.runIssuer === "capture" ? CAPTURE_AUDIENCE : AUDIENCE)) throw new ToolError("TOKEN_INVALID");
 }
 
 export function assertRunBinding(grant: ToolGrant, facts: RequestFacts, kind: RouteKind): void {
