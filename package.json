@@ -6,6 +6,7 @@
     "dev": "vite dev",
     "demo": "node scripts/demo.mjs",
     "build": "vite build",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "e2e:app": "playwright test -c playwright.app.config.ts",
