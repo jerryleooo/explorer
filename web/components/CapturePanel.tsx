@@ -111,7 +111,7 @@ export function CapturePanel() {
         A capture is an exploration memory prepared by an agent you used. Uploading it only creates a draft in your review list; nothing reaches
         your map until you accept it there.
       </p>
-      {agentApi && <AgentConnect />}
+      <AgentConnect enabled={agentApi} />
 
       {pending && (
         <div role="alert" className="stack">

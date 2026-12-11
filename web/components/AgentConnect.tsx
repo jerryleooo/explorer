@@ -14,7 +14,7 @@ const TTL_OPTIONS = [
  * "From an agent" (#42 §8.1): the person types the code the agent showed, sees what is being asked, and approves a narrow,
  * short-lived, upload-only connection. Nothing here reads the map, and approving never moves anything into it.
  */
-export function AgentConnect() {
+export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const { setNotice } = useStore();
   const [code, setCode] = useState("");
   const [request, setRequest] = useState<DeviceRequestView | null>(null);
@@ -75,9 +75,12 @@ export function AgentConnect() {
     });
 
   const active = grants.filter((g) => g.state === "active");
+  if (!enabled && active.length === 0) return null;
 
   return (
     <div className="agent-connect stack" data-testid="agent-connect">
+      {enabled ? (
+        <>
       <h3>Connect an agent</h3>
       <p className="muted small">
         Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it.
@@ -133,6 +136,10 @@ export function AgentConnect() {
             </button>
           </div>
         </div>
+      )}
+        </>
+      ) : (
+        grants.some((g) => g.state === "active") && <p className="muted small">Agent capture is switched off on this server. Connections made earlier can still be revoked here.</p>
       )}
       {error && <p role="alert" className="small">{error}</p>}
       {active.length > 0 && (
