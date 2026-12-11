@@ -250,11 +250,13 @@
             "capture": []
           }
         ],
+        "description": "The upload key is clientCaptureId in the body or the Idempotency-Key header (required for Markdown without one). If both are sent they must be identical, else 422 SCHEMA_INVALID. An identical replay returns 200 and costs nothing.",
         "parameters": [
           {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
+            "description": "Must equal clientCaptureId when both are sent.",
             "schema": {
               "type": "string"
             }
@@ -444,6 +446,16 @@
               }
             }
           },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Error",
             "content": {
@@ -455,6 +467,16 @@
             }
           },
           "429": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "Error",
             "content": {
               "application/json": {
@@ -477,9 +499,44 @@
         ],
         "responses": {
           "200": {
-            "description": "Revoked"
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revoked"
+                  ],
+                  "properties": {
+                    "revoked": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "Error",
             "content": {
               "application/json": {

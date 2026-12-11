@@ -116,7 +116,8 @@ export function openApi(): Record<string, unknown> {
         post: {
           operationId: "uploadCapture",
           security: bearer,
-          parameters: [{ name: "Idempotency-Key", in: "header", required: false, schema: { type: "string" } }],
+          description: "The upload key is clientCaptureId in the body or the Idempotency-Key header (required for Markdown without one). If both are sent they must be identical, else 422 SCHEMA_INVALID. An identical replay returns 200 and costs nothing.",
+          parameters: [{ name: "Idempotency-Key", in: "header", required: false, description: "Must equal clientCaptureId when both are sent.", schema: { type: "string" } }],
           requestBody: { required: true, content: { "application/json": { schema: { $ref: "memory.schema.json" } }, "text/markdown": { schema: { type: "string" } } } },
           responses: {
             "202": { description: "Received (not in the map)", content: { "application/json": { schema: { $ref: "#/components/schemas/Receipt" } } } },
@@ -130,10 +131,10 @@ export function openApi(): Record<string, unknown> {
           operationId: "captureStatus",
           security: bearer,
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "Status of an upload of this grant; inMap is always false", content: { "application/json": { schema: { type: "object", required: ["captureId", "receipts", "status", "inMap"], properties: { captureId: { type: "string" }, receipts: { type: "array", items: { type: "object" } }, status: { enum: ["received", "processing", "ready", "no_change", "failed", "discarded"] }, statusDetail: { type: ["string", "null"] }, inMap: { const: false } } } } } }, ...errs("401", "404", "429") },
+          responses: { "200": { description: "Status of an upload of this grant; inMap is always false", content: { "application/json": { schema: { type: "object", required: ["captureId", "receipts", "status", "inMap"], properties: { captureId: { type: "string" }, receipts: { type: "array", items: { type: "object" } }, status: { enum: ["received", "processing", "ready", "no_change", "failed", "discarded"] }, statusDetail: { type: ["string", "null"] }, inMap: { const: false } } } } } }, ...errs("401", "403", "404", "429", "503") },
         },
       },
-      "/capture-api/v1/grant": { delete: { operationId: "endGrant", security: bearer, responses: { "200": { description: "Revoked" }, ...errs("401") } } },
+      "/capture-api/v1/grant": { delete: { operationId: "endGrant", security: bearer, responses: { "200": { description: "Revoked", content: { "application/json": { schema: { type: "object", required: ["revoked"], properties: { revoked: { const: true } } } } } }, ...errs("401", "403", "503") } } },
     },
     components: {
       securitySchemes: { capture: { type: "http", scheme: "bearer", description: "An egt_ grant a person approved through the device flow. Header only." } },

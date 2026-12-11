@@ -48,6 +48,8 @@ Show the person the **exact payload** (or the exact batch) you are about to send
 
 ## 4. Connect (device flow)
 
+Agent capture is only available where the person's Explorer has it switched on. If `<ORIGIN>/capture-api/v1/device` answers `503 CAPTURE_DISABLED`, `404`, a login or redirect page instead of JSON, or cannot be reached at all, **drop to rung 2** (prepare-only: show the memory and tell the person to use Capture → *Upload a capture file*). Do not retry in a loop and do not look for another way in.
+
 1. `POST <ORIGIN>/capture-api/v1/device` with `{"client":{"name":"<your name>","kind":"other","version":"<optional>"}}` → `{deviceCode, userCode, verificationUri, expiresIn, interval}`.
 2. Tell the person: *open `verificationUri` → Capture → Connect an agent, and enter `<userCode>`.* Show the code. **Wait.** Do not try to approve it yourself; you cannot.
 3. Poll `POST <ORIGIN>/capture-api/v1/token` with `{"deviceCode":"…"}` no faster than `interval` seconds. `authorization_pending` → keep waiting; `slow_down` → wait longer; `access_denied` or `expired_token` → stop and tell the person; `already_issued` → start over.
@@ -58,6 +60,7 @@ Show the person the **exact payload** (or the exact batch) you are about to send
 `POST <ORIGIN>/capture-api/v1/captures` with `Content-Type: application/json` (or `text/markdown`) and the bearer. Upload one at a time.
 
 - Success `202 {receiptId, captureId, status:"received", inMap:false, duplicate, reviewUrl}`. `inMap` is always `false` for you. Tell the person it was **received** and where to review it (`reviewUrl` is opened by them, signed in).
+- The upload key is `clientCaptureId` in the body, or the `Idempotency-Key` header (required for Markdown without one). If you send both, they must be identical, otherwise `422 SCHEMA_INVALID`.
 - Retry with the **same** `clientCaptureId` (or `Idempotency-Key`) if you did not get an answer: an identical body returns the stored receipt (`200`, `replayed:true`) and costs nothing; the same id with a different body is `409 IDEMPOTENCY_KEY_REUSED`. Content already received under another id returns `duplicate:true` on the existing capture. Back off exponentially, at most 3 tries, only for `retryable: true` errors.
 - `GET <ORIGIN>/capture-api/v1/captures/<captureId>` shows `received | processing | ready | no_change | failed | discarded` for your own uploads. It never says whether the person accepted anything.
 - `DELETE <ORIGIN>/capture-api/v1/grant` ends your access when you are done.
