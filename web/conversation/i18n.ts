@@ -16,8 +16,17 @@ export function initialLang(): Lang {
   return typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
+/** Every mounted `useLang` follows a change, so the overflow menu's Language item and the Capture panel never disagree. */
+const langListeners = new Set<(lang: Lang) => void>();
+
 export function useLang(): [Lang, (lang: Lang) => void] {
   const [lang, setLang] = useState<Lang>(initialLang);
+  useEffect(() => {
+    langListeners.add(setLang);
+    return () => {
+      langListeners.delete(setLang);
+    };
+  }, []);
   useEffect(() => {
     try {
       localStorage.setItem(KEY, lang);
@@ -25,7 +34,9 @@ export function useLang(): [Lang, (lang: Lang) => void] {
       /* ignore */
     }
   }, [lang]);
-  const set = useCallback((next: Lang) => setLang(next), []);
+  const set = useCallback((next: Lang) => {
+    for (const listener of langListeners) listener(next);
+  }, []);
   return [lang, set];
 }
 

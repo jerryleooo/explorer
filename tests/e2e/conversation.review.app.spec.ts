@@ -41,7 +41,8 @@ async function openMap(page: Page, lang: "en" | "zh" = "en") {
   }, lang);
   // The thread has loaded once the panel's first GET /api/conversation has been answered.
   const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/conversation" && r.request().method() === "GET");
-  await page.goto("/map");
+  // #61: the composer lives in the Capture panel, which is closed until asked for; `?intent=capture` is its deep link.
+  await page.goto("/map?intent=capture");
   await page.getByTestId("conversation-panel").waitFor();
   await loaded;
 }
@@ -281,7 +282,7 @@ test("an older thread read cannot undo a decision made in the review bar", async
     await gate;
     await route.fulfill({ response });
   });
-  await page.goto(`/map?view=diff&compare=input:${id}&layer=all&mode=diff`);
+  await page.goto(`/map?view=diff&compare=input:${id}&layer=all&mode=diff&intent=capture`);
   await expect(reviewBar(page)).toBeVisible();
   await expect.poll(() => held).toBe(true);
   await reviewBar(page).getByRole("button", { name: "Accept all" }).click();
@@ -292,30 +293,28 @@ test("an older thread read cannot undo a decision made in the review bar", async
   await expect(cardWith(page, Qd).getByTestId("commit-marker")).toBeVisible();
 });
 
-test("the Diff canvas keeps a usable width: full panel on a wide window, a rail on a narrow one", async ({ page, browser }) => {
+test("the Diff canvas keeps a usable width at every window size; the conversation is a Capture panel that opens over it and closes again", async ({ page, browser }) => {
   const canvasWidth = async (p: Page) => (await p.locator(".diff-workspace .canvas").first().boundingBox())!.width;
   await openMap(page);
   const id = (await get(page.request, "/conversation")).pendingDrafts.at(-1)?.proposalId as string;
   expect(id, "a pending draft to open").toBeTruthy();
   const url = `/map?view=diff&compare=input:${id}&layer=all&mode=diff`;
-  for (const [width, panel] of [[1440, "full"], [1280, "full"], [1100, "rail"], [900, "rail"], [800, "rail"]] as const) {
+  for (const [width, minCanvas] of [[1440, 400], [1280, 400], [1100, 280], [900, 280], [800, 280]] as const) {
     const ctx = await browser.newContext({ viewport: { width, height: 900 }, baseURL: test.info().project.use.baseURL });
     const p = await ctx.newPage();
     await p.goto(url);
     await expect(p.getByRole("region", { name: "Review" })).toBeVisible();
     await p.waitForTimeout(400);
-    expect(await canvasWidth(p), `canvas at ${width}px`).toBeGreaterThanOrEqual(panel === "full" ? 400 : 280);
-    if (panel === "rail") await expect(p.getByTestId("convo-expand")).toBeVisible();
-    else await expect(p.getByTestId("convo-collapse")).toBeVisible();
-    if (panel === "rail") {
-      // The rail opens the conversation as a drawer: composer usable, canvas not squeezed further, closes again.
-      await p.getByTestId("convo-expand").click();
-      await expect(p.locator("#convo-text")).toBeVisible();
-      expect(await canvasWidth(p), `canvas with the drawer open at ${width}px`).toBeGreaterThanOrEqual(280);
-      if (width === 900) await p.screenshot({ path: `${out}/S2-narrow-900-drawer.png` });
-      await p.getByTestId("convo-collapse").click();
-      await expect(p.getByTestId("convo-expand")).toBeVisible();
-    }
+    expect(await canvasWidth(p), `canvas at ${width}px`).toBeGreaterThanOrEqual(minCanvas);
+    // Closed by default: the conversation takes no width at all.
+    await expect(p.getByTestId("conversation-panel")).toBeHidden();
+    // Capture opens it as a drawer over the inspector column: composer usable, canvas not squeezed, closes again.
+    await p.getByTestId("intent-capture").click();
+    await expect(p.locator("#convo-text")).toBeVisible();
+    expect(await canvasWidth(p), `canvas with the panel open at ${width}px`).toBeGreaterThanOrEqual(minCanvas);
+    if (width === 900) await p.screenshot({ path: `${out}/S2-narrow-900-drawer.png` });
+    await p.keyboard.press("Escape");
+    await expect(p.getByTestId("conversation-panel")).toBeHidden();
     if (width === 900) await p.screenshot({ path: `${out}/S2-narrow-900.png` });
     await ctx.close();
   }
@@ -328,7 +327,7 @@ test("Review from the panel inside a focus-route Diff switches the input and kee
   await sendTurn(page, `Question: ${Qf}`);
   const id = await proposalOf(request, Qf);
   const hyp = (await get(request, "/graph")).nodes.find((n: any) => n.title === H);
-  await page.goto(`/graph/${hyp.id}?view=diff&compare=input:${state.a}&layer=all&mode=diff`);
+  await page.goto(`/graph/${hyp.id}?view=diff&compare=input:${state.a}&layer=all&mode=diff&intent=capture`);
   await page.getByTestId("conversation-panel").waitFor();
   await cardWith(page, Qf).getByRole("link", { name: "Review" }).click();
   await expect(page).toHaveURL(new RegExp(`/graph/${hyp.id}\\?`));
@@ -352,7 +351,8 @@ test("tray links open each draft in Diff — the transcript/attachment drafts in
   expect(open.filter((d) => d.attachments > 0).length, "drafts made from attachments (3a S5)").toBeGreaterThan(0);
   // Every draft that came from attachments, plus a couple of others.
   const chosen = [...open.filter((d) => d.attachments > 0), ...open.filter((d) => d.attachments === 0).slice(0, 2)];
-  await page.goto(`/map?view=diff&compare=input:${state.a}&layer=all&mode=diff`);
+  // #61: in Review the conversation is the Capture panel (`intent=capture`), no longer a column of its own.
+  await page.goto(`/map?view=diff&compare=input:${state.a}&layer=all&mode=diff&intent=capture`);
   await page.getByTestId("conversation-panel").waitFor();
   for (const d of chosen) {
     await page.getByTestId("tray-item").filter({ hasText: new RegExp(`#${d.turnSeq}\\b`) }).first().getByRole("link", { name: "Review" }).click();
@@ -440,4 +440,56 @@ test("S2/S4/S8 in Chinese: the panel, review bar and canvas keep their layout", 
 
 test("S2/S4 in dark mode", async ({ browser }) => {
   await localised(browser, test.info().project.use.baseURL!, "en", "dark", "dark");
+});
+
+const viewportTransform = (page: Page) => page.locator(".react-flow__viewport").evaluate((el) => (el as HTMLElement).style.transform);
+
+test("#61 S1: Review from a draft card on the List opens the Review Bar on /map, not a List with a stray query", async ({ page, request }) => {
+  const L1 = `Question: Can the List open a draft? [${tag}l]`;
+  await openMap(page);
+  const card = await sendTurn(page, L1);
+  await page.goto("/list?intent=capture");
+  await page.getByTestId("conversation-panel").waitFor();
+  await card.waitFor();
+  const draft = await proposalOf(request, L1);
+  await cardWith(page, L1).getByRole("link", { name: "Review" }).click();
+  await expect(page).toHaveURL(/\/map\?/);
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${draft}`);
+  await inDiff(page);
+  await expect(page.getByTestId("conversation-panel")).toBeVisible();
+  // Nothing was decided by looking.
+  expect((await get(request, `/proposals/${draft}`)).proposal.status).not.toBe("accepted");
+});
+
+test("#61 S1: opening another draft from Capture keeps Back to context, restoring the panned comparison", async ({ page, request }) => {
+  const C1 = `Question: First draft to compare? [${tag}c1]`;
+  const C2 = `Question: Second draft opened later? [${tag}c2]`;
+  await openMap(page);
+  await sendTurn(page, C1);
+  await sendTurn(page, C2);
+  const first = await proposalOf(request, C1);
+  const second = await proposalOf(request, C2);
+  await cardWith(page, C1).getByRole("link", { name: "Review" }).click();
+  await inDiff(page);
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${first}`);
+
+  // Pan the comparison, then open the other draft from the Capture panel.
+  const pane = page.locator(".react-flow__pane").first();
+  const box = (await pane.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.8);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.25 + 90, box.y + box.height * 0.8 - 60, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const panned = await viewportTransform(page);
+
+  await cardWith(page, C2).getByRole("link", { name: "Review" }).click();
+  await expect(page).toHaveURL(new RegExp(`compare=input(%3A|:)${second}`));
+  await inDiff(page);
+  const back = page.getByRole("button", { name: /Back to context/i });
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`compare=input(%3A|:)${first}`));
+  await page.waitForTimeout(600);
+  expect(await viewportTransform(page)).toBe(panned);
 });

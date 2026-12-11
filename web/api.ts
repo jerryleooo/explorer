@@ -26,6 +26,7 @@ import type {
 } from "../src/domain/types";
 import type { ConversationThreadView, ConversationTurn } from "../src/conversation/types";
 import type { AdmitResult, CaptureView } from "../src/capture/types";
+import type { DeviceRequestView, GrantSummary } from "../src/capture/deviceTypes";
 import type { ComparisonView } from "../src/domain/comparisonView";
 import type { ProjectionResponse } from "../src/projection/contract";
 import type {
@@ -123,7 +124,7 @@ export const api = {
   keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean; workspaceId: string }>("GET", "/capabilities"),
+  capabilities: () => request<{ captureApi?: boolean; aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean; workspaceId: string }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),
@@ -141,6 +142,13 @@ export const api = {
     if (!res.ok) throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, res.status, payload?.code, payload ?? {});
     return payload as unknown as { receipt: Omit<AdmitResult, "needsProcessing">; capture: CaptureView };
   },
+  /** #42 device flow, human side. The intent header and the browser's own Origin are what the server checks (§5.3). */
+  lookupDevice: (userCode: string) => request<{ request: DeviceRequestView }>("POST", "/capture/device/lookup", { userCode }),
+  approveDevice: (id: string, input: { userCode: string; ttlSeconds: number; maxUploads: number }) =>
+    request<{ request: DeviceRequestView }>("POST", `/capture/device/${id}/approve`, input, { "x-explorer-intent": "capture-device" }),
+  denyDevice: (id: string) => request<{ request: DeviceRequestView }>("POST", `/capture/device/${id}/deny`, {}, { "x-explorer-intent": "capture-device" }),
+  captureGrants: () => request<{ grants: GrantSummary[] }>("GET", "/capture/grants"),
+  revokeCaptureGrant: (id: string) => request<{ grant: GrantSummary }>("POST", `/capture/grants/${id}/revoke`, {}, { "x-explorer-intent": "capture-device" }),
   captures: () => request<{ captures: CaptureView[] }>("GET", "/capture/captures"),
   processCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/process`),
   discardCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/discard`),

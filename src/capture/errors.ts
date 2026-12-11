@@ -6,6 +6,7 @@ export class CaptureError extends Error {
     readonly code: string,
     readonly details?: unknown[],
     readonly retryable = false,
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
   }

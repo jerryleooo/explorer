@@ -7,5 +7,5 @@
     "tsBuildInfoFile": "./node_modules/.tmp/web.tsbuildinfo"
   },
   "include": ["web", "src/domain", "src/conversation/types.ts", "src/conversation/answerTypes.ts",
-    "src/conversation/answerMaterial.ts", "src/capture/types.ts", "src/capture/prompt.ts", "src/layout", "src/projection", "prototypes/layout/main.tsx", "tests/fixtures/bilingualExplorationFixtures.ts"]
+    "src/conversation/answerMaterial.ts", "src/capture/types.ts", "src/capture/deviceTypes.ts", "src/capture/prompt.ts", "src/layout", "src/projection", "prototypes/layout/main.tsx", "tests/fixtures/bilingualExplorationFixtures.ts"]
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AUDIENCE, CATALOG_VERSION, LIMIT_DEFAULTS, LIMIT_HARD, RESPONSE_BYTES_PER_CALL, TOOL_ALIASES, TOOL_NAMES, type ToolName } from "./catalog";
+import { AUDIENCE, CATALOG_VERSION, LIMIT_DEFAULTS, LIMIT_HARD, RESPONSE_BYTES_PER_CALL, TOOL_ALIASES, TOOL_NAMES, isReadTool, type ToolName } from "./catalog";
 import { INPUT_SCHEMAS, ToolErrorResultSchema, ToolReadResultSchema, ValidatePatchResultSchema } from "./schemas";
 
 const DESCRIPTIONS: Record<ToolName, string> = {
@@ -20,13 +20,13 @@ function outputSchema(name: ToolName) {
 }
 
 /** The catalog served by `GET /api/v1/tools`, `tools/list` and `capability/explorer-graph-tools.v1.json` (§5.2). */
-export function catalogDocument(tools: readonly ToolName[] = TOOL_NAMES) {
+export function catalogDocument(tools: readonly string[] = TOOL_NAMES) {
   const alias = (name: ToolName) => Object.entries(TOOL_ALIASES).filter(([, v]) => v === name).map(([k]) => k);
   return {
     version: CATALOG_VERSION,
     audience: AUDIENCE,
     limits: { defaults: { ...LIMIT_DEFAULTS, responseBytesPerCall: RESPONSE_BYTES_PER_CALL }, hardMax: { ...LIMIT_HARD } },
-    tools: tools.map((name) => ({
+    tools: tools.filter(isReadTool).map((name) => ({
       name,
       aliases: alias(name),
       description: DESCRIPTIONS[name],

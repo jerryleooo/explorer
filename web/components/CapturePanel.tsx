@@ -4,6 +4,7 @@ import type { CaptureStatus, CaptureView } from "../../src/capture/types";
 import { ApiError, api } from "../api";
 import { relativeTime } from "../labels";
 import { useStore } from "../store";
+import { AgentConnect } from "./AgentConnect";
 
 /** K7: nothing here says "saved" or "added". Receiving is not knowing; only a decision in review puts anything in the map. */
 const STATUS_LABEL: Record<CaptureStatus, string> = {
@@ -28,6 +29,7 @@ export function CapturePanel() {
   const { setNotice } = useStore();
   const [captures, setCaptures] = useState<CaptureView[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [agentApi, setAgentApi] = useState(false);
   const [pending, setPending] = useState<{ text: string; type: "application/json" | "text/markdown"; findings: SecretFinding[] } | null>(null);
 
   const load = useCallback(async () => {
@@ -38,6 +40,9 @@ export function CapturePanel() {
     }
   }, []);
   useEffect(() => void load(), [load]);
+  useEffect(() => {
+    api.capabilities().then((c) => setAgentApi(c.captureApi === true), () => undefined);
+  }, []);
 
   // Processing is deterministic and quick, but the upload response does not wait for it: follow a capture until it settles.
   const settling = captures?.some((c) => c.status === "processing" || (c.status === "received" && Date.now() - Date.parse(c.createdAt) < 60_000)) ?? false;
@@ -106,6 +111,7 @@ export function CapturePanel() {
         A capture is an exploration memory prepared by an agent you used. Uploading it only creates a draft in your review list; nothing reaches
         your map until you accept it there.
       </p>
+      <AgentConnect enabled={agentApi} />
 
       {pending && (
         <div role="alert" className="stack">

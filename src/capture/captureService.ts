@@ -23,6 +23,13 @@ export interface AdmitInput {
   /** `manual` for an Access-session upload, otherwise the minting grant id. */
   grantKey: string;
   allowSecretPaths?: ReadonlySet<string> | "all";
+  /** The `Idempotency-Key` header of a network upload. It must agree with the body's `clientCaptureId` when both are given. */
+  idempotencyKey?: string;
+  /**
+   * Runs after validation and the replay check, immediately before anything is written (#42 §5.1.1): the network class debits
+   * the grant's budget here, so a rejection or a replay never costs an upload. Throwing aborts the admission.
+   */
+  beforeWrite?: () => Promise<void>;
 }
 
 interface CaptureRow {
@@ -113,15 +120,19 @@ export class CaptureService {
     const manual = input.grantKey === MANUAL_GRANT_KEY;
     const validated = await validateCapture(input.body, {
       ...(input.contentType ? { contentType: input.contentType } : {}),
-      ...(manual ? { fillClientCaptureId: () => this.newId() } : {}),
+      ...(manual || input.idempotencyKey ? { fillClientCaptureId: () => input.idempotencyKey ?? this.newId() } : {}),
       ...(input.allowSecretPaths ? { allowSecretPaths: input.allowSecretPaths } : {}),
     });
     const clientCaptureId = validated.submitted.clientCaptureId;
+    if (input.idempotencyKey !== undefined && input.idempotencyKey !== clientCaptureId) {
+      throw new CaptureError("The Idempotency-Key header and clientCaptureId disagree.", 422, "SCHEMA_INVALID", [{ path: "clientCaptureId", reason: "idempotency_key_mismatch" }]);
+    }
 
     // Same grant + same key: a replay with the same body, a conflict with a different one. No new rows.
     const prior = await this.receiptByKey(input.grantKey, clientCaptureId);
     if (prior) return this.replayOf(prior, validated);
 
+    await input.beforeWrite?.();
     const existing = await this.liveCaptureByDigest(validated.digest);
     if (existing) return this.addReceipt(existing.id, input.grantKey, validated, true);
 
@@ -241,6 +252,17 @@ export class CaptureService {
 
   async get(id: string): Promise<CaptureView> {
     return this.view(await this.requireCapture(id));
+  }
+
+  /**
+   * What an upload-only caller may read (§6.4): only a capture one of whose receipts this grant holds, only that grant's
+   * receipts, and `inMap` is always false. Any other id is indistinguishable from a nonexistent one.
+   */
+  async statusForGrant(id: string, grantId: string): Promise<{ captureId: string; receipts: Array<{ id: string; receivedAt: string; clientCaptureId: string }>; status: CaptureStatus; statusDetail: string | null; inMap: false }> {
+    const own = await this.db.all<ReceiptRow>(`SELECT * FROM capture_receipts WHERE workspace_id = ? AND capture_id = ? AND grant_key = ? ORDER BY received_at, id`, [this.ws, id, grantId]);
+    if (own.length === 0) throw new CaptureError("capture not found", 404, "NOT_FOUND");
+    const view = await this.get(id);
+    return { captureId: id, receipts: own.map((r) => ({ id: r.id, receivedAt: r.received_at, clientCaptureId: r.client_capture_id })), status: view.status, statusDetail: view.statusDetail, inMap: false };
   }
 
   async list(limit = 20): Promise<CaptureView[]> {
