@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ConversationPanel } from "../conversation/ConversationPanel";
+import { useNavigate } from "react-router";
+import { serializeViewState } from "../../src/domain/viewState";
 import { useViewState } from "../diff/useViewState";
 import { useShell } from "./ShellContext";
 import { PANEL_MAX, PANEL_MIN } from "./shellState";
@@ -15,6 +17,7 @@ import { useOverlay } from "./useOverlay";
 export function ContextPanel() {
   const shell = useShell();
   const [, update] = useViewState();
+  const navigate = useNavigate();
   const ref = useRef<HTMLElement>(null);
   const { content, panelOpen, mode, surface } = shell;
   // Docked from 1280 px beside the map or the Diff workspace; an overlay below that and always over the List, whose
@@ -112,20 +115,29 @@ export function ContextPanel() {
           onReview={(id) => {
             // "Draft ready — Review" opens that input. The panel stays open beside it (§4.1: `intent` never switches
             // the view), except on a phone where it would cover the whole review.
-            update({
-              view: "diff",
+            const open = {
+              view: "diff" as const,
               compare: `input:${id}`,
               from: undefined,
               to: undefined,
-              layer: surface === "diff" ? undefined : "all",
-              mode: surface === "diff" ? undefined : "diff",
+              layer: surface === "diff" ? undefined : ("all" as const),
+              mode: surface === "diff" ? undefined : ("diff" as const),
               part: undefined,
               segment: undefined,
               change: undefined,
               op: undefined,
               sel: undefined,
-              intent: mode === "mobile" ? undefined : "capture",
-            });
+              intent: mode === "mobile" ? undefined : ("capture" as const),
+            };
+            const startRun = shell.startRun();
+            if (!startRun) {
+              // The List has no map: the review lives on /map, so go there (a query on /list would still render the List).
+              if (shell.surface === "list") navigate({ pathname: "/map", search: serializeViewState(open) });
+              else update(open);
+              return;
+            }
+            // Same entry Graph Diff's own "open" uses: snapshot the camera first, so Back to Context restores this view.
+            update({ ...open, ctx: startRun() });
           }}
         />
       </div>

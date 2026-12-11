@@ -441,3 +441,55 @@ test("S2/S4/S8 in Chinese: the panel, review bar and canvas keep their layout", 
 test("S2/S4 in dark mode", async ({ browser }) => {
   await localised(browser, test.info().project.use.baseURL!, "en", "dark", "dark");
 });
+
+const viewportTransform = (page: Page) => page.locator(".react-flow__viewport").evaluate((el) => (el as HTMLElement).style.transform);
+
+test("#61 S1: Review from a draft card on the List opens the Review Bar on /map, not a List with a stray query", async ({ page, request }) => {
+  const L1 = `Question: Can the List open a draft? [${tag}l]`;
+  await openMap(page);
+  const card = await sendTurn(page, L1);
+  await page.goto("/list?intent=capture");
+  await page.getByTestId("conversation-panel").waitFor();
+  await card.waitFor();
+  const draft = await proposalOf(request, L1);
+  await cardWith(page, L1).getByRole("link", { name: "Review" }).click();
+  await expect(page).toHaveURL(/\/map\?/);
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${draft}`);
+  await inDiff(page);
+  await expect(page.getByTestId("conversation-panel")).toBeVisible();
+  // Nothing was decided by looking.
+  expect((await get(request, `/proposals/${draft}`)).proposal.status).not.toBe("accepted");
+});
+
+test("#61 S1: opening another draft from Capture keeps Back to context, restoring the panned comparison", async ({ page, request }) => {
+  const C1 = `Question: First draft to compare? [${tag}c1]`;
+  const C2 = `Question: Second draft opened later? [${tag}c2]`;
+  await openMap(page);
+  await sendTurn(page, C1);
+  await sendTurn(page, C2);
+  const first = await proposalOf(request, C1);
+  const second = await proposalOf(request, C2);
+  await cardWith(page, C1).getByRole("link", { name: "Review" }).click();
+  await inDiff(page);
+  expect(decodeURIComponent(page.url())).toContain(`compare=input:${first}`);
+
+  // Pan the comparison, then open the other draft from the Capture panel.
+  const pane = page.locator(".react-flow__pane").first();
+  const box = (await pane.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.8);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.25 + 90, box.y + box.height * 0.8 - 60, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const panned = await viewportTransform(page);
+
+  await cardWith(page, C2).getByRole("link", { name: "Review" }).click();
+  await expect(page).toHaveURL(new RegExp(`compare=input(%3A|:)${second}`));
+  await inDiff(page);
+  const back = page.getByRole("button", { name: /Back to context/i });
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`compare=input(%3A|:)${first}`));
+  await page.waitForTimeout(600);
+  expect(await viewportTransform(page)).toBe(panned);
+});

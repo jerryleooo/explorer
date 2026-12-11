@@ -293,7 +293,8 @@ export function GraphPage() {
   useEffect(() => publish({ railCounts: graph ? { maps: domainCount + 1, frontiers: frontierTotal, materials: materialTotal } : null }), [publish, graph, domainCount, frontierTotal, materialTotal]);
   const candidateKey = contextCandidate ? `${contextCandidate.key}|${contextCandidate.label}` : "";
   useEffect(() => publish({ contextCandidate }), [publish, candidateKey]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed by value, the object is rebuilt every render
-  useEffect(() => () => publish({ selectionKey: null, railCounts: null, contextCandidate: null }), [publish]);
+  useEffect(() => publish({ startRun: runs.start }), [publish, runs.start]);
+  useEffect(() => () => publish({ selectionKey: null, railCounts: null, contextCandidate: null, startRun: null }), [publish]);
 
   if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
   if (isDiff) {

@@ -45,7 +45,9 @@ export interface ShellApi {
   setNodeSlot: (el: HTMLElement | null) => void;
   contextCandidate: ContextCandidate | null;
   /** Pages publish what the shell needs to know about them. */
-  publish: (info: { selectionKey?: string | null; railCounts?: RailCounts | null; contextCandidate?: ContextCandidate | null }) => void;
+  publish: (info: { selectionKey?: string | null; railCounts?: RailCounts | null; contextCandidate?: ContextCandidate | null; startRun?: (() => string | undefined) | null }) => void;
+  /** The map page's run starter (the same one Graph Diff's openInput uses); null when no map is mounted, e.g. on the List. */
+  startRun: () => (() => string | undefined) | null;
   /** The editor registers whether it holds unsaved input (P8). */
   setDirty: (dirty: boolean) => void;
   /** Asks "Discard changes?" when the editor is dirty. Resolves true when it is fine to leave. */
@@ -81,6 +83,7 @@ const FALLBACK: ShellApi = {
   setNodeSlot: noop,
   contextCandidate: null,
   publish: noop,
+  startRun: () => null,
   setDirty: noop,
   confirmLeave: () => true,
   openCapture: noop,
@@ -148,7 +151,10 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const dirty = useRef(false);
 
+  const startRunRef = useRef<(() => string | undefined) | null>(null);
+  const startRun = useCallback(() => startRunRef.current, []);
   const publish = useCallback<ShellApi["publish"]>((info) => {
+    if ("startRun" in info) startRunRef.current = info.startRun ?? null;
     if ("selectionKey" in info) setSelectionKey(info.selectionKey ?? null);
     if ("railCounts" in info) setRailCounts(info.railCounts ?? null);
     if ("contextCandidate" in info) setContextCandidate(info.contextCandidate ?? null);
@@ -238,6 +244,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setNodeSlot,
       contextCandidate,
       publish,
+      startRun,
       setDirty,
       confirmLeave,
       openCapture,
@@ -250,7 +257,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       shortcutsOpen,
       setShortcutsOpen,
     }),
-    [mode, surface, intentCapture, content, panelOpen, panelWidth, setPanelWidth, navOpen, setNavOpen, railCounts, selectionKey, navSlot, nodeSlot, contextCandidate, publish, setDirty, confirmLeave, openCapture, closeCapture, closeNodePanel, reopenNodePanel, goExplore, goMap, goList, shortcutsOpen],
+    [mode, surface, intentCapture, content, panelOpen, panelWidth, setPanelWidth, navOpen, setNavOpen, railCounts, selectionKey, navSlot, nodeSlot, contextCandidate, publish, startRun, setDirty, confirmLeave, openCapture, closeCapture, closeNodePanel, reopenNodePanel, goExplore, goMap, goList, shortcutsOpen],
   );
 
   return <ShellContext.Provider value={api}>{children}</ShellContext.Provider>;
