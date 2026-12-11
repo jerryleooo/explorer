@@ -4,10 +4,10 @@ Design: [spec-agent-capture.md](./spec-agent-capture.md). Slices follow §13.1; 
 
 | Slice | Scope | Status |
 | --- | --- | --- |
-| **S1** Core + manual fallback | Envelope schema, validator, secret screening, renderer, `CaptureStructuralPatcher`, `CaptureService.admit/process/discard/purgeExpired`, migration `0011`, capture thread per capture, `POST /api/capture/manual`, recent-captures read model, Upload panel in the import area | this PR |
-| **S2** Guide and agent documents | `docs/agent-capture-guide.md` → `public/agents.md`, JSON Schema, OpenAPI, example (`pnpm agent-docs:generate`, drift + no-secret tests), `src/capture/prompt.ts` instruction generator | merged (#82). Still to do after S3 lands (needs its panel): the *Copy instruction* buttons in Connect an agent, and the Changes badge |
+| **S1** Core + manual fallback | Envelope schema, validator, secret screening, renderer, `CaptureStructuralPatcher`, `CaptureService.admit/process/discard/purgeExpired`, migration `0011`, capture thread per capture, `POST /api/capture/manual`, recent-captures read model, Upload panel in the import area | merged (#78) |
+| **S2** Guide and agent documents | `docs/agent-capture-guide.md` → `public/agents.md`, JSON Schema, OpenAPI, example (`pnpm agent-docs:generate`, drift + no-secret tests), `src/capture/prompt.ts` instruction generator | merged (#82). the *Copy instruction* buttons (#84) and the Changes badge (#90) landed after S3 |
 | **S3** Authorization + capture API | `capture_upload` tool (`run_issuer = capture`), human-approved device flow, `/capture-api/v1` route class, `CAPTURE_API_ENABLED`, "Connect an agent" panel, [edge change and rollback](./agent-capture-edge.md) | merged (#81) (D1 decided by Jerry: path-level Bypass, switch default off; applying it needs his separate go-ahead) |
-| **S4** Local acceptance | Scripted client against the local dev entry (this PR); Changes badge (#90); evidence below. **Live Codex / Claude Code (AC1b) is not run** | scripted client done; AC1b open (needs the owner's go-ahead, §11.3) |
+| **S4** Local acceptance | Scripted client against the local dev entry (#91); Changes badge (#90); evidence below. **Live Codex / Claude Code (AC1b) is not run** | scripted client done; AC1b open (needs the owner's go-ahead, §11.3) |
 
 ## Decisions taken in S1 (not stated in the design)
 
@@ -27,7 +27,7 @@ Design: [spec-agent-capture.md](./spec-agent-capture.md). Slices follow §13.1; 
 
 ## Acceptance evidence (§11.2–11.3), local dev entry and local D1 only
 
-No model or paid call was made by any of this. "Verified by" names the test that runs in `pnpm test` / `pnpm e2e:app`.
+No model or paid call was made by any of this. "Verified by" names an automated test (`pnpm test`, `pnpm e2e:app`) unless it names a command, which is run by hand.
 
 | Criterion | Verified by | State |
 | --- | --- | --- |
@@ -36,14 +36,15 @@ No model or paid call was made by any of this. "Verified by" names the test that
 | AC1b real Codex and Claude Code, URL only | none | **open** — not run; needs the owner's explicit go-ahead. Not counted as passed |
 | AC2a same `clientCaptureId` twice → one capture, one debit | `captureApi.test.ts` "receives, never touches the map, and a replay is free"; `captureCore.test.ts` "an identical body is a replay" | pass |
 | AC2b identical content from a second grant → one capture, two receipts | `captureCore.test.ts` "same content under a new key adds a receipt…" | pass |
-| AC2c review loop: accept / edit / reject, reload, map unchanged until decided | `captureCore.test.ts` "receives a capture without touching accepted state, then reviews…"; `capture.client.app.spec.ts` accepts in the UI | partial: accept-all is covered end to end; the "accept 2 of N, edit one, reject one against `expected-ops.json`" scenario and `base-graph.json`/`expected-ops.json` fixtures were **not written** |
-| AC2d manual edit during processing → #6 stale/conflict | #6/#7 stale handling (existing tests); none capture-specific | **not covered** for captures |
+| AC2c review loop: accept / edit / reject, reload, map unchanged until decided | `captureCore.test.ts` "receives a capture without touching accepted state, then reviews…"; `capture.client.app.spec.ts` accepts in the UI; **#92** `captureAcceptance.test.ts` (2 accepted, 1 edited then accepted, 1 rejected, 1 left pending, edge accepted separately; ops and result compared with `fixtures/capture/expected-ops.json`) | pass once #92 is merged. The map is empty at the start, so no `base-graph.json` was needed |
+| AC2d the map moves while a capture draft waits → stale/conflict, no silent merge | **#92** `captureAcceptance.test.ts`: a hand-made identical claim marks the draft stale; accepting the duplicate is `409 STALE_CONFLICT`; refresh keeps the flag; rejecting it and accepting another claim works | pass once #92 is merged, for an edit while the draft waits. A write landing *during* processing is not simulated |
 | AC2e claims already in the map → `no_change`, no revision | `captureCore.test.ts` "…become no_change with an explanation" | pass |
 | Pending state, badge, "Draft ready" label vs proposal state | `capture.client.app.spec.ts`, `capture.device.app.spec.ts` (badge on proposal page and Home) | pass |
+| Capture panel label after a partial accept ("Partly reviewed…", no Discard) | none | **not covered by a test**; the all-accepted label is covered by `capture.client.app.spec.ts` |
 | AC3 route classes, replay/expired/revoked/wrong-principal | `captureApi.test.ts` "route classes", device-flow and grant tests | pass for the route matrix and token states; the **two-workspace persisted fixture** (forged workspace, cross-workspace id → 404) is only partly covered (strict-key rejection and foreign-id 404 in `captureCore.test.ts`) |
 | AC4 manual upload, no agent network, discard purges envelope, secret override | `tests/e2e/capture.app.spec.ts`; `captureCore.test.ts` "rejections store nothing…", "discard clears…" | pass |
 | Docs, schema, OpenAPI, drift, no-secret | `captureAgentDocs.test.ts`, `pnpm agent-docs:generate` + `git diff --exit-code` | pass |
-| Production-bundle check (no `worker/dev.ts`; capture routes absent when `CAPTURE_API_ENABLED` is off) | `captureApi.test.ts` "is off by default…" covers the flag; a bundle-content check was **not written** | partial |
-| §11.4 concurrency: one token on concurrent exchange; `PARALLEL_LIMIT` | `captureApi.test.ts` "two concurrent exchanges mint exactly one grant"; parallel-limit test not found by name | partial; real concurrent refund is untested (noted in #81) |
+| Production-bundle check (no `worker/dev.ts`; capture gated on `CAPTURE_API_ENABLED`) | `captureApi.test.ts` "is off by default…" (behaviour); **#92** `scripts/check-bundle.mjs` via `pnpm build && pnpm check:bundle` (run by hand, not part of `pnpm test`) | pass once #92 is merged |
+| §11.4 concurrency: one token on concurrent exchange; `PARALLEL_LIMIT` | `captureApi.test.ts` "two concurrent exchanges mint exactly one grant"; **#92** "an upload while another is still running gets 503 PARALLEL_LIMIT…"; #21's `agentToolsApi.test.ts` for the shared store | pass once #92 is merged; a real concurrent refund race is still untested (noted in #81) |
 | Archive coverage | deferred, [#79](https://github.com/jerryleooo/explorer/issues/79) | accepted by Jerry |
 | Edge change (Access path allow), deploy, remote migration | [agent-capture-edge.md](./agent-capture-edge.md) | **not done** — needs Jerry's authorization after review |
