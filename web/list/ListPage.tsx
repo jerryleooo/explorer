@@ -161,7 +161,7 @@ export function ListPage() {
           <select aria-label="Comparison" value={compareValue} onChange={(e) => onCompare(e.target.value)}>
             <option value="">Current accepted map</option>
             <option value="last_seen">Since last seen</option>
-            {open.map((p) => <option key={p.id} value={`input:${p.id}`}>Input: {p.sourceName}</option>)}
+            {open.map((p) => <option key={p.id} value={`input:${p.id}`}>Input: {p.sourceName}{p.capture ? " (agent capture)" : ""}</option>)}
             {compareValue.startsWith("rev:") && <option value={compareValue}>{compareValue}</option>}
             {compareValue.startsWith("input:") && !open.some((p) => `input:${p.id}` === compareValue) && <option value={compareValue}>{compareValue}</option>}
           </select>

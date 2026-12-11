@@ -109,6 +109,8 @@ export interface ProposalRow {
   input_patch_hash?: string | null;
   input_kind: string | null;
   turn_id?: string | null;
+  capture_id?: string | null;
+  capture_client?: string | null;
   supersedes_proposal_id?: string | null;
   created_at: string;
   resolved_at: string | null;
@@ -412,6 +414,16 @@ export function toEdge(row: EdgeRow): ExplorationEdge {
   };
 }
 
+function captureClientName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const name = (JSON.parse(raw) as { name?: unknown }).name;
+    return typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function toProposal(row: ProposalRow): Proposal {
   return {
     id: row.id,
@@ -429,6 +441,7 @@ export function toProposal(row: ProposalRow): Proposal {
     inputPatchHash: row.input_patch_hash ?? null,
     inputKind: (row.input_kind ?? "import") as ProposalInputKind,
     ...(row.turn_id ? { turnId: row.turn_id } : {}),
+    ...(row.capture_id ? { capture: { id: row.capture_id, clientName: captureClientName(row.capture_client) } } : {}),
     ...(row.supersedes_proposal_id ? { supersedesProposalId: row.supersedes_proposal_id } : {}),
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,

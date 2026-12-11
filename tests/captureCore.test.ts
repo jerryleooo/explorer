@@ -185,6 +185,11 @@ describe("manual capture upload and review (#42 S1)", () => {
     const nodes = (await call("GET", `/proposals/${cap.proposal.id}/diff`)).body;
     expect(JSON.stringify(nodes)).toContain("Packaging capacity limits HBM output");
 
+    // The open-proposal list marks the draft as agent-captured, with the declared client name.
+    const open = (await call("GET", "/proposals")).body as Array<{ id: string; capture?: { id: string; clientName: string | null } }>;
+    expect(open.find((p) => p.id === cap.proposal.id)?.capture).toEqual({ id: cap.id, clientName: "claude-code" });
+    expect((await call("GET", `/proposals/${cap.proposal.id}`)).body.proposal.capture?.clientName).toBe("claude-code");
+
     const list = await call("GET", "/capture/captures");
     expect(list.body.captures).toHaveLength(1);
     expect(oracle()).toEqual(before);

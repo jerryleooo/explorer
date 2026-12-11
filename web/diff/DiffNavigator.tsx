@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import type { DiffRegion } from "../../src/domain/diffRegions";
 import type { DiffViewModel, LayeredChange } from "../../src/domain/diffView";
 import type { Visibility } from "../../src/domain/diffVisibility";
+import { CaptureBadge } from "./CaptureBadge";
 import { changeMeta, changeSubject, layerWord, type ReviewOp } from "./format";
 
 function hiddenWord(visibility: Visibility | undefined): string | null {
@@ -32,7 +33,7 @@ export function DiffNavigator(props: {
   domain: string | undefined;
   onDomain: (domain: string | undefined) => void;
   /** Other inputs still awaiting review: links, never counted as changes. */
-  awaiting: Array<{ id: string; name: string }>;
+  awaiting: Array<{ id: string; name: string; capture?: { clientName: string | null } }>;
   onOpenInput: (proposalId: string) => void;
 }) {
   const { model, regions, visibility, currentChange, visited, ops, selectedOps } = props;
@@ -199,6 +200,7 @@ export function DiffNavigator(props: {
           {props.awaiting.map((input) => (
             <button key={input.id} type="button" className="sidebar-nav" onClick={() => props.onOpenInput(input.id)}>
               <span className="truncate">{input.name}</span>
+              {input.capture && <CaptureBadge clientName={input.capture.clientName} />}
             </button>
           ))}
         </div>
