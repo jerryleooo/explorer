@@ -1,0 +1,143 @@
+{
+  "schema_version": "agentaab.run-tool-binding.v1",
+  "entries": {
+    "mcp_streamable_http": {
+      "schema_version": "agentaab.run-tool-binding.v1",
+      "binding_id": "explorer_graph_read",
+      "audience": "explorer-tools/v1",
+      "transport": "mcp_streamable_http",
+      "tool_source": "https://explorer.example/mcp",
+      "authorization": "Bearer <token>",
+      "grant_id": "<grant_id>",
+      "revocation_endpoint": "https://explorer.example/api/v1/grants/<grant_id>/revoke",
+      "resource_scope_digest": "<digest>",
+      "revision": {
+        "seq": 55,
+        "revisionId": "<revision_id>"
+      },
+      "expires_at": "<timestamp>",
+      "allowed_tool_ids": [
+        "graph_search",
+        "graph_get_nodes",
+        "graph_get_neighborhood",
+        "graph_get_evidence",
+        "graph_validate_patch"
+      ],
+      "limits": {
+        "max_calls": 50,
+        "max_response_bytes_total": 2097152,
+        "max_call_ms": 2000,
+        "max_parallel_calls": 1
+      },
+      "binding_proof": {
+        "mode": "explicit_bind_proof",
+        "client_run_id": "<client_run_id>",
+        "bind_secret": "<bind_secret>",
+        "bind_endpoint": "https://explorer.example/api/v1/grants/<grant_id>/bind"
+      }
+    },
+    "rest_v1": {
+      "schema_version": "agentaab.run-tool-binding.v1",
+      "binding_id": "explorer_graph_read",
+      "audience": "explorer-tools/v1",
+      "transport": "rest_v1",
+      "tool_source": "https://explorer.example/api/v1/tools",
+      "authorization": "Bearer <token>",
+      "grant_id": "<grant_id>",
+      "revocation_endpoint": "https://explorer.example/api/v1/grants/<grant_id>/revoke",
+      "resource_scope_digest": "<digest>",
+      "revision": {
+        "seq": 55,
+        "revisionId": "<revision_id>"
+      },
+      "expires_at": "<timestamp>",
+      "allowed_tool_ids": [
+        "graph_search",
+        "graph_get_nodes",
+        "graph_get_neighborhood",
+        "graph_get_evidence",
+        "graph_validate_patch"
+      ],
+      "limits": {
+        "max_calls": 50,
+        "max_response_bytes_total": 2097152,
+        "max_call_ms": 2000,
+        "max_parallel_calls": 1
+      },
+      "binding_proof": {
+        "mode": "explicit_bind_proof",
+        "client_run_id": "<client_run_id>",
+        "bind_secret": "<bind_secret>",
+        "bind_endpoint": "https://explorer.example/api/v1/grants/<grant_id>/bind"
+      }
+    }
+  },
+  "release_slots": {
+    "mcp_streamable_http": {
+      "binding_id": "explorer_graph_read",
+      "transport": "mcp_streamable_http",
+      "tool_source": "https://explorer.example/mcp",
+      "expected_audience": "explorer-tools/v1",
+      "tools": [
+        {
+          "tool_id": "graph_search",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_get_nodes",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_get_neighborhood",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_get_evidence",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_validate_patch",
+          "read_only": true,
+          "parallel_safe": true
+        }
+      ]
+    },
+    "rest_v1": {
+      "binding_id": "explorer_graph_read",
+      "transport": "rest_v1",
+      "tool_source": "https://explorer.example/api/v1/tools",
+      "expected_audience": "explorer-tools/v1",
+      "tools": [
+        {
+          "tool_id": "graph_search",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_get_nodes",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_get_neighborhood",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_get_evidence",
+          "read_only": true,
+          "parallel_safe": true
+        },
+        {
+          "tool_id": "graph_validate_patch",
+          "read_only": true,
+          "parallel_safe": true
+        }
+      ]
+    }
+  }
+}

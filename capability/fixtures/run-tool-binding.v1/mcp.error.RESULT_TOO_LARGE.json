@@ -1,0 +1,49 @@
+{
+  "code": "RESULT_TOO_LARGE",
+  "place": "tool_result",
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "graph_get_nodes",
+        "arguments": {
+          "ids": [
+            "hub"
+          ],
+          "evidencePerNode": 0
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"code\":\"RESULT_TOO_LARGE\",\"error\":\"the result is over the per-call cap; lower limit, maxBodyChars or maxChars\"}"
+          }
+        ],
+        "structuredContent": {
+          "code": "RESULT_TOO_LARGE",
+          "error": "the result is over the per-call cap; lower limit, maxBodyChars or maxChars"
+        },
+        "isError": true
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "code": "AGENT_API_DISABLED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "Tool routes are switched off.",
+      "code": "AGENT_API_DISABLED"
+    }
+  }
+}

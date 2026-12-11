@@ -23,6 +23,10 @@
     "accept:retrieval": "node scripts/run-tool.mjs accept",
     "bench:retrieval": "node scripts/run-tool.mjs bench",
     "search:rebuild:local": "node scripts/run-tool.mjs rebuild",
+    "mcp:stdio": "node scripts/explorer-mcp-stdio.mjs",
+    "test:mcp": "vitest run tests/mcpClients.test.ts tests/agentToolsMcp.test.ts",
+    "capability:tools": "node scripts/run-ts.mjs scripts/generate-tool-catalog.ts",
+    "bench:tools": "node scripts/run-tool.mjs tools",
     "eval:graph": "node scripts/run-ts.mjs scripts/eval-graph.ts"
   },
   "dependencies": {
@@ -39,6 +43,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@cloudflare/vite-plugin": "^1.66.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

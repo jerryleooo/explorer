@@ -568,8 +568,9 @@ describe("restore: table coverage", () => {
   });
 
   it("knows what restore does with every table that has a workspace_id column", () => {
-    // Emptiness (target must hold none), wiped at publication (derived), or operational (the job log itself).
-    const handled = new Set(["proposal_creation_requests", "graph_search_terms", "graph_search_index_state", "graph_source_lines", "interchange_jobs", "workspaces"]);
+    // Emptiness (target must hold none), wiped at publication (derived), or operational (the job log itself; #21's grants and
+    // audit are never archived or restored, and a grant pinned to a revision the restore replaced fails its live check).
+    const handled = new Set(["proposal_creation_requests", "graph_search_terms", "graph_search_index_state", "graph_source_lines", "interchange_jobs", "workspaces", "agent_tool_grants", "agent_tool_audit"]);
     const archived = new Set(RECORD_SPECS.map((s) => s.table));
     for (const { name } of all(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)) {
       if (!all(`PRAGMA table_info(${name})`).some((c) => c.name === "workspace_id")) continue;
