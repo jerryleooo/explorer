@@ -99,9 +99,12 @@ test("restore asks for a confirmation, then writes the archive and says what cam
 
 test("a restore into a workspace that has data is explained", async ({ page, request }) => {
   await request.post("/api/nodes", { data: { type: "question", title: "Already here", domain: "RST" } });
+  // A real archive of this very workspace: valid, so the refusal is the server's own, not "invalid archive".
+  const archive = Buffer.from(await (await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1")).body());
   await page.goto("/data");
-  await page.getByTestId("restore-file").setInputFiles({ name: "w.egf.zip", mimeType: "application/zip", buffer: Buffer.from("PK\u0003\u0004zip") });
+  await page.getByTestId("restore-file").setInputFiles({ name: "w.egf.zip", mimeType: "application/zip", buffer: archive });
   await page.getByTestId("restore-confirm").check();
   await page.getByTestId("restore-submit").click();
-  await expect(page.getByTestId("restore-error")).toBeVisible();
+  await expect(page.getByTestId("restore-error")).toContainText("the target workspace is not empty");
+  await expect(page.getByTestId("restore-done")).toHaveCount(0);
 });

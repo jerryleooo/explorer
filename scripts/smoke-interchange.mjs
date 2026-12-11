@@ -98,15 +98,15 @@ const dv = await fetch(`${api}/interchange/validate`, { method: "POST", headers:
 check("a damaged archive is reported invalid, not accepted", (await dv.json()).valid === false);
 
 // Restore: the local database already holds this archive's rows, so the request must be refused, and refused cleanly.
-const noConfirm = await fetch(`${api}/interchange/restores`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-restore" }, body: z1.bytes });
+const noConfirm = await fetch(`${api}/interchange/restores`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": `${run}-restore` }, body: z1.bytes });
 check("restore needs the confirmation (400)", noConfirm.status === 400, String(noConfirm.status));
-const restoreHere = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-restore" }, body: z1.bytes });
+const restoreHere = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": `${run}-restore` }, body: z1.bytes });
 const restoreBody = await restoreHere.json();
 check("restore into a workspace that has data is refused (409 WORKSPACE_NOT_EMPTY)", restoreHere.status === 409 && restoreBody.code === "WORKSPACE_NOT_EMPTY", `${restoreHere.status} ${restoreBody.code}`);
-const restoreDamaged = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": "smoke-damaged" }, body: damaged });
+const restoreDamaged = await fetch(`${api}/interchange/restores?confirm=restore-into-empty-workspace`, { method: "POST", headers: { "content-type": "application/zip", "idempotency-key": `${run}-damaged` }, body: damaged });
 check("restore of a damaged archive is refused with diagnostics (422) and writes nothing", restoreDamaged.status === 422 && Array.isArray((await restoreDamaged.json()).errors));
 
-const importAgain = await fetch(`${api}/interchange/imports`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "smoke-import" }, body: a.text });
+const importAgain = await fetch(`${api}/interchange/imports`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": `${run}-import` }, body: a.text });
 const importBody = await importAgain.json();
 check("re-importing this workspace's own snapshot creates a no_change proposal and accepts nothing (Phase C2)", importAgain.status === 201 && importBody.job?.status === "no_change" && importBody.counts?.operations === 0, `${importAgain.status} ${importBody.job?.status}`);
 const importTampered = await fetch(`${api}/interchange/imports`, { method: "POST", headers: { "content-type": "application/json" }, body: a.text.replace(run, `${run}-x`) });
