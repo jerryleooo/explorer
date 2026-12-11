@@ -16,6 +16,7 @@ import type {
   Proposal,
   ProposalDiff,
   ProposalView,
+  NodeSourceAnchor,
   Source,
   SourceKind,
   SourceMetadataChange,
@@ -116,6 +117,8 @@ export const api = {
       ...(expect.intoUpdatedAt === undefined ? {} : { intoExpectedUpdatedAt: expect.intoUpdatedAt }),
       ...(expect.intoRelations === undefined ? {} : { intoExpectedRelations: expect.intoRelations }),
     }),
+  attachEvidence: (id: string, input: { sourceId: string; lineStart: number; lineEnd: number; quote: string; expectedUpdatedAt?: string }) =>
+    request<{ node: ExplorationNode; anchor: NodeSourceAnchor; revisionSeq: number | null }>("POST", `/nodes/${id}/evidence`, input),
   keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),

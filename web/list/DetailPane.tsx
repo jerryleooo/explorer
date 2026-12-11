@@ -4,6 +4,7 @@ import { EDGE_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, type EdgeType, type Node
 import type { ProjectionEdge, ProjectionEntity, ProjectionEvidence, ProjectionIdentity, ProjectionResponse } from "../../src/projection/contract";
 import { api } from "../api";
 import { commands } from "../commands";
+import { useStore } from "../store";
 import { EDGE_TYPE_LABEL, LEVEL_LABEL, NODE_TYPE_LABEL, STATUS_LABEL } from "../labels";
 import { useRead, type Params } from "./useProjection";
 
@@ -311,6 +312,7 @@ export function DetailPane(props: DetailPaneProps) {
           <FrontierEditor entity={entity} detail={detail} busy={busy} run={run} />
           <BranchForm parent={entity} busy={busy} run={run} onCreated={onSelect} />
           <RelationForm self={entity} known={known} busy={busy} run={run} />
+          <EvidenceForm node={entity} updatedAt={detail.updatedAt} busy={busy} run={run} />
 
           <section aria-label="Merge or delete" className="clist-danger">
             <h3>Merge or delete</h3>
@@ -476,6 +478,44 @@ function RelationForm({ self, known, busy, run }: { self: ProjectionEntity; know
         </select>
         <TargetPicker self={self} known={known} label="Relation target" value={targetId} onChange={setTargetId} />
         <button type="submit" className="btn small" disabled={busy || !targetId}>Add relation</button>
+      </form>
+    </section>
+  );
+}
+
+/** Attaches a source excerpt: one manual revision, verified by the server against the source text. */
+function EvidenceForm({ node, updatedAt, busy, run }: { node: ProjectionEntity; updatedAt: string; busy: boolean; run: Run }) {
+  const { sources } = useStore();
+  const [sourceId, setSourceId] = useState("");
+  const [lineStart, setLineStart] = useState("1");
+  const [lineEnd, setLineEnd] = useState("1");
+  const [quote, setQuote] = useState("");
+  if (sources.length === 0) return null;
+  const valid = sourceId !== "" && quote.trim() !== "" && Number(lineStart) >= 1 && Number(lineEnd) >= Number(lineStart);
+  return (
+    <section aria-label="Attach evidence">
+      <h3>Attach evidence</h3>
+      <form
+        className="stack"
+        data-testid="evidence-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(
+            () => commands.attachEvidence(node.id, { sourceId, lineStart: Number(lineStart), lineEnd: Number(lineEnd), quote, expectedUpdatedAt: updatedAt }),
+            () => setQuote(""),
+          );
+        }}
+      >
+        <select aria-label="Evidence source" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+          <option value="">Choose a source…</option>
+          {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        <div className="row">
+          <input aria-label="Evidence first line" type="number" min={1} value={lineStart} onChange={(e) => setLineStart(e.target.value)} />
+          <input aria-label="Evidence last line" type="number" min={1} value={lineEnd} onChange={(e) => setLineEnd(e.target.value)} />
+        </div>
+        <textarea aria-label="Evidence quote" rows={2} value={quote} placeholder="Quote from those lines" onChange={(e) => setQuote(e.target.value)} />
+        <button type="submit" className="btn small" disabled={busy || !valid}>Attach evidence</button>
       </form>
     </section>
   );
