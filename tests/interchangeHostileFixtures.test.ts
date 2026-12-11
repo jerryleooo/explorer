@@ -1,7 +1,7 @@
 /**
  * The hostile archive fixture set on disk (spec §12.3 P3): `tests/fixtures/hostile/*.egf.zip`. Each file must be refused with the
  * listed code over the real restore route, and the database must be byte-for-byte unchanged afterwards.
- * Regenerate (deterministic) with `HOSTILE_UPDATE=1 pnpm vitest run tests/interchangeHostileFixtures.test.ts`.
+ * Regenerate with `HOSTILE_UPDATE=1 pnpm vitest run tests/interchangeHostileFixtures.test.ts` (the bytes differ each time because the seeded graph has fresh ids and times; the committed files are the reference, and the test checks their behaviour, not their bytes).
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
