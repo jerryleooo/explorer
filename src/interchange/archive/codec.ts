@@ -213,12 +213,16 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   graph_source_lines: "derived line-offset index of source text (#20); rebuilt from sources.content, not knowledge",
   agent_tool_grants: "run-scoped tool grants (#21): bearer-token hashes and budgets, operational and secret-adjacent; never exported",
   agent_tool_audit: "metadata-only tool-call audit (#21): operational data, not knowledge (#21 §8)",
+  captures: "agent captures (#42): the raw envelope may hold material the user never accepted; not yet archived. #42 §8.3 intends coverage (with the sensitive-data warning), which needs its own record types and a format decision, so it is a follow-up",
+  capture_receipts: "agent capture receipts (#42): provenance of a capture; excluded together with captures",
+  capture_device_requests: "pending device-flow approvals (#42): operational, short-lived, never exported",
   workspaces: "workspace registry; its namespace is the manifest namespace, the rest is bookkeeping of this database",
 };
 
 /** Columns that are not record fields on purpose, per table: scope, or carried by another entry. */
 export const IMPLICIT_COLUMNS: Record<string, Record<string, string>> = {
   sources: { content: "carried once per distinct text in sources/contents.jsonl (joined by contentDigest)" },
+  conversation_turns: { capture_id: "links a turn to an agent capture (#42); captures are not archived yet, so a restored turn is a plain turn in its own thread" },
 };
 const WORKSPACE_COLUMN = "workspace_id";
 

@@ -25,6 +25,7 @@ import type {
   SourcePatchResult,
 } from "../src/domain/types";
 import type { ConversationThreadView, ConversationTurn } from "../src/conversation/types";
+import type { AdmitResult, CaptureView } from "../src/capture/types";
 import type { ComparisonView } from "../src/domain/comparisonView";
 import type { ProjectionResponse } from "../src/projection/contract";
 import type {
@@ -129,6 +130,20 @@ export const api = {
   submitTurn: (body: SubmitTurnRequest) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", "/conversation/turns", body),
   retryTurn: (id: string, attempt: number) => request<{ turn: ConversationTurn; replayed?: boolean }>("POST", `/conversation/turns/${id}/retry`, { attempt }),
   cancelTurn: (id: string) => request<{ turn: ConversationTurn }>("POST", `/conversation/turns/${id}/cancel`),
+  /** #42: a capture file the user chose to send. `allowSecrets` lists the exact findings the user confirmed after the warning. */
+  uploadCapture: async (text: string, contentType: "application/json" | "text/markdown", allowSecrets?: string[]) => {
+    const res = await fetch("/api/capture/manual", {
+      method: "POST",
+      headers: { "content-type": contentType, ...(allowSecrets?.length ? { "x-capture-allow-secrets": allowSecrets.join(",") } : {}) },
+      body: text,
+    });
+    const payload = (await res.json().catch(() => null)) as ({ error?: string; code?: string } & Record<string, unknown>) | null;
+    if (!res.ok) throw new ApiError(payload?.error ?? `${res.status} ${res.statusText}`, res.status, payload?.code, payload ?? {});
+    return payload as unknown as { receipt: Omit<AdmitResult, "needsProcessing">; capture: CaptureView };
+  },
+  captures: () => request<{ captures: CaptureView[] }>("GET", "/capture/captures"),
+  processCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/process`),
+  discardCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/discard`),
   /** The renderer-neutral read model (§8.4); the map and the Compact List both read it. */
   projection: (workspaceId: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => {
     const params = new URLSearchParams();

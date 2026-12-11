@@ -60,6 +60,8 @@ export interface ConversationRepositoryOptions {
   now: () => Date;
   newId: () => string;
   lockTimeoutMs: number;
+  /** A dedicated thread (#42: one per capture). Default: the workspace's conversation thread. */
+  threadId?: string;
 }
 
 interface TurnRow {
@@ -84,6 +86,7 @@ interface TurnRow {
   error: string | null;
   created_at: string;
   completed_at: string | null;
+  capture_id?: string | null;
 }
 
 interface MessageRow {
@@ -187,7 +190,7 @@ export class SqlConversationRepository implements ConversationRepository {
     this.now = options.now;
     this.newId = options.newId;
     this.lockTimeoutMs = options.lockTimeoutMs;
-    this.threadId = options.workspaceId === "default" ? DEFAULT_THREAD_ID : `${DEFAULT_THREAD_ID}:${options.workspaceId}`;
+    this.threadId = options.threadId ?? (options.workspaceId === "default" ? DEFAULT_THREAD_ID : `${DEFAULT_THREAD_ID}:${options.workspaceId}`);
   }
 
   private timestamp(): string {
@@ -254,6 +257,7 @@ export class SqlConversationRepository implements ConversationRepository {
       return {
         id: row.id,
         threadId: row.thread_id,
+        captureId: row.capture_id ?? null,
         seq: row.seq,
         clientTurnId: row.client_turn_id,
         intent,
@@ -774,6 +778,7 @@ export class SqlConversationRepository implements ConversationRepository {
       { sql: `INSERT INTO conversation_turn_attempts (turn_id, attempt, started_at) VALUES (?, 1, ?)`, params: [turnId, ts] },
       { sql: `INSERT INTO conversation_thread_locks (thread_id, turn_id, attempt, acquired_at) VALUES (?, ?, 1, ?)`, params: [this.threadId, turnId, ts] },
     );
+    if (plan.capture) statements.push({ sql: `UPDATE conversation_turns SET capture_id = ? WHERE id = ?`, params: [plan.capture.captureId, turnId] });
 
     let next = 0;
     for (const input of plan.inputs) {
@@ -795,6 +800,8 @@ export class SqlConversationRepository implements ConversationRepository {
         turnMessageStmt(this.ws, this.newId(), { threadId: this.threadId, turnId, role: "user", kind: input.messageKind, sourceId: source.id, ts }),
       );
     }
+    // Rows that must commit or fail together with the turn (a capture's own rows, #42 §6.1).
+    if (plan.capture) statements.push(...plan.capture.statements({ turnId, sourceId: sources[0]?.id ?? null, ts }));
     return { turnId, statements, sources };
   }
 

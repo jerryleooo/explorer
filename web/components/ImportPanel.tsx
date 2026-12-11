@@ -7,6 +7,7 @@ import { inputPath, watchInteraction } from "../diff/arrival";
 import { SOURCE_ORIGIN_LABEL, guessSourceKind } from "../labels";
 import { usePerspective } from "../perspective";
 import { useStore } from "../store";
+import { CapturePanel } from "./CapturePanel";
 
 const ACCEPTED = ".md,.markdown,.txt,.text";
 const ORIGIN_OPTIONS = ["unknown", ...SOURCE_ORIGINS.filter((o) => o !== "unknown")] as const;
@@ -284,6 +285,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
           </div>
         </form>
       )}
+      <CapturePanel />
     </section>
   );
 }

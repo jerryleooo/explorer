@@ -116,6 +116,8 @@ export interface TurnProposalRef {
 export interface ConversationTurn {
   id: string;
   threadId: string;
+  /** Set for a turn that processes an agent capture (#42); null for composer turns. */
+  captureId: string | null;
   seq: number;
   clientTurnId: string;
   intent: TurnIntent;
@@ -204,6 +206,8 @@ export interface AdmissionPlan {
   inputs: AdmissionInput[];
   refinement?: { snapshot: Omit<RefinementSnapshot, "sourceMap"> };
   conversion?: { fromTurnId: string };
+  /** A capture turn (#42): its own rows go into the same admission batch, so the turn and the capture exist together or not at all. */
+  capture?: { captureId: string; statements: (ids: { turnId: string; sourceId: string | null; ts: string }) => Array<{ sql: string; params?: Array<string | number | null> }> };
 }
 
 export interface AdmissionResult {

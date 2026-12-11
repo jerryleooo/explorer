@@ -1,0 +1,27 @@
+{
+  "format": "explorer-capture",
+  "formatVersion": "1.0",
+  "clientCaptureId": "22222222-2222-4222-8222-222222222222",
+  "title": "HBM supply: what we learned",
+  "createdAt": "2026-12-11T08:00:00.000Z",
+  "client": { "name": "claude-code", "kind": "claude-code", "version": "2.0.0" },
+  "scope": { "summary": "A synthetic exploration of HBM supply.", "topics": ["hbm"] },
+  "limitations": ["Only the last 40 messages were visible"],
+  "transfer": { "previewedToUser": true, "userEdited": false },
+  "excerpts": [
+    { "id": "x1", "speaker": "user", "text": "I think packaging capacity, not wafers, is what limits HBM output." },
+    { "id": "x2", "speaker": "assistant", "text": "Vendor filings show CoWoS capacity roughly doubling by 2027." }
+  ],
+  "items": [
+    { "id": "i1", "kind": "hypothesis", "title": "Packaging capacity limits HBM output", "body": "Advanced packaging, not wafer starts, is the bottleneck.", "origin": "personal", "confidence": 0.6,
+      "anchors": [{ "excerptId": "x1", "quote": "packaging capacity, not wafers" }] },
+    { "id": "i2", "kind": "evidence", "title": "CoWoS capacity roughly doubles by 2027", "origin": "external", "speaker": "Vendor filings",
+      "anchors": [{ "excerptId": "x2", "quote": "CoWoS capacity roughly doubling by 2027" }],
+      "references": [{ "label": "Vendor 10-K", "url": "https://example.com/10k", "citation": "FY2026 10-K" }],
+      "relations": [{ "type": "supports", "to": "i1" }] },
+    { "id": "i3", "kind": "decision", "title": "Track packaging, not wafer, capacity", "body": "Use packaging capacity as the leading indicator.", "origin": "ai", "relations": [{ "type": "derived_from", "to": "i1" }] },
+    { "id": "i4", "kind": "unresolved", "title": "How much of the 2027 packaging capacity is already allocated?", "origin": "ai",
+      "frontier": { "nextAction": "Find allocation disclosures", "uncertainty": "high", "blockedBy": "no public data" } },
+    { "id": "i5", "kind": "finding", "title": "Packaging is the real constraint", "origin": "personal", "relations": [{ "type": "supports", "to": "i9" }] }
+  ]
+}
