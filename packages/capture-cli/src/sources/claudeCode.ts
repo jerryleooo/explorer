@@ -13,7 +13,9 @@ export function claudeCodeSource(claudeDir: string): MemorySource {
       for (const folder of await listing.listDir(projects)) {
         if (!folder.isDir || folder.isSymlink) continue;
         const memoryDir = join(projects, folder.name, "memory");
-        if (!(await listing.exists(memoryDir))) continue;
+        // A symlinked memory/ folder would be followed by readdir and reach outside the chosen root: only a real directory counts.
+        const inside = await listing.listDir(join(projects, folder.name));
+        if (!inside.some((e) => e.name === "memory" && e.isDir && !e.isSymlink)) continue;
         for (const f of await listing.listDir(memoryDir)) {
           if (!f.isFile || f.isSymlink || !/\.md$/i.test(f.name) || f.name === "MEMORY.md") continue;
           out.push({ sourceKind: "claude-code", projectKey: folder.name, projectLabel: folder.name, fileName: f.name, title: humanize(f.name), size: f.size, mtimeMs: f.mtimeMs, path: join(memoryDir, f.name) });

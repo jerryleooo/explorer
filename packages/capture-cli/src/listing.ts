@@ -1,3 +1,4 @@
+import { scanText } from "../../../src/capture/secrets.ts";
 import type { Candidate } from "./sources/types.ts";
 
 export interface Numbered extends Candidate {
@@ -38,7 +39,9 @@ export function buildListing(candidates: Candidate[], homeDir: string): Listing 
     const base = first.sourceKind === "claude-code" ? trimHome(first.projectLabel, homeDir) : first.projectLabel;
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
-    const label = count === 1 ? base : `${base} #${count}`;
+    const hidden = scanText(base)[0];
+    const shown = hidden ? `(project name hidden: possible ${hidden})` : base;
+    const label = count === 1 ? shown : `${shown} #${count}`;
     const project: Project = { n: projects.length + 1, label, items: [] };
     for (const c of group) {
       const numbered: Numbered = { ...c, projectLabel: label, n: items.length + 1 };

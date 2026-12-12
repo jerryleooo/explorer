@@ -3,7 +3,7 @@
  * no network, no real home directory. Acceptance: AC-B1, AC-B2, AC-B3, AC-B4, AC-B5 (no / q legs), AC-B10.
  */
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -179,6 +179,49 @@ describe("AC-B2 — only the ticked files are ever read", () => {
     await expect(access.readText(join(memory, "linked-note.md"), 64 * 1024)).rejects.toThrow();
     await expect(access.readText(join(memory, "feedback_testing.md"), 10)).rejects.toThrow(/larger/);
     expect(await access.listDir(join(claudeDir, "projects/missing"))).toEqual([]);
+  });
+});
+
+describe("AC-B2 — symlinked folders are not followed", () => {
+  it("a symlinked memory/ directory is neither listed nor read, even under the trace preload", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "capture-cli-link-"));
+    const outside = join(dir, "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "escaped.md"), "Must never be read.\n");
+    const claude = join(dir, "home", ".claude");
+    await mkdir(join(claude, "projects", "-Users-x-linked"), { recursive: true });
+    await symlink(outside, join(claude, "projects", "-Users-x-linked", "memory"));
+    await mkdir(join(claude, "projects", "-Users-x-real", "memory"), { recursive: true });
+    await writeFile(join(claude, "projects", "-Users-x-real", "memory", "ok.md"), "A real note.\n");
+    const trace = join(dir, "trace.txt");
+    await writeFile(trace, "");
+    const r = cli(["--origin", ORIGIN, "--claude-dir", claude], "1\nno\n", { preload: true, env: { CAPTURE_CLI_TRACE: trace, HOME: join(dir, "home") } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("ok");
+    expect(r.stdout).not.toMatch(/escaped|linked/);
+    const opened = (await readFile(trace, "utf8")).split("\n").filter((p) => p.startsWith(dir));
+    expect(opened.some((p) => p.includes("escaped"))).toBe(false);
+    expect(opened.filter((p) => p.endsWith(".md"))).toEqual([join(claude, "projects", "-Users-x-real", "memory", "ok.md")]);
+  });
+
+  it("a file swapped for a link after discovery is refused by the open itself", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "capture-cli-swap-"));
+    await writeFile(join(dir, "target.md"), "secret-ish outside file\n");
+    await symlink(join(dir, "target.md"), join(dir, "swapped.md"));
+    await expect(createFileAccess().readText(join(dir, "swapped.md"), 1024)).rejects.toThrow();
+  });
+
+  it("a secret-shaped project folder name is masked in the list and in the citation", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "capture-cli-label-"));
+    const folder = join(dir, `proj-${GITHUB_TOKEN}`);
+    await mkdir(folder);
+    await writeFile(join(folder, "n.md"), "A note.\n");
+    const run = scripted(["1", "yes"]);
+    const delivered: Outgoing[][] = [];
+    await runBackfill({ io: run.io, files: createFileAccess(), sources: [dirSource(folder)], origin: ORIGIN, homeDir: home, deliver: async (b) => (delivered.push(b), []) });
+    expect(run.text()).not.toContain(GITHUB_TOKEN.slice(4, 20));
+    expect(run.text()).toContain("project name hidden: possible github-token");
+    expect(delivered[0]![0]!.json).not.toContain(GITHUB_TOKEN.slice(4, 20));
   });
 });
 

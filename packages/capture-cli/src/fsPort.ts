@@ -1,4 +1,5 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { DirEntry, FileAccess } from "./fsTypes.ts";
 
@@ -32,10 +33,16 @@ export function createFileAccess(): FileAccess {
       }
     },
     async readText(path, maxBytes) {
-      const st = await lstat(path);
-      if (st.isSymbolicLink() || !st.isFile()) throw new Error("not a regular file");
-      if (st.size > maxBytes) throw new Error(`file is larger than ${maxBytes} bytes`);
-      return readFile(path, "utf8");
+      // O_NOFOLLOW: a link swapped in after discovery is refused by the open itself, then the checks run on the open handle.
+      const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const st = await handle.stat();
+        if (!st.isFile()) throw new Error("not a regular file");
+        if (st.size > maxBytes) throw new Error(`file is larger than ${maxBytes} bytes`);
+        return await handle.readFile("utf8");
+      } finally {
+        await handle.close();
+      }
     },
   };
 }
