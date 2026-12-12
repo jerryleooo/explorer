@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
-import { parseViewState, serializeViewState } from "../src/domain/viewState";
+import { resolveLanding } from "../src/capture/landing";
+import { parseViewState } from "../src/domain/viewState";
 import { useLang } from "./conversation/i18n";
 import { useMessages } from "./messages";
 import { DemoBanner } from "./components/FirstRun";
@@ -53,12 +54,20 @@ function AppRoot() {
   );
 }
 
-/** `/?intent=capture` is the deep link #42 uses; it opens Capture on the map. Plain `/` stays Home (D1 is decided in S6). */
+/**
+ * `/?intent=capture` is the deep link #42's `verificationUri` uses, and its job is the code box (#95 E2). It waits for the graph,
+ * then goes to Home with router state `{ focus: "agent-code" }` (`replace`, so Back does not loop); Home focuses the code box,
+ * or **Upload a capture file** when agent capture is off. A failed graph load resolves the same way: Home shows the error with
+ * Retry and still renders the code box, because approving a device request needs no graph. The state lives in router state, not
+ * in the URL, so no view-state key is added. #61 S4 changes only the branch for a workspace that already has nodes.
+ */
 function Landing() {
+  const m = useMessages();
   const location = useLocation();
-  if (parseViewState(location.search).intent === "capture") {
-    return <Navigate to={{ pathname: "/map", search: serializeViewState({ view: "map", intent: "capture" }) }} replace />;
-  }
+  const { graph, graphError } = useStore();
+  const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError });
+  if (resolution === "loading") return <main className="page"><p className="muted">{m.loading}</p></main>;
+  if (resolution === "home-focus-code") return <Navigate to="/" state={{ focus: "agent-code" }} replace />;
   return <HomePage />;
 }
 

@@ -7,6 +7,11 @@ interface Store {
   proposals: Proposal[];
   sources: Source[];
   aiExtraction: boolean;
+  /** Whether the server accepts direct agent connections (`/capture-api`); null until capabilities load. */
+  captureApi: boolean | null;
+  /** Why the graph could not be loaded (#95 E2), cleared by a successful load or Retry; null otherwise. */
+  graphError: string | null;
+  retryLoad: () => void;
   /** The workspace the server resolved for this session; null until capabilities load. */
   workspaceId: string | null;
   /** True only when the server is the sample-workspace entry (`pnpm demo`). */
@@ -23,6 +28,8 @@ interface Store {
   mutate: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 }
 
+const LOAD_FAILED = "Could not load graph: ";
+
 const StoreContext = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -30,6 +37,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [aiExtraction, setAiExtraction] = useState(false);
+  const [captureApi, setCaptureApi] = useState<boolean | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<ExplorationSession | null>(null);
@@ -44,12 +53,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSources(srcs);
     setSession(s);
     setSessionChanges(s ? (await api.events({ sessionId: s.id })).length : 0);
+    setGraphError(null);
   }, []);
 
+  const loadCapabilities = useCallback(() => {
+    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setCaptureApi(c.captureApi === true); setWorkspaceId(c.workspaceId); setDemo(c.demo === true); }, () => setCaptureApi(false));
+  }, []);
+
+  /** Retry reloads both the graph and the capabilities, so a failed capabilities request is not stuck reading as "capture off". */
+  const retryLoad = useCallback(() => {
+    setGraphError(null);
+    setNotice((n) => (n?.startsWith(LOAD_FAILED) ? null : n));
+    refresh().catch((e: Error) => { setGraphError(e.message); setNotice(`${LOAD_FAILED}${e.message}`); });
+    loadCapabilities();
+  }, [refresh, loadCapabilities]);
+
   useEffect(() => {
-    refresh().catch((e: Error) => setNotice(`Could not load graph: ${e.message}`));
-    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setWorkspaceId(c.workspaceId); setDemo(c.demo === true); }, () => undefined);
-  }, [refresh]);
+    // The notice stays for every page (/map, /list, …); `graphError` additionally lets Home and Landing show Retry (#95 E2).
+    refresh().catch((e: Error) => { setGraphError(e.message); setNotice(`${LOAD_FAILED}${e.message}`); });
+    loadCapabilities();
+  }, [refresh, loadCapabilities]);
 
   const mutate = useCallback(
     async <T,>(fn: () => Promise<T>) => {
@@ -66,8 +89,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ graph, proposals, sources, aiExtraction, demo, workspaceId, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
-    [graph, proposals, sources, aiExtraction, demo, workspaceId, refresh, session, sessionChanges, notice, arrival, mutate],
+    () => ({ graph, proposals, sources, aiExtraction, captureApi, graphError, retryLoad, demo, workspaceId, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
+    [graph, proposals, sources, aiExtraction, captureApi, graphError, retryLoad, demo, workspaceId, refresh, session, sessionChanges, notice, arrival, mutate],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

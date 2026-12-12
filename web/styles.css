@@ -2548,3 +2548,23 @@ ol.plain {
 .data-error { color: var(--danger, #b3261e); }
 .data-preview { display: grid; gap: 6px; }
 .data-diagnostics { margin: 0; padding-left: 18px; }
+
+/* read-first Inspector (#61 S3): reader, "More" disclosures */
+.node-reader {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reader-meta { margin: 0; }
+.reader-title { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.reader-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reader-block h4,
+.reader-more-title { margin: 0 0 4px; font-size: 12px; font-weight: 650; color: var(--muted); }
+.reader-block p { margin: 0 0 4px; }
+.reader-block blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--border); }
+.reader-actions { flex-wrap: wrap; gap: 6px; }
+.reader-more { border-top: 1px solid var(--border); }
+.reader-more > summary { cursor: pointer; padding: 8px 2px; font-size: 13px; }
+.reader-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.reader-more-body { padding: 0 0 10px; }
+.reader-more-body .section { border-top: 0; padding-top: 0; }

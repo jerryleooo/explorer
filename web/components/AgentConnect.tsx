@@ -126,7 +126,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
             if (code.trim()) void find();
           }}
         >
-          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={m.codePlaceholder} aria-label={m.codeLabel} autoComplete="off" />
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={m.codePlaceholder} aria-label={m.codeLabel} autoComplete="off" data-focus="agent-code" />
           <button className="btn small" type="submit" disabled={busy || !code.trim()}>
             {m.findRequest}
           </button>

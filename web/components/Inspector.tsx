@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { useDirtyGuard } from "../shell/ShellContext";
+import { Disclosure, NodeReader } from "./NodeReader";
 import {
   CLAIM_ORIGINS,
   EDGE_TYPES,
@@ -48,12 +49,27 @@ interface NodeInspectorProps {
   onCenterNode?: (id: string) => void;
   onAcceptNode?: (id: string) => void;
   onExploreNext?: (id: string) => void;
+  /** Focus the map on this node (the HUD's Focus). */
+  onFocusNode?: (id: string) => void;
   onDeleted: () => void;
 }
 
-export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onDeleted }: NodeInspectorProps) {
+/** §6: a node opens as a reader; Edit opens the form, Cancel or Esc returns (asking first if there are unsaved changes). */
+export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onFocusNode, onDeleted }: NodeInspectorProps) {
   const { sources } = useStore();
   const m = useMessages();
+  const [editing, setEditing] = useState(false);
+  const [reveal, setReveal] = useState({ branch: 0, frontier: 0 });
+  // Keyboard users: leaving the editor puts focus back on the button that opened it.
+  const leftEditor = useRef(false);
+  useEffect(() => {
+    if (editing) {
+      leftEditor.current = true;
+    } else if (leftEditor.current) {
+      leftEditor.current = false;
+      document.querySelector<HTMLElement>('[data-testid="node-reader"] [data-action="edit"]')?.focus();
+    }
+  }, [editing]);
   const [form, setForm] = useState(() => formOf(node));
   // Reset only when the node's own form fields change, not whenever the graph reloads and hands over a new object for the same
   // content (a layout write, a frontier toggle, a refresh): that used to throw away what the reader was typing.
@@ -87,20 +103,71 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
     onDeleted();
   };
 
+  const closeEditor = () => {
+    if (dirty && !confirm(m.discardChanges)) return;
+    setForm(formOf(node));
+    setEditing(false);
+  };
+
+  const more = (
+    <>
+      <Disclosure id="connections" title={m.rdConnections}>
+        <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
+      </Disclosure>
+      <Disclosure id="frontier" title={m.rdFrontierDetails} reveal={reveal.frontier}>
+        <FrontierSection node={node} mutate={mutate} />
+      </Disclosure>
+      <Disclosure id="branch" title={m.rdAddBranch} reveal={reveal.branch}>
+        <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
+      </Disclosure>
+      <Disclosure id="provenance" title={m.rdProvenance}>
+        <ProvenanceSection node={node} source={source} mutate={mutate} />
+      </Disclosure>
+      <Disclosure id="duplicates" title={m.rdDuplicates}>
+        <MakeMyOwnVersion node={node} mutate={mutate} onCreated={onSelectNode} />
+        <KeptSeparate node={node} mutate={mutate} onSelectNode={onSelectNode} />
+        <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
+      </Disclosure>
+      <Disclosure id="position" title={m.rdPosition}>
+        <SpatialSection node={node} mutate={mutate} />
+      </Disclosure>
+      <Disclosure id="history" title={m.rdHistory}>
+        <Revisions node={node} />
+      </Disclosure>
+      <Disclosure id="delete" title={node.proposalId !== null ? m.rejectSuggestion : m.rdDelete}>
+        <button className="btn danger ghost" type="button" onClick={remove}>{node.proposalId !== null ? m.rejectSuggestion : m.deleteNode}</button>
+      </Disclosure>
+    </>
+  );
+
+  if (!editing) {
+    return (
+      <NodeReader
+        node={node}
+        source={source}
+        more={more}
+        onEdit={() => setEditing(true)}
+        onAddBranch={() => setReveal((r) => ({ ...r, branch: r.branch + 1 }))}
+        onEditFrontier={() => setReveal((r) => ({ ...r, frontier: r.frontier + 1 }))}
+        onMarkFrontier={() => void mutate(() => api.setFrontier(node.id, {}))}
+        onFocus={onFocusNode ? () => onFocusNode(node.id) : undefined}
+        onCenter={onCenterNode ? () => onCenterNode(node.id) : undefined}
+        onExplore={onExploreNext ? () => onExploreNext(node.id) : undefined}
+        draftActions={
+          node.proposalId !== null && onAcceptNode ? (
+            <div className="row">
+              <button className="btn primary" type="button" onClick={() => onAcceptNode(node.id)}>{m.acceptNode}</button>
+            </div>
+          ) : undefined
+        }
+      />
+    );
+  }
+
   return (
-    <div className="inspector">
+    <div className="inspector" data-testid="node-editor" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeEditor(); } }}>
       <div className="row inspector-head">
-        <strong className="grow">{m.nodeDetails}</strong>
-        {onCenterNode && (
-          <button className="btn ghost small" type="button" onClick={() => onCenterNode(node.id)} title={m.centerTitle}>
-            {m.center}
-          </button>
-        )}
-        {onExploreNext && node.proposalId === null && (
-          <button className="btn small" type="button" onClick={() => onExploreNext(node.id)} title={m.exploreTitle}>
-            {m.exploreBtn}
-          </button>
-        )}
+        <strong className="grow">{m.editNode}</strong>
       </div>
       <form onSubmit={save} onKeyDown={saveOnCmdEnter} className="stack">
         <div className="row">
@@ -111,7 +178,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
           </select>
           <input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder={m.domain} aria-label={m.domain} />
         </div>
-        <textarea className="title-input" rows={2} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} aria-label={m.title} />
+        <textarea className="title-input" rows={2} autoFocus value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} aria-label={m.title} />
         <textarea rows={4} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder={m.notesPlaceholder} aria-label={m.notes} />
         <label className="field">
           <span>{m.explorationState}</span>
@@ -134,30 +201,10 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
         <div className="row">
           <button className="btn primary" type="submit" disabled={!dirty}>{m.save}</button>
           {dirty && <button className="btn ghost" type="button" onClick={() => setForm(formOf(node))}>{m.revert}</button>}
+          <button className="btn ghost" type="button" onClick={closeEditor}>{m.cancel}</button>
           <span className="hint">⌘↵</span>
         </div>
       </form>
-
-      <FrontierSection node={node} mutate={mutate} />
-      <SpatialSection node={node} mutate={mutate} />
-      <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
-      <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
-      <ProvenanceSection node={node} source={source} mutate={mutate} />
-      <MakeMyOwnVersion node={node} mutate={mutate} onCreated={onSelectNode} />
-      <KeptSeparate node={node} mutate={mutate} onSelectNode={onSelectNode} />
-      <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
-      <Revisions node={node} />
-
-      <div className="row">
-        {node.proposalId !== null && onAcceptNode ? (
-          <>
-            <button className="btn primary" type="button" onClick={() => onAcceptNode(node.id)}>{m.acceptNode}</button>
-            <button className="btn danger ghost" type="button" onClick={remove}>{m.rejectSuggestion}</button>
-          </>
-        ) : (
-          <button className="btn danger ghost" type="button" onClick={remove}>{m.deleteNode}</button>
-        )}
-      </div>
     </div>
   );
 }
@@ -731,20 +778,26 @@ function Revisions({ node }: { node: ExplorationNode }) {
   );
 }
 
+/** §6: an edge reads first (relation, endpoints, who made it); Edit opens the relation type, Delete stays one action away. */
 export function EdgeInspector({ edge, graph, mutate, onDeleted }: { edge: ExplorationEdge; graph: Graph; mutate: Mutate; onDeleted: () => void }) {
   const m = useMessages();
+  const [editing, setEditing] = useState(false);
   const title = (id: string) => graph.nodes.find((n) => n.id === id)?.title ?? "?";
   return (
-    <div className="inspector">
+    <div className="inspector" data-testid="edge-reader" onKeyDown={(e) => { if (e.key === "Escape" && editing) { e.stopPropagation(); setEditing(false); } }}>
       <h3>{m.relationHeading}</h3>
       <p>
         <strong>{title(edge.sourceId)}</strong>
         <br />
-        <select value={edge.type} onChange={(e) => mutate(() => api.updateEdge(edge.id, e.target.value as EdgeType))} aria-label={m.relationType}>
-          {EDGE_TYPES.map((t) => (
-            <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>
-          ))}
-        </select>
+        {editing ? (
+          <select value={edge.type} onChange={(e) => mutate(() => api.updateEdge(edge.id, e.target.value as EdgeType))} aria-label={m.relationType}>
+            {EDGE_TYPES.map((t) => (
+              <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>
+            ))}
+          </select>
+        ) : (
+          <span>{EDGE_TYPE_LABEL[edge.type]}</span>
+        )}
         <br />
         <strong>{title(edge.targetId)}</strong>
       </p>
@@ -760,15 +813,21 @@ export function EdgeInspector({ edge, graph, mutate, onDeleted }: { edge: Explor
         <dt>{m.approval}</dt>
         <dd>{edge.approvedByHuman ? m.acceptedByYou : m.pendingReview}</dd>
       </dl>
-      <button
-        className="btn danger ghost"
-        onClick={async () => {
-          await mutate(() => api.deleteEdge(edge.id));
-          onDeleted();
-        }}
-      >
-        {m.deleteRelation}
-      </button>
+      {edge.provenance.sourceId && <Link to={`/sources/${edge.provenance.sourceId}`}>{m.openSourceArrow}</Link>}
+      <div className="row">
+        <button className="btn small primary" type="button" onClick={() => setEditing((v) => !v)} aria-pressed={editing}>
+          {editing ? m.done : m.edit}
+        </button>
+        <button
+          className="btn danger ghost"
+          onClick={async () => {
+            await mutate(() => api.deleteEdge(edge.id));
+            onDeleted();
+          }}
+        >
+          {m.deleteRelation}
+        </button>
+      </div>
     </div>
   );
 }

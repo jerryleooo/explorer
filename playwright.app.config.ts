@@ -13,8 +13,8 @@ const port = Number(process.env.E2E_APP_PORT ?? 5198);
 export default defineConfig({
   testDir: "tests/e2e",
   testMatch: "**/*.app.spec.ts",
-  // The #29 activation acceptance needs a clean workspace of its own: playwright.activation.config.ts.
-  testIgnore: "**/activation.app.spec.ts",
+  // The #29 activation and #95 onboarding acceptance need a clean workspace of their own: playwright.activation.config.ts, playwright.onboarding.config.ts.
+  testIgnore: ["**/activation.app.spec.ts", "**/onboarding*.app.spec.ts"],
   fullyParallel: false,
   workers: 1,
   reporter: "list",

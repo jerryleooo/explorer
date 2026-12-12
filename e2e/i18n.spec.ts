@@ -38,6 +38,8 @@ test("switching language keeps an unsaved claim edit, without a prompt or a writ
   });
   await openMap(page);
   await page.locator(".react-flow__node").first().click();
+  // A node opens as a reader; Edit opens the form.
+  await page.locator('[data-testid="node-reader"] [data-action="edit"]').click();
   const title = page.locator("[data-testid=node-pane] .title-input").first();
   await expect(title).toBeVisible();
   const edited = `${await title.inputValue()} — unsaved`;

@@ -111,6 +111,8 @@ for (const view of ["Exploration", "Diff"] as const) {
     // #61: in Exploration the node's details are the shell's Context panel; the Diff workspace keeps its `.side` column.
     const sideSelector = view === "Diff" ? ".side" : "[data-shell=context-panel]";
     const side = page.locator(sideSelector);
+    // #61 S3: provenance is a "More" section of the reader; opening it is the one extra action.
+    await side.getByText("Provenance & perspective").click();
     for (const term of ["Perspective", "Created by", "Generation", "Approval"]) await expect(side).toContainText(term);
 
     // "/" search focuses a node and keeps the view.

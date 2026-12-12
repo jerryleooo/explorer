@@ -50,11 +50,14 @@ export class DeviceFlowService {
   private readonly now: () => Date;
   private readonly random: (n: number) => Uint8Array;
   private readonly store: GrantStore;
+  private readonly ttlS: number;
 
   constructor(
     private readonly db: SqlDatabase,
-    opts: { now?: () => Date; random?: (n: number) => Uint8Array; store?: GrantStore } = {},
+    /** `ttlS` is a test seam (#95 §16.7): the dev entry may shorten the request lifetime; the deployed entry never passes it. */
+    opts: { now?: () => Date; random?: (n: number) => Uint8Array; store?: GrantStore; ttlS?: number } = {},
   ) {
+    this.ttlS = opts.ttlS !== undefined && Number.isFinite(opts.ttlS) && opts.ttlS > 0 ? Math.floor(opts.ttlS) : DEVICE.ttlS;
     this.now = opts.now ?? (() => new Date());
     this.random = opts.random ?? ((n) => crypto.getRandomValues(new Uint8Array(n)));
     this.store = opts.store ?? new GrantStore(db, { now: this.now, random: this.random });
@@ -95,7 +98,7 @@ export class DeviceFlowService {
     }
     const deviceCode = "edc_" + this.hex(this.random(32));
     const id = `dev_${this.hex(this.random(12))}`;
-    const expires = new Date(this.now().getTime() + DEVICE.ttlS * 1000).toISOString();
+    const expires = new Date(this.now().getTime() + this.ttlS * 1000).toISOString();
     for (let attempt = 0; attempt < 5; attempt++) {
       const plain = this.newUserCode();
       const userCode = formatUserCode(plain);
@@ -108,7 +111,7 @@ export class DeviceFlowService {
         },
       ]);
       const row = await this.db.first<{ id: string }>(`SELECT id FROM capture_device_requests WHERE id = ?`, [id]);
-      if (row) return { deviceCode, userCode, verificationPath: "/?intent=capture", expiresIn: DEVICE.ttlS, interval: DEVICE.intervalS };
+      if (row) return { deviceCode, userCode, verificationPath: "/?intent=capture", expiresIn: this.ttlS, interval: DEVICE.intervalS };
     }
     throw new CaptureError("Could not allocate a code. Try again.", 503, "RATE_LIMITED", undefined, true);
   }

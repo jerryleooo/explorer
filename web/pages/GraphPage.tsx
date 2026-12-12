@@ -54,7 +54,7 @@ export function GraphPage() {
   const mapDomain = rawDomain ? decodeURIComponent(rawDomain) : null;
   const isFocusMode = Boolean(nodeId);
 
-  const { graph, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
+  const { graph, graphError, retryLoad, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [viewState, update] = useViewState();
@@ -306,6 +306,16 @@ export function GraphPage() {
   useEffect(() => publish({ startRun: runs.start }), [publish, runs.start]);
   useEffect(() => () => publish({ selectionKey: null, railCounts: null, contextCandidate: null, startRun: null }), [publish]);
 
+  if (!graph && graphError) {
+    return (
+      <main className="page">
+        <section role="alert" className="stack">
+          <p>{m.couldNotLoadMap(graphError)}</p>
+          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>{m.retry}</button></div>
+        </section>
+      </main>
+    );
+  }
   if (!graph) return <main className="page"><p className="muted">{m.loading}</p></main>;
   if (isDiff) {
     return (
@@ -370,6 +380,7 @@ export function GraphPage() {
               onSelectNode={(id) => setSelection({ kind: "node", id })}
               onCenterNode={centerNode}
               onExploreNext={(id) => void handleExploreNext(id)}
+              onFocusNode={selectedNode.id !== nodeId ? (id) => openNode(id) : undefined}
               onDeleted={() => setSelection(null)}
             />
           ) : selection?.kind === "edge" && graph.edges.find((e) => e.id === selection.id) ? (

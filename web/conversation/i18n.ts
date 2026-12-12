@@ -8,7 +8,7 @@ const KEY = "explorer.lang";
 let current: Lang = "en";
 export const currentLang = (): Lang => current;
 
-/** A label map that reads whichever language is active at lookup time. The app remounts on a language change, so it never goes stale. */
+/** A label map that reads whichever language is active at lookup time. The app is not remounted on a language change: the root re-renders in place, and memoised values that bake in text depend on `useMessages()`. */
 export function localized<K extends string>(en: Record<K, string>, zh: Record<K, string>): Record<K, string> {
   return new Proxy(en, { get: (target, key) => (current === "zh" ? zh : target)[key as K] });
 }

@@ -25,6 +25,8 @@ export interface CaptureApiOptions {
   /** The dev entry may serve plain HTTP on localhost; everything else must be HTTPS. */
   now?: () => Date;
   random?: (n: number) => Uint8Array;
+  /** Dev entry only (#95 §16.7): shortens the device request lifetime so the expiry path can be tested. Absent in the deployed entry. */
+  deviceTtlS?(env: AppEnv["Bindings"]): number | undefined;
 }
 
 export const DISABLED_CAPTURE: CaptureApiOptions = { enabled: () => false };
@@ -85,7 +87,7 @@ export function registerCaptureApi(root: Hono<AppEnv>, options: CaptureApiOption
   const now = options.now ?? (() => new Date());
   const ctx = (env: AppEnv["Bindings"]) => {
     const db = new D1SqlDatabase(env.DB);
-    return { db, store: new GrantStore(db, { now, random: options.random }), device: new DeviceFlowService(db, { now, random: options.random }) };
+    return { db, store: new GrantStore(db, { now, random: options.random }), device: new DeviceFlowService(db, { now, random: options.random, ttlS: options.deviceTtlS?.(env) }) };
   };
 
   /** Bearer → grant, every §4.4 check that applies to a capture grant. The request body is not read yet. */
@@ -265,7 +267,7 @@ export function registerCaptureHumanRoutes(app: Hono<AppEnv>, options: CaptureAp
   const now = options.now ?? (() => new Date());
   const flow = (c: Context<AppEnv>) => {
     if (!options.enabled(c.env)) throw new CaptureError("Agent capture is switched off.", 503, "CAPTURE_DISABLED");
-    return new DeviceFlowService(c.var.db, { now, random: options.random });
+    return new DeviceFlowService(c.var.db, { now, random: options.random, ttlS: options.deviceTtlS?.(c.env) });
   };
   const principal = (c: Context<AppEnv>) => {
     const identity = (c.var as { identity?: { email: string } }).identity;
@@ -298,7 +300,7 @@ export function registerCaptureHumanRoutes(app: Hono<AppEnv>, options: CaptureAp
     return c.json({ request: await flow(c).deny(c.req.param("id")) });
   });
   // Listing and revoking stay available with the switch off: switching off must never remove the owner's way to end a grant.
-  const manage = (c: Context<AppEnv>) => new DeviceFlowService(c.var.db, { now, random: options.random });
+  const manage = (c: Context<AppEnv>) => new DeviceFlowService(c.var.db, { now, random: options.random, ttlS: options.deviceTtlS?.(c.env) });
   app.get("/capture/grants", async (c) => c.json({ grants: await manage(c).listGrants(c.var.access.workspaceId) }));
   app.post("/capture/grants/:id/revoke", async (c) => {
     sameOriginIntent(c);
