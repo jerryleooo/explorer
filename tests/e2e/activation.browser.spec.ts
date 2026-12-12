@@ -141,7 +141,9 @@ test("A4 manual editing in the browser (no AI): add a branch and edit its notes;
   const BRANCH = "Measure retry latency with and without fresh context";
   const NOTE = "Manual note: check this on the next 40 runs.";
   await page.goto(`/graph/${ids.h1}`);
-  await expect(page.getByLabel("Title")).toHaveValue(H1);
+  await expect(page.locator(".reader-title")).toHaveText(H1);
+  // #61 S3: "Add branch" opens its section in the reader and moves focus into it.
+  await page.getByRole("button", { name: "Add branch", exact: true }).click();
   await page.getByLabel("Relation", { exact: true }).selectOption("supports");
   await page.getByLabel("New node type").selectOption("experiment");
   await page.locator("#quick-add-title").fill(BRANCH);
@@ -151,6 +153,8 @@ test("A4 manual editing in the browser (no AI): add a branch and edit its notes;
   await expect(page.locator(".react-flow__node").filter({ hasText: BRANCH })).toBeVisible();
   await expect.poll(() => head(request)).toBeGreaterThan(before);
   // Adding a branch selects it: the inspector now shows the new node, whose notes we write.
+  await expect(page.locator(".reader-title")).toHaveText(BRANCH);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByLabel("Title")).toHaveValue(BRANCH);
   const notes = page.getByLabel("Notes", { exact: true });
   await notes.fill(NOTE);
@@ -174,6 +178,7 @@ test("A4 manual editing in the browser (no AI): add a branch and edit its notes;
 test("A5 frontier: set the next action on the unresolved question in the browser; it shows as 'Next step' on Home", async ({ page, request }) => {
   const before = await head(request);
   await page.goto(`/graph/${ids.frontier}`);
+  await page.getByRole("button", { name: "Edit frontier", exact: true }).click();
   await page.getByPlaceholder("Next action if resumed").fill("Run the 40 logged runs with tool output truncated at 2,000 characters");
   await page.getByRole("button", { name: "Save frontier" }).click();
   await expect.poll(() => head(request)).toBeGreaterThan(before);
