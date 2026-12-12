@@ -26,6 +26,9 @@ export function Disclosure({ id, title, reveal = 0, children }: { id: string; ti
   useEffect(() => {
     if (reveal === 0) return;
     setOpen(true);
+    // A close that is still waiting for its toggle event leaves React's `open` already true, so setOpen(true) would do nothing;
+    // reopen the element itself, and the late event then reads `open === true`.
+    if (root.current) root.current.open = true;
     setWantsFocus(true);
   }, [reveal]);
   useEffect(() => {
