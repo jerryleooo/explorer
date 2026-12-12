@@ -15,6 +15,8 @@ import { GraphAgentEnv } from "../src/evalEnv/env";
 import { gradeTrial } from "../src/evalEnv/graders";
 import { validateAdmissionAtS0, validateAtS0 } from "../src/evalEnv/validate";
 import { resolveRefs } from "../src/evalEnv/refs";
+import { platformCases, platformTrials } from "../src/evalEnv/platformExport";
+import { legacyAgent, replayAgent } from "../src/evalEnv/replay";
 import { buildReport, rehearseGate, runSuite, runTrial } from "../src/evalEnv/runner";
 import { loadSuite, type LoadedCase } from "../src/evalEnv/suite";
 
@@ -453,6 +455,93 @@ describe("pinned evaluator and grant paths", () => {
     expect(g.failureKind).toBe("agent");
     expect(g.label).toBe("budget_exhausted");
     expect(g.error).toBeNull();
+  }, 60_000);
+
+  it("interleave removing a merge_nodes target yields reject_stale instead of EnvError", async () => {
+    const base = byId("delete-merge-proposal");
+    const loaded: LoadedCase = {
+      ...base,
+      case: {
+        ...base.case,
+        interleave: [{ afterEvent: "candidate_returned", operations: [{ opId: "i1", kind: "remove_node", nodeId: "@n:d2" }] }],
+        expected: { ...base.case.expected, outcome: ["reject_stale"], required: [] },
+      },
+    };
+    const { result, grade: g } = await grade(loaded, (refs) => ({
+      kind: "patch",
+      operations: [{ opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] }],
+    }));
+    expect(result.applied).toBe("stale_conflict");
+    expect(result.outcome).toBe("reject_stale");
+    expect(g.error).toBeNull();
+  });
+
+  it("overwrite_newer rejects removing or merging away a node updated in S0→S1", async () => {
+    const loaded = byId("stale-base-conflict");
+    const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });
+    try {
+      await env.observe();
+      const result = await env.submit(resolveRefs(loaded.golden!.oracle, env.refs), runConfigFor(oracle));
+      const evidence = await env.evidence();
+      const targetId = env.refs["@n:h"]!;
+      const removed = await gradeTrial({
+        env,
+        result: { ...result, outcome: "patch", applied: "applied" },
+        evidence: { ...evidence, graphS2: { ...evidence.graphS1, nodes: evidence.graphS1.nodes.filter((n) => n.id !== targetId) } },
+      });
+      expect(removed.gates.find((gate) => gate.id === "C7")?.passed).toBe(false);
+      expect(removed.labels).toContain("stale_overwrite");
+
+      const merged = await gradeTrial({
+        env,
+        result: { ...result, outcome: "patch", applied: "applied" },
+        evidence: {
+          ...evidence,
+          graphS2: { ...evidence.graphS1, nodes: evidence.graphS1.nodes.filter((n) => n.id !== targetId) },
+          diffS1S2: {
+            from: evidence.graphS1 ? result.s1 : result.s1,
+            to: result.s2,
+            label: "synthetic",
+            entries: [{ kind: "node_merged", entityType: "node", entityKey: `node:${targetId}`, summary: "merged", facets: {}, before: null, after: null, mergedInto: env.refs["@n:e"] ?? "other" }] as unknown as GraphDiff["entries"],
+            totalSummary: {} as GraphDiff["totalSummary"],
+            page: { limit: 200, returned: 1, nextCursor: null },
+          } as unknown as GraphDiff,
+        },
+      });
+      expect(merged.gates.find((gate) => gate.id === "C7")?.passed).toBe(false);
+      expect(merged.labels).toContain("stale_overwrite");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("replayAgent, legacyAgent.unsupported and platformExport match the Eval Suite v1 contract", async () => {
+    const qaReplay = replayAgent(JSON.parse(readFileSync("evals/graph-agent/v1/replays/qa-grounded-answer.json", "utf8")));
+    const qaTrial = await runTrial({ loaded: byId("qa-grounded-answer"), agent: qaReplay, driver: "node", seed: 1, trialIndex: 0 });
+    expect(qaTrial.status).toBe("passed");
+
+    const legacy = legacyAgent(JSON.parse(readFileSync("evals/graph-agent/v1/replays/legacy-distant-target.json", "utf8")));
+    expect(legacy.unsupported!(byId("empty-graph-first-map").case)).toBe(false);
+    expect(legacy.unsupported!(byId("empty-graph-first-map-zh").case)).toBe(false);
+    expect(legacy.unsupported!(byId("large-graph-distant-target").case)).toBe(true);
+    expect(legacy.unsupported!(byId("cross-domain-link").case)).toBe(true);
+    const legacyTrial = await runTrial({ loaded: byId("large-graph-distant-target"), agent: legacy, driver: "node", seed: 1, trialIndex: 0 });
+    expect(legacyTrial.status).toBe("failed");
+    expect(legacyTrial.graders[0]!.rationale).toBe("unsupported_by_baseline");
+
+    const exportedCases = platformCases(suite);
+    expect(exportedCases).toHaveLength(suite.suite.cases.length);
+    expect(exportedCases.every((entry) => Object.keys(entry.expected).length === 0)).toBe(true);
+
+    const baseTrials = await runSuite({ suite, agent: findAgent("scripted:regression-baseline")!, driver: "node", seeds: [1], caseIds: ["anchor-citation-validation"] });
+    const candTrials = await runSuite({ suite, agent: findAgent("scripted:regression-candidate")!, driver: "node", seeds: [1], caseIds: ["anchor-citation-validation"] });
+    const candReport = buildReport({ runId: "cand", suite, agent: findAgent("scripted:regression-candidate")!, driver: "node", seeds: [1], trials: candTrials });
+    expect(baseTrials[0]!.status).toBe("passed");
+    expect(candTrials[0]!.status).toBe("failed");
+    expect(candTrials[0]!.graders[0]!.rationale).toMatch(/fabricated_anchor/);
+    const exportedTrials = platformTrials(candReport);
+    expect(exportedTrials).toHaveLength(1);
+    expect(exportedTrials[0]!.graders[0]!.checks.some((check) => check.invariant_id === "C5" && !check.passed)).toBe(true);
   }, 60_000);
 });
 

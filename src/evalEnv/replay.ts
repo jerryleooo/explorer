@@ -37,10 +37,15 @@ export function legacyAgent(artifact: unknown): ScriptedAgent {
     id: "legacy:replay",
     kind: "legacy",
     applies: (fixture) => fixture.id === record.case,
-    unsupported: (fixture) => fixture.kind === "qa" || !fixture.expected.outcome.some((outcome) => outcome === "patch" || outcome === "noop") ||
-      [fixture.expected.required, ...(fixture.expected.alternatives ?? [])].some((effects) =>
+    unsupported: (fixture) => {
+      if (fixture.kind === "qa" || !fixture.expected.outcome.some((outcome) => outcome === "patch" || outcome === "noop")) return true;
+      const options = fixture.expected.alternatives?.length
+        ? fixture.expected.alternatives.map((alt) => [...fixture.expected.required, ...alt])
+        : [fixture.expected.required];
+      return options.every((effects) =>
         effects.some((effect) => ["node_changed", "frontier_set", "frontier_cleared", "status_set", "removed", "merged"].includes(effect.effect)) ||
-        (effects.length > 0 && effects.every((effect) => effect.effect === "edge_added"))),
+        (effects.length > 0 && effects.every((effect) => effect.effect === "edge_added")));
+    },
     async act(ctx) {
       const graph = await ctx.rawRepo.getGraph();
       const source = ctx.observation.sources.find((item) => item.id === ctx.observation.task.inputSourceIds[0]);

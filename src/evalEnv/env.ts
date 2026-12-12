@@ -464,6 +464,7 @@ export class GraphAgentEnv {
       });
       const created = await repo.createPatchProposal({
         operations: neutral,
+        base: this.s0.seq,
         sourceId: this.sourceIds.primary,
         producingClaimOrigin: run.producingClaimOrigin,
         producingSpeaker: run.producingSpeaker,
@@ -478,6 +479,9 @@ export class GraphAgentEnv {
     } catch (error) {
       // Confirmations that never converge are the candidate's outcome (nothing applies), not an environment failure.
       if (error instanceof ConflictError && error.code === "ATTRIBUTION_CONFLICT") return "needs_confirmation";
+      // Stale conflicts with S1 are adjudicated by testApply() against the real candidate (returns stale_conflict / reject_stale).
+      if (error instanceof ConflictError) return null;
+      if (error instanceof UnprocessableError && error.code === "REFERENCE_REMOVED_SINCE_BASE") return null;
       throw new EnvError(`implied baseline not derivable: ${(error as Error).message}`);
     } finally {
       await clone.close();
