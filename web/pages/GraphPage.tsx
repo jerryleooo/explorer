@@ -368,6 +368,7 @@ export function GraphPage() {
               onSelectNode={(id) => setSelection({ kind: "node", id })}
               onCenterNode={centerNode}
               onExploreNext={(id) => void handleExploreNext(id)}
+              onFocusNode={selectedNode.id !== nodeId ? (id) => openNode(id) : undefined}
               onDeleted={() => setSelection(null)}
             />
           ) : selection?.kind === "edge" && graph.edges.find((e) => e.id === selection.id) ? (
