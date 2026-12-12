@@ -20,11 +20,19 @@ function remembered(id: string): boolean {
 export function Disclosure({ id, title, reveal = 0, children }: { id: string; title: string; reveal?: number; children: ReactNode }) {
   const [open, setOpen] = useState(() => remembered(id));
   const root = useRef<HTMLDetailsElement>(null);
+  // A primary action asks for focus; it can only be given once the section is open and its body has mounted.
+  const [wantsFocus, setWantsFocus] = useState(false);
   useEffect(() => {
     if (reveal === 0) return;
     setOpen(true);
-    queueMicrotask(() => root.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus());
+    setWantsFocus(true);
   }, [reveal]);
+  useEffect(() => {
+    if (!wantsFocus || !open) return;
+    const target = root.current?.querySelector<HTMLElement>(".reader-more-body input, .reader-more-body select, .reader-more-body textarea, .reader-more-body button");
+    if (target) target.focus();
+    setWantsFocus(false);
+  }, [wantsFocus, open]);
   return (
     <details
       ref={root}
@@ -54,6 +62,7 @@ export interface NodeReaderProps {
   onAddBranch: () => void;
   onEditFrontier: () => void;
   onMarkFrontier: () => void;
+  onClearFrontier: () => void;
   onFocus?: () => void;
   onCenter?: () => void;
   onExplore?: () => void;
@@ -66,7 +75,7 @@ export interface NodeReaderProps {
 
 /** §6 reader: what the node says first; every command is one action away, or two through "More". */
 export function NodeReader(props: NodeReaderProps) {
-  const { node, source, onEdit, onAddBranch, onEditFrontier, onMarkFrontier, onFocus, onCenter, onExplore, exploreDisabledReason, draftActions, more } = props;
+  const { node, source, onEdit, onAddBranch, onEditFrontier, onMarkFrontier, onClearFrontier, onFocus, onCenter, onExplore, exploreDisabledReason, draftActions, more } = props;
   const anchor = node.provenance.anchor;
   const draft = node.proposalId !== null;
   return (
@@ -77,13 +86,18 @@ export function NodeReader(props: NodeReaderProps) {
       </p>
       <h3 className="reader-title">{node.title}</h3>
       {node.body && <p className="reader-body">{node.body}</p>}
+      {node.status !== "open" && node.stopNote && <p className="small"><strong>Why it stopped:</strong> {node.stopNote}</p>}
+      {node.confidence != null && <p className="small muted">Confidence {Math.round(node.confidence * 100)}%</p>}
 
       <section className="reader-block" aria-label="Next">
         <h4>Next</h4>
         {node.frontier ? (
           <>
             <p>{node.frontier.nextAction || <span className="muted">No next action written yet.</span>}</p>
-            <button type="button" className="btn small ghost" onClick={onEditFrontier}>Edit frontier</button>
+            <div className="row">
+              <button type="button" className="btn small ghost" onClick={onEditFrontier}>Edit frontier</button>
+              <button type="button" className="btn small ghost" onClick={onClearFrontier}>Clear frontier</button>
+            </div>
           </>
         ) : (
           <button type="button" className="btn small ghost" onClick={onMarkFrontier}>Mark as frontier</button>

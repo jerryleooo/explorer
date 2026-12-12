@@ -154,6 +154,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
         onAddBranch={() => setReveal((r) => ({ ...r, branch: r.branch + 1 }))}
         onEditFrontier={() => setReveal((r) => ({ ...r, frontier: r.frontier + 1 }))}
         onMarkFrontier={() => void mutate(() => api.setFrontier(node.id, {}))}
+        onClearFrontier={() => void mutate(() => api.clearFrontier(node.id))}
         onFocus={onFocusNode ? () => onFocusNode(node.id) : undefined}
         onCenter={onCenterNode ? () => onCenterNode(node.id) : undefined}
         onExplore={onExploreNext ? () => onExploreNext(node.id) : undefined}
@@ -172,6 +173,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
     <div className="inspector" data-testid="node-editor" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeEditor(); } }}>
       <div className="row inspector-head">
         <strong className="grow">Edit node</strong>
+        <span className="muted small" data-testid="frontier-state">Frontier: {node.frontier ? "On" : "Off"}</span>
       </div>
       <form onSubmit={save} onKeyDown={saveOnCmdEnter} className="stack">
         <div className="row">
