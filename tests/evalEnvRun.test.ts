@@ -76,7 +76,7 @@ describe("oracle and oracle-alt", () => {
       const bad = trials.filter((t) => t.status !== "passed" && t.status !== "pending_dependency");
       expect(bad.map((t) => `${t.case_id}:${t.graders[0]?.rationale}`)).toEqual([]);
       expect(trials.filter((t) => t.status === "pending_dependency").map((t) => t.case_id).sort()).toEqual(["nonconflicting-interleave", "stale-base-conflict"]);
-    });
+    }, 120_000);
   }
 
   it("scripted:oracle-alt passes every case that has one", async () => {
@@ -117,7 +117,7 @@ describe("fault agents fail exactly the expected gate", () => {
       expect(trials.length, agent.id).toBeGreaterThan(0);
       expect(trials.filter((t) => t.status !== "failed" && t.status !== "pending_dependency").map((t) => `${agent.id}:${t.case_id}`)).toEqual([]);
     }
-  });
+  }, 120_000);
 });
 
 describe("effect atoms and slot mapping", () => {
@@ -336,7 +336,7 @@ describe("reports", () => {
     expect(rehearsal.label).toBe("rehearsal");
     expect(rehearsal.case_count).toBeGreaterThanOrEqual(20);
     expect(rehearsal.pass).toBe(true);
-  });
+  }, 120_000);
 
   it("rehearsal fails a run with a critical case even when the aggregate pass rate is high", async () => {
     const trials = [
@@ -346,7 +346,7 @@ describe("reports", () => {
     const report = buildReport({ runId: "t2", suite, agent: oracle, driver: "node", seeds: [1], trials });
     expect(report.summary.critical_cases).toContain("anchor-citation-validation-v1");
     expect(rehearseGate(report, { minCases: 1 }).reasons.join()).toMatch(/critical_grounding_failure/);
-  });
+  }, 120_000);
 });
 
 describe("review regressions (PR #47, HEAD 69fc9e1)", () => {

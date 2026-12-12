@@ -121,7 +121,7 @@ export async function buildRetrievalFixture(db: SqlDatabase, options: RetrievalF
       domain: "fixture",
       operations,
     });
-    await decideConfirmed(repo, created.proposal.id, { accept: "all", idempotencyKey: `fx-${created.proposal.id}` });
+    await decideConfirmed(repo, created.proposal.id, { accept: "all", idempotencyKey: `fx-${created.proposal.id}`, confirmMergeConflicts: [] });
     return created.proposal;
   };
   const commitChunks = async (ops: NewPatchOpInput[], size: number, opts: Parameters<typeof commit>[1] = {}) => {
