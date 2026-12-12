@@ -59,7 +59,7 @@ describe("AC3-#20: #9 adapter over the retrieval service", () => {
   it("a result served at another revision fails the turn: no silent head substitution", async () => {
     const err = await readTurnContext(stubRepo(() => result({ seq: 8 })), { purpose: "qa", query: "q", revision: 7 }).catch((e) => e);
     expect(err).toBeInstanceOf(ProducerError);
-    expect(err).toMatchObject({ code: "CONTEXT_UNAVAILABLE", retryable: true, chargedPossibly: false });
+    expect(err).toMatchObject({ code: "CONTEXT_UNAVAILABLE", retryable: false, chargedPossibly: false });
   });
 
   const CODES: Array<[RetrievalErrorCode, string, boolean]> = [

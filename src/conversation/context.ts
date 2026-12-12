@@ -115,7 +115,7 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
     traceId: result.trace.queryId,
   };
   if (result.revision.seq !== req.revision) {
-    throw new ProducerError("The map could not be read at this turn's revision. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
+    throw new ProducerError("The map could not be read at this turn's revision. Your input was kept.", "CONTEXT_UNAVAILABLE", false, false);
   }
   return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes, edges: result.data.edges, packText: nodes.length === 0 ? "" : result.data.pack.text };
 }

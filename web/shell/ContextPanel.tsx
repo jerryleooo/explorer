@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ConversationPanel } from "../conversation/ConversationPanel";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
+import { CapturePanel } from "../components/CapturePanel";
+import { focusCaptureTarget } from "../focusTarget";
 import { serializeViewState } from "../../src/domain/viewState";
 import { useViewState } from "../diff/useViewState";
 import { useMessages } from "../messages";
@@ -44,10 +46,35 @@ export function ContextPanel() {
   const close = () => (content === "capture" ? shell.closeCapture() : shell.closeNodePanel());
   useOverlay(ref, overlay, close);
 
-  // Opening Capture puts the cursor in the composer.
+  // Capture has two tabs (§7). Paste / upload is the composer, mounted once and only hidden; From an agent is mounted on first
+  // use and then kept, so a half-typed code survives a tab switch.
+  const location = useLocation();
+  const [tab, setTab] = useState<"paste" | "agent">("paste");
+  const [agentSeen, setAgentSeen] = useState(false);
+  const request = (location.state as { captureTab?: string; focus?: string } | null) ?? null;
+  const wantsAgent = content === "capture" && request?.captureTab === "agent";
+  const chooseTab = (next: "paste" | "agent") => {
+    setTab(next);
+    if (next === "agent") setAgentSeen(true);
+  };
+
+  // Opening Capture puts the cursor in the composer, unless the deep link asked for the agent tab (then the code box, below).
   useEffect(() => {
-    if (content === "capture") document.getElementById("convo-text")?.focus({ preventScroll: true });
-  }, [content]);
+    if (content === "capture" && !wantsAgent) document.getElementById("convo-text")?.focus({ preventScroll: true });
+  }, [content, wantsAgent]);
+
+  // `Landing` hands over { captureTab: "agent", focus: "agent-code" } (#95 E2). Open the tab, focus the code box (or Upload a
+  // capture file when agent capture is off, else nothing), then consume the request so a reload shows the plain panel.
+  useEffect(() => {
+    if (!wantsAgent) return;
+    chooseTab("agent");
+    const frame = requestAnimationFrame(() => {
+      focusCaptureTarget(ref.current ?? document);
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsAgent, location.key]);
 
   const startResize = (e: ReactPointerEvent) => {
     e.preventDefault();
@@ -112,6 +139,23 @@ export function ContextPanel() {
         </button>
       </header>
       <div className="shell-panel-pane" hidden={content !== "capture"} inert={content !== "capture"} data-testid="capture-pane">
+        <div className="capture-tabs" role="tablist" aria-label={m.captureTabsAria}>
+          {(["paste", "agent"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`capture-tab-${id}`}
+              aria-selected={tab === id}
+              aria-controls={`capture-tabpanel-${id}`}
+              className={`btn ghost small${tab === id ? " active" : ""}`}
+              onClick={() => chooseTab(id)}
+            >
+              {id === "paste" ? m.captureTabPaste : m.captureTabAgent}
+            </button>
+          ))}
+        </div>
+        <div id="capture-tabpanel-paste" role="tabpanel" aria-labelledby="capture-tab-paste" hidden={tab !== "paste"} inert={tab !== "paste"} className="capture-tabpanel">
         <ConversationPanel
           contextCandidate={shell.contextCandidate}
           onReview={(id) => {
@@ -142,6 +186,12 @@ export function ContextPanel() {
             update({ ...open, ctx: startRun() });
           }}
         />
+        </div>
+        {(agentSeen || tab === "agent") && (
+          <div id="capture-tabpanel-agent" role="tabpanel" aria-labelledby="capture-tab-agent" hidden={tab !== "agent"} inert={tab !== "agent"} className="capture-tabpanel" data-testid="capture-agent-tab">
+            <CapturePanel />
+          </div>
+        )}
       </div>
       <div className="shell-panel-pane" hidden={content !== "node"} inert={content !== "node"} ref={shell.setNodeSlot} data-testid="node-pane" />
     </section>

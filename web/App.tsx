@@ -59,14 +59,15 @@ function AppRoot() {
  * then goes to Home with router state `{ focus: "agent-code" }` (`replace`, so Back does not loop); Home focuses the code box,
  * or **Upload a capture file** when agent capture is off. A failed graph load resolves the same way: Home shows the error with
  * Retry and still renders the code box, because approving a device request needs no graph. The state lives in router state, not
- * in the URL, so no view-state key is added. #61 S4 changes only the branch for a workspace that already has nodes.
+ * in the URL, so no view-state key is added. With at least one node it goes to `/map?intent=capture` and Capture opens on From an agent (#61 S4).
  */
 function Landing() {
   const m = useMessages();
   const location = useLocation();
   const { graph, graphError } = useStore();
-  const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError });
+  const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError, nodeCount: graph?.nodes.length ?? 0 });
   if (resolution === "loading") return <main className="page"><p className="muted">{m.loading}</p></main>;
+  if (resolution === "map-capture-agent") return <Navigate to="/map?intent=capture" state={{ captureTab: "agent", focus: "agent-code" }} replace />;
   if (resolution === "home-focus-code") return <Navigate to="/" state={{ focus: "agent-code" }} replace />;
   return <HomePage />;
 }
