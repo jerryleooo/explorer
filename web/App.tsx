@@ -14,10 +14,14 @@ import { ShellProvider } from "./shell/ShellContext";
 import { TopBar } from "./shell/TopBar";
 import { StoreProvider, useStore } from "./store";
 
-/** Label maps and formatters read the active language at call time, so the tree below remounts when it changes. */
+/**
+ * The tree is NOT remounted on a language change (that would drop unsaved edits and capture input). Label maps and formatters read
+ * the active language at call time, so the root subscribing here re-renders everything below it in place; memoised values that
+ * bake in text depend on `useMessages()`.
+ */
 export function App() {
-  const [lang] = useLang();
-  return <AppRoot key={lang} />;
+  useLang();
+  return <AppRoot />;
 }
 
 function AppRoot() {

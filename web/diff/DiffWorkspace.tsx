@@ -233,7 +233,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
             editable,
           })
         : undefined,
-    [model, drawn, mode, visibility, lens, shown, editable],
+    [model, drawn, mode, visibility, lens, shown, editable, m],
   );
 
   const ops = useMemo(() => {
@@ -241,7 +241,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     const names = new Map(data.originalNames);
     for (const node of [...(liveGraph?.nodes ?? []), ...(model?.union.nodes ?? [])]) names.set(node.id, node.title);
     return reviewOps(data.proposal, data.review, names);
-  }, [data, liveGraph, model]);
+  }, [data, liveGraph, model, m]);
 
   const reload = comparison.reload;
   // A failed re-read after a decision or a conflict keeps decisions off until a read succeeds.

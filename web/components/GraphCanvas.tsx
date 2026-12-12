@@ -18,7 +18,7 @@ import {
 import { useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { ExplorationEdge, ExplorationNode, Graph, NodeType } from "../../src/domain/types";
 import { EDGE_TYPE_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, authorshipMark } from "../labels";
-import { getMessages } from "../messages";
+import { getMessages, useMessages } from "../messages";
 
 export type Selection = { kind: "node" | "edge"; id: string } | null;
 
@@ -257,6 +257,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
     void setCenter(rfNode.position.x + NODE_WIDTH / 2, rfNode.position.y + NODE_HEIGHT / 2, { zoom: 1, duration: 280 });
   }, [centerTarget, getNode, setCenter]);
 
+  // The edge labels bake in the active language, so a language change must rebuild them.
+  const language = useMessages();
   const edges: Edge[] = useMemo(
     () =>
       shownEdges.map((e) => {
@@ -275,7 +277,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
         };
       }),
-    [shownEdges, selection, decorations],
+    [shownEdges, selection, decorations, language],
   );
 
   return (

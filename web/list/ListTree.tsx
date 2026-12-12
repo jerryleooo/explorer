@@ -66,7 +66,7 @@ export function ListTree(props: ListTreeProps) {
       if (list?.error) out.push({ kind: "wait", id: `e:${group.key}`, level: 2, text: list.error });
     }
     return out;
-  }, [groups, lists, neighbors, expandedGroups, expandedNodes]);
+  }, [groups, lists, neighbors, expandedGroups, expandedNodes, m]);
 
   const rovingId = rows.some((r) => r.id === focusRow) ? focusRow : (rows.find((r) => r.kind !== "wait")?.id ?? null);
 
