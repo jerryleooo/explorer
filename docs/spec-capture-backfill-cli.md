@@ -1,20 +1,20 @@
 # Spec/TD: local memory backfill CLI (#110 slice B)
 
-**Status:** design for issue [#110](https://github.com/jerryleooo/explorer/issues/110) slice B. It is referenced from [`spec-agent-capture.md` §17](./spec-agent-capture.md#17-continuous-capture-and-backfill-110). Owner decisions J1–J6 in #110 §6 are taken as given. Checked against `main` @ `15ae7a95` (2026-12-12). Docs only: nothing here is implemented, deployed, migrated or published.
+**Status:** design for issue [#110](https://github.com/jerryleooo/explorer/issues/110) slice B. It is referenced from [`spec-agent-capture.md` §17](./spec-agent-capture.md#17-continuous-capture-and-backfill-110). Owner decisions **#110 J1–J6** (#110 §6) are taken as given. They are not #95's J1–J3 in [`spec-agent-capture.md` §16.11](./spec-agent-capture.md#1611-decisions-for-jerry-open-recommendations-not-decisions). Checked against `main` @ `15ae7a95` (2026-12-12). Docs only: nothing here is implemented, deployed, migrated or published.
 
-**One sentence.** The person runs a small CLI from their own Explorer checkout. It lists their local Claude Code memory **by project name and file name only**, lets them tick up to 20 files, reads only those, screens them for secrets and shows the exact payloads. After one **yes** it runs the existing #42 device flow and uploads one memory per request into the review queue. Every upload ends as a pending proposal that only an explicit accept in Graph Diff can put into the map.
+**One sentence.** The person runs a small CLI from their own Explorer checkout. It lists their local Claude Code memory **by project name and file name only**, lets them tick up to 20 files, reads only those, screens them for secrets and shows the exact payloads. After one **yes** it runs the existing #42 device flow and uploads one memory per request, as a typed `explorer-capture` 1.0 envelope with one item, into the review queue. Every upload ends as a pending proposal that only an explicit accept in Graph Diff can put into the map.
 
-**What it reuses unchanged:** the device flow and capture grant (#42 §5), `/capture-api/v1` (§6), the Markdown fallback envelope (§4.2), server-side secret screening (§4.1.9, as a backstop), processing into a #9 turn and #6 proposal (§7), Graph Diff review (#7) and the activation path (#29). **What it adds:** a zero-dependency local package, one front-end landing rule (§8, B3) and docs. **No API, schema, Worker or D1 change**, and **no migration** (§9).
+**What it reuses unchanged:** the device flow and capture grant (#42 §5), `/capture-api/v1` (§6), the typed envelope and its validator (§4.1, `src/capture/validate.ts`), server-side secret screening (§4.1.9, as a backstop), processing into a #9 turn and #6 proposal (§7), Graph Diff review (#7) and the activation path (#29). **What it adds:** a zero-dependency local package, one front-end landing rule (§8, B3) and docs. **No API, schema, Worker or D1 change**, and **no migration** (§9).
 
 ## 1. Boundaries (from #110 §3 and §6)
 
-- **Only the person runs it (J1).** The agent never runs the CLI and never lists other projects. The guide says "tell the person to run it". The agent rule from slice A stays: the current conversation, or a project the person names.
+- **Only the person runs it (#110 J1).** The agent never runs the CLI and never lists other projects. The guide says "tell the person to run it". The agent rule from slice A stays: the current conversation, or a project the person names.
 - **No silent scanning.** Discovery runs only when the person starts the command. It reads **directory entries only** (names, sizes, modification times) before selection. File contents are read only for ticked files (§4, AC-B2).
 - **Review queue only.** There is no auto-accept, no flag that skips review, and no write to accepted state (#42 K1).
-- **Rule 2 unchanged (J3).** Nothing is sent before the person types `yes` to the exact previewed payloads. There is **no `--yes` flag**, so the confirmation cannot be scripted away. Tests drive stdin.
-- **At most 20 per approval, one memory per upload (J6).**
+- **Rule 2 unchanged (#110 J3).** Nothing is sent before the person types `yes` to the exact previewed payloads. There is **no `--yes` flag**, so the confirmation cannot be scripted away. Tests drive stdin.
+- **At most 20 per approval, one memory per upload (#110 J6).**
 - **Credentials:** the grant token lives only in process memory. It is never printed, written to a file or log, or put in a URL, and it is revoked when the run ends (§6.4, AC-B8).
-- **Out of scope:** MCP and the long-lived credential (slice C, J2), hooks (slice D, J3), npm publish (J4), deploys, remote migrations, paid calls and real user data. §10 reserves interfaces for C and D.
+- **Out of scope:** MCP and the long-lived credential (slice C, #110 J2), hooks (slice D, #110 J3), npm publish (#110 J4), deploys, remote migrations, paid calls and real user data. §10 reserves interfaces for C and D.
 
 ## 2. Research: where the memories are (verified on 2026-12-12)
 
@@ -29,7 +29,7 @@ Verified on one macOS machine by inspecting **structure only**: directory shapes
 
 The Claude Code format is not a documented public contract. The adapter therefore tolerates missing or extra frontmatter keys (§5.2) and records the Claude Code version it was tested with in `packages/capture-cli/README.md`. A file without frontmatter is still offered, with its file name as the title.
 
-## 3. Where it lives and how it runs (J4)
+## 3. Where it lives and how it runs (#110 J4)
 
 - **Package:** `packages/capture-cli/`, with `"private": true`, **zero dependencies** (Node built-ins only: `fs/promises`, `readline`, `crypto`, `fetch`), `"type": "module"`, `"engines": { "node": ">=22.18" }` and `"bin": { "explorer-capture": "bin/explorer-capture.mjs" }`. It is not part of the app bundle and is not listed in `pnpm-workspace.yaml`, so `pnpm install` is unaffected.
 - **Source:** `packages/capture-cli/src/*.ts`, written with **erasable TypeScript only** (no enums, namespaces or parameter properties) and explicit `.ts` import extensions. Node ≥ 22.18 runs it directly with built-in type stripping, with no build step. `bin/explorer-capture.mjs` checks the Node version (a clear message below 22.18), then imports `../src/main.ts`.
@@ -41,8 +41,9 @@ The Claude Code format is not a documented public contract. The adapter therefor
   npx /path/to/explorer/packages/capture-cli --origin http://localhost:5173
   ```
 
-  Probe on 2026-12-12 (npm 11.20, Node 26.11): `npx <folder>` on a private zero-dependency package with a `bin` runs it from another working directory and from the checkout. The package imported `src/capture/secrets.ts` through the symlinked folder and flagged a planted token. **No npm publish** (J4, separately approved later).
-- **Typecheck:** B1 adds `packages/capture-cli/tsconfig.json` (`noEmit`, `allowImportingTsExtensions`, `erasableSyntaxOnly`, `include: ["src", "../../src/capture/secrets.ts"]`) and a reference from the root `tsconfig.json`, so `pnpm typecheck` covers it. Tests live in `tests/captureCli*.test.ts` (vitest's existing `tests/**/*.test.ts`).
+  Probe on 2026-12-12 (npm 11.20, Node 26.11): `npx <folder>` on a private zero-dependency package with a `bin` runs it from another working directory and from the checkout. The package imported `src/capture/secrets.ts` through the symlinked folder and flagged a planted token. **No npm publish** (#110 J4, separately approved later).
+- **Always-works form.** `npx <folder>` relies on npm linking the folder. With a user config of `install-links=true`, npm copies it into `node_modules`, where Node refuses type stripping and `../../src/...` no longer resolves. The README and `--help` therefore also give `node packages/capture-cli/bin/explorer-capture.mjs --origin …`, which needs no npm at all.
+- **Typecheck:** B1 adds `packages/capture-cli/tsconfig.json` (`noEmit`, `allowImportingTsExtensions`, `erasableSyntaxOnly`, `include: ["src", "../../src/capture/secrets.ts", "../../src/capture/limits.ts"]`; with `composite: true` in the base config, every imported file must be listed or `tsc -b` fails with TS6307) and a reference from the root `tsconfig.json`, so `pnpm typecheck` covers it. Tests live in `tests/captureCli*.test.ts` (vitest's existing `tests/**/*.test.ts`).
 
 ### 3.1 Command surface
 
@@ -52,7 +53,7 @@ explorer-capture --origin <url> [--claude-dir <path>] [--dir <path>]... [--list]
 
 | Flag | Meaning |
 | --- | --- |
-| `--origin` | **Required.** The Explorer to upload to. It must be `https://`, or `http://` on `localhost` / `127.0.0.1` / `[::1]` (the same rule as the server, `worker/captureApi.ts:63`). There is no default host, so a run never goes somewhere the person didn't type |
+| `--origin` | **Required for an upload run**; not needed for `--list`, `--help` or `--version`, which make no network call. The Explorer to upload to. It must be `https://`, or `http://` on `localhost` / `127.0.0.1` / `[::1]` (the same rule as the server, `worker/captureApi.ts:63`). There is no default host, so a run never goes somewhere the person didn't type |
 | `--claude-dir` | Claude config root. Default `$CLAUDE_CONFIG_DIR`, else `~/.claude` |
 | `--dir` | An extra folder of notes. Repeatable. Disables nothing else |
 | `--list` | Print the project and file list and exit. It reads no file content and makes no network call |
@@ -63,29 +64,32 @@ explorer-capture --origin <url> [--claude-dir <path>] [--dir <path>]... [--list]
 
 ## 4. The run, step by step
 
-1. **Discover (no content read).** For each source, list directory entries only. Claude Code: `readdir(<root>/projects)`, then for each entry `readdir(<entry>/memory)` if it exists. `--dir`: `readdir(<dir>)`. `MEMORY.md` is skipped and never opened (BJ1). Sessions (`*.jsonl`) and anything outside `memory/` are never listed.
-2. **Show names and titles.** The list is grouped by project. Each project's label is the **decoded best-effort path** (`-Users-a-b--c` → `…/a/b/.c` style, last two segments, with the raw folder name on `--verbose`). Each file is numbered, and its title is the **humanised file name** (`feedback_testing.md` → "feedback testing"), with its size and modified date. Nothing else is shown.
-3. **Tick.** At the prompt `Select (e.g. 1-3,7  ·  p2 = all of project 2  ·  q = quit):` the person enters numbers or ranges. More than 20 is refused with "Pick at most 20 per approval (you picked N). Run again for the rest." (J6). An empty selection exits with nothing done.
-4. **Read only the ticked files.** Each ticked file is read once, through the file-access port (§5.1). It is parsed into a title (frontmatter `name`, else the humanised file name), a `metadata.type` if present, and a body (the Markdown after the frontmatter). The frontmatter's `originSessionId` and `modified` are **not** forwarded (no session ids leave the machine).
-5. **Build the payloads** (§5.2) and **screen locally** (§5.3). A memory with a finding is **excluded** and shown as `excluded: possible <kind> at <field>` (never the matched text). The person can fix the file and run again. There is no override.
-6. **Preview and confirm.** For each remaining memory: its number, title, project label, size in bytes, and `v <n>` to print the **exact bytes** that will be sent. Then: `Upload N memories to <origin> for review? They will not change your map until you accept them in Explorer. Type yes to continue:`. Anything but `yes` (case-insensitive, trimmed) exits with nothing sent and **no device request created** (AC-B5).
+1. **Discover (no content read).** For each source, list directory entries only. Claude Code: `readdir(<root>/projects)`, then for each entry `readdir(<entry>/memory)` if it exists. A `memory/` folder with no `.md` file other than `MEMORY.md` produces **no project row**. `--dir`: `readdir(<dir>)`. `MEMORY.md` is skipped and never opened (BJ1). Sessions (`*.jsonl`) and anything outside `memory/` are never listed. Symlinks are not offered.
+2. **Show names and titles.** The list is grouped by project. The project label is the **raw folder name**, because the encoding is lossy (a `-` in a real directory name cannot be told apart from a separator). The encoded home prefix is removed when it matches the encoded `$HOME`: `-Users-me-dev-side-projects-explorer` → `dev-side-projects-explorer`. If two labels collide, they get a stable `#2`, `#3` suffix in sorted folder order. Each file is numbered, and its title is the **humanised file name**: `.md` dropped, `_` and `-` turned into spaces, a leading type word kept (`feedback_testing.md` → "feedback testing", `prefer-squash-merges.md` → "prefer squash merges"). Size and modified date are shown. Nothing else is.
+3. **Tick.** At the prompt `Select (e.g. 1-3,7  ·  p2 = all of project 2  ·  q = quit):` the person enters numbers or ranges. More than 20 is refused with "Pick at most 20 per approval (you picked N). Run again for the rest." (#110 J6). An empty selection exits with nothing done.
+4. **Read only the ticked files.** Each ticked file is read once, through the file-access port (§5.1), and parsed into a title (frontmatter `name`, else the humanised file name), `description`, `metadata.type` if present, and a body (the Markdown after the frontmatter). `originSessionId` and `modified` are **not** forwarded (no session ids leave the machine).
+5. **Build the payloads** (§5.2) and **screen locally** (§5.3). A memory with a finding is **excluded** and shown as `excluded: possible <kind> at <path>` (e.g. `items[0].body`), never with the matched text. The person can fix the file and run again. There is no override.
+6. **Preview, adjust kinds, confirm.** For each remaining memory: its number, title, project label, the proposed item **kind** (§5.2, BJ3), size in bytes, and `v <n>` to print the **exact JSON** that will be sent. `k <n> <kind>` changes a kind (one of `question`, `hypothesis`, `finding`, `evidence`, `decision`, `unresolved`), and `x <n>` drops a memory from the batch. Then: `Upload N memories to <origin> for review? They will not change your map until you accept them in Explorer. Type yes to continue:`. Anything but `yes` (case-insensitive, trimmed) exits with nothing sent and **no device request created** (AC-B5).
 7. **Connect (existing device flow).** `POST /capture-api/v1/device` with `{"client":{"name":"Explorer capture CLI","kind":"cli","version":"<pkg version>"}}`. The CLI prints:
    - `Open <verificationUri> and enter <userCode>` (or opens it with `--open`).
-   - `In Explorer, choose "Up to <M> uploads"`, where M is the smallest of 1/3/5/10/20 that is ≥ N. This mirrors the approval form's options (`web/components/AgentConnect.tsx`); the CLI cannot set the budget (#42 K3), see BJ5.
+   - `In Explorer, choose "Up to <M> uploads"`, where M is the smallest of 1/3/5/10/20 that is ≥ N. This mirrors the approval form (`web/components/AgentConnect.tsx:143`); the CLI cannot set the budget (#42 K3), see BJ5.
    - `Code expires in <expiresIn> s.`
 
-   It then polls `POST /capture-api/v1/token` at `interval`, honouring `slow_down`. `access_denied` or `expired_token` → exit with nothing sent (AC-B6). `503 CAPTURE_DISABLED`, a 404 or a non-JSON answer → exit with "This Explorer does not accept connections from tools. Use Capture → Upload a capture file with the files listed below." (rung 2, J5), naming the ticked files.
-8. **Upload sequentially.** One `POST /capture-api/v1/captures` per memory, `Content-Type: text/markdown`, bearer in the header only. Handling:
-   - `202` or `200 replayed` → received.
-   - `duplicate: true` → "already received earlier".
-   - `503 PARALLEL_LIMIT` → retry after 1 s, at most 3 times.
-   - `429 RATE_LIMITED` → wait `retryAfterSeconds`.
-   - `422 POSSIBLE_SECRET` (the server backstop caught what the CLI did not) → mark that one excluded and continue.
-   - Other `422` → mark failed with the code and continue.
-   - `GRANT_BUDGET_EXHAUSTED` / `401` → stop. The rest are listed as "not sent; run again for these".
-9. **Follow status (bounded).** For each received capture, poll `GET /capture-api/v1/captures/:id` every 3 s for up to 60 s per run (within the server's 30/min status budget) until `ready`, `no_change` or `failed`. A capture still processing at the end is reported as "received, still organizing".
-10. **End access.** `DELETE /capture-api/v1/grant`, always, including after an error or Ctrl-C (a `finally` plus a `SIGINT` handler). The token is dropped from memory.
-11. **Receipt.** A table with title, status (received / draft ready · not in your map yet / nothing new / failed: code / excluded: reason / not sent) and one link per received capture: `<origin>/?intent=capture&capture=<captureId>`, which B3 resolves to that capture's Graph Diff (§8). The last line is "Nothing is in your map until you accept it in Explorer." The exit code is 0 if everything selected was received, 2 if some were excluded, failed or not sent, and 1 on a usage or connection error.
+   It then polls `POST /capture-api/v1/token` at `interval`, honouring `slow_down`. `access_denied` or `expired_token` → exit with nothing sent (AC-B6). `503 CAPTURE_DISABLED`, a 404 or a non-JSON answer → exit with "This Explorer does not accept connections from tools. Use Capture → Upload a capture file with the files listed below." (rung 2, #110 J5), naming the ticked files.
+8. **Check the approved budget before sending (resume model, S3).** The token response carries `limits.maxUploads`. If it is **below N**, nothing is sent yet. The CLI says "You approved <B> uploads for <N> memories" and asks the person to drop memories (`x <n>`) until N ≤ B, or `q` to stop (the grant is then revoked). Nothing is ever sent past the budget, and no run ends half-sent because of the budget.
+9. **Upload sequentially.** One `POST /capture-api/v1/captures` per memory, `Content-Type: application/json`, bearer in the header only. Dispatch is on the response's **`error.code`, never the HTTP status** (`GRANT_BUDGET_EXHAUSTED` and `RATE_LIMITED` are both 429; `GRANT_REVOKED`, `GRANT_EXPIRED` and `TOKEN_*` are 401):
+   - `202`, or `200` with `replayed: true` → received.
+   - `duplicate: true` → "already received earlier" (no new capture).
+   - `PARALLEL_LIMIT` → retry after 1 s, at most 3 times.
+   - `RATE_LIMITED` → wait `retryAfterSeconds`.
+   - `POSSIBLE_SECRET` (the server backstop) → mark that one excluded and continue.
+   - Other `SCHEMA_INVALID` / `INPUT_TOO_LARGE` → mark failed with the code and continue.
+   - `GRANT_BUDGET_EXHAUSTED`, `GRANT_REVOKED`, `GRANT_EXPIRED`, `TOKEN_*` → stop. The rest are listed as "not sent".
+10. **Follow status (bounded, within the server's rate).** The server allows **30 `capture_status` calls per minute per grant** (`STATUS_PER_MINUTE`, `worker/captureApi.ts`). The CLI polls the not-yet-settled captures **round-robin with at most 25 calls per minute in total** (one call every 2.4 s, whichever capture is next), until each is `ready`, `no_change` or `failed`, for at most 90 s overall. `RATE_LIMITED` on this route waits `retryAfterSeconds`. Captures still processing at the end are reported as "received, still organizing". Status calls do not use upload budget.
+11. **End access.** `DELETE /capture-api/v1/grant`, always, including after an error or Ctrl-C (a `finally` plus a `SIGINT` handler). The token is dropped from memory.
+12. **Receipt.** A table with title, status (received / draft ready · not in your map yet / nothing new / failed: code / excluded: reason / not sent / already received earlier) and one link per received capture: `<origin>/?intent=capture&capture=<captureId>`, which B3 resolves (§8). The last line is "Nothing is in your map until you accept it in Explorer." The exit code is 0 if everything selected was received, 2 if some were excluded, failed or not sent, and 1 on a usage or connection error.
+
+**Reruns.** Idempotent replay is scoped to one grant (`(workspace, grant, clientCaptureId)`, `captureService.ts`). A rerun is a new approval, so a memory received in an earlier run comes back `duplicate: true`. That creates no new capture or proposal, but **it still uses one upload of the new budget**, because the debit happens before the content check. The receipt's "not sent" list is what to tick on a rerun. The CLI does not keep a local resume file.
 
 ## 5. Components
 
@@ -108,27 +112,37 @@ interface FileAccess {
 ### 5.2 Sources and payload (`sources/claudeCode.ts`, `sources/dir.ts`, `payload.ts`)
 
 - `MemorySource` interface (also the seam for C and D, §10): `list(listing: ListingAccess): Promise<Candidate[]>` and `read(candidate, access: FileAccess): Promise<Memory>`. A `Candidate` has `{ id, sourceKind: "claude-code" | "dir", projectLabel, fileName, title, size, mtime }`, and `title` is derived from the file name only.
-- `Memory` is `{ title, body, memoryType?: string }`. Frontmatter parsing is a strict, minimal YAML subset: `key: value` lines and one level of indented `metadata` keys. Anything else is treated as body text, never evaluated.
-- **Payload = the #42 §4.2 Markdown fallback (BJ3)**, one memory per capture:
+- `Memory` is `{ title, description?, body, memoryType?: string }`. Frontmatter parsing is a strict, minimal YAML subset: `key: value` lines and one level of indented `metadata` keys. Anything else is treated as body text, never evaluated.
+- **Payload: a typed `explorer-capture` 1.0 JSON envelope with exactly one item per memory** (BJ3, pending Jerry), serialised with `JSON.stringify`, so no hand-written YAML is involved:
 
-  ```
-  ---
-  format: explorer-capture-md
-  formatVersion: "1.0"
-  title: <memory title, ≤ 160 chars>
-  clientCaptureId: cli-<first 32 hex of sha256(sourceKind + "\n" + projectLabel + "\n" + fileName + "\n" + body)>
-  client: { name: Explorer capture CLI, kind: other, version: <pkg version> }
-  transfer: { source: claude-code-memory, project: <projectLabel>, file: <fileName>, memoryType: <type or omitted>, previewedToUser: true, selected: <N>, excluded: <count> }
-  ---
-  <memory body>
+  ```json
+  {
+    "format": "explorer-capture",
+    "formatVersion": "1.0",
+    "clientCaptureId": "cli-<first 32 hex of sha256(sourceKind \n projectLabel \n fileName \n body)>",
+    "title": "<memory title, ≤ 160 chars>",
+    "client": { "name": "Explorer capture CLI", "kind": "other", "version": "<pkg version>" },
+    "transfer": { "previewedToUser": true },
+    "items": [{
+      "id": "m1",
+      "kind": "<proposed from metadata.type, confirmed or changed by the person in the preview>",
+      "title": "<memory title>",
+      "body": "<description, blank line, memory body; ≤ itemBody 8,000 chars>",
+      "origin": "unknown",
+      "references": [{ "label": "Claude Code memory", "citation": "<projectLabel> · <fileName>" }]
+    }]
+  }
   ```
 
-  The server wraps it with `items: []` and whole-source `origin: unknown`. It is processed like a text import (structural headings and bullets), with no typing guessed from prose (#42 K6). `clientCaptureId` is deterministic, so re-running the CLI on an unchanged file is a free replay, and an edited file becomes a new capture. `transfer` is agent-asserted and shown as such (#42 §8.2). It carries the project **label** and file name the person saw, and no absolute path, session id or user name.
-- Front matter is ≤ 4 KB (the server's limit). Titles and labels are cut to fit, with values quoted when they contain `:` or `{`.
+- **Provenance (S1, settled here).** The project label and file name go in `items[0].references` (`label`, `citation`), which the schema already allows. A `--dir` note uses `label: "Local note"`. `transfer` carries only `previewedToUser: true`, the only keys `transfer` accepts being `previewedToUser`, `userEdited` and `excludedByUser`. `client.sessionRef` is not used. References are part of the content digest, so the same text in two projects becomes two captures. That is intended, because their provenance differs.
+- **Kinds (BJ3).** The proposed kind comes from a fixed table that the preview shows next to each memory: `feedback` → `decision`, `project` → `finding`, `reference` → `evidence`, `user` → `finding`, no type → `finding`. The person can change any kind with `k <n> <kind>` before `yes`. The proposal is a visible default the person confirms, never a silent guess (#42 K6). `origin` is always `unknown`: the CLI cannot tell who held a belief, and `personal` would need an anchor quote.
+- **What the server makes of it.** A typed item becomes one claim through `CaptureStructuralPatcher` (`decision` → a finding titled `Decision: …`, `unresolved` → a question). So each memory yields a non-empty draft unless the same claim is already in the map (`no_change`). The Markdown fallback (§4.2) is **not** used: its importer (`src/import/heuristicExtractor.ts`) keeps only lines prefixed `Question:`, `Finding:` and the like, and prose memories produce **0 nodes** there (measured by the reviewer on synthetic bodies). Most memories would come back "nothing new".
+- `excerpts` are not sent: a memory is the person's or the agent's summary, not a quoted exchange.
+- Every payload is validated **with the real `validateCapture`** in unit tests (AC-B4), not against a copied key list.
 
 ### 5.3 Local screening (`screen.ts`)
 
-`scanText` / `scanForSecrets` from `src/capture/secrets.ts` (the server's shapes) run on the **exact bytes** of each payload: body and front matter. A hit excludes that memory and reports `{ path, kind }` only. The server's `POSSIBLE_SECRET` check stays as the backstop (§4 step 8). Because the rules are shared, a server-side shape added later reaches the CLI without a second list. AC-B3 asserts that both agree on the fixture.
+The CLI runs `scanForSecrets` from `src/capture/secrets.ts` on **the same envelope object it will send**. That covers `title`, `client`, `transfer` and every item field including `references`, so the file name and project label are screened too. This is the shape the server screens (`scanForSecrets(submitted)` in `validate.ts`), so findings carry the same `{ path, kind }` (e.g. `items[0].body`). A hit excludes that memory and reports only path and kind. The server's `POSSIBLE_SECRET` check stays as the backstop (§4 step 9). Because the rules are shared, a server-side shape added later reaches the CLI without a second list. AC-B3 asserts that both agree on the fixture.
 
 ### 5.4 Transport (`transport.ts`)
 
@@ -136,7 +150,7 @@ interface FileAccess {
 
 ### 5.5 Prompts (`prompt.ts`)
 
-Plain `readline` on stdin/stdout. It works with piped stdin (tests) and in a TTY. No colours are required, and `NO_COLOR` is honoured.
+Plain `readline` on stdin/stdout. Commands at the preview: `v <n>`, `k <n> <kind>`, `x <n>`, `yes`, `q`. It works with piped stdin (tests) and in a TTY. No colours are required, and `NO_COLOR` is honoured.
 
 ## 6. Security and privacy
 
@@ -147,27 +161,35 @@ Plain `readline` on stdin/stdout. It works with piped stdin (tests) and in a TTY
 5. **Workspace:** decided by the person's approval in the browser (#42 K3). The CLI never names one.
 6. **Writes on disk:** none, except the optional `--receipt` file.
 
-## 7. Limits (J6) and what the server already allows
+## 7. Limits (#110 J6) and what the server already allows
 
-- `CAPTURE_GRANT.maxCallsHard = 20` and `ttlMaxS = 3600` (`src/agentTools/catalog.ts:49–53`). The approval form already offers "Up to 20 uploads" and up to 60 minutes. A batch of 20 therefore needs **no server change**: one approval, 20 sequential uploads, each debiting one call.
-- Default approval is 5 uploads and 30 minutes. The CLI tells the person which budget to pick (§4 step 7). If they pick less, the CLI uploads what the budget allows, stops on `GRANT_BUDGET_EXHAUSTED`, and lists the rest as "not sent; run again for these". The deterministic `clientCaptureId` makes the rerun skip what was already received.
-- Timing: 20 uploads of ≤ 1.5 KB each, sequential, well inside 30 minutes. Status polling is ≤ 20 calls per minute, under the server's 30/min.
+- `CAPTURE_GRANT.maxCallsHard = 20` and `ttlMaxS = 3600` (`src/agentTools/catalog.ts`). The approval form already offers "Up to 20 uploads" and up to 60 minutes. A batch of 20 therefore needs **no server change**: one approval, 20 sequential uploads, each debiting one call.
+- Default approval is 5 uploads and 30 minutes. The CLI tells the person which budget to pick (§4 step 7) and, if the approved budget is lower, asks them to shrink the batch **before** sending anything (§4 step 8).
+- Timing: 20 uploads of a few KB each, sequential, well inside 30 minutes. Status polling is capped at 25 calls per minute in total (§4 step 10), under the server's 30.
+- A rerun costs one upload per memory already received earlier (§4, Reruns).
 - **Raising any limit above 20 is out of scope.** It would be a #42 D4 change (catalog constants and approval form options; still no migration, since `max_calls` is an existing column).
 
 ## 8. Graph Diff link (B3, front end only)
 
 Today the receipt's `reviewUrl` is `/?intent=capture&capture=<id>`. `Landing` (`src/capture/landing.ts`) ignores `capture` and opens the Capture tab, and the capture grant cannot read proposal ids (#42 K4). B3 makes the person's signed-in browser resolve it (BJ4):
 
-- `resolveLanding` gains an input `captureId`. When present, `Landing` reads `GET /api/capture/captures/:id` (Access session, existing route) and goes to:
-  - the capture's proposal is open → `/map?view=diff&compare=input:<proposalId>&layer=all&mode=diff` (the same target as `ProposalRedirect`);
-  - still processing → Capture → *From an agent*, with that row in Recent highlighted and followed until ready;
-  - `no_change`, `failed` or `discarded` → the same Recent row with its existing label;
-  - 404 → Home with "That capture was not found in this workspace", with nothing else changed.
-- Files: `src/capture/landing.ts`, `web/App.tsx` (`Landing` only), and the Recent row highlight in the Capture tab component. No API change. The agent-side `reviewUrl` and the guide's wording stay valid, and agents (not only the CLI) benefit.
+- `resolveLanding` stays synchronous and pure. It gains an input `captureId` and one resolution, `"capture-lookup"`, returned when `intent=capture`, a `captureId` is present and the graph has loaded or failed. `capture=` without `intent=capture` is ignored (plain Home, as today).
+- `Landing` then fetches `GET /api/capture/captures/:id` (Access session, existing route, returns `proposal`). It maps the result through a second pure function, `resolveCaptureLink(view, nodeCount)`, unit-tested on its own:
+
+| Capture state | Workspace with nodes | Empty workspace (S4, settled here) |
+| --- | --- | --- |
+| `ready`, proposal open (including stale) | `/map?view=diff&compare=input:<proposalId>&layer=all&mode=diff` | the same Graph Diff. After the explicit accept, #95 O3's first-map switch (§16.6) shows the map |
+| `received` / `processing` | Capture → *From an agent*, that Recent row highlighted and followed | Home first-memory card, which already follows receipts (§16.4), with that capture's receipt shown |
+| `ready`, proposal accepted (fully or partly) | `/map` | `/map` |
+| `ready`, proposal closed with nothing accepted, `no_change`, `failed`, `discarded` | the Capture Recent row with its existing label | the Home card's receipt with its existing label |
+| 404, or the fetch fails | the existing `/?intent=capture` resolution, plus the notice "That capture was not found in this workspace" (404) or "Could not load that capture" (failure) | same |
+
+- **Intended consequence:** every `reviewUrl` an agent prints (not only the CLI's) now opens that capture's Graph Diff when it is ready, instead of the Capture tab.
+- Files: `src/capture/landing.ts`, `web/App.tsx` (`Landing` only), and the Recent row highlight in the Capture tab component and the Home card. No API change.
 
 ## 9. API, data and migration
 
-- **No API change.** B uses `POST /capture-api/v1/device`, `/token`, `/captures`, `GET /captures/:id` and `DELETE /grant` as they are, plus the human `GET /api/capture/captures/:id` in B3.
+- **No API or schema change.** B uses `POST /capture-api/v1/device`, `/token`, `/captures`, `GET /captures/:id` and `DELETE /grant` as they are, plus the human `GET /api/capture/captures/:id` in B3. Payloads use only fields the 1.0 schema already accepts (`items[].references` for provenance, `transfer.previewedToUser`); AC-B4 proves it with the real validator.
 - **No D1 migration.** No table or column is added. Limits are the existing constants.
 - **No Worker change.** B3 is front end only.
 - **Archive (#79):** unchanged. B creates ordinary captures, and #79's open gap (capture tables not in the archive) applies to them as it does to agent uploads. It matters more once C/D make capture continuous, and is noted there.
@@ -182,9 +204,9 @@ Today the receipt's `reviewUrl` is `/?intent=capture&capture=<id>`. `Landing` (`
 
 | Slice | Scope | Files | Depends on | Exit gate |
 | --- | --- | --- | --- | --- |
-| **B1 CLI core (offline)** | Package scaffold, bin, Node check, fs port, Claude Code + `--dir` sources, `--list`, selection, payload, local screening, preview, `yes` gate, receipts model. **No network** | `packages/capture-cli/**`, root `tsconfig.json` (one reference), `tests/captureCli*.test.ts`, `tests/fixtures/capture-cli/**` | — (parallel with A) | AC-B1, AC-B2, AC-B3, AC-B4, AC-B5 (offline half), AC-B10 |
-| **B2 Transport** | `DeviceGrantTransport`, sequential upload, status follow, revoke on every exit, rung-2 message, `--open`, `--receipt`; Playwright projects `backfill` and `backfill-expiry` (the existing `devServer` helper; `backfill-expiry` with `EXPLORER_DEV_DEVICE_TTL_S=5`, as the `expiry` project does) | `packages/capture-cli/src/transport.ts`, `main.ts`, `playwright.onboarding.config.ts` (two projects), `tests/e2e/backfill.app.spec.ts`, the §17 pointer in `spec-agent-capture.md` if A has not added it | B1 | AC-B5–AC-B9 |
-| **B3 Graph Diff link** | §8 | `src/capture/landing.ts`, `web/App.tsx` (`Landing`), the Capture tab Recent highlight, `tests/onboardingEntry.test.ts` | — (parallel with B2) | AC-B7 (link leg), AC-B11 |
+| **B1 CLI core (offline)** | Package scaffold, bin, Node check, fs port, Claude Code + `--dir` sources, `--list`, selection, typed payload with kind table and `k`/`x`, local screening, preview, `yes` gate, receipts model. **No network** | `packages/capture-cli/**`, root `tsconfig.json` (one reference), `tests/captureCli*.test.ts`, `tests/fixtures/capture-cli/**` | — (parallel with A) | AC-B1, AC-B2, AC-B3, AC-B4, AC-B5 (`no`/`q` legs), AC-B10 |
+| **B2 Transport** | `DeviceGrantTransport`, budget check before sending, sequential upload with code-based dispatch, rate-capped status follow, revoke on every exit, rung-2 message, `--open`, `--receipt`; Playwright projects `backfill` and `backfill-expiry` (the existing `devServer` helper; `backfill-expiry` with `EXPLORER_DEV_DEVICE_TTL_S=5`, as the `expiry` project does) | `packages/capture-cli/src/transport.ts`, `main.ts`, `playwright.onboarding.config.ts` (two projects), `tests/e2e/backfill.app.spec.ts`, the §17 pointer in `spec-agent-capture.md` if A has not added it | B1 | AC-B5–AC-B9, AC-B12 |
+| **B3 Graph Diff link** | §8 | `src/capture/landing.ts`, `web/App.tsx` (`Landing`), the Capture tab Recent highlight and the Home card receipt, `tests/onboardingEntry.test.ts` | — (parallel with B2) | AC-B7 (link leg), AC-B11 |
 | **B4 Docs** | Guide pointer (§12), `docs/getting-started.md` "Bring in memories from several projects", `docs/agent-capture-status.md` row, `packages/capture-cli/README.md` (tested Claude Code version) | `docs/agent-capture-guide.md` → `public/agents.md`, `docs/getting-started.md`, `docs/agent-capture-status.md`, package README | B2 and B3 merged; **A merged** | drift and no-secret tests green |
 
 **Coordination.**
@@ -211,9 +233,9 @@ Added in **B4**, not before, so the guide never points to a CLI that is not on `
 
 All runs are local: the dev entry, a fresh local D1, no AGENTAAB key, no model or paid call. Only **synthetic** memory fixtures are used:
 
-- `tests/fixtures/capture-cli/home/.claude/projects/` holds three projects (`-Users-test-alpha`, `-Users-test-beta--app`, `-Users-test-gamma`).
-- They contain 7 memory files with Claude Code–style frontmatter (all four `metadata.type`s, one file without frontmatter), a `MEMORY.md` index, a `sessions.jsonl` beside `memory/`, and one project with no `memory/` folder.
-- A symlink inside one `memory/` points outside the fixture.
+- `tests/fixtures/capture-cli/home/.claude/projects/` holds four project folders: `-Users-test-alpha`, `-Users-test-beta--app`, `-Users-test-gamma`, and `-Users-test-delta` whose `memory/` folder is empty.
+- They contain 7 memory files with Claude Code–style frontmatter: all four `metadata.type`s, **prose bodies with `**Why:**` / `**How to apply:**` lines and no `Question:`/`Finding:` prefixes** (the real shape), one file without frontmatter, and one whose `name` is a hostile title (`> quoted`, `true`, `a, b`, a `"` and a non-Latin string).
+- There is also a `MEMORY.md` index, a `sessions.jsonl` beside `memory/`, and a symlink inside one `memory/` pointing outside the fixture.
 - One extra `--dir` folder has two `.md` notes.
 - The **planted secret** is written at test setup by string concatenation (as `capture.client.app.spec.ts` does), never committed as a literal.
 
@@ -221,23 +243,24 @@ All runs are local: the dev entry, a fresh local D1, no AGENTAAB key, no model o
 
 | AC | Scenario | Pass |
 | --- | --- | --- |
-| **AC-B1** | (B1) `npx ./packages/capture-cli --help` from the repo root, and `npx <abs path> --help` from a temp directory. Below the minimum Node (simulated by the version check's unit test) | Both exit 0 with usage. The version check prints the minimum and exits 1 |
-| **AC-B2** | (B1) **File-access test.** Run discovery and `--list` against the fixture with an instrumented `FileAccess` that records every call, plus a guard that patches `fs.promises.open` / `readFile` / `createReadStream` and `fs.openSync` / `readFileSync` to record paths. Then tick 2 of the 9 candidates and finish an offline run (B1 has a fake transport) | Before selection: **zero** content reads. After: the read set equals exactly the 2 ticked paths. `MEMORY.md`, `sessions.jsonl`, the symlink target and every unticked file are never opened. The fs-import lint test passes |
-| **AC-B3** | (B1) Planted secret: tick it with 2 clean files | The secret file is shown as `excluded: possible github-token at markdown` with no matched text, is not in the preview, and is not passed to the transport. `scanForSecrets` on the server path finds the same kind for the same bytes |
-| **AC-B4** | (B1) Payload | The front matter has exactly the allowed keys. `clientCaptureId` is stable across runs and changes when the body changes. There is no `originSessionId`, absolute path or user name. The bytes shown by `v <n>` equal the bytes given to the transport. Selecting 21 is refused with the J6 message |
-| **AC-B5** | (B1+B2) **Cancel paths**: answer `no` at the preview; `q` at selection; Ctrl-C during connect | Nothing sent. For `no` and `q`, **no device request is created** (`capture_device_requests` count unchanged). For Ctrl-C after connect, the grant is revoked |
+| **AC-B1** | (B1) `npx ./packages/capture-cli --help` from the repo root; `npx <abs path> --help` from a temp directory; `node packages/capture-cli/bin/explorer-capture.mjs --help`; `--list` with no `--origin`. Below the minimum Node (the version check's unit test) | All exit 0 with usage or the list, and make no network call. The version check prints the minimum and exits 1. A plain-`node` import test loads `src/capture/secrets.ts` and `limits.ts` |
+| **AC-B2** | (B1) **File-access test.** (i) In-process: discovery and `--list` against the fixture with an instrumented `FileAccess` recording every call, then tick 2 of the 9 candidates and finish an offline run with a fake transport. (ii) Child process: the same run under `node --import tests/fixtures/capture-cli/trace-fs.mjs`, a preload that wraps `fs` / `fs/promises` open and read functions before the CLI loads (then `module.syncBuiltinESMExports()`) and appends every opened path to a trace file | Before selection: **zero** content reads in both. After: the read set equals exactly the 2 ticked paths. `MEMORY.md`, `sessions.jsonl`, the symlink target, the empty project and every unticked file are never opened. The empty `delta` project has no row. The fs-import lint test passes |
+| **AC-B3** | (B1) Planted secret in one memory body, and one in a file name: tick both with 2 clean files | Both are shown as `excluded: possible github-token at <path>` (`items[0].body`, `items[0].references[0].citation`) with no matched text, are not in the preview, and are not passed to the transport. The server's `scanForSecrets` on the same envelope returns the same `{ path, kind }` |
+| **AC-B4** | (B1) Payload, table-driven over every fixture memory including the hostile titles | Each payload passes the **real** `validateCapture(json, { contentType: "application/json" })` with no `SCHEMA_INVALID`. `clientCaptureId` is stable across runs and changes when the body changes. There is no `originSessionId`, absolute path or user name anywhere. The bytes shown by `v <n>` equal the bytes given to the transport. The kind table and `k <n> <kind>` change exactly that item's `kind`. Selecting 21 is refused with the J6 message |
+| **AC-B5** | (B1+B2) **Cancel paths**: answer `no` at the preview; `q` at selection; Ctrl-C after connect | For `no` and `q`, `--origin` points at a **counting fake HTTP server**, which records **zero requests** (so no device request was created). For Ctrl-C after connect (dev entry), the grant shows as revoked in `GET /api/capture/grants` and no capture exists |
 | **AC-B6** | (B2) **Deny / expiry**: the person clicks Deny; and, in the `backfill-expiry` project (`EXPLORER_DEV_DEVICE_TTL_S=5`), lets the code expire | The CLI exits 1 with "not approved" or "expired". No capture, no grant, oracle unchanged (#42 §11.3 queries) |
-| **AC-B7** | (B2+B3) **Happy path**: the CLI runs as a child process with the fixture home and scripted stdin (tick 3 clean memories from 2 projects, `yes`). The person types the code in the browser and approves "Up to 3 uploads". The CLI uploads, follows status and revokes | Stdout shows the code and exact `verificationUri`, 3 receipts "draft ready · not in your map yet" and 3 links. In the app, 3 pending proposals show the capture badge and the oracle is unchanged. Opening a printed link lands on that input's Graph Diff. **Accept** one → the map changes only then. The grant shows as revoked |
+| **AC-B7** | (B2+B3) **Happy path**: the CLI runs as a child process with the fixture home and scripted stdin (tick 3 prose memories from 2 projects, change one kind with `k`, `yes`). The person types the code in the browser and approves "Up to 3 uploads". The CLI uploads, follows status and revokes | Stdout shows the code and exact `verificationUri`, then 3 receipts "draft ready · not in your map yet" and 3 links. In the app, 3 pending proposals show the capture badge, **each with one claim** whose title is the memory title (the changed kind reflected), and the oracle is unchanged. Opening a printed link lands on that input's Graph Diff. **Accept** one → the map changes only then. The grant shows as revoked |
 | **AC-B8** | (B2) Token hygiene | `egt_` / `edc_` appear nowhere in stdout, stderr, the `--receipt` file or the fixture home after the run. The receipt file has no memory content |
-| **AC-B9** | (B2) **Budget and backstop**: tick 4 and approve "Up to 3" (e2e). Separately, a transport unit test against a local fake HTTP server that answers one upload with `422 POSSIBLE_SECRET` (the two scanners share rules, so the real server cannot be made to disagree; the CLI has no flag to skip screening) | 3 received, 1 "not sent; run again", exit 2. A rerun with the same selection replays the 3 for free and sends the 4th after a new approval. The `422 POSSIBLE_SECRET` is reported as excluded and the run continues |
-| **AC-B10** | (B1) `--dir` and no-frontmatter files | Listed with file-name titles. Payload `transfer.source` is `dir` |
-| **AC-B11** | (B3) Link resolution: open, processing, no-change and unknown capture ids | Each lands as §8 says. Existing `/?intent=capture` cases are unchanged (`tests/onboardingEntry.test.ts`) |
+| **AC-B9** | (B2) **Budget**: tick 4 and approve "Up to 3" | Before any upload, the CLI reports "approved 3 uploads for 4 memories" and asks to drop one. After `x 4` and `yes`, 3 are received and nothing else is sent. A rerun ticking all 4 with "Up to 5" reports 3 "already received earlier" (no new proposals; each used one upload) and 1 received |
+| **AC-B10** | (B1) `--dir` notes and a file without frontmatter | Listed with file-name titles. Payload reference label is `Local note` (dir) or `Claude Code memory`. The humaniser handles `_` and `-` |
+| **AC-B11** | (B3) `resolveLanding` and `resolveCaptureLink` unit tests over every row of the §8 table, for both workspace states, plus `capture=` without `intent=capture` | Each lands as §8 says. Existing `tests/onboardingEntry.test.ts` cases are unchanged |
+| **AC-B12** | (B2) Transport unit tests against a local fake HTTP server: status route answers `429 RATE_LIMITED` with `retryAfterSeconds`; upload answers `429` with `GRANT_BUDGET_EXHAUSTED`, `401 GRANT_REVOKED` and `422 POSSIBLE_SECRET`; 20 captures still processing | The status poller waits `retryAfterSeconds` and never exceeds 25 calls per rolling minute. Dispatch follows `error.code` (budget → stop, revoked → stop, secret → excluded and continue). After 90 s the remaining captures are reported "received, still organizing" |
 
 **Commands** (each implementation PR pastes the output):
 
 ```
-pnpm typecheck && pnpm test                                                       # AC-B1 unit, B2, B3, B4, B10, B11 unit
-npx ./packages/capture-cli --help && (cd "$(mktemp -d)" && npx "$OLDPWD/packages/capture-cli" --help)   # AC-B1
+pnpm typecheck && pnpm test                                                       # AC-B1 (unit), B2–B4, B10–B12
+npx ./packages/capture-cli --help && (cd "$(mktemp -d)" && npx "$OLDPWD/packages/capture-cli" --help) && node packages/capture-cli/bin/explorer-capture.mjs --help   # AC-B1
 pnpm exec playwright test -c playwright.onboarding.config.ts --project backfill --project backfill-expiry   # AC-B5–B9 (B2), AC-B7 link leg (B3)
 pnpm e2e:onboarding && pnpm e2e:app                                               # existing suites stay green
 pnpm agent-docs:generate && git diff --exit-code public/agents.md public/agents     # B4
@@ -249,10 +272,11 @@ pnpm agent-docs:generate && git diff --exit-code public/agents.md public/agents 
 
 - **The Claude Code memory layout is not a public contract.** It could change in a Claude Code update. The adapter is tolerant (§5.2), the tested version is recorded, and `--dir` always works.
 - **Codex has no usable memory source yet** (§2). Codex users get `--dir` only until BJ2 changes.
-- **Lossy project labels.** The folder encoding cannot be reversed exactly, so labels are best-effort. Raw names are shown with `--verbose`.
-- **The person may pick a budget below their selection.** This is handled by stop-and-rerun with free replays (§7). BJ5 (b) would remove it, at the cost of an API change.
+- **Lossy project labels.** The folder encoding cannot be reversed, so labels are raw folder names minus the home prefix, with a `#n` suffix on collision.
+- **The person may pick a budget below their selection.** The CLI checks the approved budget before sending and asks them to shrink the batch (§4 step 8). Reruns of already-received memories cost one upload each (§4, Reruns). BJ5 (b) would make both rarer, at the cost of an API change.
+- **The kind table is a convenience, not knowledge.** `feedback → decision` and the others are defaults the person sees and can change. A memory under a wrong kind is still only a pending claim until accepted, and can be edited in review.
 - **Node ≥ 22.18 is required** for type stripping. The version check fails clearly. A machine with an older Node needs an upgrade, or a later bundled build (not in B).
-- **Same-name memory files in two projects** are kept apart by `projectLabel` in the `clientCaptureId`. Two different folders that encode to the same label would collide only if their file names and bodies were also identical, in which case the server's content dedupe treats them as one capture anyway.
+- **Same text in two projects** becomes two captures, because the reference (project label and file name) is part of the content digest. The person reviews both and can reject the second.
 
 ## 15. Decisions for Jerry (open; recommendations, not decisions)
 
@@ -260,7 +284,7 @@ pnpm agent-docs:generate && git diff --exit-code public/agents.md public/agents 
 | --- | --- | --- | --- |
 | **BJ1** | Titles before selection | (a) File names only: **zero** file reads before the tick (humanised slugs like "feedback testing"). (b) Also read each project's `MEMORY.md` index for the human titles. That reads one index file per project, which contains one-line descriptions | **(a)**: matches "unticked files are never read" literally, and the slugs Claude Code writes are readable. (b) could be an opt-in flag later |
 | **BJ2** | Codex in slice B | (a) Claude Code plus a generic `--dir`; a Codex adapter only after its memory format is documented or verified. (b) Read Codex's internal `memories_1.sqlite` (`stage1_outputs.raw_memory`): undocumented, keyed by thread not project, and empty on the machine inspected. (c) Hold B until Codex is verified | **(a)**: ships the cold-start fix now without depending on an internal schema |
-| **BJ3** | Upload shape | (a) The #42 Markdown fallback, one memory per capture, no typed items (K6). (b) Typed JSON with item kinds mapped from `metadata.type` (user/feedback/project/reference do not map to question/finding/decision without guessing) | **(a)**: no invented typing; the structural import still yields a reviewable draft |
+| **BJ3** (reopened after review round 1) | Upload shape | (a) The #42 Markdown fallback, no typed items. Prose memories give **0 claims** in the line-prefix importer, so most uploads would report "nothing new". (b) Typed JSON, one item per memory, kind **proposed** from `metadata.type` by a fixed visible table and **confirmed or changed by the person** in the preview (§5.2). (c) The CLI rewrites each memory under a `Finding:`-style prefix line for the Markdown importer: the same type choice, but hidden from the person | **(b)**: every memory yields a reviewable claim, and the person, not Explorer, settles the kind (K6 holds). The spec is written for (b) |
 | **BJ4** | Graph Diff link | (a) The web app resolves `/?intent=capture&capture=<id>` to that capture's Graph Diff (B3, front end only; agents benefit too). (b) The CLI prints only the Capture-tab link | **(a)**: the issue asks for a Graph Diff link, and the grant cannot read proposal ids |
-| **BJ5** | Approval budget | (a) No API change; the CLI tells the person which "Up to N" to choose, and stops/reruns if too low. (b) An additive device-start hint `requested: { uploads }` that only **preselects** the approval form (capped at 20; the person can lower it; the grant still takes the human's value) | **(a)** for B; (b) is a small #42 API change better made together with C |
+| **BJ5** | Approval budget | (a) No API change; the CLI tells the person which "Up to N" to choose and, if they approve less, asks them to shrink the batch before sending (§4 step 8). (b) An additive device-start hint `requested: { uploads }` that only **preselects** the approval form (capped at 20; the person can lower it; the grant still takes the human's value) | **(a)** for B; (b) is a small #42 API change better made together with C |
 | **BJ6** | Live run with real memories | (a) Jerry runs the CLI himself on the local dev entry, ticking only files he chooses; only counts, timings and blockers are recorded. (b) Also against the private preview, after a separate go-ahead. (c) Synthetic only for now | **(a)** after B2 merges; (b) later with its own go-ahead |
