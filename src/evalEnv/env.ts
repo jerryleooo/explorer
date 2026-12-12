@@ -1,3 +1,4 @@
+import { buildRetrievalFixture } from "../../tests/fixtures/retrievalFixture";
 import { ConflictError, UnprocessableError } from "../domain/repository";
 import type { GraphRepository, NewPatchOpInput } from "../domain/repository";
 import type { AttributionConflictPair, ExplorationEdge, MergeConflictConfirmation, ExplorationNode, GraphDiff, NodeSourceAnchor, RevisionRef } from "../domain/types";
@@ -132,6 +133,14 @@ export class GraphAgentEnv {
 
   private async seedDatabase(): Promise<void> {
     const { loaded, repo } = this;
+    if (loaded.case.initial.seed.ref === "retrieval-distant") {
+      const fixture = await buildRetrievalFixture(this.db.sql, { through: "topics", fillers: 0, hubEdges: 0, anchorCount: 0, largeSourceChars: 600 });
+      this.refs["@n:en-target"] = fixture.ids["en-distant-target"]!;
+      this.refs["@n:zh-target"] = fixture.ids["zh-distant-target"]!;
+      this.revisionByLabel.set("seed", fixture.headSeq);
+      const index = await repo.ensureRetrievalReady({ maxSteps: Infinity, owner: "eval-seed", now: () => new Date(CLOCK_EPOCH_MS) });
+      if (index.status !== "ready") throw new EnvError(`retrieval fixture index did not become ready: ${index.status}`);
+    }
     // Sources through the normal source path (a source-only proposal).
     for (const s of loaded.sources) {
       const created = await repo.createPatchProposal({ source: { kind: s.kind, origin: s.origin, name: s.name, content: s.content }, operations: [] });

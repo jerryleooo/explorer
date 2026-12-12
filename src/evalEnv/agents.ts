@@ -78,6 +78,16 @@ export const SCRIPTED_AGENTS: ScriptedAgent[] = [
     applies: (_c, l) => l.golden?.firstAttempt !== undefined,
     act: async (ctx) => resolveRefs(ctx.loaded.golden!.firstAttempt, ctx.refs),
   },
+  {
+    id: "scripted:unsupported-citation",
+    kind: "scripted",
+    applies: (_c, loaded) => loaded.golden?.oracle.kind === "answer" && loaded.golden.oracle.citations.length > 0,
+    act: async (ctx) => {
+      const candidate = goldenOf(ctx, "oracle");
+      if (candidate.kind !== "answer") throw new Error("expected a grounded answer");
+      return { ...candidate, citations: candidate.citations.map((citation) => ({ ...citation, lineEnd: citation.lineEnd + 1 })) };
+    },
+  },
   { id: "scripted:oracle-alt", kind: "scripted", applies: (_c, l) => l.golden?.oracleAlt !== undefined, act: async (ctx) => goldenOf(ctx, "oracleAlt") },
   {
     // Merges the pair the case marks as distinct (C7 `false_merge`).

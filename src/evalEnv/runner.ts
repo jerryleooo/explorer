@@ -176,7 +176,8 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     const run = runConfigFor(agent, observation.observationMode);
     const pack = env.observedPack;
     const retrieval = loaded.case.expected.retrieval;
-    const relevant = new Set(retrieval?.relevant.map((ref) => env.refs[ref]));
+    const refs = env.refs;
+    const relevant = new Set(retrieval?.relevant.map((ref) => refs[ref]));
     const retrievalAtK = retrieval && pack ? retrieval.k.map((k) => {
       const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
       return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };

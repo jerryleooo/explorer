@@ -307,6 +307,7 @@ describe("fast-pack grading", () => {
     expect(trial.status, JSON.stringify(trial.detail)).toBe("passed");
     expect(trial.observation?.mode).toBe("fast_pack");
     expect(trial.qaScore?.recall).toBe(1);
+    if (id !== "qa-must-abstain") expect(trial.observation?.retrievalAtK.find((row) => row.k === 10)?.recall).toBe(1);
   });
 
   it("grades the delivered excerpt against the authoritative source", async () => {

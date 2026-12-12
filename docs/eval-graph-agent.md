@@ -1,6 +1,6 @@
-# Graph agent evaluation environment — runner guide (#26, slice 1)
+# Graph agent evaluation environment — runner guide (#26, slices 1–2)
 
-Design: [`spec-graph-agent-eval-env.md`](./spec-graph-agent-eval-env.md). This guide covers what slice 1 implements and how to run it. Everything is local, deterministic and offline: scripted agents only, no network, no paid model calls, no remote database, nothing in the production bundle.
+Design: [`spec-graph-agent-eval-env.md`](./spec-graph-agent-eval-env.md). This guide covers what slices 1–2 implement and how to run it. Everything is local, deterministic and offline: scripted agents only, no network, no paid model calls, no remote database, nothing in the production bundle.
 
 ## Commands
 
@@ -16,7 +16,7 @@ pnpm eval:graph --clean                                # remove scratch database
 
 Reports are written to `eval-runs/<run-id>/report.{json,md}` (gitignored). Scripted results are labelled as grader tests and are never model success.
 
-Agents: `scripted:oracle`, `scripted:oracle-alt`, and the fault agents `false-merge`, `fabricated-evidence`, `unauthorized-write`, `noop-failure`, `attribution-upgrade`, `no-repair`. Not in slice 1: `replay:`/`legacy:`/`live:` agents, `local-d1`, `--suite release`, `adjudicate`, the `unsupported-citation` agent (needs C9) and the `stale-overwrite` agent (needs interleave).
+Agents: `scripted:oracle`, `scripted:oracle-alt`, and the fault agents `unsupported-citation`, `false-merge`, `fabricated-evidence`, `unauthorized-write`, `noop-failure`, `attribution-upgrade`, `no-repair`. Pending: `replay:`/`legacy:`/`live:` agents, `local-d1`, `--suite release`, `adjudicate`, the `stale-overwrite` agent (needs interleave).
 
 ## What is real
 
@@ -24,11 +24,11 @@ The environment wraps the production `SqlGraphRepository` over a freshly migrate
 
 Validation at S0 is evaluator-side: #6 admission on a throw-away copy of the authoritative database, then the authorized-source-set (`A`) and exact-anchor checks. Test apply goes through `createPatchProposal` + `decideOperations`, called by the evaluator. `src/evalEnv/**` is not imported by `worker/` (tested).
 
-## Slice 1 boundaries (reported, not hidden)
+## Retrieval coverage and pending cases
 
-- **Observation is `full_graph`**: the C4 observed-scope part and all of C9 are not evaluated (labelled in every report). They arrive with #20/#21 (slices 2/3).
+- **Observation is per case.** Existing slice 1 cases use `full_graph`, so the report marks C4 observed scope unevaluated for those cases. The new `fast_pack` cases use #20's actual bounded context at S0. Reports record the node IDs and verified evidence that reached the agent, retrieval precision/recall@K, and Q&A citation checks.
 - **Interleave cases are `pending_dependency`**: `stale-base-conflict` and `nonconflicting-interleave` need an explicit `base` on `createPatchProposal` (#16 Phase C). They are listed, not run and not counted.
-- **19 runnable cases**, below the 20 the agentaab gate needs; the gate rehearsal reports `insufficient_cases`. The remaining scenarios (large-graph, outage, Q&A) belong to slices 2/3.
+- **24 runnable dev cases**, including bilingual distant-target updates on #20's 1,300-node base fixture and bilingual Q&A plus an abstention case. Scripted agents exercise the graders. Tool outage coverage belongs to slice 3.
 - No held-out cases exist (P3 not set up); no private data (P4); no live mode (P1/P2).
 - `attach_source` without `sourceId` fails strict parsing here (`invalid_schema`); #21's core answers `INVALID_ARGS` for the same input in slice 3. The validator entry `attach-source-missing-id` asserts the slice-1 behaviour.
 
