@@ -4,6 +4,15 @@ import type { DiffSummary } from "../../src/domain/types";
 export type Lang = "en" | "zh";
 const KEY = "explorer.lang";
 
+/** The language in effect right now, for code that is not a hook (label maps, formatters). `useLang` keeps it current. */
+let current: Lang = "en";
+export const currentLang = (): Lang => current;
+
+/** A label map that reads whichever language is active at lookup time. The app is not remounted on a language change: the root re-renders in place, and memoised values that bake in text depend on `useMessages()`. */
+export function localized<K extends string>(en: Record<K, string>, zh: Record<K, string>): Record<K, string> {
+  return new Proxy(en, { get: (target, key) => (current === "zh" ? zh : target)[key as K] });
+}
+
 const hasCjk = (text: string) => /[㐀-鿿]/.test(text);
 
 export function initialLang(): Lang {
@@ -16,11 +25,13 @@ export function initialLang(): Lang {
   return typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
+current = initialLang();
+
 /** Every mounted `useLang` follows a change, so the overflow menu's Language item and the Capture panel never disagree. */
 const langListeners = new Set<(lang: Lang) => void>();
 
 export function useLang(): [Lang, (lang: Lang) => void] {
-  const [lang, setLang] = useState<Lang>(initialLang);
+  const [lang, setLang] = useState<Lang>(() => current);
   useEffect(() => {
     langListeners.add(setLang);
     return () => {
@@ -28,6 +39,7 @@ export function useLang(): [Lang, (lang: Lang) => void] {
     };
   }, []);
   useEffect(() => {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     try {
       localStorage.setItem(KEY, lang);
     } catch {
@@ -35,6 +47,7 @@ export function useLang(): [Lang, (lang: Lang) => void] {
     }
   }, [lang]);
   const set = useCallback((next: Lang) => {
+    current = next;
     for (const listener of langListeners) listener(next);
   }, []);
   return [lang, set];

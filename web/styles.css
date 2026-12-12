@@ -1493,7 +1493,8 @@ ol.plain {
 @media (max-width: 767px) {
   .workspace.diff-workspace {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
+    grid-template-rows: max-content;
+    grid-auto-rows: max-content;
     overflow-y: auto;
     overflow-x: hidden;
     align-content: start;
@@ -2568,3 +2569,75 @@ ol.plain {
 .reader-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .reader-more-body { padding: 0 0 10px; }
 .reader-more-body .section { border-top: 0; padding-top: 0; }
+
+/* Keep Home’s full set of shell controls within a phone viewport. */
+@media (max-width: 440px) {
+  .shell-topbar:has(.topbar-right) {
+    flex-wrap: wrap;
+  }
+  .shell-topbar:has(.topbar-right) .search {
+    flex: 0 0 100%;
+    order: 1;
+  }
+}
+
+/* #95 O2: the first-memory card on an empty Home */
+.first-memory {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.first-memory h2 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  font-size: 22px;
+  margin: 0;
+}
+.first-memory p {
+  margin: 0;
+}
+.first-memory .segmented button {
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.first-memory .btn,
+.first-memory input {
+  min-height: 36px;
+}
+@media (max-width: 600px) {
+  .first-memory {
+    padding: 14px;
+    gap: 8px;
+  }
+  .first-memory .agent-connect { gap: 4px; }
+  .first-memory .segmented {
+    display: flex;
+    width: 100%;
+  }
+  .first-memory .segmented button {
+    flex: 1 1 0;
+    min-height: 44px;
+  }
+  .first-memory .btn,
+  .first-memory input {
+    min-height: 44px;
+  }
+  .first-memory input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .first-memory-fallback .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    white-space: normal;
+  }
+  .first-memory-fallback > span { flex-basis: 100%; }
+}

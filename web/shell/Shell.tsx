@@ -5,14 +5,16 @@ import { ContextPanel } from "./ContextPanel";
 import { NavigatorDrawer } from "./NavigatorDrawer";
 import { Rail } from "./Rail";
 import { useShell } from "./ShellContext";
+import { useMessages } from "../messages";
 import { IntentSwitch, OverflowMenu } from "./TopBar";
 import { ShortcutSheet } from "./ShortcutSheet";
 
 /** The phone's bottom bar (§3.3): Explore · Capture · Navigator · overflow. */
 function BottomBar() {
   const shell = useShell();
+  const m = useMessages();
   return (
-    <nav className="shell-bottombar" data-shell="bottombar" aria-label="Primary">
+    <nav className="shell-bottombar" data-shell="bottombar" aria-label={m.primary}>
       <IntentSwitch className="bottom-intents" direction="up" />
       {shell.surface === "map" && (
         <button
@@ -23,7 +25,7 @@ function BottomBar() {
           onClick={() => shell.setNavOpen((v) => !v)}
           data-testid="bottom-navigator"
         >
-          Navigator
+          {m.navigator}
         </button>
       )}
       <OverflowMenu direction="up" />

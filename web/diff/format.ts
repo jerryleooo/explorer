@@ -1,7 +1,8 @@
 import type { ComparisonView } from "../../src/domain/comparisonView";
-import { changeTypeOf, CHANGE_TYPE_META, mergedIntoOf, type DiffViewModel, type LayeredChange } from "../../src/domain/diffView";
+import { changeTypeOf, mergedIntoOf, type DiffViewModel, type LayeredChange } from "../../src/domain/diffView";
 import type { PatchOperation, ProposalView } from "../../src/domain/types";
-import { EDGE_TYPE_LABEL } from "../labels";
+import { EDGE_TYPE_LABEL, changeTypeMeta } from "../labels";
+import { getMessages } from "../messages";
 
 export function nodeTitle(model: DiffViewModel, id: string): string {
   return model.union.nodes.find((n) => n.id === id)?.title ?? id;
@@ -18,15 +19,15 @@ export function changeSubject(model: DiffViewModel, item: LayeredChange): string
   const [node] = model.locations.get(change.changeId) ?? [];
   const name = node ? nodeTitle(model, node) : change.entityId;
   const survivor = mergedIntoOf(change);
-  return survivor ? `${name} (merged into ${nodeTitle(model, survivor)})` : name;
+  return survivor ? `${name}${getMessages().mergedIntoSuffix(nodeTitle(model, survivor))}` : name;
 }
 
 export function changeMeta(item: LayeredChange) {
   const type = changeTypeOf(item.change);
-  return { type, ...CHANGE_TYPE_META[type] };
+  return { type, ...changeTypeMeta(type) };
 }
 
-export const layerWord = (item: LayeredChange) => (item.draft ? "Draft" : "Accepted");
+export const layerWord = (item: LayeredChange) => (item.draft ? getMessages().layerDraft : getMessages().layerAcceptedWord);
 
 export function showValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -49,6 +50,7 @@ export interface ReviewOp {
 }
 
 function operationLabel(op: PatchOperation, names: Map<string, string>, view: ProposalView): string {
+  const m = getMessages();
   const name = (id: string) => names.get(id) ?? id;
   const edge = (id: string) => {
     const draft = view.graph.edges.find((e) => e.id === id);
@@ -57,27 +59,27 @@ function operationLabel(op: PatchOperation, names: Map<string, string>, view: Pr
   const body = op.op;
   switch (body.kind) {
     case "add_node":
-      return `Add “${name(body.nodeId)}”`;
+      return m.opAdd(name(body.nodeId));
     case "add_edge":
-      return `Link ${edge(body.edgeId)}`;
+      return m.opLink(edge(body.edgeId));
     case "update_node":
-      return `Change ${Object.keys(body.set).join(", ")} of “${name(body.nodeId)}”`;
+      return m.opChange(Object.keys(body.set).join(", "), name(body.nodeId));
     case "remove_node":
-      return `Remove “${name(body.nodeId)}”`;
+      return m.opRemove(name(body.nodeId));
     case "update_edge":
-      return `Retype relation ${edge(body.edgeId)}`;
+      return m.opRetype(edge(body.edgeId));
     case "remove_edge":
-      return `Remove relation ${edge(body.edgeId)}`;
+      return m.opRemoveRelation(edge(body.edgeId));
     case "merge_nodes":
-      return `Merge “${name(body.fromId)}” into “${name(body.intoId)}”`;
+      return m.opMerge(name(body.fromId), name(body.intoId));
     case "attach_source":
-      return `Attach source to “${name(body.nodeId)}”`;
+      return m.opAttach(name(body.nodeId));
     case "set_frontier":
-      return `Set frontier on “${name(body.nodeId)}”`;
+      return m.opSetFrontier(name(body.nodeId));
     case "clear_frontier":
-      return `Close frontier on “${name(body.nodeId)}”`;
+      return m.opCloseFrontier(name(body.nodeId));
     case "set_status":
-      return `Mark “${name(body.nodeId)}” ${body.status}`;
+      return m.opMark(name(body.nodeId), body.status);
   }
 }
 
@@ -109,8 +111,8 @@ export function reviewOps(proposal: ProposalView | null, basis: ComparisonView, 
       const rejected = rejectedBelow(op);
       const prerequisite = rejected ? operationLabel(all.get(rejected)!, named, proposal) : null;
       const reason = prerequisite
-        ? `rejected prerequisite: ${prerequisite}`
-        : (blocked.get(op.id) ?? (op.status === "conflict" ? (op.conflict?.reason ?? "conflicts with a newer revision") : null));
+        ? getMessages().rejectedPrerequisite(prerequisite)
+        : (blocked.get(op.id) ?? (op.status === "conflict" ? (op.conflict?.reason ?? getMessages().conflictsNewer) : null));
       return { op, label: operationLabel(op, named, proposal), blocked: reason };
     });
 }

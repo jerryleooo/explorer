@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { PERSPECTIVE_BUCKETS, PERSPECTIVE_SHORT_LABEL, type PerspectiveFilter } from "../../src/domain/attribution";
+import { PERSPECTIVE_BUCKETS, type PerspectiveFilter } from "../../src/domain/attribution";
+import { PERSPECTIVE_SHORT_LABEL } from "../labels";
+import { useMessages } from "../messages";
 import { Menu } from "./Menu";
 import { useMediaQuery } from "./useShellStorage";
 
@@ -43,19 +45,20 @@ function actionClass(a: HudAction) {
  */
 export function MapHud(props: MapHudProps) {
   const { scope, breadcrumbs, counts, perspective, onShowAll, onlyFrontiers, depth, cameraSlot, pending, actions } = props;
+  const m = useMessages();
   const narrow = useMediaQuery("(max-width: 767px)");
   const row = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(actions.length);
 
   const filters: string[] = [];
-  if (perspective) filters.push("perspective");
-  if (onlyFrontiers) filters.push("frontier only");
+  if (perspective) filters.push(m.filterPerspective);
+  if (onlyFrontiers) filters.push(m.filterFrontierOnly);
   const filtered = filters.length > 0;
   const perspectiveText = perspective
-    ? `Showing ${counts.shown} of ${counts.total} nodes · Perspective: ${PERSPECTIVE_BUCKETS.filter((b) => perspective.has(b)).map((b) => PERSPECTIVE_SHORT_LABEL[b]).join(", ")}`
+    ? m.showingOf(counts.shown, counts.total, PERSPECTIVE_BUCKETS.filter((b) => perspective.has(b)).map((b) => PERSPECTIVE_SHORT_LABEL[b]).join(", "))
     : null;
-  const countsText = `${counts.shown} nodes · ${counts.frontiers} frontiers`;
+  const countsText = m.hudCounts(counts.shown, counts.frontiers);
   const actionsKey = actions.map((a) => `${a.id}:${a.label}`).join("|");
 
   // Measure natural widths from a hidden clone, then keep the longest prefix that fits next to the fixed parts.
@@ -92,13 +95,13 @@ export function MapHud(props: MapHudProps) {
   const overflow = actions.slice(narrow ? 0 : fit);
   // "Map actions ⋯" always stays in the row (§3.1), even when every action fits.
   const needsMenu = true;
-  const menuLabel = filtered ? `Map actions, Filtered: ${filters.join(", ")}` : "Map actions";
+  const menuLabel = filtered ? m.mapActionsFiltered(filters.join(", ")) : m.mapActions;
   const describedBy = "hud-scope-desc";
 
   const scopeLabel = useMemo(
     () =>
       breadcrumbs ? (
-        <nav className="breadcrumbs hud-breadcrumbs" aria-label="Exploration path">
+        <nav className="breadcrumbs hud-breadcrumbs" aria-label={m.explorationPath}>
           {breadcrumbs.map((b, i) => (
             <span key={b.id} className="hud-crumb">
               {i > 0 && <span className="sep">›</span>}
@@ -109,17 +112,17 @@ export function MapHud(props: MapHudProps) {
       ) : (
         <strong className="truncate hud-scope" aria-describedby={describedBy}>
           {scope}
-          {filtered && <span className="hud-filtered"> · Filtered</span>}
+          {filtered && <span className="hud-filtered">{m.filteredSep}</span>}
         </strong>
       ),
-    [breadcrumbs, scope, filtered],
+    [breadcrumbs, scope, filtered, m],
   );
 
   return (
     <div className="map-hud" data-shell="map-hud" ref={row}>
       <div className="hud-group hud-context">
         {scopeLabel}
-        {breadcrumbs && filtered && <span className="hud-filtered">Filtered</span>}
+        {breadcrumbs && filtered && <span className="hud-filtered">{m.filtered}</span>}
         {/* Narrow: counts and perspective become the scope label's description; the live region stays for announcements. */}
         <span id={describedBy} className="sr-only">
           {perspectiveText ?? countsText}
@@ -128,27 +131,27 @@ export function MapHud(props: MapHudProps) {
           (perspectiveText ? (
             <span className="muted small hud-status" role="status">
               {perspectiveText} ·{" "}
-              <button className="link" onClick={onShowAll}>Show all</button>
+              <button className="link" onClick={onShowAll}>{m.showAll}</button>
             </span>
           ) : (
             <span className="muted small hud-status">{countsText}</span>
           ))}
         {narrow && perspectiveText && <span className="sr-only" role="status">{perspectiveText}</span>}
-        <span className="sr-only" role="status" data-testid="frontier-announce">{onlyFrontiers ? "Frontier only is on" : ""}</span>
+        <span className="sr-only" role="status" data-testid="frontier-announce">{onlyFrontiers ? m.frontierOnlyOn : ""}</span>
         {!narrow && depth && (
           <span className="hud-depth row">
-            <span className="muted small">Depth</span>
-            <button className="btn ghost small" onClick={depth.less} aria-label="Less depth">−</button>
+            <span className="muted small">{m.depth}</span>
+            <button className="btn ghost small" onClick={depth.less} aria-label={m.lessDepth}>−</button>
             <span>{depth.value}</span>
-            <button className="btn ghost small" onClick={depth.more} aria-label="More depth">+</button>
+            <button className="btn ghost small" onClick={depth.more} aria-label={m.moreDepth}>+</button>
           </span>
         )}
         {cameraSlot && <span className="hud-camera" data-hud-camera data-shell="camera-slot">{cameraSlot}</span>}
       </div>
       <div className="hud-group hud-actions">
         {pending && (
-          <button type="button" onClick={pending.open} className="pending-pill" data-hud-pill aria-label={`✦ ${pending.count} pending review →`}>
-            {narrow ? `✦ ${pending.count}` : `✦ ${pending.count} pending review →`}
+          <button type="button" onClick={pending.open} className="pending-pill" data-hud-pill aria-label={m.pendingReviewPill(pending.count)}>
+            {narrow ? `✦ ${pending.count}` : m.pendingReviewPill(pending.count)}
           </button>
         )}
         {inline.map((a) => (
@@ -157,23 +160,23 @@ export function MapHud(props: MapHudProps) {
           </button>
         ))}
         {needsMenu && (
-          <Menu label="Map actions" buttonLabel={menuLabel} button={<>Map actions <span aria-hidden>⋯</span></>} testId="hud-menu" badge={filtered} buttonClassName="btn small ghost">
+          <Menu label={m.mapActions} buttonLabel={menuLabel} button={<>{m.mapActions} <span aria-hidden>⋯</span></>} testId="hud-menu" badge={filtered} buttonClassName="btn small ghost">
             {(close) => (
               <>
                 {narrow && (
                   <div className="menu-text muted small" role="presentation">
                     {perspectiveText ?? countsText}
                     {perspective && (
-                      <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onShowAll(); }}>Show all</button>
+                      <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onShowAll(); }}>{m.showAll}</button>
                     )}
                   </div>
                 )}
                 {narrow && depth && (
-                  <div className="menu-item menu-depth" role="group" aria-label="Depth">
-                    <span className="muted small">Depth</span>
-                    <button type="button" role="menuitem" className="btn ghost small" onClick={depth.less} aria-label="Less depth">−</button>
+                  <div className="menu-item menu-depth" role="group" aria-label={m.depth}>
+                    <span className="muted small">{m.depth}</span>
+                    <button type="button" role="menuitem" className="btn ghost small" onClick={depth.less} aria-label={m.lessDepth}>−</button>
                     <span>{depth.value}</span>
-                    <button type="button" role="menuitem" className="btn ghost small" onClick={depth.more} aria-label="More depth">+</button>
+                    <button type="button" role="menuitem" className="btn ghost small" onClick={depth.more} aria-label={m.moreDepth}>+</button>
                   </div>
                 )}
                 {overflow.map((a) => (

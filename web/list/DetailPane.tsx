@@ -4,6 +4,7 @@ import { EDGE_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, type EdgeType, type Node
 import type { ProjectionEdge, ProjectionEntity, ProjectionEvidence, ProjectionIdentity, ProjectionResponse } from "../../src/projection/contract";
 import { api } from "../api";
 import { commands } from "../commands";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 import { EDGE_TYPE_LABEL, LEVEL_LABEL, NODE_TYPE_LABEL, STATUS_LABEL } from "../labels";
 import { useRead, type Params } from "./useProjection";
@@ -30,6 +31,7 @@ const percent = (value: number | null) => (value === null ? "" : String(Math.rou
 
 /** The selected entity from the shared read model, with the manual editing commands when the view is current. */
 export function DetailPane(props: DetailPaneProps) {
+  const m = useMessages();
   const { workspaceId, cmp, version, selectedId, identity, known, reload, onSelect } = props;
   const read = useRead(workspaceId, selectedId ? { scope: "detail", focus: selectedId, ...cmp } : null, version);
   const data = read.data;
@@ -87,20 +89,20 @@ export function DetailPane(props: DetailPaneProps) {
     }
   };
 
-  if (!selectedId) return <p className="muted" data-testid="detail-empty">Select an entity to see its detail, evidence and links.</p>;
+  if (!selectedId) return <p className="muted" data-testid="detail-empty">{m.selectEntityHint}</p>;
   if (read.error && !data) return <p className="danger-text" role="alert">{read.error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
+  if (!data) return <p className="muted">{m.loading}</p>;
   if (data.target && !data.target.available) {
     return (
       <div data-testid="detail-missing" role="status">
         <p>
-          This entity is not in the displayed comparison{comparison ? ` (${comparison.label})` : ""}. It may have been removed or merged away.
+          {m.notInComparison(comparison ? comparison.label : "")}
         </p>
-        <button type="button" className="btn small" onClick={() => onSelect(null)}>Clear selection</button>
+        <button type="button" className="btn small" onClick={() => onSelect(null)}>{m.clearSelection}</button>
       </div>
     );
   }
-  if (!detail || !entity || !form) return <p className="muted">Loading…</p>;
+  if (!detail || !entity || !form) return <p className="muted">{m.loading}</p>;
 
   const fullBody = detail.body.text + moreBody;
   const bodyComplete = detail.body.offset === 0 && fullBody.length >= detail.body.total;
@@ -190,69 +192,69 @@ export function DetailPane(props: DetailPaneProps) {
         <div className="row wrap">
           <span className="clist-type" style={{ color: `var(--t-${entity.type})` }}>● {NODE_TYPE_LABEL[entity.type]}</span>
           <span className="clist-badge">{STATUS_LABEL[entity.status]}</span>
-          {entity.state !== "accepted" && <span className={`clist-badge state-${entity.state}`}>{entity.state === "draft" ? "Draft" : "Historical"}</span>}
-          {entity.change && <span className="clist-badge change">{entity.change.status}{entity.change.draft ? " (pending)" : ""}</span>}
-          <span className="muted small">{entity.domain || "Unassigned"}</span>
-          <Link className="btn ghost small" to={props.mapHref(entity.id)}>Open in Map</Link>
+          {entity.state !== "accepted" && <span className={`clist-badge state-${entity.state}`}>{entity.state === "draft" ? m.stateDraft : m.stateHistorical}</span>}
+          {entity.change && <span className="clist-badge change">{entity.change.status}{entity.change.draft ? m.pendingParen : ""}</span>}
+          <span className="muted small">{entity.domain || m.unassigned}</span>
+          <Link className="btn ghost small" to={props.mapHref(entity.id)}>{m.openInMap}</Link>
         </div>
       </header>
 
       {!canEdit && (
         <p className="muted small" role="status" data-testid="read-only">
           {entity.state === "draft"
-            ? "This is a draft. Review it in the review panel; manual edits do not touch pending operations."
-            : "This view is read-only. Editing is available on the current accepted map."}
+            ? m.draftReadOnly
+            : m.viewReadOnly}
         </p>
       )}
 
       {detail.frontier && (
-        <section aria-label="Frontier" className="clist-frontier">
-          <strong>Frontier</strong>
+        <section aria-label={m.frontier} className="clist-frontier">
+          <strong>{m.frontier}</strong>
           <div className="small">
-            {detail.frontier.potential && <>Potential {LEVEL_LABEL[detail.frontier.potential as keyof typeof LEVEL_LABEL]} · </>}
-            {detail.frontier.uncertainty && <>Uncertainty {LEVEL_LABEL[detail.frontier.uncertainty as keyof typeof LEVEL_LABEL]}</>}
+            {detail.frontier.potential && <>{m.potentialLevelSp(LEVEL_LABEL[detail.frontier.potential as keyof typeof LEVEL_LABEL])} · </>}
+            {detail.frontier.uncertainty && <>{m.uncertaintyLevelSp(LEVEL_LABEL[detail.frontier.uncertainty as keyof typeof LEVEL_LABEL])}</>}
           </div>
-          {detail.frontier.nextAction && <div data-testid="next-action">Next: {detail.frontier.nextAction}</div>}
-          {detail.frontier.blockedBy && <div className="small">Blocked by {detail.frontier.blockedBy}</div>}
+          {detail.frontier.nextAction && <div data-testid="next-action">{m.nextColon(detail.frontier.nextAction)}</div>}
+          {detail.frontier.blockedBy && <div className="small">{m.blockedByLine(detail.frontier.blockedBy)}</div>}
         </section>
       )}
 
-      {detail.stopNote && <p className="small">Stop note: {detail.stopNote}</p>}
-      {detail.confidence !== null && <p className="small muted">Confidence {percent(detail.confidence)}%</p>}
+      {detail.stopNote && <p className="small">{m.stopNote(detail.stopNote)}</p>}
+      {detail.confidence !== null && <p className="small muted">{m.confidencePct(percent(detail.confidence))}</p>}
       {fullBody && (
         <div className="clist-body" data-testid="body">
           {fullBody}
           {!bodyComplete && (
             <p className="muted small">
-              Showing the first {fullBody.length} of {detail.body.total} characters.{" "}
-              {bodyNext && <button type="button" className="btn small" onClick={() => void loadSection("body", bodyNext)}>Load the rest of the note</button>}
+              {m.showingFirstChars(fullBody.length, detail.body.total)}{" "}
+              {bodyNext && <button type="button" className="btn small" onClick={() => void loadSection("body", bodyNext)}>{m.loadRestOfNote}</button>}
             </p>
           )}
         </div>
       )}
 
-      <section aria-label="Evidence">
-        <h3>Evidence ({detail.impact.evidence})</h3>
-        {evidence.length === 0 && <p className="muted small">No source evidence.</p>}
+      <section aria-label={m.evidenceSection}>
+        <h3>{m.evidenceHeading(detail.impact.evidence)}</h3>
+        {evidence.length === 0 && <p className="muted small">{m.noSourceEvidence}</p>}
         <ul className="clist-evidence">
           {evidence.map((item) => (
             <li key={item.id} data-testid={`evidence-${item.id}`}>
               {item.quote && <blockquote>{item.quote}{item.quoteTruncated ? "…" : ""}</blockquote>}
               <span className="muted small">
-                {item.state !== "accepted" && <span className={`clist-badge state-${item.state}`}>{item.state === "draft" ? "Draft" : "Historical"} </span>}
-                {item.sourceName ?? "Unreadable source"} · {item.claimOrigin}{item.speaker ? ` (${item.speaker})` : ""}
-                {item.lineStart !== null && ` · lines ${item.lineStart}${item.lineEnd !== item.lineStart ? `–${item.lineEnd}` : ""}`}{" "}
-                {item.sourceName && <Link to={`/sources/${item.sourceId}${item.lineStart !== null ? `?lines=${item.lineStart}-${item.lineEnd}` : ""}`}>Open source →</Link>}
+                {item.state !== "accepted" && <span className={`clist-badge state-${item.state}`}>{item.state === "draft" ? m.stateDraft : m.stateHistorical} </span>}
+                {item.sourceName ?? m.unreadableSource} · {item.claimOrigin}{item.speaker ? ` (${item.speaker})` : ""}
+                {item.lineStart !== null && m.linesSuffix(item.lineStart, item.lineEnd)}{" "}
+                {item.sourceName && <Link to={`/sources/${item.sourceId}${item.lineStart !== null ? `?lines=${item.lineStart}-${item.lineEnd}` : ""}`}>{m.openSourceArrow}</Link>}
               </span>
             </li>
           ))}
         </ul>
-        {evidenceNext && <button type="button" className="btn small" onClick={() => void loadMoreEvidence()}>Load more evidence</button>}
+        {evidenceNext && <button type="button" className="btn small" onClick={() => void loadMoreEvidence()}>{m.loadMoreEvidence}</button>}
       </section>
 
-      <section aria-label="Connections">
-        <h3>Connections ({data.totals.edges})</h3>
-        {connections.length === 0 && <p className="muted small">No connections.</p>}
+      <section aria-label={m.connectionsSection}>
+        <h3>{m.connectionsHeading(data.totals.edges)}</h3>
+        {connections.length === 0 && <p className="muted small">{m.noConnections}</p>}
         <ul className="clist-conns">
           {connections.map((edge) => {
             const outgoing = edge.sourceId === entity.id;
@@ -261,50 +263,50 @@ export function DetailPane(props: DetailPaneProps) {
               <li key={edge.id} className="row" data-testid={`conn-${edge.id}`}>
                 <span aria-hidden>{outgoing ? "→" : "←"}</span>
                 {canEdit && edge.state === "accepted" ? (
-                  <select aria-label={`Relation type to ${titles.get(otherId) ?? otherId}`} value={edge.type} disabled={busy} onChange={(e) => void run(() => commands.retype(edge.id, e.target.value as EdgeType, edge.type))}>
+                  <select aria-label={m.relationTypeTo(titles.get(otherId) ?? otherId)} value={edge.type} disabled={busy} onChange={(e) => void run(() => commands.retype(edge.id, e.target.value as EdgeType, edge.type))}>
                     {EDGE_TYPES.map((t) => <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>)}
                   </select>
                 ) : (
                   <em>{EDGE_TYPE_LABEL[edge.type]}</em>
                 )}
                 <button type="button" className="linklike grow" onClick={() => onSelect(otherId)}>{titles.get(otherId) ?? otherId}</button>
-                {edge.state !== "accepted" && <span className={`clist-badge state-${edge.state}`}>{edge.state === "draft" ? "Draft" : "Historical"}</span>}
+                {edge.state !== "accepted" && <span className={`clist-badge state-${edge.state}`}>{edge.state === "draft" ? m.stateDraft : m.stateHistorical}</span>}
                 {canEdit && edge.state === "accepted" && (
-                  <button type="button" className="btn ghost small" disabled={busy} aria-label={`Remove relation to ${titles.get(otherId) ?? otherId}`} onClick={() => void run(() => commands.disconnect(edge.id))}>
-                    Remove
+                  <button type="button" className="btn ghost small" disabled={busy} aria-label={m.removeRelationTo(titles.get(otherId) ?? otherId)} onClick={() => void run(() => commands.disconnect(edge.id))}>
+                    {m.remove}
                   </button>
                 )}
               </li>
             );
           })}
         </ul>
-        {edgeNext && <button type="button" className="btn small" onClick={() => void loadSection("edges", edgeNext)}>Show more connections ({connections.length} of {data.totals.edges})</button>}
+        {edgeNext && <button type="button" className="btn small" onClick={() => void loadSection("edges", edgeNext)}>{m.showMoreConnections(connections.length, data.totals.edges)}</button>}
       </section>
 
       {canEdit && (
         <>
-          <section aria-label="Edit">
-            <h3>Edit</h3>
+          <section aria-label={m.edit}>
+            <h3>{m.edit}</h3>
             {/* noValidate: the server is the one validator, and its message is what the reader sees. */}
             <form onSubmit={save} onKeyDown={onFormKey} className="stack" data-testid="edit-form" noValidate>
               <div className="row">
-                <select aria-label="Type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as NodeType })}>
+                <select aria-label={m.typeField} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as NodeType })}>
                   {NODE_TYPES.map((t) => <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>)}
                 </select>
-                <input aria-label="Domain" placeholder="Domain" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} />
+                <input aria-label={m.domain} placeholder={m.domain} value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} />
               </div>
-              <textarea aria-label="Title" rows={2} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-              <textarea aria-label="Notes" rows={4} value={form.body} disabled={!bodyComplete} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+              <textarea aria-label={m.title} rows={2} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+              <textarea aria-label={m.notes} rows={4} value={form.body} disabled={!bodyComplete} onChange={(e) => setForm({ ...form, body: e.target.value })} />
               <div className="row">
-                <select aria-label="Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as NodeStatus })}>
+                <select aria-label={m.statusField} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as NodeStatus })}>
                   {NODE_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
                 </select>
-                <input aria-label="Confidence percent" type="number" min={0} max={100} placeholder="Confidence %" value={form.confidence} onChange={(e) => setForm({ ...form, confidence: e.target.value })} />
+                <input aria-label={m.confidencePercentAria} type="number" min={0} max={100} placeholder={m.confidencePctPh} value={form.confidence} onChange={(e) => setForm({ ...form, confidence: e.target.value })} />
               </div>
-              {form.status !== "open" && <input aria-label="Stop note" placeholder="Why exploration stopped" value={form.stopNote} onChange={(e) => setForm({ ...form, stopNote: e.target.value })} />}
+              {form.status !== "open" && <input aria-label={m.stopNoteAria} placeholder={m.whyStoppedPh} value={form.stopNote} onChange={(e) => setForm({ ...form, stopNote: e.target.value })} />}
               <div className="row">
-                <button type="submit" className="btn primary small" disabled={busy || !dirty}>Save</button>
-                <button type="button" className="btn ghost small" disabled={!dirty} onClick={cancel}>Cancel</button>
+                <button type="submit" className="btn primary small" disabled={busy || !dirty}>{m.save}</button>
+                <button type="button" className="btn ghost small" disabled={!dirty} onClick={cancel}>{m.cancel}</button>
               </div>
             </form>
           </section>
@@ -314,22 +316,22 @@ export function DetailPane(props: DetailPaneProps) {
           <RelationForm self={entity} known={known} busy={busy} run={run} />
           <EvidenceForm node={entity} updatedAt={detail.updatedAt} busy={busy} run={run} />
 
-          <section aria-label="Merge or delete" className="clist-danger">
-            <h3>Merge or delete</h3>
+          <section aria-label={m.mergeOrDelete} className="clist-danger">
+            <h3>{m.mergeOrDelete}</h3>
             <MergePicker self={entity} known={known} busy={busy} onPick={pickMerge} />
-            <button type="button" className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "delete" })}>Delete…</button>
+            <button type="button" className="btn danger small" disabled={busy} onClick={() => setConfirm({ kind: "delete" })}>{m.deleteEllipsis}</button>
           </section>
 
           {confirm && (
-            <div role="alertdialog" aria-label="Confirm impact" className="clist-confirm" tabIndex={-1} data-testid="impact-dialog" onKeyDown={(e) => e.key === "Escape" && setConfirm(null)}>
-              <strong>{confirm.kind === "delete" ? `Delete “${entity.title}”?` : `Merge “${entity.title}” into “${confirm.intoTitle}”?`}</strong>
+            <div role="alertdialog" aria-label={m.confirmImpact} className="clist-confirm" tabIndex={-1} data-testid="impact-dialog" onKeyDown={(e) => e.key === "Escape" && setConfirm(null)}>
+              <strong>{confirm.kind === "delete" ? m.confirmDeleteQ(entity.title) : m.confirmMergeQ(entity.title, confirm.intoTitle)}</strong>
               <ul className="small" data-testid="impact-list">
-                <li>{detail.impact.edges} {detail.impact.edges === 1 ? "connection" : "connections"} affected</li>
+                <li>{m.connectionsAffected(detail.impact.edges)}</li>
                 {detail.impact.incidentEdges.map((edge) => (
                   <li key={edge.id}>{edge.direction === "out" ? "→" : "←"} {EDGE_TYPE_LABEL[edge.type]} {edge.otherTitle}</li>
                 ))}
-                <li>{detail.impact.frontier ? "Its open frontier is " + (confirm.kind === "delete" ? "removed" : "folded into the survivor") : "No open frontier"}</li>
-                <li>{detail.impact.evidence} evidence {detail.impact.evidence === 1 ? "excerpt" : "excerpts"} {confirm.kind === "delete" ? "removed with it" : "move to the survivor"}</li>
+                <li>{detail.impact.frontier ? (confirm.kind === "delete" ? m.frontierRemoved : m.frontierFolded) : m.noOpenFrontierLine}</li>
+                <li>{m.evidenceImpact(detail.impact.evidence, confirm.kind === "delete")}</li>
               </ul>
               <div className="row">
                 <button
@@ -357,9 +359,9 @@ export function DetailPane(props: DetailPaneProps) {
                     )
                   }
                 >
-                  {confirm.kind === "delete" ? "Delete" : "Merge"}
+                  {confirm.kind === "delete" ? m.deleteBtn : m.mergeBtn}
                 </button>
-                <button type="button" className="btn ghost small" onClick={() => setConfirm(null)}>Cancel</button>
+                <button type="button" className="btn ghost small" onClick={() => setConfirm(null)}>{m.cancel}</button>
               </div>
             </div>
           )}
@@ -373,6 +375,7 @@ export function DetailPane(props: DetailPaneProps) {
 type Run = (action: () => Promise<unknown>, after?: () => void) => Promise<boolean>;
 
 function FrontierEditor({ entity, detail, busy, run }: { entity: ProjectionEntity; detail: NonNullable<ProjectionResponse["detail"]>; busy: boolean; run: Run }) {
+  const m = useMessages();
   const f = detail.frontier;
   const [potential, setPotential] = useState(f?.potential ?? "medium");
   const [uncertainty, setUncertainty] = useState(f?.uncertainty ?? "medium");
@@ -387,21 +390,21 @@ function FrontierEditor({ entity, detail, busy, run }: { entity: ProjectionEntit
     void run(() => commands.markFrontier(entity.id, { potential: potential as (typeof LEVELS)[number], uncertainty: uncertainty as (typeof LEVELS)[number], nextAction: nextAction || null }));
   };
   return (
-    <section aria-label="Frontier editing">
-      <h3>{f ? "Frontier" : "Mark as frontier"}</h3>
+    <section aria-label={m.frontierEditing}>
+      <h3>{f ? m.frontier : m.markAsFrontier}</h3>
       <form onSubmit={submit} className="stack" data-testid="frontier-form">
         <div className="row">
-          <select aria-label="Potential" value={potential} onChange={(e) => setPotential(e.target.value as typeof potential)}>
-            {LEVELS.map((l) => <option key={l} value={l}>Potential {LEVEL_LABEL[l]}</option>)}
+          <select aria-label={m.potentialAria} value={potential} onChange={(e) => setPotential(e.target.value as typeof potential)}>
+            {LEVELS.map((l) => <option key={l} value={l}>{m.potentialLevelSp(LEVEL_LABEL[l])}</option>)}
           </select>
-          <select aria-label="Uncertainty" value={uncertainty} onChange={(e) => setUncertainty(e.target.value as typeof uncertainty)}>
-            {LEVELS.map((l) => <option key={l} value={l}>Uncertainty {LEVEL_LABEL[l]}</option>)}
+          <select aria-label={m.uncertaintyAria} value={uncertainty} onChange={(e) => setUncertainty(e.target.value as typeof uncertainty)}>
+            {LEVELS.map((l) => <option key={l} value={l}>{m.uncertaintyLevelSp(LEVEL_LABEL[l])}</option>)}
           </select>
         </div>
-        <input aria-label="Next action" placeholder="Next action" value={nextAction} onChange={(e) => setNextAction(e.target.value)} />
+        <input aria-label={m.nextActionAria} placeholder={m.nextActionPh} value={nextAction} onChange={(e) => setNextAction(e.target.value)} />
         <div className="row">
-          <button type="submit" className="btn small" disabled={busy}>{f ? "Save frontier" : "Mark as frontier"}</button>
-          {f && <button type="button" className="btn ghost small" disabled={busy} onClick={() => void run(() => commands.resolveFrontier(entity.id))}>Resolve</button>}
+          <button type="submit" className="btn small" disabled={busy}>{f ? m.saveFrontier : m.markAsFrontier}</button>
+          {f && <button type="button" className="btn ghost small" disabled={busy} onClick={() => void run(() => commands.resolveFrontier(entity.id))}>{m.resolve}</button>}
         </div>
       </form>
     </section>
@@ -409,6 +412,7 @@ function FrontierEditor({ entity, detail, busy, run }: { entity: ProjectionEntit
 }
 
 function BranchForm({ parent, busy, run, onCreated }: { parent: ProjectionEntity; busy: boolean; run: Run; onCreated: (id: string) => void }) {
+  const m = useMessages();
   const [type, setType] = useState<NodeType>("hypothesis");
   const [title, setTitle] = useState("");
   const [edgeType, setEdgeType] = useState<EdgeType>("led_to");
@@ -424,25 +428,26 @@ function BranchForm({ parent, busy, run, onCreated }: { parent: ProjectionEntity
     }
   };
   return (
-    <section aria-label="Branch">
-      <h3>Branch from here</h3>
+    <section aria-label={m.branchSection}>
+      <h3>{m.branchFromHere}</h3>
       <form onSubmit={submit} className="stack" data-testid="branch-form">
         <div className="row">
-          <select aria-label="Branch type" value={type} onChange={(e) => setType(e.target.value as NodeType)}>
+          <select aria-label={m.branchType} value={type} onChange={(e) => setType(e.target.value as NodeType)}>
             {NODE_TYPES.map((t) => <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>)}
           </select>
-          <select aria-label="Branch relation" value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)}>
+          <select aria-label={m.branchRelation} value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)}>
             {EDGE_TYPES.map((t) => <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>)}
           </select>
         </div>
-        <input aria-label="Branch title" placeholder="Title of the new node" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <button type="submit" className="btn small" disabled={busy || !title.trim()}>Add branch</button>
+        <input aria-label={m.branchTitleAria} placeholder={m.branchTitlePh} value={title} onChange={(e) => setTitle(e.target.value)} />
+        <button type="submit" className="btn small" disabled={busy || !title.trim()}>{m.addBranch}</button>
       </form>
     </section>
   );
 }
 
 function TargetPicker({ self, known, label, value, onChange }: { self: ProjectionEntity; known: ProjectionEntity[]; label: string; value: string; onChange: (id: string) => void }) {
+  const m = useMessages();
   const [query, setQuery] = useState("");
   const options = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -450,9 +455,9 @@ function TargetPicker({ self, known, label, value, onChange }: { self: Projectio
   }, [known, query, self.id]);
   return (
     <div className="stack">
-      <input aria-label={`${label} filter`} placeholder="Filter loaded entities" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input aria-label={m.filterSuffix(label)} placeholder={m.filterLoadedPh} value={query} onChange={(e) => setQuery(e.target.value)} />
       <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Choose…</option>
+        <option value="">{m.choose}</option>
         {options.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
       </select>
     </div>
@@ -460,11 +465,12 @@ function TargetPicker({ self, known, label, value, onChange }: { self: Projectio
 }
 
 function RelationForm({ self, known, busy, run }: { self: ProjectionEntity; known: ProjectionEntity[]; busy: boolean; run: Run }) {
+  const m = useMessages();
   const [targetId, setTargetId] = useState("");
   const [type, setType] = useState<EdgeType>("supports");
   return (
-    <section aria-label="Add relation">
-      <h3>Add relation</h3>
+    <section aria-label={m.addRelationSection}>
+      <h3>{m.addRelationHeading}</h3>
       <form
         className="stack"
         data-testid="relation-form"
@@ -473,11 +479,11 @@ function RelationForm({ self, known, busy, run }: { self: ProjectionEntity; know
           void run(() => commands.connect({ sourceId: self.id, targetId, type }), () => setTargetId(""));
         }}
       >
-        <select aria-label="Relation type" value={type} onChange={(e) => setType(e.target.value as EdgeType)}>
+        <select aria-label={m.relationType} value={type} onChange={(e) => setType(e.target.value as EdgeType)}>
           {EDGE_TYPES.map((t) => <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>)}
         </select>
-        <TargetPicker self={self} known={known} label="Relation target" value={targetId} onChange={setTargetId} />
-        <button type="submit" className="btn small" disabled={busy || !targetId}>Add relation</button>
+        <TargetPicker self={self} known={known} label={m.relationTarget} value={targetId} onChange={setTargetId} />
+        <button type="submit" className="btn small" disabled={busy || !targetId}>{m.addRelationHeading}</button>
       </form>
     </section>
   );
@@ -486,6 +492,7 @@ function RelationForm({ self, known, busy, run }: { self: ProjectionEntity; know
 /** Attaches a source excerpt: one manual revision, verified by the server against the source text. */
 function EvidenceForm({ node, updatedAt, busy, run }: { node: ProjectionEntity; updatedAt: string; busy: boolean; run: Run }) {
   const { sources } = useStore();
+  const m = useMessages();
   const [sourceId, setSourceId] = useState("");
   const [lineStart, setLineStart] = useState("1");
   const [lineEnd, setLineEnd] = useState("1");
@@ -493,8 +500,8 @@ function EvidenceForm({ node, updatedAt, busy, run }: { node: ProjectionEntity; 
   if (sources.length === 0) return null;
   const valid = sourceId !== "" && quote.trim() !== "" && Number(lineStart) >= 1 && Number(lineEnd) >= Number(lineStart);
   return (
-    <section aria-label="Attach evidence">
-      <h3>Attach evidence</h3>
+    <section aria-label={m.attachEvidence}>
+      <h3>{m.attachEvidence}</h3>
       <form
         className="stack"
         data-testid="evidence-form"
@@ -506,28 +513,29 @@ function EvidenceForm({ node, updatedAt, busy, run }: { node: ProjectionEntity; 
           );
         }}
       >
-        <select aria-label="Evidence source" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
-          <option value="">Choose a source…</option>
+        <select aria-label={m.evidenceSource} value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+          <option value="">{m.chooseSource}</option>
           {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
         <div className="row">
-          <input aria-label="Evidence first line" type="number" min={1} value={lineStart} onChange={(e) => setLineStart(e.target.value)} />
-          <input aria-label="Evidence last line" type="number" min={1} value={lineEnd} onChange={(e) => setLineEnd(e.target.value)} />
+          <input aria-label={m.evidenceFirstLine} type="number" min={1} value={lineStart} onChange={(e) => setLineStart(e.target.value)} />
+          <input aria-label={m.evidenceLastLine} type="number" min={1} value={lineEnd} onChange={(e) => setLineEnd(e.target.value)} />
         </div>
-        <textarea aria-label="Evidence quote" rows={2} value={quote} placeholder="Quote from those lines" onChange={(e) => setQuote(e.target.value)} />
-        <button type="submit" className="btn small" disabled={busy || !valid}>Attach evidence</button>
+        <textarea aria-label={m.evidenceQuote} rows={2} value={quote} placeholder={m.quoteFromLines} onChange={(e) => setQuote(e.target.value)} />
+        <button type="submit" className="btn small" disabled={busy || !valid}>{m.attachEvidence}</button>
       </form>
     </section>
   );
 }
 
 function MergePicker({ self, known, busy, onPick }: { self: ProjectionEntity; known: ProjectionEntity[]; busy: boolean; onPick: (id: string, title: string) => void | Promise<void> }) {
+  const m = useMessages();
   const [target, setTarget] = useState("");
   return (
     <div className="stack">
-      <TargetPicker self={self} known={known} label="Merge into" value={target} onChange={setTarget} />
+      <TargetPicker self={self} known={known} label={m.mergeInto} value={target} onChange={setTarget} />
       <button type="button" className="btn small" disabled={busy || !target} onClick={() => onPick(target, known.find((e) => e.id === target)?.title ?? target)}>
-        Merge…
+        {m.mergeEllipsis}
       </button>
     </div>
   );

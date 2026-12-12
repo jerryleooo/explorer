@@ -5,6 +5,7 @@ import { SOURCE_ORIGINS, type Proposal, type SourceOrigin } from "../../src/doma
 import { api } from "../api";
 import { inputPath, watchInteraction } from "../diff/arrival";
 import { SOURCE_ORIGIN_LABEL, guessSourceKind } from "../labels";
+import { getMessages, useMessages } from "../messages";
 import { usePerspective } from "../perspective";
 import { useStore } from "../store";
 import { CapturePanel } from "./CapturePanel";
@@ -18,11 +19,11 @@ function OriginOptions() {
   ));
 }
 
-const noChangeNotice = (proposals: Proposal[]) =>
-  `No new knowledge changes detected in ${proposals.map((p) => `“${p.sourceName}”`).join(", ")}.`;
+const noChangeNotice = (proposals: Proposal[]) => getMessages().noChangeNotice(proposals.map((p) => `“${p.sourceName}”`).join(", "));
 
-export function ImportPanel({ domains }: { domains: string[] }) {
+export function ImportPanel({ domains, showCapture = true }: { domains: string[]; showCapture?: boolean }) {
   const { aiExtraction, refresh, setNotice, setArrival } = useStore();
+  const m = useMessages();
   const navigate = useNavigate();
   const { withPerspective } = usePerspective();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -55,7 +56,10 @@ export function ImportPanel({ domains }: { domains: string[] }) {
   };
 
   const importOne = (s: { name: string; content: string }, sourceOrigin: SourceOrigin, index: number, total: number, key?: string) => {
-    setBusy(`${extractor === "ai" ? "Reading" : "Structuring"} ${s.name}${total > 1 ? ` (${index + 1}/${total})` : ""}…`);
+    {
+      const pos = total > 1 ? ` (${index + 1}/${total})` : "";
+      setBusy(extractor === "ai" ? m.readingFile(s.name, pos) : m.structuringFile(s.name, pos));
+    }
     return api.importSource(
       {
         kind: guessSourceKind(s.name, s.content),
@@ -77,7 +81,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
     try {
       proposal = await importOne(source, origin, 0, 1);
     } catch (e) {
-      setNotice(`Import failed: ${(e as Error).message}`);
+      setNotice(m.importFailed((e as Error).message));
     } finally {
       setBusy(null);
       try {
@@ -89,7 +93,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
     if (!proposal) return;
     if (proposal.status === "no_change") setNotice(noChangeNotice([proposal]));
     // Opening the proposal would throw away files still waiting here.
-    else if (stagedRef.current.length) setNotice(`Imported ${source.name}; it is waiting for your review. Your staged files are still here.`);
+    else if (stagedRef.current.length) setNotice(m.importedWaiting(source.name));
     else if (busyElsewhere) setArrival(proposal);
     else navigate(withPerspective(inputPath(proposal.id)));
   };
@@ -109,7 +113,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
       const notices: string[] = [];
       if (failures.length) {
         const named = failures.map((f) => `${f.file.name} (${f.message})`).join(", ");
-        notices.push(`Import failed: ${named}. Imported ${imported.length} of ${files.length}; failed files are still staged.`);
+        notices.push(m.importBatchFailed(named, imported.length, files.length));
       }
       const unchanged = imported.filter((p) => p.status === "no_change");
       if (unchanged.length) notices.push(noChangeNotice(unchanged));
@@ -128,7 +132,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
   const onFiles = async (files: FileList | File[] | null) => {
     const list = [...(files ?? [])];
     const unsupported = list.filter((f) => !/\.(md|markdown|txt|text)$/i.test(f.name));
-    if (unsupported.length) setNotice(`Not supported yet: ${unsupported.map((f) => f.name).join(", ")} — Markdown and plain text only for now.`);
+    if (unsupported.length) setNotice(m.notSupportedYet(unsupported.map((f) => f.name).join(", ")));
     const readable = list.filter((f) => !unsupported.includes(f));
     const sources = await Promise.all(readable.map(async (f) => ({ name: f.name, content: await f.text() })));
     // A batch is staged so each file can get its own origin; later additions join it.
@@ -168,13 +172,13 @@ export function ImportPanel({ domains }: { domains: string[] }) {
           <>
             <div className="spinner" aria-hidden />
             <p className="dz-title">{busy}</p>
-            <p className="muted">Reconstructing questions, hypotheses, evidence and frontiers</p>
+            <p className="muted">{m.reconstructing}</p>
           </>
         ) : (
           <>
-            <p className="dz-title">Drop in what you've explored</p>
-            <p className="muted">Markdown · notes · AI conversations · plain text</p>
-            <p className="muted small">You get back a map of where your thinking has been — and where to go next.</p>
+            <p className="dz-title">{m.dropTitle}</p>
+            <p className="muted">{m.dropKinds}</p>
+            <p className="muted small">{m.dropPromise}</p>
           </>
         )}
         <input
@@ -194,18 +198,18 @@ export function ImportPanel({ domains }: { domains: string[] }) {
 
       <div className="import-options">
         <button className="btn ghost small" onClick={() => setPasting((p) => !p)} disabled={Boolean(busy)}>
-          {pasting ? "Hide paste box" : "Paste text instead"}
+          {pasting ? m.hidePasteBox : m.pasteInstead}
         </button>
         <select
           value={origin}
           onChange={(e) => setOrigin(e.target.value as SourceOrigin)}
-          aria-label="Source origin"
+          aria-label={m.sourceOrigin}
           className="small-input"
-          title="Whose perspective this source represents"
+          title={m.sourceOriginTitle}
         >
           <OriginOptions />
         </select>
-        <input list="domain-options" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="Domain (optional)" className="small-input" />
+        <input list="domain-options" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder={m.domainOptional} className="small-input" />
         <datalist id="domain-options">
           {domains.map((d) => (
             <option key={d} value={d} />
@@ -214,17 +218,17 @@ export function ImportPanel({ domains }: { domains: string[] }) {
         {aiExtraction ? (
           <label className="switch small">
             <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
-            <span>AI extraction (agentaab)</span>
+            <span>{m.aiExtractionSwitch}</span>
           </label>
         ) : (
-          <span className="muted small" title="Set AGENTAAB_BUSINESS_SLUG and AGENTAAB_RUNTIME_TOKEN on the Worker to enable AI extraction">
-            Structural import · AI extraction not configured
+          <span className="muted small" title={m.structuralNotConfiguredTitle}>
+            {m.structuralNotConfigured}
           </span>
         )}
       </div>
 
       {staged.length > 0 && (
-        <div className="staged" role="group" aria-label="Files to import">
+        <div className="staged" role="group" aria-label={m.filesToImport}>
           <ul className="plain staged-list">
             {staged.map((file) => (
               <li key={file.id} className="row">
@@ -236,7 +240,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
                     const next = e.target.value as SourceOrigin;
                     setStaged((current) => current.map((f) => (f.id === file.id ? { ...f, origin: next } : f)));
                   }}
-                  aria-label={`Source origin for ${file.name}`}
+                  aria-label={m.originFor(file.name)}
                   className="small-input"
                   disabled={Boolean(busy)}
                 >
@@ -252,19 +256,19 @@ export function ImportPanel({ domains }: { domains: string[] }) {
                 const next = e.target.value as SourceOrigin;
                 setStaged((current) => current.map((f) => ({ ...f, origin: next })));
               }}
-              aria-label="Apply origin to all files"
+              aria-label={m.applyOriginAll}
               className="small-input"
               disabled={Boolean(busy)}
             >
-              <option value="" disabled>Apply to all…</option>
+              <option value="" disabled>{m.applyToAll}</option>
               <OriginOptions />
             </select>
             <span className="grow" />
             <button className="btn ghost small" type="button" onClick={() => setStaged(() => [])} disabled={Boolean(busy)}>
-              Cancel
+              {m.cancel}
             </button>
             <button className="btn primary small" type="button" onClick={() => void importBatch()} disabled={Boolean(busy)}>
-              Import {staged.length} {staged.length === 1 ? "file" : "files"}
+              {m.importFiles(staged.length)}
             </button>
           </div>
         </div>
@@ -275,17 +279,17 @@ export function ImportPanel({ domains }: { domains: string[] }) {
           className="paste stack"
           onSubmit={(e) => {
             e.preventDefault();
-            if (pasted.trim()) void importNow({ name: name || "Pasted text", content: pasted }).then(() => setPasted(""));
+            if (pasted.trim()) void importNow({ name: name || m.pastedName, content: pasted }).then(() => setPasted(""));
           }}
         >
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. “ChatGPT — USDC arbitrage, 30 Oct”" />
-          <textarea rows={8} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="Paste notes, a research report or an AI conversation…" />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={m.pasteNamePlaceholder} />
+          <textarea rows={8} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder={m.pastePlaceholder} />
           <div className="row">
-            <button className="btn primary" type="submit" disabled={!pasted.trim() || Boolean(busy)}>Build exploration map</button>
+            <button className="btn primary" type="submit" disabled={!pasted.trim() || Boolean(busy)}>{m.buildMap}</button>
           </div>
         </form>
       )}
-      <CapturePanel />
+      {showCapture && <CapturePanel />}
     </section>
   );
 }

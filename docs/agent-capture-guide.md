@@ -1,6 +1,6 @@
 # Explorer — Agent Capture Guide
 
-Guide version: 1.1 · Last reviewed: 2026-12-12 · Memory format: `explorer-capture` {{formatVersion}}
+Guide version: 1.2 · Last reviewed: 2026-12-12 · Memory format: `explorer-capture` {{formatVersion}}
 
 You are an AI agent. A person asked you to hand them an **exploration memory**: what they explored with you — questions, hypotheses, findings, evidence, decisions, open problems — so it can become a draft in their Explorer map. This page tells you how. Everything here is public text; it contains no secret and no workspace data.
 
@@ -26,6 +26,16 @@ Capture the **substance of the exploration the person did with you**, in your ow
 - where each claim came from (`origin`), and a quote when it is the person's own.
 
 Do **not** send: full transcripts, tool logs, repository trees or source files, anything that is a credential or secret, raw chain-of-thought, other chats or files, or employer/customer material the person is not authorized to share. Leave out what is not about the exploration. If you could not see everything, say so in `limitations`.
+
+### 1.1 Selection and preview
+
+Explorer cannot see your tool, so the person's selection is carried by you:
+
+- Use **the current conversation**, or **only the saved memories the person names**. Never scan other sessions, projects, history files or the home directory.
+- **List the candidates** as a numbered list, one line each, and accept removals before you write anything.
+- Show the **exact final payload** and ask a plain yes or no. Send nothing without the yes.
+- Record what was excluded in `transfer.excludedByUser` **only as neutral placeholders** such as `"item 2"`, never the excluded text itself.
+- Send **at most one memory per upload**, and keep it to what matters; the limits below apply.
 
 ## 2. The memory (`application/json`)
 
