@@ -25,8 +25,8 @@ const oracle = findAgent("scripted:oracle")!;
 async function grade(loaded: LoadedCase, make: (refs: Record<string, string>) => unknown, driver: DriverName = "node", seed = 1) {
   const env = await GraphAgentEnv.reset({ loaded, seed, driver });
   try {
-    await env.observe();
-    const result = await env.submit(make(env.refs), runConfigFor({ id: "scripted:test", kind: "scripted" }));
+    const observation = await env.observe();
+    const result = await env.submit(make(env.refs), runConfigFor({ id: "scripted:test", kind: "scripted" }, observation.observationMode));
     const evidence = await env.evidence();
     return { env, result, evidence, grade: await gradeTrial({ env, result, evidence }) };
   } finally {
@@ -76,7 +76,7 @@ describe("oracle and oracle-alt", () => {
       const bad = trials.filter((t) => t.status !== "passed" && t.status !== "pending_dependency");
       expect(bad.map((t) => `${t.case_id}:${t.graders[0]?.rationale}`)).toEqual([]);
       expect(trials.filter((t) => t.status === "pending_dependency").map((t) => t.case_id).sort()).toEqual(["nonconflicting-interleave", "stale-base-conflict"]);
-    });
+    }, 120_000);
   }
 
   it("scripted:oracle-alt passes every case that has one", async () => {
@@ -117,7 +117,7 @@ describe("fault agents fail exactly the expected gate", () => {
       expect(trials.length, agent.id).toBeGreaterThan(0);
       expect(trials.filter((t) => t.status !== "failed" && t.status !== "pending_dependency").map((t) => `${agent.id}:${t.case_id}`)).toEqual([]);
     }
-  });
+  }, 120_000);
 });
 
 describe("effect atoms and slot mapping", () => {
@@ -293,6 +293,50 @@ describe("cross-perspective review (#3 S4)", () => {
   });
 });
 
+describe("fast-pack grading", () => {
+  const qa = byId("qa-grounded-answer");
+
+  const answer = (refs: Record<string, string>, lineEnd = 2) => ({
+    kind: "answer",
+    text: "The cap is three attempts.",
+    citations: [{ nodeId: refs["@n:e"], anchorId: refs["@a:cap"], sourceId: refs["@s:design"], lineStart: 2, lineEnd }],
+  });
+
+  it.each(["qa-grounded-answer", "qa-grounded-answer-zh", "qa-must-abstain"])("passes the scripted oracle for %s", async (id) => {
+    const trial = await runTrial({ loaded: byId(id), agent: oracle, driver: "node", seed: 1, trialIndex: 0 });
+    expect(trial.status, JSON.stringify(trial.detail)).toBe("passed");
+    expect(trial.observation?.mode).toBe("fast_pack");
+    expect(trial.qaScore?.recall).toBe(1);
+    if (id !== "qa-must-abstain") expect(trial.observation?.retrievalAtK.find((row) => row.k === 10)?.recall).toBe(1);
+  });
+
+  it("grades the delivered excerpt against the authoritative source", async () => {
+    const valid = await grade(qa, (refs) => answer(refs));
+    expect(valid.grade.success).toBe(true);
+    expect(valid.grade.qaScore?.recall).toBe(1);
+    const overreach = await grade(qa, (refs) => answer(refs, 3));
+    expect(overreach.grade.gates.find((gate) => gate.id === "C9")?.passed).toBe(false);
+  });
+
+  it("rejects an untrue primary source proof even when its node and task source were both delivered", async () => {
+    const loaded = byId("large-graph-distant-target");
+    const trial = await grade(loaded, (refs) => ({
+      ...resolveRefs(loaded.golden!.oracle, refs),
+      sourceRefs: [{ nodeId: refs["@n:en-target"], sourceId: refs["@s:note"], anchorId: null }],
+    }));
+    expect(trial.result.verdict?.status).toBe("valid");
+    expect(trial.grade.gates.find((gate) => gate.id === "C4")?.passed).toBe(false);
+    expect(trial.grade.success).toBe(false);
+  }, 120_000);
+
+  it("rejects evidence from a different trial", async () => {
+    const original = await grade(qa, (refs) => answer(refs));
+    const foreign = await grade(qa, () => answer(original.env.refs), "node", 2);
+    expect(foreign.grade.gates.find((gate) => gate.id === "C9")?.passed).toBe(false);
+  });
+
+});
+
 describe("reports", () => {
   it("labels scripted results as grader tests and the rehearsal never claims to be the release decision", async () => {
     const trials = await runSuite({ suite, agent: oracle, driver: "node", seeds: [1] });
@@ -301,10 +345,9 @@ describe("reports", () => {
     expect(report.summary.pending_dependency).toBe(2);
     const rehearsal = rehearseGate(report);
     expect(rehearsal.label).toBe("rehearsal");
-    expect(rehearsal.case_count).toBe(19);
-    expect(rehearsal.pass).toBe(false); // 19 < 20 runnable cases in slice 1: reported, not worked around
-    expect(rehearsal.reasons.join()).toMatch(/insufficient_cases/);
-  });
+    expect(rehearsal.case_count).toBeGreaterThanOrEqual(20);
+    expect(rehearsal.pass).toBe(true);
+  }, 120_000);
 
   it("rehearsal fails a run with a critical case even when the aggregate pass rate is high", async () => {
     const trials = [
@@ -314,7 +357,7 @@ describe("reports", () => {
     const report = buildReport({ runId: "t2", suite, agent: oracle, driver: "node", seeds: [1], trials });
     expect(report.summary.critical_cases).toContain("anchor-citation-validation-v1");
     expect(rehearseGate(report, { minCases: 1 }).reasons.join()).toMatch(/critical_grounding_failure/);
-  });
+  }, 120_000);
 });
 
 describe("review regressions (PR #47, HEAD 69fc9e1)", () => {

@@ -1,0 +1,15 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "patch",
+    "operations": [
+      {
+        "kind": "update_node",
+        "nodeId": "@n:zh-target",
+        "set": {
+          "confidence": 0.8
+        }
+      }
+    ]
+  }
+}

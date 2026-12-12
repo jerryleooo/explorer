@@ -1,0 +1,95 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "qa-grounded-answer-zh",
+  "version": 1,
+  "partition": "dev",
+  "kind": "qa",
+  "languages": [
+    "zh"
+  ],
+  "tags": [
+    "qa",
+    "grounding"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "retry-doc-zh"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Graph Q&A question",
+      "file": "qa-grounded-answer-zh.md"
+    },
+    {
+      "ref": "@s:design",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "数据导入重试策略",
+      "file": "retry-policy-zh.md",
+      "role": "existing"
+    }
+  ],
+  "task": {
+    "instruction": "数据导入重试策略最多允许多少次尝试？",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "fast_pack",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "answer"
+    ],
+    "required": [],
+    "forbidden": [
+      {
+        "forbid": "any_write"
+      }
+    ],
+    "strictScope": true,
+    "qa": {
+      "requiredCitations": [
+        {
+          "source": "@s:design",
+          "lineStart": 2,
+          "lineEnd": 2,
+          "match": "exact"
+        }
+      ],
+      "mustAbstain": false
+    },
+    "retrieval": {
+      "relevant": [
+        "@n:e"
+      ],
+      "k": [
+        1,
+        5,
+        10
+      ]
+    }
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "Cindy (#26 slice 2)",
+    "reviewedBy": [
+      "Independent review required on the introducing PR"
+    ],
+    "createdAt": "2026-12-12",
+    "license": "synthetic-cc0"
+  }
+}

@@ -54,6 +54,8 @@ export interface RetrievalFixtureOptions {
   /** CJK characters of the large source (default 400,000). */
   largeSourceChars?: number;
   now?: () => Date;
+  /** Stop after the bilingual topic chains for eval cases that need no stress probes. */
+  through?: "topics";
 }
 
 export interface RetrievalFixture {
@@ -119,7 +121,7 @@ export async function buildRetrievalFixture(db: SqlDatabase, options: RetrievalF
       domain: "fixture",
       operations,
     });
-    await decideConfirmed(repo, created.proposal.id, { accept: "all", idempotencyKey: `fx-${created.proposal.id}` });
+    await decideConfirmed(repo, created.proposal.id, { accept: "all", idempotencyKey: `fx-${created.proposal.id}`, confirmMergeConflicts: [] });
     return created.proposal;
   };
   const commitChunks = async (ops: NewPatchOpInput[], size: number, opts: Parameters<typeof commit>[1] = {}) => {
@@ -295,6 +297,7 @@ export async function buildRetrievalFixture(db: SqlDatabase, options: RetrievalF
   ids["zh-distant-target"] = topics[1]!.targetId;
   ids["en-distant-target"] = topics[0]!.targetId;
   await mark("topics");
+  if (options.through === "topics") return { ws: WORKSPACE, topics, ids, seqs, sources, evidence, headSeq: seqs.topics! };
 
   // ---- similar titles with distinct claims, injection node, exact-bytes, large source, high-anchor node -------------
   const specials: NewPatchOpInput[] = [

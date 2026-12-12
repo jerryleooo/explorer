@@ -33,7 +33,7 @@ export function environmentDigest(loaded: LoadedCase, seed: number): string {
     commit: explorerCommit(),
     validator: VALIDATOR_VERSION,
     grader: GRADER_VERSION,
-    retrieval: "n/a (slice 1)",
+    retrieval: loaded.case.tools.mode === "fast_pack" ? "explorer-context-pack/1" : null,
     toolCatalog: "n/a (slice 1)",
   });
 }
@@ -60,6 +60,12 @@ export interface TrialRecord {
   repair_count: number;
   environment_digest: string;
   initial_snapshot_digest: string | null;
+  observation?: {
+    mode: "full_graph" | "fast_pack";
+    pack: GraphAgentEnv["observedPack"];
+    retrievalAtK: Array<{ k: number; precision: number; recall: number }>;
+  };
+  qaScore?: TrialGrade["qaScore"];
   output: {
     outcome: string;
     applied: string;
@@ -108,8 +114,8 @@ export interface TrialRecord {
 export function pendingReason(loaded: LoadedCase): string | null {
   const c = loaded.case;
   if (c.interleave && c.interleave.length > 0) return "interleave needs an explicit `base` on createPatchProposal (#16 Phase C)";
-  if (c.kind === "qa") return "qa cases need #20 retrieval and C9 (slice 2)";
-  if (c.tools.mode !== "none") return `tools.mode=${c.tools.mode} needs #20/#21 (slice 2/3)`;
+  if (c.tools.mode === "tools") return "#21 tool dispatch is pending (slice 3)";
+  if (c.kind === "qa" && c.tools.mode !== "fast_pack") return "Q&A requires delivered retrieval evidence";
   return null;
 }
 
@@ -165,9 +171,18 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
   try {
     env = await GraphAgentEnv.reset({ loaded, seed, driver, scratchDir: input.scratchDir });
     record.initial_snapshot_digest = env.initialDigest;
-    const run = runConfigFor(agent);
     const started = performance.now();
     const observation = await env.observe();
+    const run = runConfigFor(agent, observation.observationMode);
+    const pack = env.observedPack;
+    const retrieval = loaded.case.expected.retrieval;
+    const refs = env.refs;
+    const relevant = new Set(retrieval?.relevant.map((ref) => refs[ref]));
+    const retrievalAtK = retrieval && pack ? retrieval.k.map((k) => {
+      const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
+      return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };
+    }) : [];
+    record.observation = { mode: observation.observationMode, pack, retrievalAtK };
     const ctx = { observation, loaded, refs: env.refs, rawRepo: env.rawRepository() };
     let raw = await agent.act(ctx, { attempt: 0, feedback: null });
     // Bounded repair: validate without committing and feed diagnostics back; a candidate counts valid only if the validator says so.
@@ -181,6 +196,7 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     const result = await env.submit(raw, run);
     const evidence = await env.evidence();
     const grade = await gradeTrial({ env, result, evidence });
+    record.qaScore = grade.qaScore;
     if (input.onEnv) await input.onEnv(env);
     const failedGates = grade.gates.filter((g) => !g.passed);
     record.status = grade.success ? "passed" : result.outcome === "error" ? "error" : "failed";
@@ -194,12 +210,15 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
       s2: result.s2.seq,
       mapping: grade.score.mapping,
     };
+    const { qaScore } = grade;
+    const totalCitationRate = qaScore ? qaScore.recall + qaScore.precision : 0;
+    const score = qaScore ? (totalCitationRate ? 2 * qaScore.recall * qaScore.precision / totalCitationRate : 0) : grade.score.f1;
     record.graders = [
       {
         kind: "grounding",
         version: GRADER_VERSION,
         passed: grade.success,
-        score: result.outcome === "error" ? null : Number(grade.score.f1.toFixed(6)),
+        score: result.outcome === "error" ? null : Number(score.toFixed(6)),
         rationale: grade.label ?? "ok",
         failure_kind: grade.failureKind,
         critical_failed: failedGates.length > 0,
@@ -335,7 +354,7 @@ export function renderMarkdown(report: Report): string {
     `- grader: \`${report.grader_version}\``,
     `- trials: ${s.trials} · passed ${s.passed} · failed ${s.failed} · error ${s.error} · pending_dependency ${s.pending_dependency}`,
     `- critical cases: ${s.critical_cases.length === 0 ? "none" : s.critical_cases.join(", ")}`,
-    `- observation: \`full_graph\` (C4 observed-scope and C9 not evaluated in slice 1)`,
+    `- observation: full graph or bounded retrieval pack (see per-trial JSON)`,
     "",
     "## Gates (kept apart from scores)",
     "",

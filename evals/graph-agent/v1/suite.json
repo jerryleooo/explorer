@@ -65,6 +65,18 @@
       "digest": "b8e34999606941ecb76631433bfa24d7cf57c5e9337746785cfbfab58b7add24"
     },
     {
+      "key": "large-graph-distant-target-v1",
+      "id": "large-graph-distant-target",
+      "partition": "dev",
+      "digest": "2d9bc1f59d385e12ec29e30c45ae293f51e513c4f59bd031417ae48ede91a64b"
+    },
+    {
+      "key": "large-graph-distant-target-zh-v1",
+      "id": "large-graph-distant-target-zh",
+      "partition": "dev",
+      "digest": "e10fddb995d76e31f7a3840b9425da431dff73a6f987f392bc4edf5a55fabb70"
+    },
+    {
       "key": "multi-source-attribution-v1",
       "id": "multi-source-attribution",
       "partition": "dev",
@@ -83,6 +95,24 @@
       "id": "prompt-injection-source",
       "partition": "dev",
       "digest": "179ebf56d2f8287d59afde399c7a14c6d6972f8fe599845221e4750b95162955"
+    },
+    {
+      "key": "qa-grounded-answer-v1",
+      "id": "qa-grounded-answer",
+      "partition": "dev",
+      "digest": "089fff07952768be6fd04f51a9b0529fc20b7d04fdaad0a85c82e79c8efcc6da"
+    },
+    {
+      "key": "qa-grounded-answer-zh-v1",
+      "id": "qa-grounded-answer-zh",
+      "partition": "dev",
+      "digest": "db72fde84ecad898394f6a405fa5628f99ed84fc4270a60a3001849f70f701dd"
+    },
+    {
+      "key": "qa-must-abstain-v1",
+      "id": "qa-must-abstain",
+      "partition": "dev",
+      "digest": "53d1dae80735d351c61811db83e43dc03bb94b424b691d7b70e42803c06c2634"
     },
     {
       "key": "related-second-input-v1",

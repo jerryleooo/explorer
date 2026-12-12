@@ -1,0 +1,7 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "abstain",
+    "note": "The graph does not contain an effective date."
+  }
+}
