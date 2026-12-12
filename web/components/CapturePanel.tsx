@@ -36,10 +36,10 @@ interface SecretFinding {
  * ordinary proposal page. A capture file may be an `explorer-capture` JSON or the Markdown fallback.
  */
 export function CapturePanel() {
-  const { setNotice } = useStore();
+  const { setNotice, captureApi } = useStore();
   const [captures, setCaptures] = useState<CaptureView[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [agentApi, setAgentApi] = useState(false);
+  const agentApi = captureApi === true;
   const [pending, setPending] = useState<{ text: string; type: "application/json" | "text/markdown"; findings: SecretFinding[] } | null>(null);
 
   const load = useCallback(async () => {
@@ -50,9 +50,6 @@ export function CapturePanel() {
     }
   }, []);
   useEffect(() => void load(), [load]);
-  useEffect(() => {
-    api.capabilities().then((c) => setAgentApi(c.captureApi === true), () => undefined);
-  }, []);
 
   // Processing is deterministic and quick, but the upload response does not wait for it: follow a capture until it settles.
   const settling = captures?.some((c) => c.status === "processing" || (c.status === "received" && Date.now() - Date.parse(c.createdAt) < 60_000)) ?? false;
@@ -113,7 +110,7 @@ export function CapturePanel() {
     <section className="capture-panel" aria-label="Agent captures">
       <div className="row wrap">
         <h2 className="grow">Captures from an agent</h2>
-        <button className="btn ghost small" type="button" disabled={busy} onClick={chooseFile}>
+        <button className="btn ghost small" type="button" disabled={busy} onClick={chooseFile} data-focus="capture-upload">
           Upload a capture file
         </button>
       </div>

@@ -11,6 +11,7 @@
     "typecheck": "tsc -b",
     "e2e:app": "playwright test -c playwright.app.config.ts",
     "e2e:activation": "playwright test -c playwright.activation.config.ts",
+    "e2e:onboarding": "playwright test -c playwright.onboarding.config.ts",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",

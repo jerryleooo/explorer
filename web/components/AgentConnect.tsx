@@ -115,7 +115,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       {shown && <textarea readOnly rows={6} value={shown} aria-label="Instruction to copy" onFocus={(e) => e.currentTarget.select()} />}
       <h3>Connect an agent</h3>
       <p className="muted small">
-        Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it.
+        Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it. Codes last 10 minutes.
       </p>
       {!request ? (
         <form
@@ -125,7 +125,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
             if (code.trim()) void find();
           }}
         >
-          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Code from your agent, e.g. ABCD-2345" aria-label="Code from your agent" autoComplete="off" />
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Code from your agent, e.g. ABCD-2345" aria-label="Code from your agent" autoComplete="off" data-focus="agent-code" />
           <button className="btn small" type="submit" disabled={busy || !code.trim()}>
             Find request
           </button>

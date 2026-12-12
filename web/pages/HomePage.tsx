@@ -1,21 +1,24 @@
 import { CaptureBadge } from "../diff/CaptureBadge";
-import { useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { countDescendants, indexGraph } from "../../src/domain/graph";
 import { frontiersOf, groupByDomain, sortFrontiers, type FrontierNode, type FrontierSort } from "../../src/domain/frontier";
 import { NODE_TYPES, type NodeType } from "../../src/domain/types";
 import { api } from "../api";
 import { EmptyState, FirstRunChecklist } from "../components/FirstRun";
+import { CapturePanel } from "../components/CapturePanel";
 import { ImportPanel } from "../components/ImportPanel";
 import { ArrivalBanner } from "../diff/ArrivalBanner";
 import { WhatsChangedCard } from "../diff/WhatsChanged";
 import { LEVEL_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, relativeTime } from "../labels";
+import { focusCaptureTarget } from "../focusTarget";
 import { useStore } from "../store";
 
 type FrontierFilter = "all" | "actionable" | "blocked" | "ai";
 
 export function HomePage() {
-  const { graph, proposals } = useStore();
+  const { graph, proposals, graphError, retryLoad, captureApi } = useStore();
+  useFocusRequest(Boolean(graph) || Boolean(graphError), captureApi !== null);
   const [sort, setSort] = useState<FrontierSort>("priority");
   const [filter, setFilter] = useState<FrontierFilter>("all");
 
@@ -34,6 +37,17 @@ export function HomePage() {
     return groupByDomain(sortFrontiers(kept, sort));
   }, [frontiers, hero, filter, sort]);
 
+  if (!graph && graphError) {
+    return (
+      <main className="page home">
+        <section role="alert" className="stack">
+          <p>Could not load your map: {graphError}</p>
+          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>Retry</button></div>
+        </section>
+        <CapturePanel />
+      </main>
+    );
+  }
   if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
 
   return (
@@ -114,6 +128,24 @@ export function HomePage() {
       <NewExploration domains={domains} />
     </main>
   );
+}
+
+/**
+ * `Landing` hands over `{ focus: "agent-code" }` (#95 E2). Focus the code box when it exists, otherwise **Upload a capture file**,
+ * otherwise nothing; it never throws. The request is consumed so a reload shows plain Home.
+ */
+function useFocusRequest(graphSettled: boolean, capabilitiesKnown: boolean) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const wanted = (location.state as { focus?: string } | null)?.focus === "agent-code";
+  useEffect(() => {
+    if (!wanted || !graphSettled || !capabilitiesKnown) return;
+    const frame = requestAnimationFrame(() => {
+      focusCaptureTarget();
+      navigate(location.pathname, { replace: true, state: null });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [wanted, graphSettled, capabilitiesKnown, navigate, location.pathname]);
 }
 
 function stoppedBecause(n: FrontierNode): string | null {

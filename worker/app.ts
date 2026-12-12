@@ -81,6 +81,9 @@ export type Bindings = Env & AccessBindings & {
   AGENT_API_ENABLED?: string;
   /** #42: the capture route class (`/capture-api/v1`) is off unless "1"/"true". */
   CAPTURE_API_ENABLED?: string;
+  /** Dev entry only (#95 §16.7), set by Vite in `serve` mode; never read by the deployed entry. */
+  EXPLORER_DEV_DEVICE_TTL_S?: string;
+  EXPLORER_DEV_CAPTURE_API?: string;
   /** #21: comma-separated `Origin` allowlist for `/mcp` (empty = no browser origin). */
   MCP_ALLOWED_ORIGINS?: string;
   /** Conversation capabilities (#9 §6): a business slug per capability; token, guest and URL default to the shared values. */
