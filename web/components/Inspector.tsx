@@ -289,7 +289,7 @@ function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Muta
               </label>
             ))}
           </div>
-          <input value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} placeholder="Next action if resumed" />
+          <input data-autofocus value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} placeholder="Next action if resumed" />
           <input value={form.blockedBy} onChange={(e) => setForm({ ...form, blockedBy: e.target.value })} placeholder="Blocked by" />
           <input value={form.reopenCondition} onChange={(e) => setForm({ ...form, reopenCondition: e.target.value })} placeholder="Reopen when…" />
           <div className="row">
@@ -333,7 +333,7 @@ function AddChild({ node, mutate, onCreated }: { node: ExplorationNode; mutate: 
             ))}
           </select>
         </div>
-        <input id="quick-add-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="New node title… (press N)" />
+        <input id="quick-add-title" data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="New node title… (press N)" />
       </form>
     </section>
   );

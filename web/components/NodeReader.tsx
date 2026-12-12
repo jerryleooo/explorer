@@ -29,7 +29,8 @@ export function Disclosure({ id, title, reveal = 0, children }: { id: string; ti
   }, [reveal]);
   useEffect(() => {
     if (!wantsFocus || !open) return;
-    const target = root.current?.querySelector<HTMLElement>(".reader-more-body input, .reader-more-body select, .reader-more-body textarea, .reader-more-body button");
+    const body = root.current?.querySelector(".reader-more-body");
+    const target = body?.querySelector<HTMLElement>("[data-autofocus]") ?? body?.querySelector<HTMLElement>("input, select, textarea, button");
     if (target) target.focus();
     setWantsFocus(false);
   }, [wantsFocus, open]);
