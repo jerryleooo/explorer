@@ -722,3 +722,15 @@ node docs/acceptance/95-first-run-memory/baseline.mjs --out test-results/onboard
 | **J1** | What happens right after the first accept | (a) Switch to the map automatically, once, on the 0 → > 0 transition (§16.6). (b) Stay in the Diff Workspace and show a primary **See your map** button. (c) Both: switch, plus a **Back to review** link when ops remain | **(a)**: the issue asks to show the first map immediately, and limiting it to the first map keeps later reviews unchanged |
 | **J2** | `verificationUri` shape | (a) Keep `/?intent=capture` and resolve it in `Landing` (E1–E2). (b) Add a key, e.g. `/?intent=capture&from=agent` (changes the API response and needs a `DiffViewState` key ack from #7). (c) A new route such as `/connect` (#42 §8 says no new route) | **(a)**: no contract change, works for agents that already read guide 1.0, and needs no #7 ack |
 | **J3** | Live Claude Code / Codex run for #95 and #29 | (a) Local dev entry, synthetic session, run by Jerry in his own clients (his subscription; Explorer makes no paid call). (b) As (a), then on the private preview with `CAPTURE_API_ENABLED` and the edge bypass already applied there, still with synthetic material. (c) Scripted client only for now, with the live run kept open | **(a) now, (b) after a separate go-ahead.** Also decide who runs the clients: Jerry by hand, or an agent session he authorizes to start Claude Code and Codex CLIs. No task here may start another model CLI without that |
+
+## 17. Continuous capture and backfill (#110)
+
+[#110](https://github.com/jerryleooo/explorer/issues/110) is the next stage after §1–§16. Owner decisions J1–J6 are in #110 §6. Slices: A (guide and instruction), B (local backfill CLI), C (persistent MCP connection), D (optional hooks). Every slice keeps K1–K7: uploads land as pending proposals, and only an explicit accept in Graph Diff changes the map.
+
+### 17.1 Slice A: guide and instruction fix
+
+*Filled in by slice A's implementation PR* ([brief](https://github.com/jerryleooo/explorer/issues/110#issuecomment-7648252827)).
+
+### 17.2 Slice B: local memory backfill CLI
+
+Design: [spec-capture-backfill-cli.md](./spec-capture-backfill-cli.md). It is a zero-dependency `packages/capture-cli` run with `npx` from the local checkout (J4). It lists Claude Code memory by project and file name only, reads only ticked files, screens them with `src/capture/secrets.ts`, previews, and uploads after one `yes` through the §5 device flow, one memory per upload, at most 20 per approval (J6). There is **no API, schema or D1 change**: `CAPTURE_GRANT.maxCallsHard` is already 20. A front-end landing rule makes the receipt's `reviewUrl` open that capture's Graph Diff.
