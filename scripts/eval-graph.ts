@@ -4,6 +4,7 @@
  */
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { SCRIPTED_AGENTS, findAgent } from "../src/evalEnv/agents";
 import { caseJsonSchema } from "../src/evalEnv/caseSchema";
@@ -11,6 +12,8 @@ import { DRIVERS, type DriverName } from "../src/evalEnv/drivers";
 import { buildManifest, lintSuite } from "../src/evalEnv/lint";
 import { buildReport, rehearseGate, renderMarkdown, runSuite, writeReport, type Report } from "../src/evalEnv/runner";
 import { DEFAULT_SUITE_ROOT, loadSuite } from "../src/evalEnv/suite";
+import { legacyAgent, replayAgent } from "../src/evalEnv/replay";
+import { platformCases, platformTrials } from "../src/evalEnv/platformExport";
 import { runValidatorSet } from "../src/evalEnv/validatorSet";
 
 const RUNS_DIR = resolve("eval-runs");
@@ -29,13 +32,15 @@ function parseSeeds(spec: string | undefined): number[] {
 
 const USAGE = `usage: pnpm eval:graph <command>
   lint
-  validator [--driver node|node-file|d1shim]
-  run --agent scripted:<name> --suite dev [--driver node|node-file|d1shim] [--seeds 1..N] [--concurrency N] [--case <id>]
+  validator [--driver node|node-file|d1shim|local-d1]
+  run --agent scripted:<name>|replay:<file>|legacy:<file> --suite dev [--driver node|node-file|d1shim|local-d1] [--seeds 1..N] [--concurrency N] [--case <id>]
+  export <report.json>
+  platform-check --agentaab <checkout> <baseline.json> <candidate.json>
   gate --rehearse <report.json | run-id>
   manifest [--write]        regenerate suite.json from the case files
   schema [--write]          regenerate schema/case.v1.json from src/evalEnv/caseSchema.ts
   --clean                   remove scratch databases
-Not available in slice 1: --suite release, replay:/legacy:/live: agents, local-d1, adjudicate (see docs/eval-graph-agent.md).`;
+Live evaluation and held-out release runs require the pending approvals in docs/eval-graph-agent.md.`;
 
 export async function main(args: string[]): Promise<number> {
   const [command] = args;
@@ -80,6 +85,23 @@ export async function main(args: string[]): Promise<number> {
     for (const o of outcomes) console.log(`${o.status.padEnd(7)} ${o.id}${o.status === "passed" ? "" : ` — ${o.detail}`}`);
     return outcomes.some((o) => o.status === "failed") ? 1 : 0;
   }
+  if (command === "export") {
+    if (!args[1]) return fail("export requires a report.json path");
+    const report = JSON.parse(readFileSync(resolve(args[1]), "utf8")) as Report;
+    console.log(JSON.stringify({ cases: platformCases(loadSuite()), trials: platformTrials(report) }, null, 2));
+    return 0;
+  }
+  if (command === "platform-check") {
+    const checkout = flag(args, "--agentaab");
+    if (!checkout || args.length !== 5 || args[1] !== "--agentaab") return fail("platform-check --agentaab <checkout> <baseline.json> <candidate.json>");
+    const paths = args.slice(3);
+    const [baseline, candidate] = paths.map((path) => JSON.parse(readFileSync(resolve(path), "utf8")) as Report);
+    if (!baseline || !candidate) return fail("both reports are required");
+    const { checkPlatform } = await import("../src/evalEnv/platformCheck");
+    const result = await checkPlatform(pathToFileURL(resolve(checkout, "product/contracts/eval-suite-v1.ts")), loadSuite(), baseline, candidate);
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  }
   if (command === "gate") {
     const target = flag(args, "--rehearse");
     if (!target) return fail("gate requires --rehearse <report.json|run-id>: the official gate is agentaab's (never run here)");
@@ -91,18 +113,22 @@ export async function main(args: string[]): Promise<number> {
   }
   if (command === "run") {
     const suiteName = flag(args, "--suite") ?? "dev";
-    if (suiteName !== "dev") return fail(`--suite ${suiteName} is not available in slice 1 (held-out release runs need the P3 setup and slice 3)`);
+    if (suiteName !== "dev") return fail(`--suite ${suiteName} is unavailable until the P3 held-out environment is approved and configured`);
     const agentId = flag(args, "--agent");
-    if (!agentId) return fail("run requires --agent scripted:<name>");
-    const agent = findAgent(agentId);
-    if (!agent) return fail(`unknown agent ${agentId}; available: ${SCRIPTED_AGENTS.map((a) => a.id).join(", ")} (replay:/legacy:/live: arrive with later slices; live is gated and closed)`);
+    if (!agentId) return fail("run requires --agent scripted:<name>, replay:<file> or legacy:<file>");
+    const colon = agentId.indexOf(":");
+    const kind = agentId.slice(0, colon);
+    const agent = kind === "legacy" || kind === "replay"
+      ? (kind === "legacy" ? legacyAgent : replayAgent)(JSON.parse(readFileSync(resolve(agentId.slice(colon + 1)), "utf8")))
+      : findAgent(agentId);
+    if (!agent) return fail(`unknown agent ${agentId}; available: ${SCRIPTED_AGENTS.map((a) => a.id).join(", ")} (live is gated and closed)`);
     const driver = (flag(args, "--driver") ?? "node") as DriverName;
-    if (!DRIVERS.includes(driver)) return fail(`unknown driver ${driver} (local-d1 arrives in slice 3)`);
+    if (!DRIVERS.includes(driver)) return fail(`unknown driver ${driver}`);
     const seeds = parseSeeds(flag(args, "--seeds"));
     const only = flag(args, "--case");
     const suite = loadSuite();
     const trials = await runSuite({ suite, agent, driver, seeds, concurrency: Number(flag(args, "--concurrency") ?? 1), caseIds: only ? [only] : undefined });
-    const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${agentId.replace(/[^a-z0-9]+/gi, "-")}-${driver}`;
+    const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${agent.id.replace(/[^a-z0-9]+/gi, "-")}-${driver}`;
     const report = buildReport({ runId, suite, agent, driver, seeds, trials });
     const out = writeReport(RUNS_DIR, report);
     console.log(renderMarkdown(report));

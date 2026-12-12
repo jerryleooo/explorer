@@ -26,8 +26,8 @@ const state: { a?: string; b?: string } = {};
 
 const textbox = (page: Page) => page.locator("#convo-text");
 const cards = (page: Page) => page.getByTestId("turn-card");
-const rows = (page: Page) => page.getByRole("listbox", { name: "Changes" }).getByRole("option");
-const reviewBar = (page: Page) => page.getByRole("region", { name: "Review" });
+const rows = (page: Page, lang: "en" | "zh" = "en") => page.getByRole("listbox", { name: lang === "zh" ? "改动" : "Changes" }).getByRole("option");
+const reviewBar = (page: Page, lang: "en" | "zh" = "en") => page.getByRole("region", { name: lang === "zh" ? "审阅" : "Review" });
 
 async function get<T = any>(request: APIRequestContext, path: string): Promise<T> {
   const res = await request.get(`/api${path}`);
@@ -59,10 +59,10 @@ async function sendTurn(page: Page, text: string) {
 }
 
 /** The change list is the review surface: wait until the comparison has loaded. */
-async function inDiff(page: Page) {
+async function inDiff(page: Page, lang: "en" | "zh" = "en") {
   await expect(page).toHaveURL(/view=diff/);
-  await expect(reviewBar(page)).toBeVisible();
-  await expect(rows(page).first()).toBeVisible();
+  await expect(reviewBar(page, lang)).toBeVisible();
+  await expect(rows(page, lang).first()).toBeVisible();
   await page.waitForTimeout(600);
 }
 
@@ -414,19 +414,19 @@ async function localised(browser: Browser, baseURL: string, lang: "en" | "zh", s
   await openMap(page, lang);
   const a = await sendTurn(page, `${Ql}: ${q}\n${Hl}: ${h}`);
   await a.getByRole("link", { name: review }).click();
-  await inDiff(page);
+  await inDiff(page, lang);
   await page.screenshot({ path: `${out}/S2-${label}-review-in-diff.png` });
-  await reviewBar(page).getByRole("button", { name: "Accept all" }).click();
+  await reviewBar(page, lang).getByRole("button", { name: zh ? "全部接受" : "Accept all" }).click();
   await expect(cards(page).filter({ hasText: q }).first().getByTestId("commit-marker")).toBeVisible({ timeout: 15_000 });
   await openMap(page, lang);
   const b = await sendTurn(page, `${Hl}: ${h}\n${El}: ${e}`);
   await page.screenshot({ path: `${out}/S4-${label}-thread.png` });
   await b.getByRole("link", { name: review }).click();
-  await inDiff(page);
+  await inDiff(page, lang);
   await page.locator(".react-flow__node").filter({ hasText: h }).first().click();
   await expect(page.getByTestId("change-inspector")).toContainText(h);
   await page.screenshot({ path: `${out}/S4-${label}-review-in-diff.png` });
-  await reviewBar(page).getByRole("button", { name: "Accept all" }).click();
+  await reviewBar(page, lang).getByRole("button", { name: zh ? "全部接受" : "Accept all" }).click();
   await expect(cards(page).filter({ hasText: e }).first().getByTestId("commit-marker")).toBeVisible({ timeout: 15_000 });
   await openMap(page, lang);
   await expect(cards(page).filter({ hasText: e }).first().getByTestId("commit-marker")).toBeVisible();

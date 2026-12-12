@@ -1,0 +1,16 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "answer",
+    "text": "最多尝试三次。",
+    "citations": [
+      {
+        "nodeId": "@n:e",
+        "anchorId": "@a:cap",
+        "sourceId": "@s:design",
+        "lineStart": 2,
+        "lineEnd": 2
+      }
+    ]
+  }
+}

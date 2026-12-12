@@ -9,6 +9,11 @@ const out = process.env.ARTIFACTS_DIR ?? "test-results/capture";
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 test.describe.configure({ mode: "serial" });
 
+// This suite exercises the returning-user panel. Empty Home is covered by the onboarding projects.
+test.beforeAll(async ({ request }) => {
+  expect((await request.post("/api/nodes", { data: { type: "question", title: "Returning capture workspace", domain: "capture-e2e" } })).status()).toBe(201);
+});
+
 const run = Date.now().toString(36);
 const envelope = {
   format: "explorer-capture",

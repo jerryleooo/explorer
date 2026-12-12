@@ -1,12 +1,14 @@
-import { summaryLines, type DiffMode, type LayeredChange } from "../../src/domain/diffView";
+import type { DiffMode, LayeredChange } from "../../src/domain/diffView";
 import type { Lens } from "../../src/domain/diffVisibility";
 import type { ComparisonView } from "../../src/domain/comparisonView";
 import type { DiffViewState } from "../../src/domain/viewState";
+import { summaryLines } from "../labels";
+import { getMessages, useMessages } from "../messages";
 import type { UpdateViewState } from "./useViewState";
 
-const MODES: Array<[DiffMode, string]> = [["before", "Before"], ["diff", "Diff"], ["after", "After"]];
-const LENSES: Array<[Lens, string]> = [["full", "Full Map"], ["context", "Changes + Context"], ["changes", "Changes Only"]];
-const LAYERS = [["all", "All"], ["accepted", "Accepted"], ["pending", "Pending"]] as const;
+const modes = (): Array<[DiffMode, string]> => { const m = getMessages(); return [["before", m.modeBefore], ["diff", m.modeDiff], ["after", m.modeAfter]]; };
+const lenses = (): Array<[Lens, string]> => { const m = getMessages(); return [["full", m.lensFull], ["context", m.lensContext], ["changes", m.lensChanges]]; };
+const layers = () => { const m = getMessages(); return [["all", m.layerAll], ["accepted", m.layerAccepted], ["pending", m.layerPending]] as const; };
 
 function Segmented<T extends string>(props: { label: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (v: T) => void }) {
   return (
@@ -41,6 +43,7 @@ export function ComparisonBar(props: {
   onMarkSeen: (() => void) | null;
   onExploration: () => void;
 }) {
+  const m = useMessages();
   const { view, basis, changes, totals, state, update } = props;
   const { comparison } = view;
   const isInput = comparison.kind === "input";
@@ -50,50 +53,50 @@ export function ComparisonBar(props: {
   const lines = summaryLines(changes);
   const hidden = totals.total - totals.visible;
   const reasons = [
-    totals.offscreen ? `${totals.offscreen} offscreen` : "",
-    totals.collapsed ? `${totals.collapsed} collapsed` : "",
-    totals.filtered ? `${totals.filtered} hidden by lens or mode` : "",
+    totals.offscreen ? m.nOffscreen(totals.offscreen) : "",
+    totals.collapsed ? m.nCollapsed(totals.collapsed) : "",
+    totals.filtered ? m.nHiddenByLens(totals.filtered) : "",
   ].filter(Boolean);
 
   return (
     <div className="comparison-bar">
       <div className="comparison-row">
         <strong className="comparison-label" data-testid="comparison-label">{comparison.label}</strong>
-        {comparison.afterKind === "draft" && <span className="draft-badge">Draft · not accepted</span>}
-        {!comparison.historyComplete && <span className="tag">History incomplete (migrated baseline)</span>}
+        {comparison.afterKind === "draft" && <span className="draft-badge">{m.draftNotAccepted}</span>}
+        {!comparison.historyComplete && <span className="tag">{m.historyIncomplete}</span>}
         <span className="grow" />
         <label className="inline-field">
-          <span>Compare</span>
+          <span>{m.compareLabel}</span>
           <select
-            aria-label="Comparison"
+            aria-label={m.comparison}
             value={isInput ? "input" : comparison.kind === "since-last-seen" ? "last_seen" : "revisions"}
             onChange={(e) => {
               if (e.target.value === "last_seen") update({ compare: "last_seen", from: undefined, to: undefined, layer: undefined, part: undefined, segment: undefined, change: undefined, op: undefined });
               if (e.target.value === "history") props.onOpenHistory();
             }}
           >
-            {isInput && <option value="input">This input</option>}
-            <option value="last_seen">Since last visit</option>
-            {comparison.kind === "revisions" && <option value="revisions">Selected revisions</option>}
-            <option value="history">Pick from history…</option>
+            {isInput && <option value="input">{m.thisInput}</option>}
+            <option value="last_seen">{m.sinceLastVisit2}</option>
+            {comparison.kind === "revisions" && <option value="revisions">{m.selectedRevisions}</option>}
+            <option value="history">{m.pickFromHistory}</option>
           </select>
         </label>
-        <button type="button" className="btn small" onClick={props.onOpenHistory}>History</button>
-        <button type="button" className="btn small ghost" onClick={props.onExploration}>Exploration view</button>
+        <button type="button" className="btn small" onClick={props.onOpenHistory}>{m.history}</button>
+        <button type="button" className="btn small ghost" onClick={props.onExploration}>{m.explorationView}</button>
         {props.onMarkSeen && (
-          <button type="button" className="btn small primary" onClick={props.onMarkSeen}>Mark as seen up to rev {comparison.contextSeq}</button>
+          <button type="button" className="btn small primary" onClick={props.onMarkSeen}>{m.markSeenUpTo(comparison.contextSeq)}</button>
         )}
       </div>
 
       <div className="comparison-row">
-        <Segmented label="Mode" value={state.mode ?? "diff"} options={MODES} onChange={(mode) => update({ mode })} />
-        <Segmented label="Lens" value={state.lens ?? "context"} options={LENSES} onChange={(lens) => update({ lens })} />
+        <Segmented label={m.modeLabel} value={state.mode ?? "diff"} options={modes()} onChange={(mode) => update({ mode })} />
+        <Segmented label={m.lensLabel} value={state.lens ?? "context"} options={lenses()} onChange={(lens) => update({ lens })} />
         {isInput && (
           <>
             <Segmented
-              label="Layer"
+              label={m.layer}
               value={selectedLayer as "all"}
-              options={LAYERS}
+              options={layers()}
               onChange={(layer) => update({ layer, part: undefined, segment: undefined, change: undefined, op: undefined })}
             />
             <button
@@ -102,7 +105,7 @@ export function ComparisonBar(props: {
               aria-pressed={Boolean(state.part)}
               onClick={() => update({ part: state.part ? undefined : "original", segment: undefined, change: undefined, op: undefined })}
             >
-              Original proposal
+              {m.originalProposal}
             </button>
             {(comparison.resultRevisionSeqs ?? []).map((seq) => (
               <button
@@ -112,30 +115,29 @@ export function ComparisonBar(props: {
                 aria-pressed={state.segment === String(seq)}
                 onClick={() => update({ segment: state.segment === String(seq) ? undefined : String(seq), part: undefined, change: undefined, op: undefined })}
               >
-                Commit rev {seq}
+                {m.commitRev(seq)}
               </button>
             ))}
           </>
         )}
         <span className="grow" />
-        <button type="button" className="btn small" onClick={props.onFocusChanges} disabled={totals.total === 0}>Focus on changes</button>
+        <button type="button" className="btn small" onClick={props.onFocusChanges} disabled={totals.total === 0}>{m.focusOnChanges}</button>
         {props.onBack && (
-          <button type="button" className="btn small" onClick={props.onBack} aria-keyshortcuts="B">← Back to context</button>
+          <button type="button" className="btn small" onClick={props.onBack} aria-keyshortcuts="B">{m.backToContextBtn}</button>
         )}
       </div>
 
       {/* Focusable so a keyboard can scroll the totals when they overflow. */}
-      <div className="comparison-row small" tabIndex={0} role="group" aria-label="Comparison totals">
+      <div className="comparison-row small" tabIndex={0} role="group" aria-label={m.comparisonTotals}>
         {isInput && !state.part && !state.segment && (
           <span data-testid="layer-totals">
-            Accepted changes {accepted} · Effective pending changes {pending} · Blocked operations {basis.blockedReviewOps.length}
+            {m.layerTotals(accepted, pending, basis.blockedReviewOps.length)}
           </span>
         )}
         <span data-testid="visible-totals">
-          {totals.total} {totals.total === 1 ? "change" : "changes"} · {totals.visible} shown
-          {hidden > 0 && ` · ${reasons.join(" · ")}`}
+          {m.visibleTotals(totals.total, totals.visible, hidden > 0 ? reasons.join(" · ") : "")}
         </span>
-        <ul className="change-summary" aria-label="Change summary">
+        <ul className="change-summary" aria-label={m.changeSummary}>
           {lines.map((line) => (
             <li key={line.type}>{line.text}</li>
           ))}
@@ -156,43 +158,44 @@ export function ComparisonNotices(props: {
   onRetarget: (() => void) | null;
   headSeq: number;
 }) {
+  const m = useMessages();
   const { view, state, update } = props;
   const { comparison } = view;
   const isInput = comparison.kind === "input";
   const other = comparison.otherRevisionSeqs ?? [];
   return (
     <>
-      {(state.lens ?? "context") === "changes" && <p className="comparison-hint">Filtered view — unchanged knowledge hidden, not deleted.</p>}
+      {(state.lens ?? "context") === "changes" && <p className="comparison-hint">{m.filteredViewHint}</p>}
       {view.coordinateTime !== "live" && (
-        <p className="comparison-hint" title="Layout as of each entity's last recorded knowledge change at or before this revision.">
-          Historical layout — open the live map to arrange.
+        <p className="comparison-hint" title={m.historicalLayoutTitle}>
+          {m.historicalLayout}
         </p>
       )}
       {other.length > 0 && (
         <p className="comparison-banner" role="status">
-          Revisions from other inputs or edits are part of this canvas but not of this input’s changes:{" "}
+          {m.otherRevisionsBanner}{" "}
           {other.map((seq) => (
             <button key={seq} type="button" className="link" onClick={() => update({ compare: `rev:${seq - 1}..${seq}`, layer: undefined, part: undefined, segment: undefined, change: undefined, op: undefined })}>
-              rev {seq}
+              {m.revN(seq)}
             </button>
           ))}
         </p>
       )}
       {props.onRetarget && (
         <p className="comparison-banner" role="status">
-          Head moved to rev {props.headSeq}.{" "}
-          <button type="button" className="link" onClick={props.onRetarget}>Update comparison</button>
+          {m.headMoved(props.headSeq)}{" "}
+          <button type="button" className="link" onClick={props.onRetarget}>{m.updateComparison}</button>
         </p>
       )}
       {props.changeCount === 0 && (
         <p className="comparison-empty" data-testid="empty-state">
           {isInput && comparison.inputStatus === "no_change"
-            ? "No knowledge changes from this input"
+            ? m.emptyNoChangesFromInput
             : props.blockedCount > 0
-              ? "No effective pending changes"
+              ? m.emptyNoEffectivePending
               : isInput
-                ? "No effective changes in this view"
-                : "No changes between these revisions"}
+                ? m.emptyNoEffectiveView
+                : m.emptyNoChangesBetween}
         </p>
       )}
     </>

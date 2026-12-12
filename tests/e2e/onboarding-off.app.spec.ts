@@ -1,16 +1,43 @@
 /**
- * #95 `capture-off` project (agent capture switched off by the dev-only EXPLORER_DEV_CAPTURE_API=off). O1 covers the focus
- * fallback of E6: with no code box, `/?intent=capture` focuses "Upload a capture file" and never errors. O2 adds AC-O10b's
- * degraded first-memory card to this file.
+ * #95 `capture-off` project (agent capture switched off by the dev-only EXPLORER_DEV_CAPTURE_API=off). Covers the degraded
+ * first-memory card, its focus fallback and the complete manual upload path.
  */
 import { expect, test } from "@playwright/test";
+import { FIXTURE_NODES, envelope, mapOnly } from "./onboardingClient";
 
-test("AC-O10b (O1 part): with agent capture off, /?intent=capture focuses Upload a capture file", async ({ page, request, baseURL }) => {
+test("AC-O10b: capture off still supports copy, upload, review and acceptance", async ({ page, request, baseURL, context }, testInfo) => {
   expect((await (await request.get("/api/capabilities")).json()).captureApi).toBe(false);
   expect((await request.post("/capture-api/v1/device", { data: { client: { name: "agent" } } })).status()).toBe(503);
 
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const before = await mapOnly(request);
   await page.goto("/?intent=capture");
   await expect(page).toHaveURL(`${baseURL}/`);
+  const card = page.getByTestId("first-memory-card");
+  await expect(page.locator("main > :first-child")).toHaveAttribute("data-testid", "first-memory-card");
+  await expect(card).toContainText("This Explorer does not accept direct connections from tools.");
   await expect(page.getByLabel("Code from your agent")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Upload a capture file" })).toBeFocused();
+  const upload = card.getByRole("button", { name: "Upload a capture file" });
+  await expect(upload).toBeFocused();
+  await expect(upload).toHaveClass(/\bprimary\b/);
+  await page.screenshot({ path: testInfo.outputPath("capture-off.png") });
+
+  await card.getByRole("button", { name: "Copy instruction", exact: true }).click();
+  const instruction = await page.evaluate(() => navigator.clipboard.readText());
+  expect(instruction).toContain("save it as explorer-capture.json");
+  expect(instruction).not.toContain("approve a short code");
+
+  const chooser = page.waitForEvent("filechooser");
+  await upload.click();
+  await (await chooser).setFiles({
+    name: "explorer-capture.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(envelope())),
+  });
+  const receipt = card.getByTestId("first-memory-receipt");
+  await expect(receipt).toContainText("Draft ready to review · not in your map yet");
+  expect(await mapOnly(request)).toBe(before);
+  await receipt.getByRole("link", { name: "Review changes" }).click();
+  await page.getByRole("button", { name: "Accept all" }).click();
+  await expect.poll(async () => (await (await request.get("/api/graph")).json()).nodes.length).toBe(FIXTURE_NODES);
 });
