@@ -50,6 +50,7 @@ function instrumented() {
     listDir: (p) => (listed.push(p), real.listDir(p)),
     exists: (p) => real.exists(p),
     readText: (p, max) => (reads.push(p), real.readText(p, max)),
+    writeText: (p, c) => real.writeText(p, c),
   };
   return { files, reads, listed };
 }
@@ -397,10 +398,11 @@ describe("AC-B5 — cancelling creates no request", () => {
     }
   });
 
-  it("without a deliver step (this slice) a confirmed run still sends nothing and says so", () => {
-    const r = cli(["--origin", ORIGIN, "--claude-dir", claudeDir], "2\nyes\n");
+  it("a confirmed run against an Explorer that cannot be reached sends nothing and names the files", () => {
+    const r = cli(["--origin", "http://127.0.0.1:9", "--claude-dir", claudeDir], "2\nyes\n");
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("Nothing was sent");
+    expect(r.stderr).toContain("project_launch-plan.md");
   });
 });
 
