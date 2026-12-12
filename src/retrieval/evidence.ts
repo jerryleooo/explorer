@@ -44,6 +44,63 @@ export function toBytes(value: unknown): Uint8Array | null {
   return null;
 }
 
+/** Bytes per fallback chunk and chunks per call (§7.1): the most an unindexed source can cost is 4 x 64 KiB. */
+export const FALLBACK_CHUNK_BYTES = 65_536;
+export const FALLBACK_CHUNKS = 4;
+
+/**
+ * The bytes of lines `first .. first + count - 1` inside consecutive fallback chunks, found by counting LFs.
+ * `null` = the source has fewer lines (it ended before `first`); `"work_cap"` = the lines are not (fully) inside what
+ * was read, or a chunk was skipped by a cap. A chunk shorter than its size means the source ended there.
+ */
+export function locateLines(chunks: ReadonlyArray<Uint8Array | null>, first: number, count: number): Uint8Array | "work_cap" | null {
+  let total = 0;
+  for (let k = 0; k < FALLBACK_CHUNKS; k++) if (!chunks[k]) return "work_cap";
+  const bytes = new Uint8Array(chunks.reduce((n, c) => n + c!.length, 0));
+  for (const c of chunks) {
+    bytes.set(c!, total);
+    total += c!.length;
+  }
+  const ended = chunks.some((c) => c!.length < FALLBACK_CHUNK_BYTES);
+  let line = 1;
+  let start = first === 1 ? 0 : -1;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] !== 0x0a) continue;
+    if (line === first + count - 1 && start >= 0) return bytes.subarray(start, i);
+    line++;
+    if (line === first) start = i + 1;
+  }
+  // No LF ended the last cited line: it is complete only if the source itself ended inside what was read.
+  if (!ended) return "work_cap";
+  if (start < 0) return null;
+  return bytes.subarray(start);
+}
+
+/** Excerpt of `lines` lines of `text`, skipping the first `skip`; `verified` compares the rebuilt quote with the stored one (§7.1). */
+function excerptOf(a: Association, text: string, skip: number, count: number, opts: EvidenceOptions): Excerpt {
+  const all = splitLines(text);
+  const lines = all.slice(skip, skip + count);
+  const first = Math.max(1, a.lineStart);
+  const clamped = a.lineEnd - first + 1 > opts.maxLines;
+  let out = lines.join("\n");
+  let truncated = clamped;
+  if (out.length > opts.maxChars) {
+    out = out.slice(0, opts.maxChars);
+    truncated = true;
+  }
+  const rebuilt = quoteOfLines(lines);
+  const verified = lines.length > 0 && rebuilt === a.storedQuote && (!clamped || rebuilt.length >= MAX_QUOTE);
+  // How many of the lines actually reached the caller: the last one counts if any of it is in `out`.
+  let delivered = 0;
+  let at = 0;
+  for (const line of lines) {
+    if (delivered > 0 && at >= out.length) break;
+    delivered++;
+    at += line.length + 1;
+  }
+  return { text: out, truncated, verified, deliveredLines: Math.max(1, delivered) };
+}
+
 /**
  * Two rounds, independent of source size (§7.1): (A) source metadata and the byte span of the cited lines from the
  * line-offset index, (B) the span itself, sliced as BLOB so offsets are bytes. Bytes are reserved before reading.
@@ -63,6 +120,8 @@ export async function readExcerpts(
   const pastOrigin = new Map<string, SourceOrigin>();
   const excerpts = new Map<Association, Excerpt | null>();
   const spans = new Map<Association, { from: number; to: number; b0: number; first: number; lines: number } | null>();
+  /** Sources with no line-offset rows at all (a write path that bypassed `indexSourceLines`): read by the bounded chunk fallback (§7.1). */
+  const unindexed = new Map<Association, { first: number; lines: number }>();
   const roundA = new Round();
   const history = session.r !== null && (await session.hasSourceHistory());
   // Required (seed) evidence first, so a work cap never starves it in favour of neighbours; the second round's
@@ -100,6 +159,7 @@ export async function readExcerpts(
       const from = offsets.get(b0);
       const topBlock = Math.max(...offsets.keys(), -1);
       const to = offsets.get(b1 + 1) ?? (topBlock >= b0 ? offsets.get(topBlock) : undefined);
+      if (rows && offsets.size === 0) unindexed.set(a, { first, lines: last - first + 1 });
       spans.set(a, from === undefined || to === undefined || !rows ? null : { from, to, b0, first, lines: last - first + 1 });
     });
   }
@@ -130,30 +190,51 @@ export async function readExcerpts(
       } catch {
         return void excerpts.set(a, { text: "", truncated: false, verified: false });
       }
-      const all = splitLines(text);
-      const skip = sp.first - (sp.b0 * LINES_PER_BLOCK + 1);
-      const lines = all.slice(skip, skip + sp.lines);
-      const clamped = a.lineEnd - sp.first + 1 > opts.maxLines;
-      let out = lines.join("\n");
-      let truncated = clamped;
-      if (out.length > opts.maxChars) {
-        out = out.slice(0, opts.maxChars);
-        truncated = true;
-      }
-      const rebuilt = quoteOfLines(lines);
-      const verified = lines.length > 0 && rebuilt === a.storedQuote && (!clamped || rebuilt.length >= MAX_QUOTE);
-      // How many of the lines actually reached the caller: the last one counts if any of it is in `out`.
-      let delivered = 0;
-      let at = 0;
-      for (const line of lines) {
-        if (delivered > 0 && at >= out.length) break;
-        delivered++;
-        at += line.length + 1;
-      }
-      excerpts.set(a, { text: out, truncated, verified, deliveredLines: Math.max(1, delivered) });
+      excerpts.set(a, excerptOf(a, text, sp.first - (sp.b0 * LINES_PER_BLOCK + 1), sp.lines, opts));
     });
   }
   if (roundB.size) await roundB.run(session);
+
+  // Fallback (§7.1): a source without line rows is read as at most FALLBACK_CHUNKS BLOB chunks, each reserved before it is
+  // issued, in one extra round. The cited lines are located by counting LFs; if they do not fit in what was read, the
+  // excerpt is omitted as `work_cap` (never a stored quote posing as read).
+  const roundC = new Round();
+  const chunks = new Map<string, Array<Uint8Array | null> | null>();
+  for (const a of ordered) {
+    const fb = unindexed.get(a);
+    if (!fb || skipped.has(a) || chunks.has(a.ref.sourceId)) continue;
+    const list: Array<Uint8Array | null> = [];
+    chunks.set(a.ref.sourceId, list);
+    for (let k = 0; k < FALLBACK_CHUNKS; k++) {
+      roundC.add(need(sourceSpan(session.ws, a.ref.sourceId, 1 + k * FALLBACK_CHUNK_BYTES, FALLBACK_CHUNK_BYTES), ess(a)), (rows) => {
+        list[k] = rows && rows[0] ? toBytes((rows[0] as { chunk: unknown }).chunk) ?? new Uint8Array() : null;
+      });
+    }
+  }
+  if (roundC.size) await roundC.run(session);
+  for (const a of ordered) {
+    const fb = unindexed.get(a);
+    if (!fb || skipped.has(a)) continue;
+    const list = chunks.get(a.ref.sourceId) ?? [];
+    const located = locateLines(list, fb.first, fb.lines);
+    if (located === "work_cap") {
+      skipped.add(a);
+      session.markPartial("work_cap");
+      continue;
+    }
+    if (located === null) {
+      excerpts.set(a, null);
+      continue;
+    }
+    let text: string;
+    try {
+      text = decoder().decode(located);
+    } catch {
+      excerpts.set(a, { text: "", truncated: false, verified: false });
+      continue;
+    }
+    excerpts.set(a, excerptOf(a, text, 0, fb.lines, opts));
+  }
   for (const a of assocs) if (!excerpts.has(a)) excerpts.set(a, null);
   return { excerpts, sources, skipped };
 }
