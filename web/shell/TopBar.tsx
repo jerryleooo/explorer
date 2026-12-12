@@ -1,10 +1,11 @@
 import { Link, useLocation } from "react-router";
-import { SOURCE_ORIGIN_LABEL } from "../../src/domain/attribution";
+import { SOURCE_ORIGIN_LABEL } from "../labels";
 import { viewChanges } from "../../src/domain/diffView";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { SearchBox } from "../components/SearchBox";
 import { useLang } from "../conversation/i18n";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 import { Menu } from "./Menu";
 import { useShell } from "./ShellContext";
@@ -15,8 +16,9 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
   const { session, mutate, setNotice } = useStore();
   const [lang, setLang] = useLang();
   const shell = useShell();
+  const m = useMessages();
   return (
-    <Menu label="More" button={<span aria-hidden>⋯</span>} direction={direction} testId="overflow-menu">
+    <Menu label={m.more} button={<span aria-hidden>⋯</span>} direction={direction} testId="overflow-menu">
       {(close) => (
         <>
           {session ? (
@@ -27,10 +29,10 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
               onClick={async () => {
                 close();
                 const ended = await mutate(() => api.endSession(session.id));
-                if (ended) setNotice(`Session ended: ${ended.summary}`);
+                if (ended) setNotice(m.sessionEnded(ended.summary));
               }}
             >
-              End session <span className="muted small">· {session.title}</span>
+              {m.endSession} <span className="muted small">· {session.title}</span>
             </button>
           ) : (
             <button
@@ -39,15 +41,15 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
               className="menu-item"
               onClick={() => {
                 close();
-                const title = prompt("What are you exploring in this session?");
+                const title = prompt(m.startSessionPrompt);
                 if (title !== null) void mutate(() => api.startSession(title));
               }}
             >
-              Start session
+              {m.startSession}
             </button>
           )}
           <Link role="menuitem" className="menu-item" to="/data" onClick={() => close()}>
-            Import / Export
+            {m.importExport}
           </Link>
           <button
             type="button"
@@ -58,14 +60,14 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
               shell.setShortcutsOpen(true);
             }}
           >
-            Keyboard shortcuts <kbd>?</kbd>
+            {m.keyboardShortcuts} <kbd>?</kbd>
           </button>
           <div className="menu-sep" role="separator" />
           <button type="button" role="menuitemradio" aria-checked={lang === "en"} className="menu-item" onClick={() => setLang("en")}>
-            Language: English {lang === "en" && "✓"}
+            {m.languageEn} {lang === "en" && "✓"}
           </button>
           <button type="button" role="menuitemradio" aria-checked={lang === "zh"} className="menu-item" onClick={() => setLang("zh")}>
-            语言：中文 {lang === "zh" && "✓"}
+            {m.languageZh} {lang === "zh" && "✓"}
           </button>
         </>
       )}
@@ -75,11 +77,12 @@ export function OverflowMenu({ direction = "down" }: { direction?: "down" | "up"
 
 export function IntentSwitch({ className, direction = "down" }: { className?: string; direction?: "down" | "up" }) {
   const shell = useShell();
+  const m = useMessages();
   const explorePressed = (shell.surface === "map" || shell.surface === "list") && !shell.intentCapture;
   return (
-    <div className={`intent-switch${className ? ` ${className}` : ""}`} role="group" aria-label="Intent" data-shell="intent-switch">
+    <div className={`intent-switch${className ? ` ${className}` : ""}`} role="group" aria-label={m.intent} data-shell="intent-switch">
       <button type="button" className={`intent-btn${explorePressed ? " active" : ""}`} aria-pressed={explorePressed} onClick={shell.goExplore} data-testid="intent-explore">
-        Explore
+        {m.explore}
       </button>
       <button
         type="button"
@@ -88,7 +91,7 @@ export function IntentSwitch({ className, direction = "down" }: { className?: st
         onClick={() => (shell.intentCapture ? shell.closeCapture() : shell.openCapture())}
         data-testid="intent-capture"
       >
-        Capture
+        {m.capture}
       </button>
       <ReviewMenu direction={direction} />
     </div>
@@ -101,15 +104,16 @@ function ReviewMenu({ direction }: { direction: "down" | "up" }) {
   const { proposals } = useStore();
   const inReview = shell.surface === "diff";
   const count = proposals.length;
+  const m = useMessages();
   return (
     <Menu
-      label="Review"
+      label={m.review}
       align="left"
       direction={direction}
-      buttonLabel={`Review${count > 0 ? `, ${count} pending` : ""}`}
+      buttonLabel={count > 0 ? m.reviewPending(count) : m.review}
       button={
         <>
-          Review{count > 0 && <span className="intent-count" data-testid="intent-review-count"> {count}</span>}
+          {m.review}{count > 0 && <span className="intent-count" data-testid="intent-review-count"> {count}</span>}
         </>
       }
       buttonClassName={`intent-btn${inReview ? " active" : ""}`}
@@ -124,6 +128,7 @@ function ReviewMenu({ direction }: { direction: "down" | "up" }) {
 function ReviewMenuItems({ close }: { close: () => void }) {
   const shell = useShell();
   const { proposals } = useStore();
+  const m = useMessages();
   // null while loading: the row is offered (without a count) so the first item never jumps; zero removes it.
   const [changes, setChanges] = useState<number | null>(null);
   useEffect(() => {
@@ -141,24 +146,24 @@ function ReviewMenuItems({ close }: { close: () => void }) {
     <>
       {changes !== 0 && (
         <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview("last_seen"); }}>
-          Since last visit{changes !== null && ` · ${changes} ${changes === 1 ? "change" : "changes"}`}
+          {m.sinceLastVisit}{changes !== null && ` · ${m.changesCount(changes)}`}
         </button>
       )}
       {proposals.map((p) => {
         // The list payload carries only open inputs; partly accepted / stale / no-op need the per-input diff (not read here).
-        const state = "pending";
-        const origin = p.capture ? `from agent capture${p.capture.clientName ? ` (${p.capture.clientName})` : ""}` : SOURCE_ORIGIN_LABEL[p.sourceOrigin];
+        const state = m.pendingState;
+        const origin = p.capture ? m.fromAgentCapture(p.capture.clientName) : SOURCE_ORIGIN_LABEL[p.sourceOrigin];
         return (
           <button key={p.id} type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.openReview(`input:${p.id}`); }}>
-            <span className="menu-item-title">Pending: {p.sourceName}</span>
+            <span className="menu-item-title">{m.pendingPrefix(p.sourceName)}</span>
             <span className="menu-item-meta muted small"> {state} · {origin}</span>
           </button>
         );
       })}
-      {nothing && <p className="menu-empty muted small" role="status">Nothing to review</p>}
+      {nothing && <p className="menu-empty muted small" role="status">{m.nothingToReview}</p>}
       <div className="menu-sep" role="separator" />
       <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); shell.requestHistory(); }}>
-        History
+        {m.history}
       </button>
     </>
   );
@@ -168,10 +173,11 @@ function ReviewMenuItems({ close }: { close: () => void }) {
 export function ViewSwitch() {
   const shell = useShell();
   const location = useLocation();
+  const m = useMessages();
   const onList = shell.surface === "list";
   const onMap = shell.surface === "map" || shell.surface === "diff";
   return (
-    <nav className="view-switch" aria-label="View" data-shell="view-switch">
+    <nav className="view-switch" aria-label={m.view} data-shell="view-switch">
       <Link
         to={{ pathname: "/map", search: mapSearch(location.search) }}
         className={`view-btn${onMap ? " active" : ""}`}
@@ -180,7 +186,7 @@ export function ViewSwitch() {
           if (!shell.confirmLeave()) e.preventDefault();
         }}
       >
-        Map
+        {m.map}
       </Link>
       <Link
         to={{ pathname: "/list", search: listSearch(location.search, shell.selectionKey) }}
@@ -190,7 +196,7 @@ export function ViewSwitch() {
           if (!shell.confirmLeave()) e.preventDefault();
         }}
       >
-        List
+        {m.list}
       </Link>
     </nav>
   );
@@ -199,12 +205,13 @@ export function ViewSwitch() {
 /** An active exploration session stays visible in the bar; Start and End live in the overflow menu. */
 function SessionChip() {
   const { session, sessionChanges } = useStore();
+  const m = useMessages();
   if (!session) return null;
   return (
     <span className="session session-chip" title={session.title}>
       <span className="live-dot" aria-hidden />
       <span className="session-title">{session.title}</span>
-      <span className="muted small">{sessionChanges} changes</span>
+      <span className="muted small">{m.sessionChanges(sessionChanges)}</span>
     </span>
   );
 }
@@ -212,6 +219,7 @@ function SessionChip() {
 /** §3.1 Top bar: brand, intent switch, Search, Map | List, overflow. On a phone the intent switch and overflow move to the bottom bar. */
 export function TopBar() {
   const shell = useShell();
+  const m = useMessages();
   const bottomBar = shell.mode === "mobile" && shell.surface !== "other";
   return (
     <header className="topbar shell-topbar" data-shell="topbar">
@@ -222,7 +230,7 @@ export function TopBar() {
           if (!shell.confirmLeave()) e.preventDefault();
         }}
       >
-        <span className="brand-mark" aria-hidden>◇</span> Explorer
+        <span className="brand-mark" aria-hidden>◇</span> {m.brand}
       </Link>
       {!bottomBar && <IntentSwitch />}
       <SearchBox />

@@ -3,7 +3,7 @@
  * the one that accepts a draft is last. AC-O3 (desktop), AC-O5, AC-O8b, AC-O2.
  */
 import { expect, test } from "@playwright/test";
-import { FIXTURE_NODES, answerRequest, bearer, codeBox, collectToken, envelope, mapOnly, oracle, run, startDevice, upload } from "./onboardingClient";
+import { FIXTURE_NODES, answerRequest, codeBox, collectToken, envelope, mapOnly, oracle, run, startDevice, upload } from "./onboardingClient";
 
 test.describe.configure({ mode: "serial" });
 const card = (page: import("@playwright/test").Page) => page.getByTestId("first-memory-card");
@@ -41,6 +41,17 @@ test("Copy instruction: the picked tool is remembered, and the text has the sele
   await expect(card(page).getByRole("group", { name: "Your AI tool" }).getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");
   await card(page).getByRole("button", { name: "Copy instruction", exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('{"name":"Codex","kind":"cli"}');
+});
+
+test("changing the UI language translates the card and preserves the chosen tool and scope", async ({ page }) => {
+  await page.goto("/");
+  await card(page).getByRole("button", { name: "Codex" }).click();
+  await card(page).getByLabel("What to focus on").fill("pricing research");
+  await page.getByTestId("overflow-menu").click();
+  await page.getByRole("menuitemradio", { name: "语言：中文" }).click();
+  await expect(card(page).getByRole("heading", { name: "从 AI 工具导入记忆" })).toBeVisible();
+  await expect(card(page).getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");
+  await expect(card(page).getByRole("textbox").first()).toHaveValue("pricing research");
 });
 
 test("AC-O5 (a)(b): Deny gives the agent access_denied; Approve then Stop revokes it before any upload", async ({ page, request }) => {
@@ -126,5 +137,4 @@ test("AC-O5 (c) then AC-O2: a draft waits for review (Discard starts over); the 
   mark("accepted");
   expect(steps.map((s) => s.step)).toEqual(["device-started", "approved", "uploaded", "draft-ready", "review-opened", "accepted"]);
   test.info().annotations.push({ type: "route", description: JSON.stringify(steps) });
-  void bearer;
 });

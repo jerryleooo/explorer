@@ -1,6 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { resolveLanding } from "../src/capture/landing";
 import { parseViewState } from "../src/domain/viewState";
+import { useLang } from "./conversation/i18n";
+import { useMessages } from "./messages";
 import { DemoBanner } from "./components/FirstRun";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
@@ -13,7 +15,17 @@ import { ShellProvider } from "./shell/ShellContext";
 import { TopBar } from "./shell/TopBar";
 import { StoreProvider, useStore } from "./store";
 
+/**
+ * The tree is NOT remounted on a language change (that would drop unsaved edits and capture input). Label maps and formatters read
+ * the active language at call time, so the root subscribing here re-renders everything below it in place; memoised values that
+ * bake in text depend on `useMessages()`.
+ */
 export function App() {
+  useLang();
+  return <AppRoot />;
+}
+
+function AppRoot() {
   return (
     <StoreProvider>
       <BrowserRouter>
@@ -50,10 +62,11 @@ export function App() {
  * in the URL, so no view-state key is added. #61 S4 changes only the branch for a workspace that already has nodes.
  */
 function Landing() {
+  const m = useMessages();
   const location = useLocation();
   const { graph, graphError } = useStore();
   const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError });
-  if (resolution === "loading") return <main className="page"><p className="muted">Loading…</p></main>;
+  if (resolution === "loading") return <main className="page"><p className="muted">{m.loading}</p></main>;
   if (resolution === "home-focus-code") return <Navigate to="/" state={{ focus: "agent-code" }} replace />;
   return <HomePage />;
 }
@@ -65,12 +78,13 @@ function ProposalRedirect() {
 
 function Notice() {
   const { notice, setNotice } = useStore();
+  const m = useMessages();
   if (!notice) return null;
   return (
     <div className="notice" role="status">
       <span>{notice}</span>
       <button className="btn ghost small" onClick={() => setNotice(null)}>
-        Dismiss
+        {m.dismiss}
       </button>
     </div>
   );

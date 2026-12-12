@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { captureInstruction, type Harness } from "../../src/capture/prompt";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 
 /**
  * "What to bring" plus the copy buttons (#42 §8.1, #95 §16.4). The instruction carries this page's origin and the guide URL, never a
  * token or a code. A refused clipboard falls back to a read-only box the person can copy from.
  */
-export function InstructionCopy({ harness, variants = ["url", "inline"], placeholder = "Optional: what to focus on", primary = false }: { harness?: Harness; variants?: Array<"url" | "inline">; placeholder?: string; primary?: boolean }) {
+export function InstructionCopy({ harness, variants = ["url", "inline"], placeholder, primary = false }: { harness?: Harness; variants?: Array<"url" | "inline">; placeholder?: string; primary?: boolean }) {
+  const m = useMessages();
   const { setNotice } = useStore();
   const [scope, setScope] = useState("");
   const [shown, setShown] = useState<string | null>(null);
@@ -18,20 +20,20 @@ export function InstructionCopy({ harness, variants = ["url", "inline"], placeho
       await navigator.clipboard.writeText(text);
       setError(null);
       setShown(null);
-      setNotice("Instruction copied. Paste it into your agent.");
+      setNotice(m.instructionCopied);
     } catch {
-      setError("Could not copy automatically. Select the text in the box below and copy it.");
+      setError(m.copyFailed);
       setShown(text);
     }
   };
 
   return (
     <>
-      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder={placeholder} aria-label="What to focus on" />
+      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder={placeholder ?? m.focusPlaceholder} aria-label={m.focusLabel} />
       <div className="row wrap">
         {variants.includes("url") && (
           <button className={primary || variants.length === 1 ? "btn primary small" : "btn small"} type="button" onClick={() => void copy("url")}>
-            Copy instruction
+            {m.copyInstruction}
           </button>
         )}
         {variants.includes("inline") && (
@@ -39,14 +41,14 @@ export function InstructionCopy({ harness, variants = ["url", "inline"], placeho
             className={variants.includes("url") ? "btn ghost small" : "btn primary small"}
             type="button"
             onClick={() => void copy("inline")}
-            title="For an agent that cannot open web pages: it prepares a file you upload yourself"
+            title={m.copyInstructionNoWebTitle}
           >
-            {variants.includes("url") ? "Copy instruction (no web access)" : "Copy instruction"}
+            {variants.includes("url") ? m.copyInstructionNoWeb : m.copyInstruction}
           </button>
         )}
       </div>
       {error && <p role="alert" className="small">{error}</p>}
-      {shown && <textarea readOnly rows={6} value={shown} aria-label="Instruction to copy" onFocus={(e) => e.currentTarget.select()} />}
+      {shown && <textarea readOnly rows={6} value={shown} aria-label={m.instructionToCopy} onFocus={(e) => e.currentTarget.select()} />}
     </>
   );
 }

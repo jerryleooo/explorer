@@ -1,3 +1,4 @@
+import { useMessages } from "../messages";
 import { useStore as useFlowStore } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { useLocation } from "react-router";
@@ -126,6 +127,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   const { nodeId, mapDomain, state, update, depth, setDepth, expanded, collapsed, revealed, setRevealed, runs } = props;
   const { graph: liveGraph, proposals, mutate, refresh, setNotice } = useStore();
   const location = useLocation();
+  const m = useMessages();
   const comparison = useComparison(state, update);
   const { data } = comparison;
   const { model, regions, positions } = useDiffModel(data);
@@ -166,9 +168,9 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     } else {
       saveTicks(proposalId, ticksVersion, new Set());
       setSelectedOps(new Set());
-      if (stored.ops.length > 0) setNotice("This input changed since you ticked operations; your selection was dropped.");
+      if (stored.ops.length > 0) setNotice(m.dwTicksDropped);
     }
-  }, [proposalId, ticksVersion, setNotice]);
+  }, [proposalId, ticksVersion, setNotice, m]);
   const persistTicks = useCallback(
     (next: Set<string>) => {
       if (proposalId && ticksVersion !== null) saveTicks(proposalId, ticksVersion, next);
@@ -231,7 +233,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
             editable,
           })
         : undefined,
-    [model, drawn, mode, visibility, lens, shown, editable],
+    [model, drawn, mode, visibility, lens, shown, editable, m],
   );
 
   const ops = useMemo(() => {
@@ -239,7 +241,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     const names = new Map(data.originalNames);
     for (const node of [...(liveGraph?.nodes ?? []), ...(model?.union.nodes ?? [])]) names.set(node.id, node.title);
     return reviewOps(data.proposal, data.review, names);
-  }, [data, liveGraph, model]);
+  }, [data, liveGraph, model, m]);
 
   const reload = comparison.reload;
   // A failed re-read after a decision or a conflict keeps decisions off until a read succeeds.
@@ -269,9 +271,9 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   promptRef.current = openPrompt;
   useEffect(
     () => () => {
-      if (promptRef.current) setNotice(`Nothing was applied: the ${promptRef.current} confirmation was closed. Your selection is kept.`);
+      if (promptRef.current) setNotice(m.dwPromptClosed(promptRef.current as "dependency" | "perspective"));
     },
-    [setNotice],
+    [setNotice, m],
   );
 
   const nameOf = useCallback(
@@ -316,17 +318,17 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
       if (hidden.length === 0) return setHint(null);
       setRevealed((current) => new Set([...current, ...hidden.flatMap((id) => pathToShown(model.union, id, shown))]));
       const first = hidden[0]!;
-      const changes = `${changeCount} ${changeCount === 1 ? "change" : "changes"}`;
+      const changes = m.dwChangesCount(changeCount);
       if (focus && !focus.visible.has(first)) {
         const under = shownAncestor(model.union, first, shown);
-        setHint(under ? `Expanded '${nameOf(under)}' to show ${changes}` : `Showing ${changes} outside the focused branch`);
+        setHint(under ? m.dwExpanded(nameOf(under), changes) : m.dwOutsideBranch(changes));
       } else if (domainSet && !domainSet.has(first)) {
-        setHint(`Showing ${changes} outside the '${domain}' filter`);
+        setHint(m.dwOutsideDomain(changes, domain ?? ""));
       } else {
-        setHint(`Revealed ${changes} hidden by the lens`);
+        setHint(m.dwRevealed(changes));
       }
     },
-    [model, shown, drawn, focus, domainSet, domain, nameOf, setRevealed],
+    [model, shown, drawn, focus, domainSet, domain, nameOf, setRevealed, m],
   );
 
   const byId = useMemo(() => (model ? changesById(model) : new Map()), [model]);
@@ -348,7 +350,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
       cursor.current = changeId;
       const where = visibility.get(changeId);
       if (where?.state === "filtered" && where.by === "mode") {
-        setHint(`Not drawn in ${mode === "before" ? "Before" : "After"} — switch to Diff to locate it.`);
+        setHint(m.dwNotDrawn(mode === "before" ? m.modeBefore : m.modeAfter));
         update(patch);
         return;
       }
@@ -487,11 +489,11 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   if (!data || !model || !liveGraph) {
     return (
       <main className="page">
-        <p className="muted" data-testid="comparison-status">{comparison.unavailable ?? comparison.error ?? (state.compare ? "Loading comparison…" : "No comparison selected.")}</p>
+        <p className="muted" data-testid="comparison-status">{comparison.unavailable ?? comparison.error ?? (state.compare ? m.dwLoading : m.dwNoComparison)}</p>
         <div className="row">
-          {comparison.error && <button type="button" className="btn small" onClick={comparison.reload}>Retry</button>}
-          <button type="button" className="btn small" onClick={exploration}>Exploration view</button>
-          <button type="button" className="btn small" onClick={() => setHistoryOpen(true)}>History</button>
+          {comparison.error && <button type="button" className="btn small" onClick={comparison.reload}>{m.retry}</button>}
+          <button type="button" className="btn small" onClick={exploration}>{m.explorationView}</button>
+          <button type="button" className="btn small" onClick={() => setHistoryOpen(true)}>{m.history}</button>
         </div>
         {history}
       </main>
@@ -531,11 +533,11 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     </>
   ) : (
     <div className="inspector muted small">
-      <p>Select a change in the list or a node on the map. Viewing never accepts anything.</p>
+      <p>{m.dwSelectHint}</p>
       <ul className="plain kbd-list">
-        <li><kbd>J</kbd> <kbd>K</kbd> next / previous change</li>
-        <li><kbd>⇧J</kbd> <kbd>⇧K</kbd> next / previous region</li>
-        <li><kbd>B</kbd> back to context</li>
+        <li><kbd>J</kbd> <kbd>K</kbd> {m.dwKeysChange}</li>
+        <li><kbd>⇧J</kbd> <kbd>⇧K</kbd> {m.dwKeysRegion}</li>
+        <li><kbd>B</kbd> {m.dwKeysBack}</li>
       </ul>
     </div>
   );
@@ -555,23 +557,23 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
           {(nodeId || selection?.kind === "node") && (
             <div className="row wrap view-actions">
               {selection?.kind === "node" && selection.id !== nodeId && (
-                <button type="button" className="btn small ghost" onClick={() => props.onOpen(selection.id)}>Focus</button>
+                <button type="button" className="btn small ghost" onClick={() => props.onOpen(selection.id)}>{m.dwFocus}</button>
               )}
               {nodeId && selection?.kind === "node" && (
-                <button type="button" className="btn small ghost" onClick={() => props.onCollapse(selection.id)}>Collapse</button>
+                <button type="button" className="btn small ghost" onClick={() => props.onCollapse(selection.id)}>{m.dwCollapse}</button>
               )}
               {nodeId && (
                 <>
-                  <span className="muted small">Depth</span>
-                  <button type="button" className="btn small ghost" aria-label="Less depth" onClick={() => setDepth((d) => Math.max(d - 1, 1))}>−</button>
+                  <span className="muted small">{m.dwDepth}</span>
+                  <button type="button" className="btn small ghost" aria-label={m.dwLessDepth} onClick={() => setDepth((d) => Math.max(d - 1, 1))}>−</button>
                   <span>{depth}</span>
-                  <button type="button" className="btn small ghost" aria-label="More depth" onClick={() => setDepth((d) => Math.min(d + 1, 8))}>+</button>
+                  <button type="button" className="btn small ghost" aria-label={m.dwMoreDepth} onClick={() => setDepth((d) => Math.min(d + 1, 8))}>+</button>
                 </>
               )}
             </div>
           )}
           {data.proposal?.proposal.capture && data.proposal.proposal.status === "open" && (
-            <p className="muted small"><CaptureBadge clientName={data.proposal.proposal.capture.clientName} /> Review it like any other draft. Nothing changes until you accept.</p>
+            <p className="muted small"><CaptureBadge clientName={data.proposal.proposal.capture.clientName} />{m.dwCaptureReviewNote}</p>
           )}
           {data.proposal?.proposal.status === "open" && (
             <MergeCandidates
@@ -606,7 +608,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                 isSinceLastSeen && view.comparison.contextSeq > view.comparison.beforeSeq
                   ? () =>
                       void api.ackLastSeen(view.comparison.contextSeq).then(
-                        () => setNotice(`Marked as seen up to rev ${view.comparison.contextSeq}.`),
+                        () => setNotice(m.dwMarkedSeen(view.comparison.contextSeq)),
                         (e: Error) => setNotice(e.message),
                       )
                   : null
@@ -614,8 +616,8 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
             />
             {(comparison.error || rereadError) && (
               <div className="review-alert conflict" role="alert" data-testid="reread-failed">
-                <span>Could not read the latest version of this input ({comparison.error ?? rereadError}). Decisions stay off until it loads.</span>
-                <button type="button" className="btn small" onClick={() => void reread()}>Retry reading</button>
+                <span>{m.dwRereadFailed(String(comparison.error ?? rereadError))}</span>
+                <button type="button" className="btn small" onClick={() => void reread()}>{m.dwRetryReading}</button>
               </div>
             )}
             {(ops.length > 0 || review.conflict || review.error) && (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CaptureView } from "../../src/capture/types";
 import { ApiError, api } from "../api";
+import { getMessages } from "../messages";
 import { useStore } from "../store";
 
 export interface SecretFinding {
@@ -46,7 +47,7 @@ export function useCaptureUpload() {
     try {
       const { capture } = await api.uploadCapture(text, type, allow);
       setPending(null);
-      setNotice(`“${capture.title}” was received. It is not in your map yet: review the draft first.`);
+      setNotice(getMessages().capReceivedNotice(capture.title));
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.code === "POSSIBLE_SECRET") {
@@ -54,7 +55,7 @@ export function useCaptureUpload() {
       } else {
         const details = e instanceof ApiError ? (e.details.details as Array<{ path: string; reason?: string }> | undefined) : undefined;
         const where = details?.length ? ` (${details.slice(0, 3).map((d) => `${d.path}: ${d.reason ?? ""}`).join("; ")})` : "";
-        setNotice(`Capture was not sent: ${(e as Error).message}${where}`);
+        setNotice(getMessages().capNotSent((e as Error).message, where));
       }
     } finally {
       setBusy(false);

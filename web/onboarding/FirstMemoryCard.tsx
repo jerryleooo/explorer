@@ -8,18 +8,18 @@ import { InstructionCopy } from "../capture/InstructionCopy";
 import { useCaptureUpload } from "../capture/useCaptureUpload";
 import { AgentConnect } from "../components/AgentConnect";
 import { statusLabel } from "../components/CapturePanel";
-import { FIRST_MEMORY } from "../copy";
+import { useMessages } from "../messages";
 import { inputPath } from "../diff/arrival";
 import { useStore } from "../store";
 
 const HARNESS_KEY = "explorer.firstMemory.harness";
-const HARNESS_IDS = new Set<string>(FIRST_MEMORY.harnesses.map((h) => h.id));
+const HARNESS_IDS: readonly Harness[] = ["claude-code", "codex", "other"];
 
 /** Kept in this browser only; nothing about it is sent to or stored on the server, and there is no detection. */
 function useHarness() {
   const [harness, setHarness] = useState<Harness>(() => {
     const saved = localStorage.getItem(HARNESS_KEY);
-    return saved && HARNESS_IDS.has(saved) ? (saved as Harness) : "claude-code";
+    return saved && HARNESS_IDS.includes(saved as Harness) ? (saved as Harness) : "claude-code";
   });
   return [harness, (h: Harness) => (localStorage.setItem(HARNESS_KEY, h), setHarness(h))] as const;
 }
@@ -29,6 +29,8 @@ function useHarness() {
  * code the tool shows, follows what arrives, and opens the ordinary review. It never accepts anything itself (K7).
  */
 export function FirstMemoryCard() {
+  const m = useMessages();
+  const toolLabels = { "claude-code": "Claude Code", codex: "Codex", other: m.firstMemoryOther };
   const { captureApi } = useStore();
   const [harness, setHarness] = useHarness();
   const upload = useCaptureUpload();
@@ -90,30 +92,30 @@ export function FirstMemoryCard() {
 
   return (
     <section className="first-memory" data-testid="first-memory-card" aria-labelledby="first-memory-title">
-      <h2 id="first-memory-title">{FIRST_MEMORY.title}</h2>
-      <p>{FIRST_MEMORY.lead}</p>
-      <div className="segmented first-memory-tools" role="group" aria-label="Your AI tool">
-        {FIRST_MEMORY.harnesses.map((h) => (
-          <button key={h.id} type="button" aria-pressed={harness === h.id} onClick={() => setHarness(h.id)}>
-            {h.label}
+      <h2 id="first-memory-title">{m.firstMemoryTitle}</h2>
+      <p>{m.firstMemoryLead}</p>
+      <div className="segmented first-memory-tools" role="group" aria-label={m.firstMemoryTool}>
+        {HARNESS_IDS.map((h) => (
+          <button key={h} type="button" aria-pressed={harness === h} onClick={() => setHarness(h)}>
+            {toolLabels[h]}
           </button>
         ))}
       </div>
 
       {agentApi ? (
-        <AgentConnect harness={harness} intro={false} scopePlaceholder={FIRST_MEMORY.scopePlaceholder} connections={grants} onChange={onConnectionChange} />
+        <AgentConnect harness={harness} intro={false} scopePlaceholder={m.firstMemoryScope} connections={grants} onChange={onConnectionChange} />
       ) : (
         <div className="stack">
-          <p className="muted small">{FIRST_MEMORY.off}</p>
-          <InstructionCopy harness={harness} variants={["inline"]} placeholder={FIRST_MEMORY.scopePlaceholder} />
+          <p className="muted small">{m.firstMemoryOff}</p>
+          <InstructionCopy harness={harness} variants={["inline"]} placeholder={m.firstMemoryScope} />
           <AgentConnect enabled={false} connections={grants} onChange={onConnectionChange} />
         </div>
       )}
 
       {waiting && (
         <p className="row wrap" data-testid="first-memory-waiting" role="status">
-          <span className="grow">Waiting for your tool… <span className="muted small">connection open until {new Date(waitUntil!).toLocaleTimeString()}</span></span>
-          <button className="btn ghost small" type="button" disabled={busy} onClick={stop} title="End pending approval and stop all active uploads">Stop</button>
+          <span className="grow">{m.firstMemoryWaiting} <span className="muted small">{m.firstMemoryUntil(new Date(waitUntil!).toLocaleTimeString())}</span></span>
+          <button className="btn ghost small" type="button" disabled={busy} onClick={stop} title={m.firstMemoryStopTitle}>{m.firstMemoryStop}</button>
         </p>
       )}
 
@@ -123,17 +125,17 @@ export function FirstMemoryCard() {
           <span>{statusLabel(latest)}</span>
           {latest.proposal && latest.status === "ready" && latest.proposal.status === "open" && (
             <>
-              <span className="muted small">{latest.proposal.opCounts.pending + latest.proposal.opCounts.conflict} proposed changes</span>
-              <Link className="btn primary" to={inputPath(latest.proposal.id)}>Review changes</Link>
+              <span className="muted small">{m.firstMemoryProposed(latest.proposal.opCounts.pending + latest.proposal.opCounts.conflict)}</span>
+              <Link className="btn primary" to={inputPath(latest.proposal.id)}>{m.firstMemoryReview}</Link>
             </>
           )}
           {(latest.status === "received" || latest.status === "failed") && (
             <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.processCapture(latest.id))}>
-              {latest.status === "failed" ? "Try again" : "Process"}
+              {latest.status === "failed" ? m.tryAgain : m.process}
             </button>
           )}
-          {latest.status !== "discarded" && !(latest.proposal && latest.proposal.opCounts.accepted > 0) && (
-            <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.discardCapture(latest.id))}>Discard</button>
+          {latest.status !== "discarded" && latest.proposal?.status !== "accepted" && !(latest.proposal && latest.proposal.opCounts.accepted > 0) && (
+            <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.discardCapture(latest.id))}>{m.discard}</button>
           )}
           {latest.statusDetail && <span className="muted small">{latest.statusDetail}</span>}
         </div>
@@ -142,13 +144,13 @@ export function FirstMemoryCard() {
       {pending && <SecretWarning pending={pending} busy={busy} onCancel={() => setPending(null)} onSendAnyway={() => void send(pending.text, pending.type, pending.findings.map((f) => `${f.path}|${f.kind}`))} />}
 
       <div className="row wrap first-memory-fallback">
-        <Link className="btn" to="/map">Paste a note or AI conversation</Link>
+        <Link className="btn" to="/map">{m.pasteCta}</Link>
         <button className={agentApi ? "btn" : "btn primary"} type="button" disabled={busy} onClick={chooseFile} data-focus="capture-upload">
-          Upload a capture file
+          {m.uploadCaptureFile}
         </button>
-        <span className="muted small">…or drop a Markdown or text file below.</span>
+        <span className="muted small">{m.orDropFile}</span>
       </div>
-      <p className="muted small" data-testid="first-memory-help">{FIRST_MEMORY.help}</p>
+      <p className="muted small" data-testid="first-memory-help">{m.firstMemoryHelp}</p>
     </section>
   );
 }

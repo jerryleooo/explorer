@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 import { InterchangeError, isZip, restoreArchive, type RestoreResult } from "./client";
 
@@ -7,6 +8,7 @@ import { InterchangeError, isZip, restoreArchive, type RestoreResult } from "./c
  * so it asks for an explicit confirmation, and the server refuses a workspace that already has data.
  */
 export function RestoreSection() {
+  const m = useMessages();
   const { refresh } = useStore();
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -24,7 +26,7 @@ export function RestoreSection() {
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (!isZip(bytes)) {
       setFile(null);
-      return setError("A restore needs a whole-workspace archive (.egf.zip).");
+      return setError(m.ixRestoreNeedsZip);
     }
     setFile({ name: f.name, bytes });
   };
@@ -38,7 +40,7 @@ export function RestoreSection() {
       setResult(await restoreArchive(file.bytes, key.current.id));
       setConfirmed(false);
     } catch (e) {
-      setError(e instanceof InterchangeError ? [e.message, ...e.problem.errors.slice(0, 3).map((d) => `${d.code}: ${d.message}`)].join(" — ") : "The restore failed.");
+      setError(e instanceof InterchangeError ? [e.message, ...e.problem.errors.slice(0, 3).map((d) => `${d.code}: ${d.message}`)].join(" — ") : m.ixRestoreFailed);
     } finally {
       setBusy(false);
     }
@@ -47,19 +49,19 @@ export function RestoreSection() {
   };
   return (
     <section className="data-section" aria-labelledby="restore-heading">
-      <h2 id="restore-heading">Restore a whole workspace</h2>
+      <h2 id="restore-heading">{m.ixRestoreHeading}</h2>
       <div className="data-card">
-        <p className="muted">Bring back a full archive, with its history and review record, into a workspace that has nothing in it yet. If this workspace already has data, use Import above: it proposes the changes for review instead.</p>
-        <input type="file" accept=".zip,application/zip" aria-label="Archive to restore" data-testid="restore-file" onChange={(e) => void choose(e.target.files?.[0])} />
+        <p className="muted">{m.ixRestoreIntro}</p>
+        <input type="file" accept=".zip,application/zip" aria-label={m.ixArchiveToRestore} data-testid="restore-file" onChange={(e) => void choose(e.target.files?.[0])} />
         {file && <p className="muted" data-testid="restore-file-name">{file.name}</p>}
-        <label className="data-check"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-testid="restore-confirm" /> I understand this writes the archive straight into this workspace, without review</label>
+        <label className="data-check"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-testid="restore-confirm" /> {m.ixRestoreConfirm}</label>
         {error && <p className="data-error" role="alert" data-testid="restore-error">{error}</p>}
         {result && (
           <p role="status" data-testid="restore-done">
-            {result.replayed ? "This archive was already restored." : "Restored."} {Object.entries(result.counts).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(", ")}.
+            {result.replayed ? m.ixReplayed : m.ixRestored} {Object.entries(result.counts).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(", ")}.
           </p>
         )}
-        <button className="btn primary" disabled={!file || !confirmed || busy} onClick={() => void run()} data-testid="restore-submit">{busy ? "Restoring…" : "Restore"}</button>
+        <button className="btn primary" disabled={!file || !confirmed || busy} onClick={() => void run()} data-testid="restore-submit">{busy ? m.ixRestoring : m.ixRestore}</button>
       </div>
     </section>
   );
