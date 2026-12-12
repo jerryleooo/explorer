@@ -37,7 +37,13 @@ export function CapturePanel() {
   const agentApi = captureApi === true;
   const highlight = (useLocation().state as { highlightCapture?: string } | null)?.highlightCapture ?? null;
   const highlighted = useRef<HTMLLIElement | null>(null);
-  useEffect(() => highlighted.current?.scrollIntoView?.({ block: "nearest" }), [highlight, captures]);
+  // Scroll to the linked row once; the list refreshes while captures settle and must not keep pulling the person back.
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (!highlight || scrolledTo.current === highlight || !highlighted.current) return;
+    scrolledTo.current = highlight;
+    highlighted.current.scrollIntoView?.({ block: "nearest" });
+  }, [highlight, captures]);
 
   return (
     <section className="capture-panel" aria-label={m.agentCaptures}>
