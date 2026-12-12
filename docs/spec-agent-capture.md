@@ -577,7 +577,7 @@ Cause: `src/capture/deviceFlow.ts:111` returns `verificationPath: "/?intent=capt
   - Active connections made earlier stay listed and revocable, as `AgentConnect` already does when `enabled` is false.
   - **Focus fallback:** `Landing`'s `focus: "agent-code"` targets the code box when it exists, otherwise **Upload a capture file**, otherwise nothing. It never errors. After #61 S4 the same rule applies inside Capture → From an agent.
   - *Why:* the alternative (hiding the card) would put paste back as the only first-run action on every deployment that has not opted in, which is the gap #95 closes. Rung 2 keeps the same consent, provenance and review path.
-  - Covered by AC-O10 (`capture-off` project, §16.9).
+  - Covered by AC-O10b (`capture-off` project, §16.9). The focus fallback itself is O1 and covered by AC-O10a.
 - **E5 – Expired or unknown code.** This is the existing 404 path ("That code was not found, or it has expired. Ask the agent for a new one."). The card adds one line, "Codes last 10 minutes", next to the box. No server change.
 
 ### 16.4 The first-memory card (empty Home)
@@ -636,8 +636,8 @@ Each slice is its own PR from `main`. **No two tasks edit the same file at the s
 
 | Slice | Scope | Files (owner while the slice is open) | Depends on | Exit gate |
 | --- | --- | --- | --- | --- |
-| **O1 Entry fix** (start now) | E1–E6 (E6's focus fallback; the degraded card body is O2); dev-only test switches (§16.7); bundle check; onboarding Playwright config | `web/App.tsx` (`Landing` only), `web/store.tsx` (`graphError` only), `web/components/AgentConnect.tsx`, `web/pages/HomePage.tsx` (scroll/focus target, error state), `docs/agent-capture-guide.md` → `public/agents.md`, `src/capture/deviceFlow.ts` (TTL option), `worker/captureApi.ts` (`CaptureApiOptions.deviceTtlS`, three constructions), `worker/app.ts` (`Bindings` type only), `worker/dev.ts`, `vite.config.ts`, `scripts/check-bundle.mjs`, new `playwright.onboarding.config.ts`, `playwright.app.config.ts` (`testIgnore`), tests | — | AC-O1, AC-O4 |
-| **O2 First-memory card** | §16.4, §16.5, E6's degraded card | new `web/onboarding/FirstMemoryCard.tsx`, new `web/capture/useCaptureUpload.ts` (extracted), `web/components/CapturePanel.tsx`, `web/components/FirstRun.tsx` (`EmptyState`), `web/pages/HomePage.tsx`, `web/copy.ts`, `src/capture/prompt.ts`, guide §1.1, tests | O1 | AC-O2, AC-O3, AC-O5, AC-O6, AC-O7, AC-O8, AC-O10 |
+| **O1 Entry fix** (start now) | E1–E6 (E6's focus fallback; the degraded card body is O2); dev-only test switches (§16.7); bundle check; onboarding Playwright config | `web/App.tsx` (`Landing` only), `web/store.tsx` (`graphError` only), `web/components/AgentConnect.tsx`, `web/pages/HomePage.tsx` (scroll/focus target, error state), `docs/agent-capture-guide.md` → `public/agents.md`, `src/capture/deviceFlow.ts` (TTL option), `worker/captureApi.ts` (`CaptureApiOptions.deviceTtlS`, three constructions), `worker/app.ts` (`Bindings` type only), `worker/dev.ts`, `vite.config.ts`, `scripts/check-bundle.mjs`, new `playwright.onboarding.config.ts`, `playwright.app.config.ts` (`testIgnore`), tests | — | AC-O1, AC-O4, AC-O10a |
+| **O2 First-memory card** | §16.4, §16.5, E6's degraded card | new `web/onboarding/FirstMemoryCard.tsx`, new `web/capture/useCaptureUpload.ts` (extracted), `web/components/CapturePanel.tsx`, `web/components/FirstRun.tsx` (`EmptyState`), `web/pages/HomePage.tsx`, `web/copy.ts`, `src/capture/prompt.ts`, guide §1.1, tests | O1 | AC-O2, AC-O3, AC-O5, AC-O6, AC-O7, AC-O8, AC-O10b |
 | **O3 First map + second source** | §16.6 | `web/diff/DiffWorkspace.tsx` (`onDecided` only), `web/components/FirstRun.tsx` (checklist copy), tests | O2. **Precondition, stated in the PR body with the command output:** `gh pr list --repo jerryleooo/explorer --state open --json number,files -q '.[] \| select(any(.files[]; .path == "web/diff/DiffWorkspace.tsx")) \| .number'` is empty, or that PR has merged and O3 is rebased on it | AC-O2 (steps 9–10), AC-O9 |
 | **O4 = #61 S4** (Capture panel, already planned) | mounts *From an agent* (`AgentConnect` + upload + Recent) in the Capture panel; honours `captureTab`/`focus` router state; flips E2 to its post-S4 branch | #61's S4 files (`web/shell/ContextPanel.tsx`, `web/conversation/*`, a new `web/shell/CaptureIntent.tsx`) plus the `Landing` branch | O2 merged (rebases on it) | #61 AC-C1–C3, AC-L3 and AC-O1's returning-workspace leg |
 | **O5 Evidence** | full suite in all projects; live-run record (J3); #29 route note | `docs/acceptance/95-first-run-memory/*`, `docs/agent-capture-status.md`, guide verified-clients table | O1–O3 | §16.9 commands green; live run recorded or marked open |
@@ -670,8 +670,8 @@ All runs are **local only**: dev entry, fresh local D1, no AGENTAAB key, no mode
 
 | Project | Viewport | Dev-server env | Specs |
 | --- | --- | --- | --- |
-| `desktop` | 1440 × 900 | — | `tests/e2e/onboarding.app.spec.ts` |
-| `narrow` | 390 × 844 | — | `tests/e2e/onboarding.app.spec.ts` (tests tagged `@narrow`, via `grep`) |
+| `desktop` | 1440 × 900 | — | `tests/e2e/onboarding.app.spec.ts` (`grepInvert: /@narrow/`) |
+| `narrow` | 390 × 844 | — | `tests/e2e/onboarding.app.spec.ts` (`grep: /@narrow/`; AC-O7 and AC-O3's 390 leg carry the tag, so each test runs in exactly one project) |
 | `expiry` | 1440 × 900 | `EXPLORER_DEV_DEVICE_TTL_S=5` | `tests/e2e/onboarding-expiry.app.spec.ts` |
 | `capture-off` | 1440 × 900 | `EXPLORER_DEV_CAPTURE_API=off` | `tests/e2e/onboarding-off.app.spec.ts` |
 
@@ -688,18 +688,19 @@ The names end in `.app.spec.ts`, so `playwright.config.ts`'s `layout` project (w
 | **AC-O7** | (O2+O3) **Narrow**: AC-O2's happy path in the `narrow` project | No horizontal scroll at any step (`scrollWidth ≤ innerWidth`). The code box and **Copy instruction** are in the first screen. Review and Accept are reachable (#61 S2's narrow Review). The map shows after Accept |
 | **AC-O8** | (O2) **Stale review and validation**: (a) after the draft is ready, the person creates by hand (manual editor) a node with the same claim as one of the draft's items, which marks the draft stale (#92's setup) → Accept is `409 STALE_CONFLICT` and the UI says "Nothing was applied"; (b) the client uploads an invalid envelope → `422`, with no capture and no debit | (a) and (b) leave the oracle unchanged. These reuse #92's cases, now run from the card |
 | **AC-O9** | (O3) First-map switch happens once: a second capture accepted afterwards stays in the Diff Workspace | The view stays `diff` with the notice, and no auto-switch |
-| **AC-O10** | (O2) **Agent capture off**, in the `capture-off` project: empty Home; then open `/?intent=capture`; then the rung-2 path (copy the no-web-access instruction, upload `full.json` with **Upload a capture file**, Review, Accept). Also a graph-load failure leg (route `/api/graph` aborted once with `page.route`): `/?intent=capture` lands on `/` showing the error and **Retry** | Capabilities say `captureApi: false`. The card is first, with no code box, the E6 line and **Upload a capture file** primary. The clipboard holds only the no-web-access variant. `/?intent=capture` focuses **Upload a capture file**, with no error. The rung-2 upload reaches review and the map after Accept. In the failure leg, Landing does not spin, the code box is reachable, and Retry loads Home |
+| **AC-O10a** | (O1) **Landing fallbacks**, in the `desktop` project: (i) graph-load failure: `/api/graph` aborted once with `page.route`, then open `/?intent=capture`; (ii) open `/?intent=capture` twice quickly while the graph is still loading (`/api/graph` delayed with `page.route`) | (i) Landing does not spin. It lands on `/` with the error and **Retry**, the code box is reachable and focused (capture is on in this project), and Retry loads Home. (ii) One resolution, one history entry (`replace`), and the code box is focused |
+| **AC-O10b** | (O2) **Agent capture off**, in the `capture-off` project: empty Home; then open `/?intent=capture`; then the rung-2 path (copy the no-web-access instruction, upload `full.json` with **Upload a capture file**, Review, Accept) | Capabilities say `captureApi: false`. The card is first, with no code box, the E6 line and **Upload a capture file** primary. The clipboard holds only the no-web-access variant. `/?intent=capture` focuses **Upload a capture file**, with no error. The rung-2 upload reaches review and the map after Accept |
 
-**Unit tests:** `captureInstruction` harness variants (§16.5), `Landing` resolution (0 nodes / ≥ 1 node / graph loading, pre- and post-S4 flag), the 0 → > 0 rule in `onDecided`, and the `DeviceFlow` TTL option.
+**Unit tests:** `captureInstruction` harness variants (§16.5), `Landing` resolution (0 nodes / ≥ 1 node / graph loading / `graphError`, pre- and post-S4 flag), the store setting `graphError` on a failed load and clearing it on Retry, the E6 focus fallback (code box → **Upload a capture file** → none, never throwing), the 0 → > 0 rule in `onDecided`, and the `DeviceFlow` TTL option.
 
 **Exact commands** (each implementation PR pastes their output):
 
 ```
 pnpm typecheck && pnpm test && pnpm build && pnpm check:bundle
 pnpm agent-docs:generate && git diff --exit-code public/agents.md public/agents
-pnpm exec playwright test -c playwright.onboarding.config.ts                     # AC-O1–O10, all four projects
+pnpm exec playwright test -c playwright.onboarding.config.ts                     # AC-O1–O10b, all four projects
 pnpm exec playwright test -c playwright.onboarding.config.ts --project narrow    # AC-O7 alone
-pnpm exec playwright test -c playwright.onboarding.config.ts --project expiry --project capture-off   # AC-O4, AC-O10
+pnpm exec playwright test -c playwright.onboarding.config.ts --project expiry --project capture-off   # AC-O4, AC-O10b
 pnpm e2e:app && pnpm e2e:activation                                              # existing capture and #29 suites stay green
 node docs/acceptance/95-first-run-memory/baseline.mjs --out test-results/onboarding/after   # O5: re-measure §16.1 after O3
 ```
