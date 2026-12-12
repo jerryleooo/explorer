@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import type { GrantSummary } from "../../src/capture/deviceTypes";
 import type { Harness } from "../../src/capture/prompt";
 import { api } from "../api";
@@ -34,6 +34,14 @@ export function FirstMemoryCard() {
   const { captureApi } = useStore();
   const [harness, setHarness] = useHarness();
   const upload = useCaptureUpload();
+  const location = useLocation();
+  const navigate = useNavigate();
+  // The linked capture is shown once, then the link's state is dropped so a later, newer receipt is not hidden behind it.
+  const [highlight] = useState(() => (location.state as { highlightCapture?: string } | null)?.highlightCapture ?? null);
+  useEffect(() => {
+    if (highlight) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const { captures, busy, pending, setPending, send, chooseFile, act, load } = upload;
   const [grants, setGrants] = useState<GrantSummary[]>([]);
   /** Approved but not yet collected: the agent's grant is minted only when it exchanges its code, so Stop denies the request itself. */
@@ -70,9 +78,10 @@ export function FirstMemoryCard() {
     return () => clearInterval(timer);
   }, [agentApi, connected, load, loadGrants]);
 
+  // A capture link (#110 B3) shows that capture's receipt; otherwise the newest one that was not discarded.
   const latest = useMemo(
-    () => [...(captures ?? [])].filter((c) => c.status !== "discarded").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null,
-    [captures],
+    () => (highlight ? captures?.find((c) => c.id === highlight) : undefined) ?? [...(captures ?? [])].filter((c) => c.status !== "discarded").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null,
+    [captures, highlight],
   );
   const onConnectionChange: NonNullable<React.ComponentProps<typeof AgentConnect>["onChange"]> = (event) => {
     if (event.type === "approved") {

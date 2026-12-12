@@ -1,4 +1,5 @@
-import { Link } from "react-router";
+import { useEffect, useRef } from "react";
+import { Link, useLocation } from "react-router";
 import type { CaptureStatus } from "../../src/capture/types";
 import { api } from "../api";
 import { SecretWarning } from "../capture/SecretWarning";
@@ -34,6 +35,15 @@ export function CapturePanel() {
   const m = useMessages();
   const { captures, busy, pending, setPending, send, chooseFile, act } = useCaptureUpload();
   const agentApi = captureApi === true;
+  const highlight = (useLocation().state as { highlightCapture?: string } | null)?.highlightCapture ?? null;
+  const highlighted = useRef<HTMLLIElement | null>(null);
+  // Scroll to the linked row once; the list refreshes while captures settle and must not keep pulling the person back.
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (!highlight || scrolledTo.current === highlight || !highlighted.current) return;
+    scrolledTo.current = highlight;
+    highlighted.current.scrollIntoView?.({ block: "nearest" });
+  }, [highlight, captures]);
 
   return (
     <section className="capture-panel" aria-label={m.agentCaptures}>
@@ -55,7 +65,7 @@ export function CapturePanel() {
       {captures && captures.length > 0 && (
         <ul className="cards" aria-label={m.recentCaptures}>
           {captures.map((c) => (
-            <li key={c.id} className="row wrap" data-capture-status={c.status}>
+            <li key={c.id} ref={c.id === highlight ? highlighted : undefined} className={`row wrap${c.id === highlight ? " capture-highlight" : ""}`} data-capture-status={c.status} data-highlight={c.id === highlight ? "true" : undefined} aria-current={c.id === highlight ? "true" : undefined}>
               <span className="grow truncate" title={c.title}>{c.title}</span>
               <span className="muted small">
                 {c.receipts[0]?.client.name ?? m.manualUpload} <span title={m.unverifiedTitle}>{m.unverified}</span> · {m.itemsCount(c.itemCount)} · {relativeTime(c.createdAt)}

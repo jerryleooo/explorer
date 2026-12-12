@@ -4,7 +4,7 @@ import { localIdentity } from "../worker/auth/localIdentity";
 import { localToolsOptions } from "../worker/auth/localTools";
 import { devCaptureOptions } from "../worker/dev";
 import { deployedCaptureOptions } from "../worker/captureApi";
-import { resolveLanding } from "../src/capture/landing";
+import { resolveCaptureLink, resolveLanding, type CaptureLinkInput } from "../src/capture/landing";
 import { DEVICE, DeviceFlowService } from "../src/capture/deviceFlow";
 import { pickFocusTarget } from "../src/capture/focusTarget";
 import { D1SqlDatabase } from "../src/storage/d1";
@@ -72,5 +72,44 @@ describe("#95 §16.7 device request lifetime", () => {
     const deployed = deployedCaptureOptions();
     expect(deployed.enabled({ EXPLORER_DEV_CAPTURE_API: "on" } as unknown as Env)).toBe(false);
     expect(deployed.deviceTtlS).toBeUndefined();
+  });
+});
+
+describe("#110 B3 capture links (AC-B11)", () => {
+  const settled = { graphLoaded: true, graphError: null };
+  it("a capture id after intent=capture resolves to a lookup, once the graph (or its failure) settled; without the intent it is ignored", () => {
+    expect(resolveLanding({ intent: "capture", ...settled, captureId: "cap_1", nodeCount: 3 })).toBe("capture-lookup");
+    expect(resolveLanding({ intent: "capture", ...settled, captureId: "cap_1", nodeCount: 0 })).toBe("capture-lookup");
+    expect(resolveLanding({ intent: "capture", graphLoaded: false, graphError: "boom", captureId: "cap_1" })).toBe("capture-lookup");
+    expect(resolveLanding({ intent: "capture", graphLoaded: false, graphError: null, captureId: "cap_1" })).toBe("loading");
+    expect(resolveLanding({ intent: null, ...settled, captureId: "cap_1" })).toBe("home");
+    expect(resolveLanding({ intent: "capture", ...settled, captureId: null, nodeCount: 3 })).toBe("map-capture-agent");
+  });
+
+  const ops = (o: Partial<{ pending: number; conflict: number; accepted: number; rejected: number }>) => ({ pending: 0, conflict: 0, accepted: 0, rejected: 0, ...o });
+  const cap = (status: CaptureLinkInput["status"], proposal: { status: string; opCounts: ReturnType<typeof ops> } | null): CaptureLinkInput => ({ id: "cap_1", status, proposal: proposal && { id: "prop_1", ...proposal } });
+  const diff = { kind: "diff", proposalId: "prop_1" };
+  const recent = { kind: "recent", captureId: "cap_1" };
+  const card = { kind: "home-card", captureId: "cap_1" };
+
+  it.each([
+    ["ready, open, pending ops", cap("ready", { status: "open", opCounts: ops({ pending: 2 }) }), diff, diff],
+    ["ready, open, only conflicts", cap("ready", { status: "open", opCounts: ops({ conflict: 1 }) }), diff, diff],
+    ["ready, open, partly accepted", cap("ready", { status: "open", opCounts: ops({ pending: 1, accepted: 1 }) }), diff, diff],
+    ["received", cap("received", null), recent, card],
+    ["processing", cap("processing", null), recent, card],
+    ["ready, accepted", cap("ready", { status: "accepted", opCounts: ops({ accepted: 2 }) }), { kind: "map" }, { kind: "map" }],
+    ["ready, superseded after accepting", cap("ready", { status: "superseded", opCounts: ops({ accepted: 1 }) }), { kind: "map" }, { kind: "map" }],
+    ["ready, open, nothing pending, some accepted", cap("ready", { status: "open", opCounts: ops({ accepted: 1, rejected: 1 }) }), { kind: "map" }, { kind: "map" }],
+    ["ready, discarded, none accepted", cap("ready", { status: "discarded", opCounts: ops({}) }), recent, card],
+    ["ready, no_change proposal", cap("ready", { status: "no_change", opCounts: ops({}) }), recent, card],
+    ["ready, open but every op rejected", cap("ready", { status: "open", opCounts: ops({ rejected: 2 }) }), recent, card],
+    ["ready but proposal is null", cap("ready", null), recent, card],
+    ["capture no_change", cap("no_change", null), recent, card],
+    ["capture failed", cap("failed", null), recent, card],
+    ["capture discarded", cap("discarded", null), recent, card],
+  ])("%s", (_name, capture, withNodes, empty) => {
+    expect(resolveCaptureLink(capture, 4)).toEqual(withNodes);
+    expect(resolveCaptureLink(capture, 0)).toEqual(empty);
   });
 });
