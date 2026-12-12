@@ -120,6 +120,19 @@ export function sourceLineBlocks(ws: string, sourceId: string, fromBlock: number
   };
 }
 
+/**
+ * Like `sourceLineBlocks`, plus the source's last row (the terminal row of an indexed source) so that "no rows at all"
+ * means exactly "unindexed": a cited line far beyond the end of an indexed source still returns the terminal row.
+ */
+export function sourceLineBlocksWithTail(ws: string, sourceId: string, fromBlock: number, toBlock: number): Planned {
+  return {
+    label: "source_lines",
+    sql: `SELECT block, byte_offset FROM graph_source_lines WHERE workspace_id = ? AND source_id = ? AND (block BETWEEN ? AND ? OR block = (SELECT MAX(block) FROM graph_source_lines WHERE workspace_id = ? AND source_id = ?)) ORDER BY block`,
+    params: [ws, sourceId, fromBlock, toBlock, ws, sourceId],
+    reserve: toBlock - fromBlock + 2,
+  };
+}
+
 export function sourceSpan(ws: string, sourceId: string, fromByte: number, length: number): Planned {
   return {
     label: "source_span",
