@@ -196,9 +196,9 @@ Every network option except human-mediated upload needs **one edge change that o
 1. **Start.** `POST /capture-api/v1/device`, body `{ client: { name, kind, version? } }`, no credentials. The server creates a `capture_device_requests` row and returns `{ deviceCode, userCode, verificationUri, expiresIn: 600, interval: 5 }`.
    - `deviceCode`: 256 random bits, prefix `edc_`; only its SHA-256 is stored.
    - `userCode`: 8 characters from an unambiguous 31-symbol alphabet (`ABCD-2345`), unique among live requests.
-   - `verificationUri`: the app origin with the Capture intent open (`/?intent=capture`), **no code in the URL**.
+   - `verificationUri`: the app origin with the Capture intent open (`/?intent=capture`), **no code in the URL**. Where it lands is defined in §16.3 (#95): always on a page with the code box focused.
    - Public endpoint, so bounded: ≤ 20 live requests, ≤ 10 creations/minute (D1 counters, `429 RATE_LIMITED` + `Retry-After`), `client.name` ≤ 60 printable chars. The client text is **unverified** and displayed as such.
-2. **The agent tells the user:** "Open `<verificationUri>` → Capture → From an agent, and enter `ABCD-2345`." The guide requires showing the code and **waiting**.
+2. **The agent tells the user:** "Open `<verificationUri>` and enter `ABCD-2345`." (§16.3 E4: the guide names no UI path) The guide requires showing the code and **waiting**.
 3. **Approve (human, Access session).** In the Capture intent the user types the code. The panel shows the client (unverified), request time, Cloudflare country when available, and the scope: "upload exploration memories to *this* workspace, nothing else", with TTL/uploads defaults (D4) the user can lower. **Approve** calls `POST /api/capture/device/:id/approve`, which **mints nothing**: it stores the approved parameters on the request (`principal_id` from the verified Access identity, `workspace_id` from the trusted request context, approved TTL, uploads) and sets `approved`. **Deny** ends the request.
    - CSRF and phishing: approval needs the normal Access middleware, `Origin` equal to the app origin, `Sec-Fetch-Site: same-origin`, JSON content type, a custom header **and** the typed `userCode`. No link can auto-approve, and a cross-origin page cannot approve an attacker's code.
    - `workspace_id` comes only from the trusted request context at approval (K3). An approved request must be exchanged within its own 10-minute expiry, else `expired_token`.
@@ -322,7 +322,7 @@ After admission, processing runs **once, deterministically, with no model**: `ct
 
 ## 8. Human Surfaces (one entry, shared with #61)
 
-#61 defines focused intents **Explore · Capture · Review** with **one Capture and one Changes entry** ("paste/upload and agent-native #42 are related options, not duplicate inboxes"). #42 therefore adds **no page, route or inbox of its own**. It specifies the *content* of the Capture intent; layout, rail/drawer placement and iconography are #61's. The deep link is `/?intent=capture`, which #61 maps to its entry.
+#61 defines focused intents **Explore · Capture · Review** with **one Capture and one Changes entry** ("paste/upload and agent-native #42 are related options, not duplicate inboxes"). #42 therefore adds **no page, route or inbox of its own**. It specifies the *content* of the Capture intent; layout, rail/drawer placement and iconography are #61's. The deep link is `/?intent=capture`, which #61 maps to its entry. §16.3 (#95) fixes where it lands: the code box, on empty Home or in Capture → From an agent.
 
 ### 8.1 Capture intent: three options in one place
 
@@ -527,3 +527,173 @@ Everything in §13.2 is documentation reading. Whether Codex and Claude Code can
 - **No paid or provider calls.** No AGENTAAB secret is used; the deterministic path needs none; AI refinement stays #9's configured, human-initiated capability and is not exercised in this design or in the preview.
 - **No secrets** in repo, docs, prompts, URLs, QR codes, logs or tests; fixtures are synthetic. No private conversation is collected; client acceptance uses synthetic exploration only.
 - **Do not build** #21's read tools, #16's patch import, a Skill/plugin, a hook, or #7/#8/#6 internals inside #42. Extend #9 additively (one producer, one nullable column).
+
+## 16. First run: bring in memory from your AI tool (#95)
+
+**Status:** design for issue [#95](https://github.com/jerryleooo/explorer/issues/95), an onboarding slice of #42. It is coordinated with #61 (Capture panel S4, landing S6) and #29 (first-run route). This section **adds** to §1–§15 and changes none of their contracts. It reuses the device flow (§5), the capture API (§6), processing (§7), the Changes/Graph Diff review (§8.2), the manual upload (§9), the D1–D5 decisions (§14) and the authorization limits (§15). Checked against `main` @ `09ae42b2` (2026-12-12).
+
+### 16.1 Baseline (measured on `main` @ `09ae42b2`)
+
+Command: `node docs/acceptance/95-first-run-memory/baseline.mjs`. It boots the dev entry on a fresh, empty local D1, starts a **real** device request through `POST /capture-api/v1/device`, opens exactly the returned `verificationUri` in Chromium and records what is on screen. Output: [`observations.json`](./acceptance/95-first-run-memory/baseline/observations.json) and 8 screenshots in [`baseline/`](./acceptance/95-first-run-memory/baseline/) (1440 and 390, light and dark).
+
+| Observation | 1440 × 900 | 390 × 844 |
+| --- | --- | --- |
+| `verificationUri` returned | `<origin>/?intent=capture` | same |
+| Where it lands | `/map?intent=capture`: the map's Capture panel (#61 S1) | same, with the panel full-screen |
+| Code box ("Code from your agent") on that page | **absent** (not in the DOM) | **absent** |
+| "Upload a capture file" on that page | **absent** | **absent** |
+| Empty Home: first action offered | "Paste a note or AI conversation" (links to `/map`) | same |
+| Empty Home: code box | in the DOM, **911 px down**, below the first screen, after the drop zone and the paste controls | **1,371 px down** |
+
+Cause: `src/capture/deviceFlow.ts:111` returns `verificationPath: "/?intent=capture"`. `web/App.tsx` `Landing` redirects that to `/map?intent=capture` (#61 S1). The code box (`web/components/AgentConnect.tsx`) and the capture-file upload (`web/components/CapturePanel.tsx`) render only inside Home's `ImportPanel`. #61 S4, which would mount them in the Capture panel, has not started. The guide also points to the wrong place: `/agents.md` §3 step 2 says "open `verificationUri` → Capture → Connect an agent", and rung 2 says "Explorer → Capture → *Upload a capture file*". Neither exists under Capture today.
+
+### 16.2 Target path (one session, empty workspace)
+
+1. **Empty Home leads with "Bring in memory from your AI tool"** (the *first-memory card*, §16.4). Paste and file import stay visible on the same first screen as the second option.
+2. The person picks their tool (**Claude Code**, **Codex** or **Another agent**). They can name what to bring in, then **copy one instruction** made for that tool (§16.5).
+3. In their tool, the agent prepares only the conversation or memories the person selected. It lists the candidate items, lets the person **remove** any, shows the final payload and **waits for yes** (K2 transfer consent, unchanged from §5.3 step 5).
+4. The agent starts the device flow and shows a code and `verificationUri`. Opening that URL lands on **the same card with the code box focused** (§16.3). The person types the code, sees the request (client unverified, time, scope, TTL/uploads) and **approves**. This is §5.3 step 3, unchanged.
+5. The agent uploads. The card shows a **receipt** that follows the capture's status: *received → organizing → draft ready, N proposed changes*. It never says "saved" (K7).
+6. **Review changes** opens the existing Graph Diff for that input (`/map?view=diff&compare=input:<proposalId>&layer=all&mode=diff`, the same target as `ProposalRedirect`). Nothing has changed in the map yet.
+7. The person **explicitly accepts** some or all changes (#6/#7 review, unchanged).
+8. **The first map is shown immediately** (§16.6, J1). The existing second-source path then takes over: the first-run checklist, "add a related source", and a "Bring in another memory" link back to the card.
+
+**Not in scope** (repeating §1's non-goals for this flow): no whole-harness or home-directory scan, no reading of other sessions, no background sync, no hook or plugin, no automatic upload, no automatic accept, no model call in Explorer, and no new grant, inbox or review surface.
+
+### 16.3 Entry fix: `verificationUri` and `/agents.md`
+
+- **E1 – The URL contract stays.** `verificationUri` remains `<origin>/?intent=capture` with no code in it (§5.3). Agents that already read the guide keep working. No API, OpenAPI or schema change (J2).
+- **E2 – `Landing` resolves it to the working code box.** On `/?intent=capture`, `web/App.tsx` `Landing` waits for the graph to load (it shows "Loading…" until then, with no flash of the map) and then routes as follows:
+  - **Before #61 S4 merges:** always go to `/` with router state `{ focus: "agent-code" }` (`replace`, so Back does not loop). Home scrolls the code box into view and focuses it. With 0 accepted nodes this is the first-memory card's box. Otherwise it is the existing box in the import area.
+  - **After #61 S4 merges:** with 0 accepted nodes (D1 (c)), go to `/` as above. Otherwise go to `/map?intent=capture` with router state `{ captureTab: "agent", focus: "agent-code" }`, and S4's Capture panel opens on *From an agent* with the code box focused.
+  - The state lives in router state, not in the URL, so no `DiffViewState` key is added and #7/#61 viewState ownership is untouched. A reload of `/` simply shows Home.
+  - In-app Capture entries (the top-bar **Capture**, the `C` shortcut) do not go through `Landing`. They keep #61's behaviour: the composer is focused on the Paste/upload tab.
+- **E3 – Exactly one code box per page.** On empty Home the card owns `AgentConnect`, and `CapturePanel` gets `showConnect={false}` so the import area does not render a second one. A page must never show two "Code from your agent" fields (asserted in AC-O1).
+- **E4 – The guide stops naming UI paths.** In `docs/agent-capture-guide.md`, §3 step 2 becomes: *"Tell the person: open `verificationUri` and enter `<userCode>` in the box labelled 'Code from your agent'."* Rung 2 and §3's disabled-API sentence become: *"tell them to open `<ORIGIN>/?intent=capture` and choose 'Upload a capture file'."* The same deep link therefore reaches both the code box and the file upload. `public/agents.md` is regenerated by `pnpm agent-docs:generate`, and the existing drift and no-secret tests cover it. The guide version moves to 1.1 with a new `lastReviewed`.
+- **E5 – Expired or unknown code.** This is the existing 404 path ("That code was not found, or it has expired. Ask the agent for a new one."). The card adds one line, "Codes last 10 minutes", next to the box. No server change.
+
+### 16.4 The first-memory card (empty Home)
+
+Shown on Home while the workspace has **0 accepted nodes**, even while a capture or other input is pending. Today's `EmptyState` hides as soon as a proposal exists; the card does not, because the person still has no map. It is the first element of `main` at every width.
+
+| Part | Content and behaviour |
+| --- | --- |
+| Heading | **Bring in memory from your AI tool**. Lead: "Hand Explorer what you already worked out with Claude Code or Codex. You choose what goes, and you review it before it becomes your map." |
+| Tool picker | Segmented control: Claude Code · Codex · Another agent. It is remembered in `localStorage` (`explorer.firstMemory.harness`, this browser only, nothing sent). There is no detection. |
+| What to bring | Optional text field (≤ 300 chars, the existing `scope`): "What to bring in, e.g. 'the pricing research from today's session'". |
+| Instruction | **Copy instruction** (primary) and **Copy instruction (no web access)**. Both use the existing copy-and-fallback-textarea behaviour of `AgentConnect`. The text comes from `captureInstruction({ origin, scope, variant, harness })` (§16.5). |
+| Code box | The existing `AgentConnect` find → approve/deny UI and active-connection list, unchanged except for `autoFocus` from E2 and the "Codes last 10 minutes" line. |
+| Receipt | After approval, the card follows `GET /api/capture/captures` (the existing 1.5 s polling while a capture settles). It shows agent receipts received since that approval, or any capture while there are 0 accepted nodes. States use the existing `statusLabel` wording. *Waiting for your tool…* comes with the connection's expiry and a **Stop** button (revoke). *Draft ready to review · not in your map yet* shows the proposal's pending op count. *Nothing new to review* and *Could not be organized* show Try again and Discard, as `CapturePanel` does today. |
+| Review | **Review changes**: the primary button once a draft is ready. It opens the existing Graph Diff for that input (§16.2 step 6), one action from the card. It is never automatic. |
+| Fallback (always visible) | A second row on the same first screen: **Paste a note or AI conversation** (today's CTA, to `/map`), **Upload a capture file** (the existing manual capture upload, §9) and "or drop a Markdown or text file below" (the existing `ImportPanel`, still rendered under the card). |
+| Narrow (< 600 px) | One column. The tool picker becomes a full-width segmented control, the buttons are ≥ 44 px tall, and there is no horizontal scroll at 390 px. The code box and **Copy instruction** are both in the first screen at 390 × 844. |
+
+Copy is added to `web/copy.ts`, where today's first-run strings live (English). If the in-progress i18n catalogue (§16.8) merges first, the strings go into its catalogue instead. No string says "saved" or "added" before a decision (K7).
+
+### 16.5 The harness prepares only what the person selected
+
+Explorer cannot see or control the person's tool. Selection and exclusion are therefore carried by the **instruction and the guide**, and enforced in Explorer only by what Explorer already enforces: the size bounds, secret screening, the upload-only grant and review before anything enters the map. The design says this plainly in the card's help text and does not claim more.
+
+- **`captureInstruction` gains `harness?: "claude-code" | "codex" | "other"`** (default `"other"`, so today's output is unchanged for existing callers). Every variant adds these lines:
+  - *"Use only this conversation, or only the saved memories I name. Do not search other sessions, projects, history files or my home directory."*
+  - *"Before you write the memory, list what you plan to include as a numbered list (one line each) and let me remove items. Then show me the final payload and wait for my yes."*
+  - *"Send at most one memory per upload; keep it to what matters (the guide's limits apply)."*
+- **Per-harness lines** (unverified until the live run, J3, and labelled "unverified" in the guide's verified-clients table):
+  - **Claude Code:** *"If I ask for saved memories, use only the entries I name from this project's memory, and list them by title first."* The client hint is `{"name":"Claude Code","kind":"cli"}`.
+  - **Codex:** the same sentence with *"your saved memories for this project"*. The client hint is `{"name":"Codex","kind":"cli"}`.
+  - **Another agent:** no client hint. The agent names itself (§5.3).
+- **Guide §1 gains "1.1 Selection and preview"**, normative for the agent: use the current conversation, or memories the person names; list candidates; accept removals; show the exact final payload; ask yes/no; record what was excluded only as a count in `transfer` (no excluded text); never scan beyond the selection. This tightens §5.3 step 5 without changing the envelope (`transfer` is already a free-form, agent-asserted object, §4.1).
+- Tests: `tests/capturePrompt.test.ts` (new or extended) covers each harness and both variants. The output contains the guide URL, the selection, preview and yes lines, no token, code or workspace id, and `"other"` is byte-identical to today's output. The drift test covers the regenerated guide.
+
+### 16.6 After the review: first map and second source
+
+- **First map (J1).** When an accept in the Diff Workspace leaves the workspace with **> 0 accepted nodes and it had 0 when the review opened**, the workspace switches to the map view (`view: "map"`, comparison keys cleared). The camera fits the new nodes, and a notice says "Your first map: N ideas from <capture title>. Anything still pending is in Review." This happens once, only on that 0 → > 0 transition. Later accepts keep today's behaviour (stay in the Diff Workspace with a notice). It is a view change, so #61 §5 still holds: no knowledge changes, and the remaining selection and drafts are kept.
+- **Second source.** The existing `FirstRunChecklist` and `AddRelatedHint` (shown while nodes > 0 and sources < 2) stay. A capture renders exactly one source (§7.1), so after one accepted capture the checklist shows "first map ✓" and asks for a second source. Its copy gains one link: **Bring in another memory** (→ `/?intent=capture`, E2) next to the existing paste hint. #29's A2–A7 activation steps are unchanged.
+
+### 16.7 What is reused, what changes, migration
+
+- **Reused unchanged:** the device flow, grants and admission (§5), `/capture-api/v1` (§6), processing and the capture turn (§7), the proposal, Graph Diff, Accept and stale/409 handling (#6/#7, §8.2), the manual upload and secret override (§9), and the `CAPTURE_API_ENABLED` gating.
+- **Changes (front end and docs only):** `Landing` resolution (E2), `AgentConnect` focus and the extra line, `CapturePanel` `showConnect` and its upload logic extracted into a hook, the new first-memory card, `EmptyState` composition, `captureInstruction` `harness`, guide §1.1/§3/rung 2 and regenerated docs, the first-map switch in `DiffWorkspace`, and checklist copy.
+- **Test-only server change:** the device-request TTL becomes a `DeviceFlow` constructor option (default 600 s). `worker/dev.ts` reads `EXPLORER_DEVICE_TTL_S` **in the dev entry only**, so AC-O4 can expire a code in seconds. `scripts/check-bundle.mjs` asserts the string is absent from the deployed bundle.
+- **D1 migration: none.** No table, column or index is added. The tool choice is browser-local, and receipts are followed through the existing `GET /api/capture/captures`.
+
+### 16.8 Slices, file ownership and coordination
+
+Each slice is its own PR from `main`. **No two tasks edit the same file at the same time**, and when two slices touch one file the order below decides who merges first and who rebases.
+
+| Slice | Scope | Files (owner while the slice is open) | Depends on | Exit gate |
+| --- | --- | --- | --- | --- |
+| **O1 Entry fix** (start now) | E1–E5; dev-only TTL option; bundle check | `web/App.tsx` (`Landing` only), `web/components/AgentConnect.tsx`, `web/pages/HomePage.tsx` (scroll/focus target), `docs/agent-capture-guide.md` → `public/agents.md`, `src/capture/deviceFlow.ts` (TTL option), `worker/dev.ts`, `scripts/check-bundle.mjs`, tests | — | AC-O1, AC-O4 |
+| **O2 First-memory card** | §16.4, §16.5 | new `web/onboarding/FirstMemoryCard.tsx`, new `web/capture/useCaptureUpload.ts` (extracted), `web/components/CapturePanel.tsx`, `web/components/FirstRun.tsx` (`EmptyState`), `web/pages/HomePage.tsx`, `web/copy.ts`, `src/capture/prompt.ts`, guide §1.1, tests | O1 | AC-O2, AC-O3, AC-O5, AC-O6, AC-O7, AC-O8 |
+| **O3 First map + second source** | §16.6 | `web/diff/DiffWorkspace.tsx` (`onDecided` only), `web/components/FirstRun.tsx` (checklist copy), tests | O2 | AC-O2 (steps 9–10), AC-O9 |
+| **O4 = #61 S4** (Capture panel, already planned) | mounts *From an agent* (`AgentConnect` + upload + Recent) in the Capture panel; honours `captureTab`/`focus` router state; flips E2 to its post-S4 branch | #61's S4 files (`web/shell/ContextPanel.tsx`, `web/conversation/*`, a new `web/shell/CaptureIntent.tsx`) plus the `Landing` branch | O2 merged (rebases on it) | #61 AC-C1–C3, AC-L3 and AC-O1's returning-workspace leg |
+| **O5 Evidence** | full suite in all projects; live-run record (J3); #29 route note | `docs/acceptance/95-first-run-memory/*`, `docs/agent-capture-status.md`, guide verified-clients table | O1–O3 | §16.9 commands green; live run recorded or marked open |
+
+**Owners (proposed; CodingAda confirms).** O1, O2, O3 and O5 go to the #42 implementation task `15c66fe5-c45e-4392-aadb-54282d3e2445`, which wrote `AgentConnect`, `CapturePanel` and the guide. O4 stays #61 S4 in the #61 implementation task `d6279a0a-b699-4650-952e-8e2d81fb82da`. #29 (`2d04943d-fa50-49eb-8a4d-7dcb93e6e36b`) owns its own measurement doc.
+
+**Conflict points and order.**
+
+| File | Slices touching it | Rule |
+| --- | --- | --- |
+| `web/App.tsx` `Landing` | O1, O4, #61 S6 | O1 first. O4 changes only the post-S4 branch. S6 (D1 (c)) rebases and keeps E2's rules; S6 may move the 0-node check into its landing code but not drop the `focus` state. |
+| `web/components/AgentConnect.tsx`, `CapturePanel.tsx` | O1, O2, O4 | O1 → O2 → O4. S4 mounts the components as they are after O2 and does not fork them. |
+| `web/components/FirstRun.tsx`, `web/pages/HomePage.tsx` | O1, O2, O3, #61 S6 | O-slices first. S6 rebases and keeps the card as the empty-workspace landing content. |
+| `web/diff/DiffWorkspace.tsx` | O3, #61 S3 (if its branch touches it) | Whoever opens a PR touching it first merges first, and the other rebases. O3's change is confined to `onDecided` so the rebase stays small. #61 S3 is next in `d6279a0a`'s queue; if its PR already touches this file, O3 waits for it. |
+| `web/copy.ts` | O2, any #61 slice | Additive keys only, so a textual merge suffices. The later PR rebases. |
+| App-wide i18n change (**uncommitted in the main checkout on 2026-12-12, no PR or issue found**; adds `web/messages.ts` and `web/messageCatalogue.ts` and edits 32 files, including `App.tsx`, `AgentConnect.tsx`, `CapturePanel.tsx`, `FirstRun.tsx`, `ImportPanel.tsx`, `HomePage.tsx` and `ReviewBar.tsx`) | O1, O2, O3 | Its owner must be identified before O1 starts. If it opens a PR first, it merges first and O1–O3 rebase onto it, moving their strings into its catalogue. Otherwise O1–O3 go first and it rebases. Nobody edits that working copy. |
+| `docs/agent-capture-guide.md`, `public/agents.md` | O1, O2, O5 | All in `15c66fe5`, sequential. |
+
+**#61 coordination.** #61 AC-C3 ("`/?intent=capture` deep link → Capture opens with composer focused") is **superseded by E2**: the deep link's only documented caller is #42's `verificationUri`, and its job is the code box. The #61 spec gets a one-line note (§7, §11 and the AC-C3 row) in this PR. #61 §7's "Until #42 S2 lands, the tab is absent" no longer applies, because #42 S2 is on `main`, so S4 includes the *From an agent* tab.
+
+**#29 coordination.** #95 adds no instrumentation event (the review-opened hook from #67 is #29's and is not on `main`). O5 writes the first-run route record (`docs/acceptance/95-first-run-memory/route.md`: which client ran, steps and wall time from empty Home to the first reviewed map, and remaining live gaps). #29's task adds a row for this route to its own measurement doc after its open PR #67 merges. #95 does not edit #29 files.
+
+**#7 coordination.** No change to the review bar, Accept/Reject semantics, stale/409 handling or canvas encodings. O3 touches only `onDecided`, which needs an ack from the #7 owner on the PR.
+
+### 16.9 Acceptance
+
+All runs are **local only**: dev entry, fresh local D1, no AGENTAAB key, no model or paid call, synthetic material only. The scripted client is the S4 one (`tests/e2e/capture.client.app.spec.ts` style): it reads `/agents.md`, runs the device flow over HTTP and uploads `tests/fixtures/capture/full.json` with a fresh `clientCaptureId`. It is **not** counted as a live client (§11.3).
+
+**New config** `playwright.onboarding.config.ts`: one fresh D1 and port per project, as `playwright.activation.config.ts` does, so every run starts at an **empty Home**. Projects: `desktop` (1440 × 900), `narrow` (390 × 844), and `expiry` (desktop, with `EXPLORER_DEVICE_TTL_S=5` on that project's dev server only). Spec files: `tests/e2e/onboarding.*.spec.ts`. `playwright.app.config.ts` ignores them.
+
+| AC | Scenario | Pass |
+| --- | --- | --- |
+| **AC-O1** | (O1) Start a device request, then `page.goto(<exact verificationUri from the response>)`. Run once with 0 nodes, and (after O4) once with a seeded node | The URL equals `<origin>/?intent=capture` in the response. It lands on `/` (or on `/map?intent=capture` with *From an agent* open after O4 with ≥ 1 node). The code box is focused, visible and inside the first screen. Exactly one "Code from your agent" field is on the page. `/agents.md` contains the E4 sentences and no UI path "Capture → Connect an agent" |
+| **AC-O2** | (O2+O3) **Happy path from empty Home**: the card is the first element → pick Claude Code → **Copy instruction** (clipboard granted) → the scripted client starts the device flow → open the exact `verificationUri` → type the code → Approve → the client uploads → receipt states → **Review changes** → Graph Diff for that input → **Accept all** → map | Clipboard text contains `<origin>/agents.md`, the selection, preview and yes lines and the Claude Code hint, and no `egt_`/`edc_`/code. The receipt goes received → draft ready with N proposed changes and never shows "saved"/"added". The Review URL is `view=diff&compare=input:<proposalId>`. The oracle (§11.3: revisions, max seq, accepted nodes and edges, `last_seen`) is **unchanged until Accept**. After Accept the view is the map with N nodes from `full.json`, the notice is shown, and the checklist shows "first map ✓". Steps and wall time are written to `test-results/onboarding/route.json` |
+| **AC-O3** | (O2) Paste and file stay visible: empty Home at 1440 and 390 | **Paste a note or AI conversation**, **Upload a capture file** and the drop zone are present. The first two are in the first screen |
+| **AC-O4** | (O1) **Expiry**, in the `expiry` project: wait past 5 s, then type the code | The existing "not found, or it has expired" message is shown with "Codes last 10 minutes". The client's poll gets `expired_token`. Nothing is created (oracle unchanged, no capture, no grant) |
+| **AC-O5** | (O2) **Cancel paths**: (a) **Deny** → the client gets `access_denied`, no grant; (b) Approve, then **Stop** before any upload → the grant is revoked and the client's upload gets `401 GRANT_REVOKED`; (c) a draft is ready → **Discard** | In each case the oracle is unchanged and no accepted rows exist. (c) also leaves the capture `discarded`, and the card returns to its start state |
+| **AC-O6** | (O2) **Manual fallback**: the person declines access, so the scripted client takes rung 2 and writes the envelope it would have uploaded to `explorer-capture.json` → **Upload a capture file** on the card (file chooser) → receipt → Review → Accept | Same receipt and review semantics as AC-O2. The secret-override warning still appears for a seeded secret. The map appears after Accept |
+| **AC-O7** | (O2+O3) **Narrow**: AC-O2's happy path in the `narrow` project | No horizontal scroll at any step (`scrollWidth ≤ innerWidth`). The code box and **Copy instruction** are in the first screen. Review and Accept are reachable (#61 S2's narrow Review). The map shows after Accept |
+| **AC-O8** | (O2) **Stale review and validation**: (a) after the draft is ready, the person creates by hand (manual editor) a node with the same claim as one of the draft's items, which marks the draft stale (#92's setup) → Accept is `409 STALE_CONFLICT` and the UI says "Nothing was applied"; (b) the client uploads an invalid envelope → `422`, with no capture and no debit | (a) and (b) leave the oracle unchanged. These reuse #92's cases, now run from the card |
+| **AC-O9** | (O3) First-map switch happens once: a second capture accepted afterwards stays in the Diff Workspace | The view stays `diff` with the notice, and no auto-switch |
+
+**Unit tests:** `captureInstruction` harness variants (§16.5), `Landing` resolution (0 nodes / ≥ 1 node / graph loading, pre- and post-S4 flag), the 0 → > 0 rule in `onDecided`, and the `DeviceFlow` TTL option.
+
+**Exact commands** (each implementation PR pastes their output):
+
+```
+pnpm typecheck && pnpm test && pnpm build && pnpm check:bundle
+pnpm agent-docs:generate && git diff --exit-code public/agents.md public/agents
+pnpm exec playwright test -c playwright.onboarding.config.ts                     # AC-O1–O9, all projects
+pnpm exec playwright test -c playwright.onboarding.config.ts --project narrow    # AC-O7 alone
+pnpm e2e:app && pnpm e2e:activation                                              # existing capture and #29 suites stay green
+node docs/acceptance/95-first-run-memory/baseline.mjs --out test-results/onboarding/after   # O5: re-measure §16.1 after O3
+```
+
+**Live clients (O5, not counted until run).** Real Claude Code and real Codex, each given only the copied instruction from the card, capture a **synthetic** session (`docs/acceptance/95-first-run-memory/synthetic-session.md`, written in O5: a short made-up research conversation with no real data) against the local dev entry. The record lists client and version, sandbox and network settings, the rung used, whether the agent listed candidates and honoured a removal, steps and wall time to the first reviewed map, and any blocker. A blocked client is recorded as blocked and AC-O6 is shown for it. This closes §11.3 AC1b for these clients only if they pass, and it is the #29 first-run route record. It needs Jerry's go-ahead (J3).
+
+### 16.10 Risks
+
+- **Clients may not run the device flow** under default sandbox or network settings (unknown, §13.3). The card keeps rung 2 (upload a file) one click away, and AC-O6 covers it.
+- **Selection is advisory.** Explorer cannot verify that an agent did not read more than the person selected. The mitigations are the instruction, guide §1.1, the person's preview and exclusion in the tool, secret screening, the upload-only grant and review. The help text says so.
+- **Preview environment.** Opening `verificationUri` on the private preview passes through Cloudflare Access, and a sign-in redirect must return to `/?intent=capture`. This is not tested locally. A preview run is part of J3 (b).
+- **Parallel #61 work.** S3, S4 and S6 touch neighbouring files. The order in §16.8 must be followed, and O4 depends on O2.
+- **The first-map auto-switch** (J1 (a)) changes the view without a click. It is limited to the 0 → > 0 transition and covered by AC-O9.
+
+### 16.11 Decisions for Jerry (open; recommendations, not decisions)
+
+| # | Question | Options | Recommendation |
+| --- | --- | --- | --- |
+| **J1** | What happens right after the first accept | (a) Switch to the map automatically, once, on the 0 → > 0 transition (§16.6). (b) Stay in the Diff Workspace and show a primary **See your map** button. (c) Both: switch, plus a **Back to review** link when ops remain | **(a)**: the issue asks to show the first map immediately, and limiting it to the first map keeps later reviews unchanged |
+| **J2** | `verificationUri` shape | (a) Keep `/?intent=capture` and resolve it in `Landing` (E1–E2). (b) Add a key, e.g. `/?intent=capture&from=agent` (changes the API response and needs a `DiffViewState` key ack from #7). (c) A new route such as `/connect` (#42 §8 says no new route) | **(a)**: no contract change, works for agents that already read guide 1.0, and needs no #7 ack |
+| **J3** | Live Claude Code / Codex run for #95 and #29 | (a) Local dev entry, synthetic session, run by Jerry in his own clients (his subscription; Explorer makes no paid call). (b) As (a), then on the private preview with `CAPTURE_API_ENABLED` and the edge bypass already applied there, still with synthetic material. (c) Scripted client only for now, with the live run kept open | **(a) now, (b) after a separate go-ahead.** Also decide who runs the clients: Jerry by hand, or an agent session he authorizes to start Claude Code and Codex CLIs. No task here may start another model CLI without that |
