@@ -26,6 +26,8 @@ test("C7: make my own version beneath an external claim, leaving the original un
   await page.goto(`/map/${domain}`);
   await page.locator(".react-flow__node").filter({ hasText: "MRG supply will be constrained" }).click();
   const inspector = page.locator(".inspector");
+  // #61 S3: the duplicate/version commands live in one "More" section of the reader.
+  await inspector.getByText("Merge duplicate · My own version · Kept separate").click();
   await inspector.getByRole("button", { name: "Make my own version" }).click();
   await inspector.getByLabel("My version title").fill("MRG supply: my own take, constrained only for HBM3e");
   await page.screenshot({ path: `${out}/c7-make-my-own-version.png` });
@@ -48,6 +50,7 @@ test("C6: merging an external claim into mine asks first, and Mixed is the confi
   await page.goto(`/map/${domain}`);
   await page.locator(".react-flow__node").filter({ hasText: "MRG capex will digest" }).click();
   const inspector = page.locator(".inspector");
+  await inspector.getByText("Merge duplicate · My own version · Kept separate").click();
   await inspector.getByLabel("Merge into").selectOption(mine.id);
   await inspector.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(inspector).toContainText(`Different perspectives: External · ${ANALYST} vs My thinking`);
@@ -94,6 +97,7 @@ test("C6: a conflicting import candidate defaults to Keep separate, then offers 
   await page.goto(`/map/${domain}`);
   await page.locator(".react-flow__node").filter({ hasText: "MRG interposer demand may be overestimated" }).first().click();
   const inspector = page.locator(".inspector");
+  await inspector.getByText("Merge duplicate · My own version · Kept separate").click();
   await expect(inspector).toContainText("Kept separate from");
   await page.screenshot({ path: `${out}/c6-kept-separate-link-as.png` });
   await inspector.getByRole("button", { name: "contradicts" }).first().click();

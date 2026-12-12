@@ -139,6 +139,8 @@ test.describe("AC-P8 (in-app legs) a dirty node editor is never discarded silent
   const dirtyEditor = async (page: Page) => {
     await openMap(page);
     await page.locator(".react-flow__node").first().click();
+    // #61 S3: the node opens as a reader; Edit opens the form.
+    await page.getByTestId("node-pane").getByRole("button", { name: "Edit", exact: true }).click();
     const title = page.locator("[data-testid=node-pane] .title-input").first();
     await expect(title).toBeVisible();
     const original = await title.inputValue();
@@ -175,7 +177,7 @@ test.describe("AC-P8 (in-app legs) a dirty node editor is never discarded silent
       if (name !== "switch to List") {
         await page.getByTestId("intent-explore").click();
         await page.locator(".react-flow__node").first().click();
-        await expect(page.locator("[data-testid=node-pane] .title-input").first()).toHaveValue(original);
+        await expect(page.locator("[data-testid=node-pane] .reader-title")).toHaveText(original);
       }
     });
   }
@@ -185,13 +187,13 @@ test("AC-P9: Map → List → Map carries the selection and the comparison, and 
   const writes = watchKnowledgeWrites(page);
   await openMap(page);
   await page.locator(".react-flow__node").first().click();
-  const picked = await page.locator("[data-testid=node-pane] .title-input").first().inputValue();
+  const picked = (await page.locator("[data-testid=node-pane] .reader-title").textContent()) ?? "";
   const id = await page.locator(".react-flow__node").first().getAttribute("data-id");
   await page.getByRole("link", { name: "List", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/list\\?.*sel=node%3A${id}`));
   await page.getByRole("link", { name: "Map", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/map\\?.*sel=node%3A${id}`));
-  await expect(page.locator("[data-testid=node-pane] .title-input").first()).toHaveValue(picked);
+  await expect(page.locator("[data-testid=node-pane] .reader-title")).toHaveText(picked);
 
   // With a comparison.
   const compare = `input:${ctx.seed.proposals.plain}`;
