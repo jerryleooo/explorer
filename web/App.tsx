@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
-import { resolveLanding } from "../src/capture/landing";
+import { resolveCaptureLink, resolveLanding, type CaptureLinkTarget } from "../src/capture/landing";
+import { ApiError, api } from "./api";
 import { parseViewState } from "../src/domain/viewState";
 import { useLang } from "./conversation/i18n";
 import { useMessages } from "./messages";
@@ -65,11 +67,43 @@ function Landing() {
   const m = useMessages();
   const location = useLocation();
   const { graph, graphError } = useStore();
-  const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError, nodeCount: graph?.nodes.length ?? 0 });
+  const captureId = new URLSearchParams(location.search).get("capture");
+  const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError, nodeCount: graph?.nodes.length ?? 0, captureId });
+  if (resolution === "capture-lookup") return <CaptureLookup captureId={captureId!} nodeCount={graph?.nodes.length ?? 0} loaded={Boolean(graph)} />;
   if (resolution === "loading") return <main className="page"><p className="muted">{m.loading}</p></main>;
   if (resolution === "map-capture-agent") return <Navigate to="/map?intent=capture" state={{ captureTab: "agent", focus: "agent-code" }} replace />;
   if (resolution === "home-focus-code") return <Navigate to="/" state={{ focus: "agent-code" }} replace />;
   return <HomePage />;
+}
+
+/** #110 B3: `/?intent=capture&capture=<id>` opens that capture's Graph Diff when it is ready (spec §8). Fails soft to the plain capture landing. */
+function CaptureLookup({ captureId, nodeCount, loaded }: { captureId: string; nodeCount: number; loaded: boolean }) {
+  const m = useMessages();
+  const { setNotice } = useStore();
+  const [target, setTarget] = useState<CaptureLinkTarget | "not-found" | "failed" | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .capture(captureId)
+      .then(({ capture }) => live && setTarget(resolveCaptureLink(capture, nodeCount)))
+      .catch((e) => live && setTarget(e instanceof ApiError && e.status === 404 ? "not-found" : "failed"));
+    return () => {
+      live = false;
+    };
+    // The lookup is by id; the node count only picks between two landings once the capture is known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureId]);
+  useEffect(() => {
+    if (target === "not-found") setNotice(m.captureLinkNotFound);
+    else if (target === "failed") setNotice(m.captureLinkFailed);
+  }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!target) return <main className="page"><p className="muted">{m.loading}</p></main>;
+  if (target === "not-found" || target === "failed")
+    return loaded && nodeCount > 0 ? <Navigate to="/map?intent=capture" state={{ captureTab: "agent", focus: "agent-code" }} replace /> : <Navigate to="/" state={{ focus: "agent-code" }} replace />;
+  if (target.kind === "diff") return <Navigate to={`/map?view=diff&compare=input:${target.proposalId}&layer=all&mode=diff`} replace />;
+  if (target.kind === "map") return <Navigate to="/map" replace />;
+  if (target.kind === "recent") return <Navigate to="/map?intent=capture" state={{ captureTab: "agent", highlightCapture: target.captureId }} replace />;
+  return <Navigate to="/" state={{ highlightCapture: target.captureId }} replace />;
 }
 
 function ProposalRedirect() {

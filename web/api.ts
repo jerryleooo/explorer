@@ -150,6 +150,7 @@ export const api = {
   captureGrants: () => request<{ grants: GrantSummary[] }>("GET", "/capture/grants"),
   revokeCaptureGrant: (id: string) => request<{ grant: GrantSummary }>("POST", `/capture/grants/${id}/revoke`, {}, { "x-explorer-intent": "capture-device" }),
   captures: () => request<{ captures: CaptureView[] }>("GET", "/capture/captures"),
+  capture: (id: string) => request<{ capture: CaptureView }>("GET", `/capture/captures/${encodeURIComponent(id)}`),
   processCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/process`),
   discardCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/discard`),
   /** The renderer-neutral read model (§8.4); the map and the Compact List both read it. */

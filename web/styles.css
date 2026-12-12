@@ -2649,3 +2649,6 @@ ol.plain {
 .capture-tabpanel[hidden] { display: none; }
 #capture-tabpanel-agent { padding: 8px 10px; display: block; }
 #capture-tabpanel-agent[hidden] { display: none; }
+
+/* #110 B3: the capture a link pointed at. */
+.capture-highlight { outline: 2px solid var(--accent, #4f46e5); outline-offset: 2px; border-radius: 6px; }

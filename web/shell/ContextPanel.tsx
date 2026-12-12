@@ -51,7 +51,7 @@ export function ContextPanel() {
   const location = useLocation();
   const [tab, setTab] = useState<"paste" | "agent">("paste");
   const [agentSeen, setAgentSeen] = useState(false);
-  const request = (location.state as { captureTab?: string; focus?: string } | null) ?? null;
+  const request = (location.state as { captureTab?: string; focus?: string; highlightCapture?: string } | null) ?? null;
   const wantsAgent = content === "capture" && request?.captureTab === "agent";
   const chooseTab = (next: "paste" | "agent") => {
     setTab(next);
@@ -88,7 +88,7 @@ export function ContextPanel() {
     chooseTab("agent");
     const frame = requestAnimationFrame(() => {
       focusCaptureTarget(ref.current ?? document);
-      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: request?.highlightCapture ? { highlightCapture: request.highlightCapture } : null });
     });
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
