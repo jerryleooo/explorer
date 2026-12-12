@@ -726,7 +726,7 @@ node docs/acceptance/95-first-run-memory/baseline.mjs --out test-results/onboard
 
 ## 17. Continuous capture and backfill (#110)
 
-The umbrella heading matches PR #111, which adds §17.2 (slice B). Whichever PR merges second rebases and keeps both subsections.
+[#110](https://github.com/jerryleooo/explorer/issues/110) is the next stage after §1–§16. Owner decisions **#110 J1–J6** are in #110 §6 (not §16.11's J1–J3). Slices: A (guide and instruction), B (local backfill CLI), C (persistent MCP connection), D (optional hooks). Every slice keeps K1–K7: uploads land as pending proposals, and only an explicit accept in Graph Diff changes the map.
 
 ### 17.1 Slice A: guide and instruction fix
 
@@ -738,3 +738,7 @@ Slice A changes text only. There is no API, schema, D1, Worker, credential or UI
 - **J5 applied.** When the host is unreachable (for example a sandbox allowlist), the agent says so in its first reply and routes to the file upload, or the person allowlists the host. No relay domain. Guide §4 and the `url` instruction say this.
 - **Unchanged.** Guide §7 hard rules and rule 2 (a yes to the exact payload) (J3); `harness` omitted keeps the old instruction byte-for-byte.
 - **Files.** `src/capture/prompt.ts`, `docs/agent-capture-guide.md` (version 1.3), regenerated `public/agents.md`, this spec, `tests/capturePrompt.test.ts`, `tests/captureAgentDocs.test.ts`, and the selection line asserted in `tests/e2e/onboarding-memory.app.spec.ts`.
+
+### 17.2 Slice B: local memory backfill CLI
+
+Design: [spec-capture-backfill-cli.md](./spec-capture-backfill-cli.md). It is a zero-dependency `packages/capture-cli` run with `npx` from the local checkout (#110 J4). It lists Claude Code memory by project and file name only, reads only ticked files, screens them with `src/capture/secrets.ts`, previews, and uploads after one `yes` through the §5 device flow. Each upload is one memory as a typed 1.0 envelope with one item, provenance in `items[].references`. At most 20 go per approval (#110 J6). There is **no API, schema or D1 change**: `CAPTURE_GRANT.maxCallsHard` is already 20, and the payload uses only existing 1.0 fields. A front-end landing rule makes the receipt's `reviewUrl` open that capture's Graph Diff.
