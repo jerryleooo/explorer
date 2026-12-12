@@ -19,15 +19,14 @@ const TTL_OPTIONS = [
 export function AgentConnect({
   enabled = true,
   harness,
-  showConnections = true,
+  connections,
   onChange,
   scopePlaceholder,
   intro = true,
 }: {
   enabled?: boolean;
   harness?: Harness;
-  /** The first-memory card lists connections itself (with Stop); everywhere else the list is here. */
-  showConnections?: boolean;
+  connections?: GrantSummary[];
   /** Called after a request was approved (with its id and when the code stops working), denied, or a connection revoked. */
   onChange?: (event: { type: "approved"; requestId: string; expiresAt: string } | { type: "denied" | "revoked" }) => void;
   scopePlaceholder?: string;
@@ -43,13 +42,15 @@ export function AgentConnect({
   const [error, setError] = useState<string | null>(null);
   const [grants, setGrants] = useState<GrantSummary[]>([]);
 
+  const managesConnections = connections === undefined;
   const loadGrants = useCallback(async () => {
+    if (!managesConnections) return;
     try {
       setGrants((await api.captureGrants()).grants);
     } catch {
       setGrants([]);
     }
-  }, []);
+  }, [managesConnections]);
   useEffect(() => void loadGrants(), [loadGrants]);
 
   const run = async (fn: () => Promise<void>) => {
@@ -97,7 +98,7 @@ export function AgentConnect({
     });
 
   // An exhausted grant can no longer upload but still reads its receipts until it expires, so it stays revocable.
-  const active = grants.filter((g) => g.state === "active" || g.state === "exhausted");
+  const active = (connections ?? grants).filter((g) => g.state === "active" || g.state === "exhausted");
   if (!enabled && active.length === 0) return null;
 
   return (
@@ -112,7 +113,7 @@ export function AgentConnect({
           </p>
         </>
       )}
-      <InstructionCopy harness={harness} placeholder={scopePlaceholder} />
+      <InstructionCopy harness={harness} placeholder={scopePlaceholder} primary={harness !== undefined} />
       <h3>Connect an agent</h3>
       <p className="muted small">
         Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it. Codes last 10 minutes.
@@ -174,7 +175,7 @@ export function AgentConnect({
         active.length > 0 && <p className="muted small">Agent capture is switched off on this server. Connections made earlier can still be revoked here.</p>
       )}
       {error && <p role="alert" className="small">{error}</p>}
-      {showConnections && active.length > 0 && (
+      {active.length > 0 && (
         <ul className="plain" aria-label="Active agent connections">
           {active.map((g) => (
             <li key={g.id} className="row wrap">

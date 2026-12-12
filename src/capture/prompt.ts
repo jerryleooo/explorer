@@ -60,6 +60,7 @@ export function captureInstruction({ origin, scope, variant, harness }: Instruct
       .filter(Boolean)
       .join("\n");
   }
+  const uploadLocation = harness ? `${base}/?intent=capture → Upload a capture file` : "Explorer → Capture → Upload a capture file";
   return [
     `Please prepare my exploration so far as an Explorer memory I can upload for review.`,
     focus.trimEnd(),
@@ -67,7 +68,7 @@ export function captureInstruction({ origin, scope, variant, harness }: Instruct
     hint,
     `Write one JSON object: {"format":"explorer-capture","formatVersion":"1.0","clientCaptureId":"<fresh unique id>","title":"…","items":[{"id":"i1","kind":"question|hypothesis|finding|evidence|decision|unresolved","title":"…","origin":"personal|external|ai|mixed|unknown"}],"limitations":["what you could not see"]}.`,
     `Use origin "unknown" when unsure. Mark an item "personal" only with an anchor: an excerpt with speaker "user" and an exact quote from it. Add optional body, relations, frontier and short excerpts as needed. Do not include credentials, transcripts, tool logs or files.`,
-    `Show me the exact JSON and wait for my yes. Then save it as explorer-capture.json; I will upload it in Explorer → Capture → Upload a capture file. Full guide: ${base}/agents.md`,
+    `Show me the exact JSON and wait for my yes. Then save it as explorer-capture.json; I will upload it in ${uploadLocation}. Full guide: ${base}/agents.md`,
   ]
     .filter(Boolean)
     .join("\n");

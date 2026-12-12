@@ -54,24 +54,33 @@ export function FirstMemoryCard() {
   useEffect(() => {
     if (captures && captures.length > 0) setApproved(null);
   }, [captures]);
-  const waiting = (idle || approved !== null) && !(captures && captures.length > 0);
+  const waiting = agentApi && (idle || approved !== null) && !(captures && captures.length > 0);
   const waitUntil = [...active.map((g) => g.expiresAt), ...(approved ? [approved.expiresAt] : [])].sort()[0];
 
   // While a connection is open the tool may upload again, so keep following both lists. Settling captures are followed by the hook itself.
   const connected = approved !== null || active.length > 0;
   useEffect(() => {
-    if (!connected) return;
-    const timer = setInterval(() => void Promise.all([load(), loadGrants()]), 2000);
+    if (!agentApi || !connected) return;
+    const timer = setInterval(() => {
+      setApproved((current) => current && Date.parse(current.expiresAt) > Date.now() ? current : null);
+      void Promise.all([load(), loadGrants()]);
+    }, 2000);
     return () => clearInterval(timer);
-  }, [connected, load, loadGrants]);
+  }, [agentApi, connected, load, loadGrants]);
 
   const latest = useMemo(
     () => [...(captures ?? [])].filter((c) => c.status !== "discarded").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null,
     [captures],
   );
+  const onConnectionChange: NonNullable<React.ComponentProps<typeof AgentConnect>["onChange"]> = (event) => {
+    if (event.type === "approved") {
+      setApproved({ id: event.requestId, expiresAt: event.expiresAt });
+    }
+    void loadGrants();
+  };
   const stop = () =>
     void act(async () => {
-      if (approved) await api.denyDevice(approved.id).catch(() => undefined);
+      if (approved) await api.denyDevice(approved.id);
       // The tool may have collected its token since the last refresh, so ask the server which connections are open right now.
       const open = (await api.captureGrants()).grants.filter((g) => g.state === "active");
       await Promise.all(open.map((g) => api.revokeCaptureGrant(g.id)));
@@ -92,18 +101,19 @@ export function FirstMemoryCard() {
       </div>
 
       {agentApi ? (
-        <AgentConnect harness={harness} intro={false} showConnections={false} scopePlaceholder={FIRST_MEMORY.scopePlaceholder} onChange={(e) => (e.type === "approved" && setApproved({ id: e.requestId, expiresAt: e.expiresAt }), void loadGrants())} />
+        <AgentConnect harness={harness} intro={false} scopePlaceholder={FIRST_MEMORY.scopePlaceholder} connections={grants} onChange={onConnectionChange} />
       ) : (
-        <div className="stack" data-testid="agent-connect">
+        <div className="stack">
           <p className="muted small">{FIRST_MEMORY.off}</p>
           <InstructionCopy harness={harness} variants={["inline"]} placeholder={FIRST_MEMORY.scopePlaceholder} />
+          <AgentConnect enabled={false} connections={grants} onChange={onConnectionChange} />
         </div>
       )}
 
       {waiting && (
         <p className="row wrap" data-testid="first-memory-waiting" role="status">
           <span className="grow">Waiting for your tool… <span className="muted small">connection open until {new Date(waitUntil!).toLocaleTimeString()}</span></span>
-          <button className="btn ghost small" type="button" disabled={busy} onClick={stop}>Stop</button>
+          <button className="btn ghost small" type="button" disabled={busy} onClick={stop} title="End pending approval and stop all active uploads">Stop</button>
         </p>
       )}
 

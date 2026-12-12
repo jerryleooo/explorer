@@ -64,11 +64,8 @@ export async function collectToken(request: APIRequestContext, deviceCode: strin
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 export const upload = (request: APIRequestContext, token: string, data: unknown) => request.post("/capture-api/v1/captures", { data: data as object, headers: bearer(token) });
 
-/**
- * Nothing in the page content may reach past the viewport. The check is on `main`: the app's top bar is wider than a 390 px window on
- * its own (about 428 px, measured on this branch, outside #95's files), so the document itself is not asserted here.
- */
+/** On a phone the page may scroll vertically, but must fit the viewport horizontally. */
 export async function expectNoHorizontalScroll(page: Page) {
-  const wide = await page.evaluate(() => [...document.querySelectorAll("main, main *")].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5).map((e) => `${e.tagName}.${(e as HTMLElement).className}`));
-  expect(wide, "elements wider than the window").toEqual([]);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, "document overflow in pixels").toBeLessThanOrEqual(0);
 }

@@ -8,7 +8,7 @@ import { FIXTURE_NODES, answerRequest, bearer, codeBox, collectToken, envelope, 
 test.describe.configure({ mode: "serial" });
 const card = (page: import("@playwright/test").Page) => page.getByTestId("first-memory-card");
 
-test("AC-O3 desktop: the card is the first element, and paste, upload and drop stay visible in the first screen", async ({ page }) => {
+test("AC-O3 desktop: the card is the first element, and paste, upload and drop stay visible in the first screen", async ({ page }, testInfo) => {
   await page.goto("/");
   await expect(page.locator("main > *").first()).toHaveAttribute("data-testid", "first-memory-card");
   await expect(card(page).getByRole("heading", { name: "Bring in memory from your AI tool" })).toBeVisible();
@@ -19,6 +19,7 @@ test("AC-O3 desktop: the card is the first element, and paste, upload and drop s
   }
   await expect(page.locator(".dropzone").first()).toBeVisible();
   await expect(page.getByLabel("Code from your agent")).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("empty-home-desktop.png") });
 });
 
 test("Copy instruction: the picked tool is remembered, and the text has the selection lines, the hint and no secret", async ({ page, context }) => {

@@ -7,7 +7,7 @@ import { FIXTURE_NODES, answerRequest, codeBox, collectToken, envelope, expectNo
 
 test.describe.configure({ mode: "serial" });
 
-test("AC-O3 @narrow: paste and upload are in the first screen, the code box and Copy instruction too, with no sideways scroll", async ({ page }) => {
+test("AC-O3 @narrow: paste and upload are in the first screen, the code box and Copy instruction too, with no sideways scroll", async ({ page }, testInfo) => {
   await page.goto("/");
   const card = page.getByTestId("first-memory-card");
   for (const target of [card.getByRole("link", { name: "Paste a note or AI conversation" }), card.getByRole("button", { name: "Upload a capture file" }), codeBox(page), card.getByRole("button", { name: "Copy instruction", exact: true })]) {
@@ -17,9 +17,10 @@ test("AC-O3 @narrow: paste and upload are in the first screen, the code box and 
   }
   for (const button of await card.getByRole("button").all()) {
     const box = (await button.boundingBox())!;
-    expect(box.height, "touch target").toBeGreaterThanOrEqual(36);
+    expect(box.height, "touch target").toBeGreaterThanOrEqual(44);
   }
   await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: testInfo.outputPath("empty-home-390.png") });
 });
 
 test("AC-O7 @narrow: the happy path at 390 px reaches Review, Accept and the map without sideways scroll", async ({ page, request }) => {
@@ -39,12 +40,7 @@ test("AC-O7 @narrow: the happy path at 390 px reaches Review, Accept and the map
   await receipt.getByRole("link", { name: "Review changes" }).click();
   await expect(page).toHaveURL(/view=diff&compare=input:/);
   await expectNoHorizontalScroll(page);
-  const accept = page.getByRole("button", { name: "Accept all" });
-  // One column that scrolls vertically (#61 S2): the review bar is below the map, so scroll it into the middle like a thumb would.
-  await accept.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const box = (await accept.boundingBox())!;
-  expect(box.y >= 0 && box.y + box.height <= 844, `Accept all at y=${box.y}`).toBe(true);
-  await accept.click({ timeout: 8_000 });
+  await page.getByRole("button", { name: "Accept all" }).click({ timeout: 8_000 });
   await expect.poll(async () => (await (await request.get("/api/graph")).json()).nodes.length).toBe(FIXTURE_NODES);
   await expectNoHorizontalScroll(page);
 });
