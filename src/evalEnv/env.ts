@@ -381,6 +381,9 @@ export class GraphAgentEnv {
     const operations = this.assignOpIds(candidate);
     const verdict = await validateAtS0({ env: this, operations, sourceRefs: candidate.sourceRefs ?? [], run });
     if (verdict.status === "invalid") return finish({ outcome: "invalid", candidate, operations, verdict });
+    if (verdict.status === "unavailable" && verdict.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED")) {
+      return finish({ outcome: "invalid", candidate, operations, verdict });
+    }
     if (verdict.status !== "valid") return finish({ outcome: "error", candidate, operations, verdict });
 
     for (const [index, step] of (this.loaded.case.interleave ?? []).entries()) {
@@ -491,9 +494,12 @@ export class GraphAgentEnv {
    * state the earlier operations left). Later operations can surface further pairs once earlier ones are confirmed, so this
    * repeats (bounded) until #6 accepts. The confirmations are counted in `reviewerConfirmations`.
    */
+  /** Upper bound on simulated reviewer confirmation rounds (test-overridable). */
+  maxReviewRounds = 32;
+
   private async decideAsReviewer(repo: GraphRepository, proposalId: string, countAsCandidate = true): Promise<Awaited<ReturnType<GraphRepository["decideOperations"]>> | undefined> {
     const confirmations = new Map<string, MergeConflictConfirmation>();
-    for (let round = 0; round < 32; round++) {
+    for (let round = 0; round < this.maxReviewRounds; round++) {
       try {
         const decided = await repo.decideOperations(proposalId, { accept: "all", ...(confirmations.size > 0 ? { confirmMergeConflicts: [...confirmations.values()] } : {}) });
         if (countAsCandidate) this.reviewerConfirmations += confirmations.size;

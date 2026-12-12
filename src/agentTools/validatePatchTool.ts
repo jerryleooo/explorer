@@ -453,7 +453,10 @@ export async function validatePatchAtRevision(
         sanitizeClaimAttribution,
       });
     } catch (err) {
-      if (err instanceof UnprocessableError) return finish("invalid", { seq: session.head, drift: [] }, [diag(err.code ?? "INVALID_PATCH", null, null, err.message)]);
+      if (err instanceof UnprocessableError) {
+        const opId = typeof err.details?.opId === "string" ? err.details.opId : null;
+        return finish("invalid", { seq: session.head, drift: [] }, [diag(err.code ?? "INVALID_PATCH", opId, null, err.message)]);
+      }
       throw err;
     }
     derived = materialized.operations.map((o) => ({ id: o.id, op: o.op, dependsOn: o.dependsOn }));

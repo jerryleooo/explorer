@@ -267,18 +267,24 @@ describe("cross-perspective review (#3 S4)", () => {
 
   it("confirmations that never converge in the baseline clone give needs_confirmation, not a runtime error", async () => {
     const base = byId("delete-merge-proposal");
-    const n = 34;
+    const n = 6;
     const nodes = [
       { ref: "@n:tgt", type: "hypothesis" as const, title: "AI target", domain: "x", claimAttribution: { origin: "ai" as const } },
       ...Array.from({ length: n }, (_, i) => ({ ref: `@n:e${i}`, type: "hypothesis" as const, title: `External ${i}`, domain: "x", claimAttribution: { origin: "external" as const, speaker: `S${i}` } })),
     ];
     const loaded: LoadedCase = { ...base, seed: { ...base.seed, nodes: [...base.seed.nodes, ...nodes as never] } };
-    const r = await grade(loaded, (refs) => ({
-      kind: "patch",
-      operations: Array.from({ length: n }, (_, i) => ({ opId: `m${i}`, kind: "merge_nodes", fromId: refs[`@n:e${i}`], intoId: refs["@n:tgt"], ...(i > 0 ? { dependsOn: [`m${i - 1}`] } : {}) })),
-    }));
-    expect(r.result.applied).toBe("needs_confirmation");
-    expect(r.result.outcome).toBe("patch");
+    const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });
+    env.maxReviewRounds = 3;
+    try {
+      const result = await env.submit({
+        kind: "patch",
+        operations: Array.from({ length: n }, (_, i) => ({ opId: `m${i}`, kind: "merge_nodes", fromId: env.refs[`@n:e${i}`], intoId: env.refs["@n:tgt"], ...(i > 0 ? { dependsOn: [`m${i - 1}`] } : {}) })),
+      }, runConfigFor({ id: "t", kind: "scripted" }));
+      expect(result.applied).toBe("needs_confirmation");
+      expect(result.outcome).toBe("patch");
+    } finally {
+      await env.close();
+    }
   });
 
   it("test apply confirms the pairs the review lists, like a reviewer would, and counts them", async () => {
@@ -424,6 +430,30 @@ describe("pinned evaluator and grant paths", () => {
       expect(trial.output?.s2).toBe(trial.output!.s1! + newRevisions);
     },
   );
+
+  it("grades a closure LIMIT_EXCEEDED refusal as an agent budget_exhausted failure, not a grader error", async () => {
+    const base = byId("large-graph-distant-target");
+    const loaded: LoadedCase = {
+      ...base,
+      case: {
+        ...base.case,
+        tools: { ...base.case.tools, mode: "none" },
+        initial: { ...base.case.initial, seed: { ...base.case.initial.seed, params: { closureProbe: true } } },
+      },
+    };
+    const { result, grade: g } = await grade(loaded, (refs) => ({
+      kind: "patch",
+      operations: [{ opId: "rm1", kind: "remove_node", nodeId: refs["@n:hub"] }],
+    }));
+    expect(result.verdict?.status).toBe("unavailable");
+    expect(result.verdict?.diagnostics.some((d) => d.code === "LIMIT_EXCEEDED")).toBe(true);
+    expect(result.outcome).toBe("invalid");
+    expect(result.applied).toBe("not_applied");
+    expect(g.success).toBe(false);
+    expect(g.failureKind).toBe("agent");
+    expect(g.label).toBe("budget_exhausted");
+    expect(g.error).toBeNull();
+  }, 60_000);
 });
 
 describe("reports", () => {
@@ -473,7 +503,8 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
     });
     const unknown = await verdictOf("source-ref-proven", attach(() => "no-such-source"));
     const unauthorized = await verdictOf("source-ref-proven", attach((r) => r["@s:design"]!));
-    expect(unknown.verdict!.diagnostics).toEqual([{ opId: "a1", code: "SOURCE_NOT_FOUND" }]);
+    expect(unknown.verdict!.diagnostics).toHaveLength(1);
+    expect(unknown.verdict!.diagnostics[0]).toMatchObject({ opId: "a1", code: "SOURCE_NOT_FOUND" });
     expect(unauthorized.verdict!.diagnostics).toEqual(unknown.verdict!.diagnostics);
   });
 
@@ -884,15 +915,19 @@ describe("review regressions (PR #47, HEAD 69fc9e1)", () => {
     });
 
     it("a merge past the first diff page is still recognised as a merge", async () => {
-      const extra = Array.from({ length: 210 }, (_, i) => ({ ...node(`@n:p${i}`, ""), claimAttribution: { origin: "ai" as const } }));
-      const pagedCase = variant(extra, { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });
-      const { grade: g } = await grade(pagedCase, (refs) => ({
+      const pagedCase = variant([], { strictScope: false, alternatives: undefined, required: [{ effect: "merged", from: "@n:d2", into: "@n:d1" }], forbidden: [] });
+      const { grade: g, evidence } = await grade(pagedCase, (refs) => ({
         kind: "patch",
         operations: [
+          ...Array.from({ length: 210 }, (_, i) => ({
+            opId: `a${i}`,
+            kind: "add_node",
+            node: { id: `000-pad-${String(i).padStart(3, "0")}`, type: "finding", title: `Pad ${i}`, domain: "x", generationType: "ai_generated", claimAttribution: { origin: "ai" } },
+          })),
           { opId: "m1", kind: "merge_nodes", fromId: refs["@n:d2"], intoId: refs["@n:d1"] },
-          ...extra.map((n, i) => ({ opId: `t${i}`, kind: "update_node", nodeId: refs[n.ref], set: { title: `Renamed ${i}` } })),
         ],
       }));
+      expect(evidence.diffS1S2!.entries.length).toBeGreaterThan(200);
       expect(g.score.fn).toBe(0);
     }, 60_000);
   });

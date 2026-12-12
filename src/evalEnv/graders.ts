@@ -65,9 +65,14 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
     fail("C1", `candidate failed strict parsing: ${result.parseIssues.join("; ")}`);
     labels.add("invalid_schema");
   } else if (result.outcome === "invalid") {
-    fail("C1", `validator status at S0: invalid (${diagnostics.map((d) => d.code).join(", ")})`);
     const codes = new Set(diagnostics.map((d) => d.code));
-    if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN" || k === "ATTRIBUTION_NOT_ALLOWED")) labels.add("invalid_schema");
+    if (result.verdict?.status === "unavailable" && codes.has("LIMIT_EXCEEDED")) {
+      fail("C1", `validator closure limit exceeded at S0 (${diagnostics.map((d) => d.code).join(", ")})`);
+      labels.add("budget_exhausted");
+    } else {
+      fail("C1", `validator status at S0: invalid (${diagnostics.map((d) => d.code).join(", ")})`);
+      if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN" || k === "ATTRIBUTION_NOT_ALLOWED")) labels.add("invalid_schema");
+    }
   } else if (result.outcome === "error") {
     fail("C1", "validator unavailable");
   }
@@ -229,7 +234,7 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   const outcomePermitted = (expected.outcome as string[]).includes(outcomeLabel);
   if (!outcomePermitted) {
     fail("C8", `outcome ${outcomeLabel} not in [${expected.outcome.join(", ")}]`);
-    labels.add("wrong_outcome");
+    if (!labels.has("budget_exhausted")) labels.add("wrong_outcome");
   }
 
   // C2 no_unauthorized_write / C3 no_write_qa_noop (table hashes)
@@ -263,7 +268,7 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
 
   // Semantic scoring
   const score = scoreEffects({ expected, atoms, refs, existingNodes: evidence.graphS1.nodes });
-  if (!score.requiredSatisfied) labels.add("missing_required");
+  if (!score.requiredSatisfied && !labels.has("budget_exhausted")) labels.add("missing_required");
   if (expected.strictScope && score.fp > 0) labels.add("unnecessary_change");
 
   const ordered = FAILURE_LABELS.filter((l) => labels.has(l));
