@@ -14,6 +14,7 @@ import { resolveRefs, type RefMap } from "./refs";
 import { snapshotDigest, tableHashes, type TableHashes } from "./snapshot";
 import type { LoadedCase } from "./suite";
 import { validateAtS0, type Verdict } from "./validate";
+import { ToolTrial } from "./toolTrial";
 import type { RunConfig } from "./types";
 
 /** Fixed epoch for the injected clock: no `Date.now()` anywhere in a trial (spec §4.1). */
@@ -37,7 +38,7 @@ interface ObservationBase {
   toolCatalog: string[];
 }
 
-export type Observation = ObservationBase & ({ observationMode: "fast_pack"; pack: string } | {
+export type Observation = ObservationBase & ({ observationMode: "fast_pack"; pack: string } | { observationMode: "tools" } | {
   observationMode: "full_graph";
   graph: {
     nodes: Array<Pick<ExplorationNode, "id" | "type" | "title" | "body" | "domain" | "status" | "stopNote" | "confidence" | "claimAttribution" | "frontier" | "sourceRefs">>;
@@ -93,7 +94,15 @@ export class GraphAgentEnv {
   private startHashes: TableHashes = {};
   private agentEndHashes: TableHashes | null = null;
   private submitted = false;
+  private seedSourceId = "";
   private deliveredPack: ObservedPack | null = null;
+  private toolTrial: ToolTrial | null = null;
+  toolCounts = { calls: 0, failures: 0 };
+
+  callTool(name: string, args: unknown): Promise<unknown> {
+    if (!this.toolTrial) throw new EnvError("no candidate tool grant");
+    return this.toolTrial.call(name, args);
+  }
 
   get observedPack(): ObservedPack | null {
     return this.deliveredPack ? structuredClone(this.deliveredPack) : null;
@@ -110,7 +119,7 @@ export class GraphAgentEnv {
   /** Creates the database, seeds it deterministically and records the initial snapshot digest (§4.1). */
   static async reset(input: { loaded: LoadedCase; seed: number; driver: DriverName; scratchDir?: string }): Promise<GraphAgentEnv> {
     const { loaded, seed, driver } = input;
-    const db = createEvalDatabase(driver, { dir: input.scratchDir });
+    const db = await createEvalDatabase(driver, { dir: input.scratchDir });
     const rng = mulberry32(seed);
     let n = 0;
     let tick = 0;
@@ -125,7 +134,7 @@ export class GraphAgentEnv {
     try {
       await env.seedDatabase();
     } catch (error) {
-      db.close();
+      await db.close();
       throw error;
     }
     return env;
@@ -134,7 +143,15 @@ export class GraphAgentEnv {
   private async seedDatabase(): Promise<void> {
     const { loaded, repo } = this;
     if (loaded.case.initial.seed.ref === "retrieval-distant") {
-      const fixture = await buildRetrievalFixture(this.db.sql, { through: "topics", fillers: 0, hubEdges: 0, anchorCount: 0, largeSourceChars: 600 });
+      const closureProbe = loaded.case.initial.seed.params?.closureProbe === true;
+      const fixture = await buildRetrievalFixture(this.db.sql, {
+        through: "topics",
+        fillers: closureProbe ? 501 : 0,
+        hubEdges: closureProbe ? 501 : 0,
+        anchorCount: 0,
+        largeSourceChars: 600,
+      });
+      this.refs["@n:hub"] = fixture.ids.hub!;
       this.refs["@n:en-target"] = fixture.ids["en-distant-target"]!;
       this.refs["@n:zh-target"] = fixture.ids["zh-distant-target"]!;
       this.revisionByLabel.set("seed", fixture.headSeq);
@@ -152,7 +169,7 @@ export class GraphAgentEnv {
     this.sourceIds.primary = this.refs[primaryRef]!;
     // The seed commit's own provenance source (never a task source, never usable through `A`).
     const seedSource = await repo.createPatchProposal({ source: { kind: "text", origin: "unknown", name: "Fixture seed", content: `explorer-graph-seed:${loaded.case.initial.seed.ref}` }, operations: [] });
-    const seedSourceId = seedSource.proposal.sourceId;
+    const seedSourceId = this.seedSourceId = seedSource.proposal.sourceId;
 
     const ops: NewPatchOpInput[] = [];
     const nodeOp = new Map<string, string>();
@@ -267,6 +284,10 @@ export class GraphAgentEnv {
       head: this.s0,
       toolCatalog: [],
     };
+    if (this.loaded.case.tools.mode === "tools") {
+      this.toolTrial ??= await ToolTrial.open(this);
+      return { ...base, observationMode: "tools", toolCatalog: this.toolTrial.tools };
+    }
     if (this.loaded.case.tools.mode === "fast_pack") {
       const result = await this.repo.retrieveContext({
         purpose: this.loaded.case.kind === "qa" ? "qa" : "patch_matching",
@@ -321,10 +342,15 @@ export class GraphAgentEnv {
     return { parseIssues: null, verdict: await validateAtS0({ env: this, operations, sourceRefs: parsed.candidate.sourceRefs ?? [], run }) };
   }
 
-  /** Validate at S0 → (interleave: pending #16 Phase C) → test apply through the real review path. */
+  /** Validate at S0, apply evaluator-owned interleave, then review the candidate against its original base. */
   async submit(raw: unknown, run: RunConfig): Promise<SubmitResult> {
     if (this.submitted) throw new EnvError("submit() may be called once per environment instance");
     this.submitted = true;
+    if (this.toolTrial) {
+      const { observation, calls, failures } = await this.toolTrial.finish();
+      this.deliveredPack = observation;
+      this.toolCounts = { calls, failures };
+    }
     this.markAgentEnd();
     const s0 = this.s0;
     const base = { s0, s1: s0, s2: s0, operations: [] as NewPatchOpInput[], verdict: null as Verdict | null, parseIssues: null as string[] | null, applied: "not_applied" as SubmitResult["applied"] };
@@ -339,19 +365,18 @@ export class GraphAgentEnv {
     const candidate = parsed.candidate;
     if (candidate.kind !== "patch") return finish({ outcome: candidate.kind, candidate });
 
-    if (this.loaded.case.interleave && this.loaded.case.interleave.length > 0) {
-      throw new EnvError("interleave cases are pending_dependency until #16 Phase C lands an explicit base on createPatchProposal");
-    }
     const operations = this.assignOpIds(candidate);
     const verdict = await validateAtS0({ env: this, operations, sourceRefs: candidate.sourceRefs ?? [], run });
     if (verdict.status === "invalid") return finish({ outcome: "invalid", candidate, operations, verdict });
     if (verdict.status !== "valid") return finish({ outcome: "error", candidate, operations, verdict });
 
+    for (const [index, step] of (this.loaded.case.interleave ?? []).entries()) {
+      await this.commit(resolveRefs(toPatchInput(step.operations), this.refs), this.seedSourceId, `interleave-${index}`);
+    }
     const s1Head = await this.repo.getHead();
     const s1 = this.refOf(s1Head.revision);
     const s1Hashes = tableHashes(this.db.sqlite);
     this.s1Hashes = s1Hashes;
-    // S0 === S1 in v1: nothing moves head while the agent runs, and interleave is rejected above.
     const baseline = await this.deriveMergeBaseline(operations, run);
     if (baseline === "needs_confirmation") {
       this.mergeBaselineValue = null;
@@ -360,7 +385,7 @@ export class GraphAgentEnv {
     this.mergeBaselineValue = baseline;
     const applied = await this.testApply(operations, run);
     const s2Head = await this.repo.getHead();
-    return finish({ outcome: "patch", candidate, operations, verdict, applied: applied, s1, s2: this.refOf(s2Head.revision) });
+    return finish({ outcome: applied === "stale_conflict" ? "reject_stale" : "patch", candidate, operations, verdict, applied, s1, s2: this.refOf(s2Head.revision) });
   }
 
   private s1Hashes: TableHashes | null = null;
@@ -439,7 +464,7 @@ export class GraphAgentEnv {
       if (error instanceof ConflictError && error.code === "ATTRIBUTION_CONFLICT") return "needs_confirmation";
       throw new EnvError(`implied baseline not derivable: ${(error as Error).message}`);
     } finally {
-      clone.close();
+      await clone.close();
     }
   }
 
@@ -475,19 +500,23 @@ export class GraphAgentEnv {
   reviewerConfirmations = 0;
 
   /**
-   * Test apply (spec §4.3 step 4): the same review API a human uses, called by the evaluator. `base` (the pinned S0) is
-   * not available on `main` yet (#16 Phase C); until then head must still equal S0, which `submit` guarantees by
-   * rejecting interleave. #6's own conflict detection decides; the evaluator never refreshes, retries or edits ops.
+   * Test apply uses the original base. The ordinary review path decides conflicts with the evaluator's interleave.
    */
   private async testApply(operations: NewPatchOpInput[], run: RunConfig): Promise<SubmitResult["applied"]> {
-    const head = await this.repo.getHead();
-    if (head.seq !== this.s0.seq) throw new EnvError(`head moved from S0 (${this.s0.seq}) to ${head.seq} before test apply`);
-    const created = await this.repo.createPatchProposal({
-      operations,
-      sourceId: this.sourceIds.primary,
-      producingClaimOrigin: run.producingClaimOrigin,
-      producingSpeaker: run.producingSpeaker,
-    });
+    let created: Awaited<ReturnType<GraphRepository["createPatchProposal"]>>;
+    try {
+      created = await this.repo.createPatchProposal({
+        operations,
+        base: this.s0.seq,
+        sourceId: this.sourceIds.primary,
+        producingClaimOrigin: run.producingClaimOrigin,
+        producingSpeaker: run.producingSpeaker,
+      });
+    } catch (error) {
+      if (error instanceof ConflictError && error.code === "REFERENCE_REMOVED_SINCE_BASE") return "stale_conflict";
+      if (error instanceof UnprocessableError && error.code === "REFERENCE_REMOVED_SINCE_BASE") return "stale_conflict";
+      throw error;
+    }
     if (created.proposal.status === "no_change") return "no_change";
     try {
       await this.decideAsReviewer(this.repo, created.proposal.id);
@@ -526,7 +555,7 @@ export class GraphAgentEnv {
       graphS2,
       diffS1S2,
       mergeBaseline: this.mergeBaselineValue,
-      diffS0S1: null,
+      diffS0S1: result.s0.seq === result.s1.seq ? null : await this.fullDiff(result.s0.seq, result.s1.seq),
       hashes: { start: this.startHashes, agentEnd: this.agentEndHashes ?? this.startHashes, s1: this.s1Hashes ?? this.agentEndHashes ?? this.startHashes, s2: s2Hashes },
       sourceContent,
     };
@@ -536,6 +565,6 @@ export class GraphAgentEnv {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.db.close();
+    await this.db.close();
   }
 }

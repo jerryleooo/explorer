@@ -29,8 +29,8 @@ function parseSeeds(spec: string | undefined): number[] {
 
 const USAGE = `usage: pnpm eval:graph <command>
   lint
-  validator [--driver node|node-file|d1shim]
-  run --agent scripted:<name> --suite dev [--driver node|node-file|d1shim] [--seeds 1..N] [--concurrency N] [--case <id>]
+  validator [--driver node|node-file|d1shim|local-d1]
+  run --agent scripted:<name> --suite dev [--driver node|node-file|d1shim|local-d1] [--seeds 1..N] [--concurrency N] [--case <id>]
   gate --rehearse <report.json | run-id>
   manifest [--write]        regenerate suite.json from the case files
   schema [--write]          regenerate schema/case.v1.json from src/evalEnv/caseSchema.ts
@@ -97,7 +97,7 @@ export async function main(args: string[]): Promise<number> {
     const agent = findAgent(agentId);
     if (!agent) return fail(`unknown agent ${agentId}; available: ${SCRIPTED_AGENTS.map((a) => a.id).join(", ")} (replay:/legacy:/live: arrive with later slices; live is gated and closed)`);
     const driver = (flag(args, "--driver") ?? "node") as DriverName;
-    if (!DRIVERS.includes(driver)) return fail(`unknown driver ${driver} (local-d1 arrives in slice 3)`);
+    if (!DRIVERS.includes(driver)) return fail(`unknown driver ${driver}`);
     const seeds = parseSeeds(flag(args, "--seeds"));
     const only = flag(args, "--case");
     const suite = loadSuite();

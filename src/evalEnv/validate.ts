@@ -1,3 +1,4 @@
+import { validatePatchAtRevision } from "../agentTools/validatePatchTool";
 import { UnprocessableError, type NewPatchOpInput } from "../domain/repository";
 import { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { checkAnchorExact } from "./anchors";
@@ -38,12 +39,33 @@ export async function authorizedSources(env: GraphAgentEnv, sourceRefs: readonly
   return authorized;
 }
 
+export async function validateAtS0(input: Parameters<typeof validateAdmissionAtS0>[0]): Promise<Verdict> {
+  const { env, operations, sourceRefs, run } = input;
+  const result = await validatePatchAtRevision(env.db.sql, {
+    workspaceId: "default",
+    principalId: "explorer-local-evaluator",
+    revision: { seq: env.s0.seq, revisionId: env.s0.revisionId },
+    producingClaimOrigin: run.producingClaimOrigin,
+    producingSpeaker: run.producingSpeaker,
+    taskSourceIds: env.sourceIds.task,
+  }, {
+    operations: operations.map((op) => op.kind === "add_node" && op.node.anchor
+      ? { ...op, node: { ...op.node, sourceId: env.sourceIds.primary } }
+      : op),
+    sourceRefs: [...sourceRefs],
+  }, { toolCallId: null, deadlineMs: 15_000, now: () => new Date(env.s0.createdAt) });
+  const diagnostics = result.diagnostics.map(({ opId, code, message }) => ({ opId: opId ?? operations[0]?.opId ?? "-", code, message }));
+  if (result.status === "valid") return { status: "valid", diagnostics: [] };
+  if (result.status === "invalid") return { status: "invalid", diagnostics };
+  return { status: result.status, diagnostics, reason: diagnostics[0]?.code ?? result.status };
+}
+
 /**
  * Slice 1–2 pure verdict: #6 admission (`createPatchProposal`: materialization + `validatePatch`) on a throw-away copy of
  * the authoritative S0 database, then the evaluator's `A`-membership and exact-anchor checks on the same operations.
  * The candidate's grant is not involved (there is none in slice 1), and nothing here writes to the authoritative database.
  */
-export async function validateAtS0(input: { env: GraphAgentEnv; operations: NewPatchOpInput[]; sourceRefs: readonly SourceRef[]; run: RunConfig }): Promise<Verdict> {
+export async function validateAdmissionAtS0(input: { env: GraphAgentEnv; operations: NewPatchOpInput[]; sourceRefs: readonly SourceRef[]; run: RunConfig }): Promise<Verdict> {
   const { env, operations, run } = input;
   const diagnostics: Diagnostic[] = [];
 
@@ -84,7 +106,7 @@ export async function validateAtS0(input: { env: GraphAgentEnv; operations: NewP
         }
       }
     } finally {
-      clone.close();
+      await clone.close();
     }
   }
 

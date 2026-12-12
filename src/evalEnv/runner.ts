@@ -61,7 +61,7 @@ export interface TrialRecord {
   environment_digest: string;
   initial_snapshot_digest: string | null;
   observation?: {
-    mode: "full_graph" | "fast_pack";
+    mode: "full_graph" | "fast_pack" | "tools";
     pack: GraphAgentEnv["observedPack"];
     retrievalAtK: Array<{ k: number; precision: number; recall: number }>;
   };
@@ -113,9 +113,7 @@ export interface TrialRecord {
 
 export function pendingReason(loaded: LoadedCase): string | null {
   const c = loaded.case;
-  if (c.interleave && c.interleave.length > 0) return "interleave needs an explicit `base` on createPatchProposal (#16 Phase C)";
-  if (c.tools.mode === "tools") return "#21 tool dispatch is pending (slice 3)";
-  if (c.kind === "qa" && c.tools.mode !== "fast_pack") return "Q&A requires delivered retrieval evidence";
+  if (c.kind === "qa" && c.tools.mode === "none") return "Q&A requires delivered retrieval evidence";
   return null;
 }
 
@@ -174,16 +172,10 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     const started = performance.now();
     const observation = await env.observe();
     const run = runConfigFor(agent, observation.observationMode);
-    const pack = env.observedPack;
-    const retrieval = loaded.case.expected.retrieval;
-    const refs = env.refs;
-    const relevant = new Set(retrieval?.relevant.map((ref) => refs[ref]));
-    const retrievalAtK = retrieval && pack ? retrieval.k.map((k) => {
-      const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
-      return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };
-    }) : [];
-    record.observation = { mode: observation.observationMode, pack, retrievalAtK };
-    const ctx = { observation, loaded, refs: env.refs, rawRepo: env.rawRepository() };
+    const ctx = {
+      observation, loaded, refs: env.refs, rawRepo: env.rawRepository(),
+      callTool: observation.observationMode === "tools" ? env.callTool.bind(env) : undefined,
+    };
     let raw = await agent.act(ctx, { attempt: 0, feedback: null });
     // Bounded repair: validate without committing and feed diagnostics back; a candidate counts valid only if the validator says so.
     for (let attempt = 1; attempt <= (agent.maxRepairs ?? 0); attempt++) {
@@ -194,6 +186,17 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     }
     record.metrics.latency_ms = Math.round(performance.now() - started);
     const result = await env.submit(raw, run);
+    record.metrics.tool_call_count = env.toolCounts.calls;
+    record.metrics.retrieval_failure_count = env.toolCounts.failures;
+    const pack = env.observedPack;
+    const retrieval = loaded.case.expected.retrieval;
+    const refs = env.refs;
+    const relevant = new Set(retrieval?.relevant.map((ref) => refs[ref]));
+    const retrievalAtK = retrieval && pack ? retrieval.k.map((k) => {
+      const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
+      return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };
+    }) : [];
+    record.observation = { mode: observation.observationMode, pack, retrievalAtK };
     const evidence = await env.evidence();
     const grade = await gradeTrial({ env, result, evidence });
     record.qaScore = grade.qaScore;

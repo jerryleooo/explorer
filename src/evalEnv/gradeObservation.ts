@@ -9,7 +9,7 @@ export function gradeObservation(env: GraphAgentEnv, result: SubmitResult, evide
   const nodes = new Set([...pack.nodeIds, ...operations.flatMap((op) => op.kind === "add_node" && op.node.id ? [op.node.id] : [])]);
   const edges = new Set([...pack.edgeIds, ...operations.flatMap((op) => op.kind === "add_edge" && op.edge.id ? [op.edge.id] : [])]);
   const taskSources = new Set(env.sourceIds.task);
-  const sources = new Set([...taskSources, ...pack.excerpts.map((excerpt) => excerpt.sourceId)]);
+  const sources = new Set([...taskSources, ...pack.sourceIds]);
   const unseen = new Set<string>();
   const unseenAnchors = new Set<string>();
   const requireObserved = (id: string, ids: ReadonlySet<string>) => { if (!ids.has(id)) unseen.add(id); };
@@ -45,7 +45,7 @@ export function gradeObservation(env: GraphAgentEnv, result: SubmitResult, evide
     for (const ref of candidate.sourceRefs ?? []) {
       requireObserved(ref.sourceId, sources);
       requireObserved(ref.nodeId, nodes);
-      if (ref.anchorId !== null && !pack.excerpts.some((excerpt) => excerpt.nodeId === ref.nodeId && excerpt.sourceId === ref.sourceId && excerpt.anchorId === ref.anchorId)) unseen.add(ref.anchorId);
+      if (ref.anchorId !== null && !pack.anchorIds.includes(ref.anchorId)) unseen.add(ref.anchorId);
     }
   }
 
@@ -59,7 +59,7 @@ export function gradeObservation(env: GraphAgentEnv, result: SubmitResult, evide
       citation.lineStart >= 1 && citation.lineEnd >= citation.lineStart && source !== undefined &&
       pack.excerpts.some((excerpt) => excerpt.nodeId === citation.nodeId && excerpt.sourceId === citation.sourceId &&
         excerpt.anchorId === citation.anchorId && excerpt.lineStart <= citation.lineStart && excerpt.lineEnd >= citation.lineEnd &&
-        sourceLines(source.content).slice(excerpt.lineStart - 1, excerpt.lineEnd).join("\n") === excerpt.quote);
+        (excerpt.quote === undefined || sourceLines(source.content).slice(excerpt.lineStart - 1, excerpt.lineEnd).join("\n") === excerpt.quote));
   });
   const required = qa?.requiredCitations ?? [];
   const accepted = [...required, ...(qa?.acceptableCitations ?? [])];

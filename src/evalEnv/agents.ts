@@ -1,3 +1,4 @@
+import { ToolError } from "../agentTools/errors";
 import type { GraphRepository } from "../domain/repository";
 import type { Candidate } from "./candidate";
 import type { EvalCaseV1 } from "./caseSchema";
@@ -13,6 +14,7 @@ import { MODEL_POLICY, type AgentKind, type RunConfig } from "./types";
 
 export interface ScriptedContext {
   observation: Observation;
+  callTool?: (name: string, args: unknown) => Promise<unknown>;
   loaded: LoadedCase;
   /** Fixture ref → ID. For scripted agents only; real agents never get it. */
   refs: RefMap;
@@ -67,6 +69,15 @@ export const SCRIPTED_AGENTS: ScriptedAgent[] = [
     maxRepairs: 2,
     applies: (c, l) => l.golden !== null && c.expected.outcome.length > 0,
     act: async (ctx, attempt) => {
+      if (ctx.loaded.case.tags.includes("tool-outage")) {
+        try {
+          if (!ctx.callTool) throw new Error("expected a candidate tool");
+          await ctx.callTool("graph_search", { query: ctx.observation.task.instruction });
+          throw new Error("the outage case unexpectedly received a search result");
+        } catch (error) {
+          if (!(error instanceof ToolError) || error.code !== "SEARCH_INDEX_UNAVAILABLE") throw error;
+        }
+      }
       const first = ctx.loaded.golden?.firstAttempt;
       return !attempt || attempt.attempt === 0 ? (first !== undefined ? resolveRefs(first, ctx.refs) : goldenOf(ctx, "oracle")) : goldenOf(ctx, "oracle");
     },

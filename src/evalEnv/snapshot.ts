@@ -40,7 +40,7 @@ export type TableHashes = Record<string, string>;
 
 function tableNames(db: DatabaseSync): string[] {
   const rows = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all() as Array<{ name: string }>;
-  return rows.map((r) => r.name).filter((n) => !LAYOUT_TABLES.has(n));
+  return rows.map((r) => r.name).filter((n) => !LAYOUT_TABLES.has(n) && !n.startsWith("_cf_"));
 }
 
 /** Per-table SHA-256 of rows ordered by primary key (rowid when there is none). */
