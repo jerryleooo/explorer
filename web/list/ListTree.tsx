@@ -1,6 +1,7 @@
 import { useMemo, useRef, type KeyboardEvent } from "react";
 import type { ProjectionEdge, ProjectionEntity, ProjectionGroup, ProjectionResponse } from "../../src/projection/contract";
 import { EDGE_TYPE_LABEL, NODE_TYPE_LABEL } from "../labels";
+import { useMessages } from "../messages";
 import type { Paged } from "./useProjection";
 
 type Row =
@@ -30,6 +31,7 @@ const CHANGE_GLYPH: Record<string, string> = { added: "＋", changed: "±", remo
 /** The tree of domains, entities and their typed links. Pure view over what the read model returned. */
 export function ListTree(props: ListTreeProps) {
   const { groups, lists, neighbors, expandedGroups, expandedNodes, selectedId, focusRow, onFocusRow } = props;
+  const m = useMessages();
   const refs = useRef(new Map<string, HTMLElement>());
 
   const rows = useMemo(() => {
@@ -39,7 +41,7 @@ export function ListTree(props: ListTreeProps) {
       out.push({ kind: "group", id: `g:${group.key}`, level: 1, group, expanded: open });
       if (!open) continue;
       const list = lists.get(group.key);
-      if (!list || (list.loading && list.items.length === 0)) out.push({ kind: "wait", id: `w:${group.key}`, level: 2, text: "Loading…" });
+      if (!list || (list.loading && list.items.length === 0)) out.push({ kind: "wait", id: `w:${group.key}`, level: 2, text: m.loading });
       for (const entity of list?.items ?? []) {
         const id = `n:${group.key}:${entity.id}`;
         const isOpen = expandedNodes.has(entity.id);
@@ -48,12 +50,12 @@ export function ListTree(props: ListTreeProps) {
         const loaded = neighbors.get(entity.id);
         const response = loaded?.items[0];
         if (!response) {
-          out.push({ kind: "wait", id: `w:${id}`, level: 3, text: loaded?.error ?? "Loading links…" });
+          out.push({ kind: "wait", id: `w:${id}`, level: 3, text: loaded?.error ?? m.loadingLinks });
           continue;
         }
         const titles = new Map<string, string>([...response.entities, ...response.stubs].map((e) => [e.id, e.title]));
         const edges = [...response.edges].sort((a, b) => a.id.localeCompare(b.id));
-        if (edges.length === 0) out.push({ kind: "wait", id: `w:${id}`, level: 3, text: "No links" });
+        if (edges.length === 0) out.push({ kind: "wait", id: `w:${id}`, level: 3, text: m.noLinks });
         for (const edge of edges) {
           const direction = edge.sourceId === entity.id ? "out" : "in";
           const otherId = direction === "out" ? edge.targetId : edge.sourceId;
@@ -103,7 +105,7 @@ export function ListTree(props: ListTreeProps) {
   };
 
   return (
-    <div className="clist-tree" role="tree" aria-label="Entities by domain" data-testid="list-tree">
+    <div className="clist-tree" role="tree" aria-label={m.entitiesByDomain} data-testid="list-tree">
       {rows.map((row) => {
         const common = {
           ref: (el: HTMLElement | null) => {
@@ -140,11 +142,11 @@ export function ListTree(props: ListTreeProps) {
               <span aria-hidden className="clist-caret">{row.expanded ? "▾" : "▸"}</span>
               <strong>{group.label}</strong>
               <span className="muted small">
-                {group.entityCount} {group.entityCount === 1 ? "entity" : "entities"}
-                {group.crossEdgeCount ? ` · ${group.crossEdgeCount} cross-links` : ""}
-                {group.frontierCount ? ` · ${group.frontierCount} frontiers` : ""}
+                {m.entityCount(group.entityCount)}
+                {group.crossEdgeCount ? m.crossLinks(group.crossEdgeCount) : ""}
+                {group.frontierCount ? m.frontiersCount(group.frontierCount) : ""}
               </span>
-              {changed > 0 && <span className="clist-badge" title="Changes located in this group">Δ {changed}</span>}
+              {changed > 0 && <span className="clist-badge" title={m.changesInGroup}>Δ {changed}</span>}
             </div>
           );
         }
@@ -169,7 +171,7 @@ export function ListTree(props: ListTreeProps) {
                 type="button"
                 className="clist-caret-btn"
                 tabIndex={-1}
-                aria-label={`${row.expanded ? "Hide" : "Show"} links of ${entity.title}`}
+                aria-label={row.expanded ? m.hideLinksOf(entity.title) : m.showLinksOf(entity.title)}
                 onClick={(e) => {
                   e.stopPropagation();
                   props.onToggleNode(entity.id);
@@ -181,13 +183,13 @@ export function ListTree(props: ListTreeProps) {
                 ● {NODE_TYPE_LABEL[entity.type]}
               </span>
               <span className="clist-title">{entity.title}</span>
-              {entity.state !== "accepted" && <span className={`clist-badge state-${entity.state}`}>{entity.state === "draft" ? "Draft" : "Historical"}</span>}
+              {entity.state !== "accepted" && <span className={`clist-badge state-${entity.state}`}>{entity.state === "draft" ? m.stateDraft : m.stateHistorical}</span>}
               {entity.change && (
-                <span className="clist-badge change" title={`${entity.change.status}${entity.change.draft ? " (pending)" : ""}`}>
+                <span className="clist-badge change" title={`${entity.change.status}${entity.change.draft ? m.pendingParen : ""}`}>
                   {CHANGE_GLYPH[entity.change.status] ?? "Δ"} {entity.change.status}
                 </span>
               )}
-              {entity.frontier && <span className="clist-badge" title="Open frontier">◎</span>}
+              {entity.frontier && <span className="clist-badge" title={m.openFrontier}>◎</span>}
               <span className="muted small">↙{entity.inDegree} ↗{entity.outDegree}</span>
             </div>
           );
@@ -209,13 +211,13 @@ export function ListTree(props: ListTreeProps) {
               <span aria-hidden>{row.direction === "out" ? "→" : "←"}</span>
               <em>{EDGE_TYPE_LABEL[row.edge.type]}</em>
               <span className="clist-title">{row.otherTitle}</span>
-              {row.edge.state !== "accepted" && <span className={`clist-badge state-${row.edge.state}`}>{row.edge.state === "draft" ? "Draft" : "Historical"}</span>}
+              {row.edge.state !== "accepted" && <span className={`clist-badge state-${row.edge.state}`}>{row.edge.state === "draft" ? m.stateDraft : m.stateHistorical}</span>}
             </div>
           );
         }
         return (
           <div key={row.id} {...common} role="treeitem" aria-level={2} tabIndex={tab} className="clist-row clist-more" onFocus={() => onFocusRow(row.id)} onClick={() => props.onMore(row.groupKey)} onKeyDown={(e) => onKeyDown(e, row)}>
-            {row.loading ? "Loading…" : "Load more"}
+            {row.loading ? m.loading : m.loadMore}
           </div>
         );
       })}

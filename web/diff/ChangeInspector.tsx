@@ -1,3 +1,4 @@
+import { useMessages } from "../messages";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { mergedIntoOf, type DiffViewModel, type EntityState, type LayeredChange } from "../../src/domain/diffView";
@@ -14,7 +15,8 @@ import {
   type PerspectiveView,
   type ProposalView,
 } from "../../src/domain/types";
-import { attributionConflict, formatPerspective } from "../../src/domain/attribution";
+import { attributionConflict } from "../../src/domain/attribution";
+import { formatPerspective } from "../labels";
 import type { EditOperationInput } from "../../src/domain/repository";
 import { AUTHORSHIP_LABEL, EDGE_TYPE_LABEL, GENERATION_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, formatClaimAttribution } from "../labels";
 import { changeMeta, changeSubject, nodeTitle, showValue, type ReviewOp } from "./format";
@@ -57,13 +59,14 @@ function quotesOf(change: DiffEntry): Quote[] {
 }
 
 function Quotes({ quotes }: { quotes: Quote[] }) {
+  const m = useMessages();
   return (
     <>
       {quotes.map((q, i) => (
         <div className="anchor" key={i}>
           {q.quote && <blockquote>{q.quote}</blockquote>}
           <Link to={`/sources/${q.sourceId}${q.lineStart != null ? `?lines=${q.lineStart}-${q.lineEnd ?? q.lineStart}` : ""}`}>
-            Open source{q.lineStart != null ? ` · line ${q.lineStart}` : ""} →
+            {m.openSourceLine(q.lineStart)}
           </Link>
         </div>
       ))}
@@ -72,10 +75,11 @@ function Quotes({ quotes }: { quotes: Quote[] }) {
 }
 
 function Fields({ change }: { change: DiffEntry }) {
+  const m = useMessages();
   if (change.fields.length === 0) return null;
   const others = change.interleavedChanges ?? [];
   return (
-    <ul className="plain field-diffs" aria-label="Field changes">
+    <ul className="plain field-diffs" aria-label={m.fieldChanges}>
       {change.fields.map((field) => (
         <li key={field.field}>
           <span className="field-name">{field.field}</span>
@@ -88,7 +92,7 @@ function Fields({ change }: { change: DiffEntry }) {
                 </div>
               ))}
               {others.filter((o) => o.fields.includes(field.field)).map((o) => (
-                <div key={o.revisionChangeId} className="muted small">Also changed by r{o.seq}</div>
+                <div key={o.revisionChangeId} className="muted small">{m.alsoChangedByR(o.seq)}</div>
               ))}
             </>
           ) : (
@@ -109,6 +113,7 @@ function EditOperationForm({ op, proposal, disabled, onSubmit, onCancel }: {
   onSubmit: (input: EditOperationInput) => void;
   onCancel: () => void;
 }) {
+  const m = useMessages();
   const body = op.op;
   const draftNode = body.kind === "add_node" ? proposal.graph.nodes.find((n) => n.id === body.nodeId) : undefined;
   const draftEdge = body.kind === "add_edge" ? proposal.graph.edges.find((e) => e.id === body.edgeId) : undefined;
@@ -146,7 +151,7 @@ function EditOperationForm({ op, proposal, disabled, onSubmit, onCancel }: {
   };
 
   return (
-    <form className="stack edit-op" onSubmit={submit} aria-label="Edit operation">
+    <form className="stack edit-op" onSubmit={submit} aria-label={m.editOperation}>
       {Object.keys(initial).map((key) => (
         <label className="field" key={key}>
           <span>{key}</span>
@@ -162,8 +167,8 @@ function EditOperationForm({ op, proposal, disabled, onSubmit, onCancel }: {
         </label>
       ))}
       <div className="row">
-        <button type="submit" className="btn small primary" disabled={disabled}>Save edit</button>
-        <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="btn small primary" disabled={disabled}>{m.saveEdit}</button>
+        <button type="button" className="btn small ghost" onClick={onCancel}>{m.cancel}</button>
       </div>
     </form>
   );
@@ -179,6 +184,7 @@ export interface ReviewContext {
 
 /** Actions for the still-unresolved operations among `opIds`. */
 function OperationActions({ opIds, context }: { opIds: string[]; context: ReviewContext }) {
+  const m = useMessages();
   const [editing, setEditing] = useState<string | null>(null);
   const open = context.ops.filter((o) => opIds.includes(o.op.id));
   if (open.length === 0) return null;
@@ -188,14 +194,14 @@ function OperationActions({ opIds, context }: { opIds: string[]; context: Review
     <div className="op-actions">
       <div className="row wrap">
         {approvable.length > 0 && (
-          <button type="button" className="btn small primary" disabled={review.busy} onClick={() => review.accept(approvable)}>Accept</button>
+          <button type="button" className="btn small primary" disabled={review.busy} onClick={() => review.accept(approvable)}>{m.accept}</button>
         )}
-        <button type="button" className="btn small" disabled={review.busy} onClick={() => review.reject(open.map((o) => o.op.id))}>Reject</button>
+        <button type="button" className="btn small" disabled={review.busy} onClick={() => review.reject(open.map((o) => o.op.id))}>{m.reject}</button>
         {open
           .filter((o) => EDITABLE.has(o.op.op.kind))
           .map((o) => (
             <button key={o.op.id} type="button" className="btn small ghost" onClick={() => setEditing(o.op.id)}>
-              Edit {open.length > 1 ? o.label : ""}
+              {m.editOp(open.length > 1 ? o.label : "").trim()}
             </button>
           ))}
       </div>
@@ -217,6 +223,7 @@ function OperationActions({ opIds, context }: { opIds: string[]; context: Review
 }
 
 function OperationFacts({ opIds, context }: { opIds: string[]; context: ReviewContext | null }) {
+  const m = useMessages();
   if (opIds.length === 0) return null;
   const operations = context?.proposal.operations ?? [];
   const label = (id: string) => context?.ops.find((o) => o.op.id === id)?.label ?? operations.find((o) => o.id === id)?.op.kind ?? id;
@@ -225,7 +232,7 @@ function OperationFacts({ opIds, context }: { opIds: string[]; context: ReviewCo
   const edited = operations.filter((o) => opIds.includes(o.id) && o.decision?.editedFrom !== undefined);
   return (
     <>
-      <dt>Operation</dt>
+      <dt>{m.operationTerm}</dt>
       <dd>
         {opIds.map((id) => {
           const operation = operations.find((o) => o.id === id);
@@ -238,10 +245,10 @@ function OperationFacts({ opIds, context }: { opIds: string[]; context: ReviewCo
         })}
       </dd>
       {edited.map((o) => (
-        <FactRow key={o.id} term="Edited from" value={showValue(o.decision!.editedFrom)} />
+        <FactRow key={o.id} term={m.editedFrom} value={showValue(o.decision!.editedFrom)} />
       ))}
-      {dependencies.length > 0 && <FactRow term="Depends on" value={dependencies.map(label).join("; ")} />}
-      {dependents.length > 0 && <FactRow term="Required by" value={dependents.map(label).join("; ")} />}
+      {dependencies.length > 0 && <FactRow term={m.dependsOn} value={dependencies.map(label).join("; ")} />}
+      {dependents.length > 0 && <FactRow term={m.requiredBy} value={dependents.map(label).join("; ")} />}
     </>
   );
 }
@@ -261,6 +268,7 @@ function ChangeCard({ item, model, context, current }: {
   context: ReviewContext | null;
   current: boolean;
 }) {
+  const m = useMessages();
   const { change } = item;
   const meta = changeMeta(item);
   const attribution = change.attribution;
@@ -273,24 +281,24 @@ function ChangeCard({ item, model, context, current }: {
     <section className={`change-card${current ? " current" : ""}`} data-testid="change-card" data-change-id={change.changeId} aria-current={current || undefined}>
       <h4>
         <span aria-hidden="true">{meta.glyph}</span> {meta.label}{" "}
-        <span className={item.draft ? "draft-badge" : "tag"}>{item.draft ? "Draft" : "Accepted"}</span>
+        <span className={item.draft ? "draft-badge" : "tag"}>{item.draft ? m.layerDraft : m.layerAcceptedWord}</span>
       </h4>
       <p className="small">{changeSubject(model, item)}</p>
       {survivor && (
         <p className="small">
-          Merged into <strong>{nodeTitle(model, survivor)}</strong>.
-          {pointed.length > 0 && ` Re-pointed or dropped relations: ${pointed.map((c) => changeSubject(model, c)).join("; ")}`}
+          {m.mergedIntoStrong} <strong>{nodeTitle(model, survivor)}</strong>.
+          {pointed.length > 0 && ` ${m.repointed(pointed.map((c) => changeSubject(model, c)).join("; "))}`}
         </p>
       )}
       <Fields change={change} />
       <dl className="facts">
         <OperationFacts opIds={change.opIds} context={context} />
-        {attribution && <FactRow term="Authorship" value={AUTHORSHIP_LABEL[attribution.authorship]} />}
-        {attribution && <FactRow term="Generation" value={GENERATION_LABEL[attribution.generationType]} />}
-        {claim && <FactRow term="Perspective" value={formatClaimAttribution(claim)} />}
-        <FactRow term="Approval" value={item.draft ? "Pending review — not accepted" : "Accepted"} />
-        {!item.draft && seqs.length > 0 && <FactRow term="Revisions" value={seqs.map((s) => `rev ${s}`).join(", ")} />}
-        {also.length > 0 && <FactRow term="Also changed by" value={also.map((s) => `rev ${s}`).join(", ")} />}
+        {attribution && <FactRow term={m.authorship} value={AUTHORSHIP_LABEL[attribution.authorship]} />}
+        {attribution && <FactRow term={m.generation} value={GENERATION_LABEL[attribution.generationType]} />}
+        {claim && <FactRow term={m.perspective} value={formatClaimAttribution(claim)} />}
+        <FactRow term={m.approval} value={item.draft ? m.approvalPendingNotAccepted : m.layerAcceptedWord} />
+        {!item.draft && seqs.length > 0 && <FactRow term={m.revisionsTerm} value={seqs.map((s) => m.revN(s)).join(", ")} />}
+        {also.length > 0 && <FactRow term={m.alsoChangedByTerm} value={also.map((s) => m.revN(s)).join(", ")} />}
       </dl>
       <Quotes quotes={quotesOf(change)} />
       {item.draft && context && item.layer === "pending" && <OperationActions opIds={change.opIds} context={context} />}
@@ -306,6 +314,7 @@ export function ChangeInspector(props: {
   currentChange: string | undefined;
   context: ReviewContext | null;
 }) {
+  const m = useMessages();
   const { model, selection, state, currentChange, context } = props;
   const edge = selection.kind === "edge" ? model.union.edges.find((e) => e.id === selection.id) : undefined;
   const node = selection.kind === "node" ? model.union.nodes.find((n) => n.id === selection.id) : undefined;
@@ -322,13 +331,13 @@ export function ChangeInspector(props: {
       {state.ghost && (
         <p className="ghost-note" role="note">
           {removal?.draft
-            ? "Draft removal — still part of the accepted map until approved."
-            : `Removed in rev ${removedSeq ?? "?"} — historical, read-only.`}
+            ? m.draftRemovalNote
+            : m.removedInRev(removedSeq ?? "?")}
         </p>
       )}
-      {state.historicalOnly && <p className="ghost-note">Not part of the “After” side of this comparison — read-only.</p>}
+      {state.historicalOnly && <p className="ghost-note">{m.notPartOfAfter}</p>}
       {node?.body && <p className="small">{node.body}</p>}
-      {state.changes.length === 0 && <p className="muted small">Unchanged in this comparison.</p>}
+      {state.changes.length === 0 && <p className="muted small">{m.unchangedInComparison}</p>}
       {state.changes.map((item) => (
         <ChangeCard key={item.change.changeId} item={item} model={model} context={context} current={item.change.changeId === currentChange} />
       ))}
@@ -338,6 +347,7 @@ export function ChangeInspector(props: {
 
 /** A blocked or conflicting operation, which has no effective change on the canvas. */
 export function OperationInspector({ reviewOp, context }: { reviewOp: ReviewOp; context: ReviewContext }) {
+  const m = useMessages();
   const { op, label, blocked } = reviewOp;
   const body = op.op;
   const quote = body.kind === "attach_source" && body.anchor ? [{ sourceId: body.sourceId, ...body.anchor }] : [];
@@ -345,18 +355,18 @@ export function OperationInspector({ reviewOp, context }: { reviewOp: ReviewOp; 
     <div className="inspector change-inspector" data-testid="operation-inspector">
       <h3>{label}</h3>
       <p className="blocked-note">
-        <span aria-hidden="true">{op.status === "conflict" ? "!" : "⊘"}</span> {op.status === "conflict" ? "Conflict" : "Blocked"}: {blocked ?? "—"}
+        <span aria-hidden="true">{op.status === "conflict" ? "!" : "⊘"}</span> {op.status === "conflict" ? m.conflictWord : m.blockedWord}: {blocked ?? "—"}
       </p>
       <dl className="facts">
         <OperationFacts opIds={[op.id]} context={context} />
-        {op.conflict && <FactRow term="Changed in" value={op.conflict.changedInSeq != null ? `rev ${op.conflict.changedInSeq}` : "—"} />}
-        {op.conflict && <FactRow term="Expected" value={showValue(op.conflict.before)} />}
-        {op.conflict && <FactRow term="Found" value={showValue(op.conflict.after)} />}
+        {op.conflict && <FactRow term={m.changedInTerm} value={op.conflict.changedInSeq != null ? m.revN(op.conflict.changedInSeq) : "—"} />}
+        {op.conflict && <FactRow term={m.expectedTerm} value={showValue(op.conflict.before)} />}
+        {op.conflict && <FactRow term={m.foundTerm} value={showValue(op.conflict.after)} />}
       </dl>
       <Quotes quotes={quote} />
       <div className="row wrap">
-        <button type="button" className="btn small" disabled={context.review.busy} onClick={() => context.review.reject([op.id])}>Reject</button>
-        <button type="button" className="btn small ghost" disabled={context.review.busy} onClick={context.review.refreshReview}>Refresh & re-review</button>
+        <button type="button" className="btn small" disabled={context.review.busy} onClick={() => context.review.reject([op.id])}>{m.reject}</button>
+        <button type="button" className="btn small ghost" disabled={context.review.busy} onClick={context.review.refreshReview}>{m.refreshReReview}</button>
       </div>
       {EDITABLE.has(body.kind) && <EditOperationForm op={op} proposal={context.proposal} disabled={context.review.busy} onCancel={() => undefined} onSubmit={(input) => context.review.edit(op.id, input)} />}
     </div>
@@ -372,33 +382,31 @@ export function MergeCandidates(props: {
   perspectivesOf?: (candidate: MergeCandidate) => { proposed: PerspectiveView; existing: PerspectiveView } | null;
   onResolve: (candidate: MergeCandidate, decision: "merge" | "keep", confirm?: MergeConflictConfirmation) => void;
 }) {
+  const m = useMessages();
   const [confirming, setConfirming] = useState<string | null>(null);
   if (props.candidates.length === 0) return null;
   return (
     <section className="merges">
-      <h3>Possible merges</h3>
+      <h3>{m.possibleMerges}</h3>
       {props.candidates.map((c) => {
         const key = `${c.proposedNodeId}-${c.existingNodeId}`;
         const views = props.perspectivesOf?.(c) ?? null;
         const differs = views !== null && attributionConflict(views.proposed, views.existing);
         return (
           <div key={key} className="merge" data-testid={differs ? "merge-candidate-conflict" : "merge-candidate"}>
-            <div className="small muted">New</div>
+            <div className="small muted">{m.mergeNew}</div>
             <button type="button" className="link" onClick={() => props.onSelect(c.proposedNodeId)}>{props.nameOf(c.proposedNodeId)}</button>
-            <div className="small muted">≈ Existing · {Math.round(c.likelihood * 100)}% likely same concept</div>
+            <div className="small muted">{m.mergeExisting(Math.round(c.likelihood * 100))}</div>
             <div>{props.nameOf(c.existingNodeId)}</div>
             {c.reason && <div className="small muted">{c.reason}</div>}
             {differs && views && (
               <div className="small" role="note">
-                <strong>Different perspectives:</strong> {formatPerspective(views.proposed)} vs {formatPerspective(views.existing)}
+                <strong>{m.differentPerspectives}</strong> {formatPerspective(views.proposed)} vs {formatPerspective(views.existing)}
               </div>
             )}
             {differs && views && confirming === key ? (
-              <div className="stack" role="alertdialog" aria-label="Attach anyway">
-                <span className="small">
-                  The claim will be attached to the existing node as evidence with a different perspective. The existing node's perspective is
-                  unchanged, and the original stays in history.
-                </span>
+              <div className="stack" role="alertdialog" aria-label={m.attachAnywayDialog}>
+                <span className="small">{m.attachExplain}</span>
                 <div className="row">
                   <button
                     type="button"
@@ -409,20 +417,20 @@ export function MergeCandidates(props: {
                       props.onResolve(c, "merge", { fromId: c.proposedNodeId, intoId: c.existingNodeId, from: views.proposed, into: views.existing });
                     }}
                   >
-                    Confirm: attach as evidence
+                    {m.confirmAttach}
                   </button>
-                  <button type="button" className="btn ghost small" onClick={() => setConfirming(null)}>Cancel</button>
+                  <button type="button" className="btn ghost small" onClick={() => setConfirming(null)}>{m.cancel}</button>
                 </div>
               </div>
             ) : differs ? (
               <div className="row">
-                <button type="button" className="btn small primary" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
-                <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => setConfirming(key)}>Attach anyway…</button>
+                <button type="button" className="btn small primary" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>{m.keepSeparate}</button>
+                <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => setConfirming(key)}>{m.attachAnywayEllipsis}</button>
               </div>
             ) : (
               <div className="row">
-                <button type="button" className="btn small" disabled={props.disabled} onClick={() => props.onResolve(c, "merge")}>Merge</button>
-                <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>Keep separate</button>
+                <button type="button" className="btn small" disabled={props.disabled} onClick={() => props.onResolve(c, "merge")}>{m.merge}</button>
+                <button type="button" className="btn ghost small" disabled={props.disabled} onClick={() => props.onResolve(c, "keep")}>{m.keepSeparate}</button>
               </div>
             )}
           </div>

@@ -1,7 +1,9 @@
-import { changeTypeOf, CHANGE_TYPE_META, type DiffMode, type DiffViewModel, type EntityState } from "../../src/domain/diffView";
+import { changeTypeOf, type DiffMode, type DiffViewModel, type EntityState } from "../../src/domain/diffView";
 import { aggregateText, type Aggregate } from "../../src/domain/diffVisibility";
 import type { Graph } from "../../src/domain/types";
 import type { EdgeDecoration, NodeDecoration } from "../components/GraphCanvas";
+import { changeTypeMeta } from "../labels";
+import { getMessages } from "../messages";
 
 function tones(state: EntityState, mode: DiffMode): string {
   const base = {
@@ -19,15 +21,16 @@ function tones(state: EntityState, mode: DiffMode): string {
 
 function nodeBadge(state: EntityState, title: (id: string) => string): string {
   const { draft } = state;
+  const m = getMessages();
   switch (state.status) {
     case "added":
-      return draft ? "+ Draft" : "+ Added";
+      return draft ? m.badgeAddedDraft : m.badgeAdded;
     case "changed":
-      return draft ? "Δ Draft" : "Δ Changed";
+      return draft ? m.badgeChangedDraft : m.badgeChanged;
     case "removed":
-      return draft ? "− Draft removal" : "− Removed";
+      return draft ? m.badgeRemovedDraft : m.badgeRemoved;
     case "merged-away":
-      return `⇢ ${draft ? "Draft merge" : "Merged"}${state.mergedInto ? ` into ${title(state.mergedInto)}` : ""}`;
+      return m.badgeMerge(draft, state.mergedInto ? title(state.mergedInto) : null);
     default:
       return "";
   }
@@ -52,10 +55,10 @@ export function decorate(input: {
     const extra = state.changes
       .filter((c) => c.change.entityType === "frontier" || c.change.entityType === "anchor")
       .map((c) => {
-        const meta = CHANGE_TYPE_META[changeTypeOf(c.change)];
-        return `${meta.glyph} ${meta.label}${c.draft ? " · Draft" : ""}`;
+        const meta = changeTypeMeta(changeTypeOf(c.change));
+        return `${meta.glyph} ${meta.label}${c.draft ? getMessages().extraDraft : ""}`;
       });
-    const stub = state.stub ? ["Historical stub"] : [];
+    const stub = state.stub ? [getMessages().historicalStub] : [];
     const aggregate = aggregates.get(node.id);
     nodes.set(node.id, {
       badge: nodeBadge(state, title),
@@ -72,8 +75,8 @@ export function decorate(input: {
     const state = model.edgeState.get(edge.id);
     if (!state) continue;
     const between = state.changes.some((c) => c.change.facets.betweenExisting);
-    const glyph = state.status === "added" ? (between ? "+ link" : "+") : state.status === "removed" ? "−" : state.status === "changed" ? "Δ" : "";
-    edges.set(edge.id, { badge: glyph && state.draft ? `${glyph} draft` : glyph, tone: tones(state, mode) });
+    const glyph = state.status === "added" ? (between ? getMessages().edgeLink : "+") : state.status === "removed" ? "−" : state.status === "changed" ? "Δ" : "";
+    edges.set(edge.id, { badge: glyph && state.draft ? `${glyph}${getMessages().edgeDraftSuffix}` : glyph, tone: tones(state, mode) });
   }
   return { nodes, edges };
 }

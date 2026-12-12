@@ -2,14 +2,16 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import type { DiffRegion } from "../../src/domain/diffRegions";
 import type { DiffViewModel, LayeredChange } from "../../src/domain/diffView";
 import type { Visibility } from "../../src/domain/diffVisibility";
+import { getMessages, useMessages } from "../messages";
 import { CaptureBadge } from "./CaptureBadge";
 import { changeMeta, changeSubject, layerWord, type ReviewOp } from "./format";
 
 function hiddenWord(visibility: Visibility | undefined): string | null {
   if (!visibility || visibility.state === "visible") return null;
-  if (visibility.state === "offscreen") return "offscreen";
-  if (visibility.state === "collapsed") return "collapsed";
-  return visibility.by === "mode" ? "not in this mode" : `hidden by ${visibility.by}`;
+  const m = getMessages();
+  if (visibility.state === "offscreen") return m.hidOffscreen;
+  if (visibility.state === "collapsed") return m.hidCollapsed;
+  return visibility.by === "mode" ? m.hidNotInMode : m.hidBy(visibility.by);
 }
 
 export function DiffNavigator(props: {
@@ -36,6 +38,7 @@ export function DiffNavigator(props: {
   awaiting: Array<{ id: string; name: string; capture?: { clientName: string | null } }>;
   onOpenInput: (proposalId: string) => void;
 }) {
+  const m = useMessages();
   const { model, regions, visibility, currentChange, visited, ops, selectedOps } = props;
   const byId = new Map(model.changes.map((c) => [c.change.changeId, c]));
   const approvable = new Set(ops.filter((o) => !o.blocked).map((o) => o.op.id));
@@ -75,12 +78,12 @@ export function DiffNavigator(props: {
   };
 
   return (
-    <aside className="left-sidebar diff-navigator" aria-label="Diff navigator">
+    <aside className="left-sidebar diff-navigator" aria-label={m.diffNavigator}>
       {props.domains.length > 1 && (
         <div className="sidebar-section">
-          <div className="sidebar-title">Domains</div>
-          <div className="row wrap" role="group" aria-label="Filter by domain">
-            <button type="button" className="chip" aria-pressed={!props.domain} onClick={() => props.onDomain(undefined)}>All</button>
+          <div className="sidebar-title">{m.domains}</div>
+          <div className="row wrap" role="group" aria-label={m.filterByDomain}>
+            <button type="button" className="chip" aria-pressed={!props.domain} onClick={() => props.onDomain(undefined)}>{m.filterAll}</button>
             {props.domains.map(([name, count]) => (
               <button key={name} type="button" className="chip" aria-pressed={props.domain === name} onClick={() => props.onDomain(name)}>
                 {name} · {count}
@@ -90,14 +93,14 @@ export function DiffNavigator(props: {
         </div>
       )}
       <div className="sidebar-section">
-        <div className="sidebar-title">Regions · {regions.filter((r) => r.changeIds.length).length}</div>
+        <div className="sidebar-title">{m.regionsHeading(regions.filter((r) => r.changeIds.length).length)}</div>
         <div className="row wrap">
-          <button type="button" className="btn small" onClick={() => props.onStepRegion(-1)} aria-label="Previous region">‹ Region</button>
-          <button type="button" className="btn small" onClick={() => props.onStepRegion(1)} aria-label="Next region">Region ›</button>
-          <button type="button" className="btn small" onClick={() => props.onStepChange(-1)} aria-label="Previous change">‹ Change</button>
-          <button type="button" className="btn small" onClick={() => props.onStepChange(1)} aria-label="Next change">Change ›</button>
+          <button type="button" className="btn small" onClick={() => props.onStepRegion(-1)} aria-label={m.prevRegion}>{m.prevRegionBtn}</button>
+          <button type="button" className="btn small" onClick={() => props.onStepRegion(1)} aria-label={m.nextRegion}>{m.nextRegionBtn}</button>
+          <button type="button" className="btn small" onClick={() => props.onStepChange(-1)} aria-label={m.prevChange}>{m.prevChangeBtn}</button>
+          <button type="button" className="btn small" onClick={() => props.onStepChange(1)} aria-label={m.nextChange}>{m.nextChangeBtn}</button>
         </div>
-        <ul className="plain region-list" aria-label="Change regions">
+        <ul className="plain region-list" aria-label={m.changeRegions}>
           {regions.map((region) => (
             <li key={region.id}>
               <button
@@ -109,8 +112,8 @@ export function DiffNavigator(props: {
               >
                 <strong className="sidebar-card-title">{region.anchorTitle}</strong>
                 <span className="muted small">
-                  {region.domain} · {region.changeIds.length} {region.changeIds.length === 1 ? "change" : "changes"}
-                  {region.crossReferenceIds.length > 0 && ` · ↔ ${region.crossReferenceIds.length} cross-region`}
+                  {m.regionChanges(region.domain, region.changeIds.length)}
+                  {region.crossReferenceIds.length > 0 && m.crossRegion(region.crossReferenceIds.length)}
                 </span>
               </button>
             </li>
@@ -119,10 +122,10 @@ export function DiffNavigator(props: {
       </div>
 
       <div className="sidebar-section">
-        <div className="sidebar-title">Changes · {order.length}</div>
-        <p className="muted small">J/K change · Shift+J/K region · Enter locate · Space select</p>
+        <div className="sidebar-title">{m.changesHeading(order.length)}</div>
+        <p className="muted small">{m.navKeysHint}</p>
         {order.length > 0 && (
-          <div role="listbox" aria-label="Changes" aria-multiselectable="true" className="change-list" ref={list} onKeyDown={onKeyDown}>
+          <div role="listbox" aria-label={m.changesList} aria-multiselectable="true" className="change-list" ref={list} onKeyDown={onKeyDown}>
             {regions
               .filter((region) => region.changeIds.length)
               .map((region) => (
@@ -151,7 +154,7 @@ export function DiffNavigator(props: {
                           <span
                             className="check"
                             aria-hidden="true"
-                            title="Select for review"
+                            title={m.selectForReview}
                             onClick={(e) => {
                               e.stopPropagation();
                               props.onToggleOps(opIds);
@@ -165,7 +168,7 @@ export function DiffNavigator(props: {
                           <span className="change-kind">{meta.label}</span> <span className="change-subject">{changeSubject(model, item)}</span>
                           <span className="change-flags">
                             <span className={item.draft ? "draft-badge" : "tag"}>{layerWord(item)}</span>
-                            {visited.has(changeId) && <span className="tag">✓ visited</span>}
+                            {visited.has(changeId) && <span className="tag">{m.visitedTag}</span>}
                             {hidden && <span className="tag">{hidden}</span>}
                           </span>
                         </span>
@@ -180,8 +183,8 @@ export function DiffNavigator(props: {
 
       {unlisted.length > 0 && (
         <div className="sidebar-section">
-          <div className="sidebar-title">Operations without their own change · {unlisted.length}</div>
-          <ul className="plain" aria-label="Operations without their own change">
+          <div className="sidebar-title">{m.opsWithoutChange(unlisted.length)}</div>
+          <ul className="plain" aria-label={m.opsWithoutChangeAria}>
             {unlisted.map(({ op, label }) => (
               <li key={op.id}>
                 <label className="blocked-row plain-op" data-op-id={op.id}>
@@ -196,7 +199,7 @@ export function DiffNavigator(props: {
 
       {props.awaiting.length > 0 && (
         <div className="sidebar-section">
-          <div className="sidebar-title">Awaiting review · {props.awaiting.length}</div>
+          <div className="sidebar-title">{m.awaitingReview(props.awaiting.length)}</div>
           {props.awaiting.map((input) => (
             <button key={input.id} type="button" className="sidebar-nav" onClick={() => props.onOpenInput(input.id)}>
               <span className="truncate">{input.name}</span>
@@ -208,8 +211,8 @@ export function DiffNavigator(props: {
 
       {blocked.length > 0 && (
         <div className="sidebar-section">
-          <div className="sidebar-title">Blocked review operations · {blocked.length}</div>
-          <ul className="plain" aria-label="Blocked review operations">
+          <div className="sidebar-title">{m.blockedOpsHeading(blocked.length)}</div>
+          <ul className="plain" aria-label={m.blockedOpsAria}>
             {blocked.map(({ op, label, blocked: reason }) => (
               <li key={op.id}>
                 <button
@@ -221,7 +224,7 @@ export function DiffNavigator(props: {
                 >
                   <span className="glyph" aria-hidden="true">{op.status === "conflict" ? "!" : "⊘"}</span>
                   <span className="grow">
-                    <span className="change-kind">{op.status === "conflict" ? "Conflict" : "Blocked"}</span> {label}
+                    <span className="change-kind">{op.status === "conflict" ? m.conflictWord : m.blockedWord}</span> {label}
                     <span className="muted small block">{reason}</span>
                   </span>
                 </button>

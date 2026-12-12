@@ -1,3 +1,4 @@
+import { getMessages } from "../messages";
 import { useCallback, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { AttributionConflictPair, MergeConflictConfirmation } from "../../src/domain/types";
@@ -109,7 +110,7 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
           settle({ error: e.message });
         } else {
           // The request may have reached the server: retry reuses the same key and version.
-          settle({ error: "Network error. Nothing is assumed applied.", retry: () => void run(owner, action, asked) });
+          settle({ error: getMessages().rvNetworkError, retry: () => void run(owner, action, asked) });
         }
       }
     },
@@ -147,7 +148,8 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
             idempotencyKey,
             ...(confirmations && confirmations.length > 0 ? { confirmMergeConflicts: confirmations } : {}),
           });
-          return result.revision ? `Committed as rev ${result.revision.seq}.` : "Decision recorded.";
+          const m = getMessages();
+          return result.revision ? m.rvCommitted(result.revision.seq) : m.rvDecisionRecorded;
         },
         opIds,
         // The same selection keeps what was already confirmed, so a chain reaches the end one confirmation at a time.
@@ -164,26 +166,25 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
       submit(async (id, precondition, idempotencyKey) => {
         await api.decide(id, { ...precondition, reject: opIds, idempotencyKey });
         const dependents = ops.filter((o) => !opIds.includes(o.op.id) && o.op.dependsOn.some((dep) => opIds.includes(dep))).length;
-        return `Rejected ${opIds.length} ${opIds.length === 1 ? "operation" : "operations"}.${dependents ? ` ${dependents} dependent now blocked.` : ""}`;
+        return getMessages().rvRejected(opIds.length, dependents);
       });
     },
     [ops, submit],
   );
 
   const discard = useCallback(() => {
-    if (!confirm("Discard this input? Pending operations are rejected; the accepted map is unchanged.")) return;
+    if (!confirm(getMessages().rvDiscardConfirm)) return;
     submit(async (id, precondition, idempotencyKey) => {
       await api.discardProposal(id, precondition, idempotencyKey);
-      return "Input discarded.";
+      return getMessages().rvDiscarded;
     });
   }, [submit]);
 
   const refreshReview = useCallback(() => {
     submit(async (id, precondition, idempotencyKey) => {
       const result = await api.refreshProposal(id, { ...precondition, idempotencyKey });
-      return result.conflicts.length
-        ? `Refreshed on rev ${result.head}. Re-review the ${result.conflicts.length} conflicting operations.`
-        : `Refreshed on rev ${result.head}. Re-review before accepting.`;
+      const m = getMessages();
+      return result.conflicts.length ? m.rvRefreshedConflicts(result.head, result.conflicts.length) : m.rvRefreshed(result.head);
     });
   }, [submit]);
 
@@ -191,7 +192,7 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
     (opId, input) => {
       submit(async (id, precondition, idempotencyKey) => {
         await api.editOperation(id, opId, { ...input, ...precondition, idempotencyKey });
-        return "Operation edited. Review the new version before accepting.";
+        return getMessages().rvEdited;
       });
     },
     [submit],

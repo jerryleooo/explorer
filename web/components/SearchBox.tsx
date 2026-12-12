@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { PERSPECTIVE_LABEL, perspectiveBucket } from "../../src/domain/attribution";
+import { perspectiveBucket } from "../../src/domain/attribution";
+import { PERSPECTIVE_LABEL } from "../labels";
 import { searchNodes } from "../../src/domain/viewFilter";
 import { focusPath } from "../diff/arrival";
 import { NODE_TYPE_LABEL, isEditingText } from "../labels";
+import { useMessages } from "../messages";
 import { usePerspective } from "../perspective";
 import { useStore } from "../store";
 
 export function SearchBox() {
   const { graph } = useStore();
+  const m = useMessages();
   const navigate = useNavigate();
   const location = useLocation();
   const { filter, setFilter } = usePerspective();
@@ -47,7 +50,7 @@ export function SearchBox() {
       <input
         ref={input}
         value={query}
-        placeholder="Search the graph  ( / )"
+        placeholder={m.searchPlaceholder}
         onChange={(e) => {
           setQuery(e.target.value);
           setActive(0);
@@ -61,7 +64,7 @@ export function SearchBox() {
           }
           if (e.key === "Escape") setQuery("");
         }}
-        aria-label="Search"
+        aria-label={m.search}
       />
       {options > 0 && (
         <ul className="search-results" role="listbox">
@@ -84,7 +87,7 @@ export function SearchBox() {
               role="option"
               aria-selected={active === results.length}
             >
-              <span className="muted small">{outsideFilter} more outside the current perspective filter</span>
+              <span className="muted small">{m.moreOutsideFilter(outsideFilter)}</span>
             </li>
           )}
         </ul>

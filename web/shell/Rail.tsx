@@ -1,15 +1,17 @@
+import { useMessages } from "../messages";
 import { useShell } from "./ShellContext";
 
 /** §3.1 Rail: icon buttons with counts that open the Navigator drawer. Closed by default (D3). */
 export function Rail() {
   const { navOpen, setNavOpen, railCounts } = useShell();
+  const m = useMessages();
   const items: { id: string; icon: string; label: string; count: number | undefined }[] = [
-    { id: "maps", icon: "◈", label: "Maps", count: railCounts?.maps },
-    { id: "frontiers", icon: "↗", label: "Frontiers", count: railCounts?.frontiers },
-    { id: "materials", icon: "▤", label: "Materials", count: railCounts?.materials },
+    { id: "maps", icon: "◈", label: m.maps, count: railCounts?.maps },
+    { id: "frontiers", icon: "↗", label: m.frontiers, count: railCounts?.frontiers },
+    { id: "materials", icon: "▤", label: m.materials, count: railCounts?.materials },
   ];
   return (
-    <nav className="shell-rail" data-shell="rail" aria-label="Navigator">
+    <nav className="shell-rail" data-shell="rail" aria-label={m.navigator}>
       {items.map((item) => (
         <button
           key={item.id}

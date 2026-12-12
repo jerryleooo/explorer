@@ -3,13 +3,17 @@ import type { DeviceRequestView, GrantSummary } from "../../src/capture/deviceTy
 import { ApiError, api } from "../api";
 import { relativeTime } from "../labels";
 import { captureInstruction } from "../../src/capture/prompt";
+import { getMessages, useMessages } from "../messages";
 import { useStore } from "../store";
 
-const TTL_OPTIONS = [
-  { label: "10 minutes", seconds: 600 },
-  { label: "30 minutes", seconds: 1800 },
-  { label: "60 minutes", seconds: 3600 },
-];
+const ttlOptions = () => {
+  const m = getMessages();
+  return [
+    { label: m.ttl10, seconds: 600 },
+    { label: m.ttl30, seconds: 1800 },
+    { label: m.ttl60, seconds: 3600 },
+  ];
+};
 
 /**
  * "From an agent" (#42 §8.1): the person types the code the agent showed, sees what is being asked, and approves a narrow,
@@ -17,6 +21,7 @@ const TTL_OPTIONS = [
  */
 export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const { setNotice } = useStore();
+  const m = useMessages();
   const [code, setCode] = useState("");
   const [request, setRequest] = useState<DeviceRequestView | null>(null);
   const [ttl, setTtl] = useState(1800);
@@ -42,7 +47,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 404 ? "That code was not found, or it has expired. Ask the agent for a new one." : (e as Error).message);
+      setError(e instanceof ApiError && e.status === 404 ? m.codeNotFound : (e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -55,9 +60,9 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       await navigator.clipboard.writeText(text);
       setError(null);
       setShown(null);
-      setNotice("Instruction copied. Paste it into your agent.");
+      setNotice(m.instructionCopied);
     } catch {
-      setError("Could not copy automatically. Select the text in the box below and copy it.");
+      setError(m.copyFailed);
       setShown(text);
     }
   };
@@ -73,7 +78,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     request &&
     run(async () => {
       await api.approveDevice(request.id, { userCode: code, ttlSeconds: ttl, maxUploads: uploads });
-      setNotice("The agent can now upload to your review list. Nothing goes into your map without your review.");
+      setNotice(m.agentCanUpload);
       setRequest(null);
       setCode("");
       await loadGrants();
@@ -99,24 +104,20 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     <div className="agent-connect stack" data-testid="agent-connect">
       {enabled ? (
         <>
-      <h3>Hand an exploration to Explorer</h3>
-      <p className="muted small">
-        Copy an instruction and paste it into the agent where you did the exploring. It tells the agent to show you what it will send and wait for your yes.
-      </p>
-      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder="Optional: what to focus on" aria-label="What to focus on" />
+      <h3>{m.handToExplorer}</h3>
+      <p className="muted small">{m.handToExplorerHint}</p>
+      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder={m.focusPlaceholder} aria-label={m.focusLabel} />
       <div className="row wrap">
         <button className="btn small" type="button" onClick={() => void copyInstruction("url")}>
-          Copy instruction
+          {m.copyInstruction}
         </button>
-        <button className="btn ghost small" type="button" onClick={() => void copyInstruction("inline")} title="For an agent that cannot open web pages: it prepares a file you upload yourself">
-          Copy instruction (no web access)
+        <button className="btn ghost small" type="button" onClick={() => void copyInstruction("inline")} title={m.copyInstructionNoWebTitle}>
+          {m.copyInstructionNoWeb}
         </button>
       </div>
-      {shown && <textarea readOnly rows={6} value={shown} aria-label="Instruction to copy" onFocus={(e) => e.currentTarget.select()} />}
-      <h3>Connect an agent</h3>
-      <p className="muted small">
-        Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it.
-      </p>
+      {shown && <textarea readOnly rows={6} value={shown} aria-label={m.instructionToCopy} onFocus={(e) => e.currentTarget.select()} />}
+      <h3>{m.connectAgent}</h3>
+      <p className="muted small">{m.connectAgentHint}</p>
       {!request ? (
         <form
           className="row wrap"
@@ -125,64 +126,63 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
             if (code.trim()) void find();
           }}
         >
-          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Code from your agent, e.g. ABCD-2345" aria-label="Code from your agent" autoComplete="off" />
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={m.codePlaceholder} aria-label={m.codeLabel} autoComplete="off" />
           <button className="btn small" type="submit" disabled={busy || !code.trim()}>
-            Find request
+            {m.findRequest}
           </button>
         </form>
       ) : (
-        <div className="stack" role="group" aria-label="Approve agent upload access">
+        <div className="stack" role="group" aria-label={m.approveAccess}>
           <p>
-            <strong>{request.client.name}</strong> <span className="muted small">(self-reported, not verified{request.client.version ? ` · v${request.client.version}` : ""})</span>
+            <strong>{request.client.name}</strong> <span className="muted small">{m.selfReported(request.client.version)}</span>
             <br />
             <span className="muted small">
-              asked {relativeTime(request.createdAt)}
-              {request.country ? ` · from ${request.country}` : ""}
+              {m.askedAgo(relativeTime(request.createdAt), request.country)}
             </span>
           </p>
-          <p className="small">It will be able to upload exploration memories to this workspace&apos;s review list, and nothing else.</p>
+          <p className="small">{m.willBeAbleTo}</p>
           <div className="row wrap">
             <label className="small">
-              Valid for{" "}
-              <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))} aria-label="Valid for">
-                {TTL_OPTIONS.filter((o) => o.seconds <= request.defaults.ttlMaxSeconds).map((o) => (
+              {m.validFor}{" "}
+              <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))} aria-label={m.validFor}>
+                {ttlOptions().filter((o) => o.seconds <= request.defaults.ttlMaxSeconds).map((o) => (
                   <option key={o.seconds} value={o.seconds}>{o.label}</option>
                 ))}
               </select>
             </label>
             <label className="small">
-              Up to{" "}
-              <select value={uploads} onChange={(e) => setUploads(Number(e.target.value))} aria-label="Number of uploads">
+              {m.upTo}{" "}
+              <select value={uploads} onChange={(e) => setUploads(Number(e.target.value))} aria-label={m.numberOfUploads}>
                 {[1, 3, 5, 10, 20].filter((n) => n <= request.defaults.maxUploadsMax).map((n) => (
-                  <option key={n} value={n}>{n} uploads</option>
+                  <option key={n} value={n}>{m.uploadsN(n)}</option>
                 ))}
               </select>
             </label>
           </div>
           <div className="row">
             <button className="btn primary small" type="button" disabled={busy} onClick={() => void approve()}>
-              Approve
+              {m.approve}
             </button>
             <button className="btn ghost small" type="button" disabled={busy} onClick={() => void deny()}>
-              Deny
+              {m.deny}
             </button>
           </div>
         </div>
       )}
         </>
       ) : (
-        active.length > 0 && <p className="muted small">Agent capture is switched off on this server. Connections made earlier can still be revoked here.</p>
+        active.length > 0 && <p className="muted small">{m.captureOff}</p>
       )}
       {error && <p role="alert" className="small">{error}</p>}
       {active.length > 0 && (
-        <ul className="plain" aria-label="Active agent connections">
+        <ul className="plain" aria-label={m.activeConnections}>
           {active.map((g) => (
             <li key={g.id} className="row wrap">
               <span className="grow small">
-                Connected {relativeTime(g.createdAt)} · {g.uploadsUsed}/{g.uploadsMax} uploads{g.state === "exhausted" ? " (used up)" : ""} · until {new Date(g.expiresAt).toLocaleTimeString()}
+                {m.connectedLine(relativeTime(g.createdAt), g.uploadsUsed, g.uploadsMax, g.state === "exhausted", new Date(g.expiresAt).toLocaleTimeString())}
               </span>
               <button className="btn ghost small" type="button" disabled={busy} onClick={() => void revoke(g.id)}>
-                Revoke
+                {m.revoke}
               </button>
             </li>
           ))}

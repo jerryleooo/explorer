@@ -5,6 +5,7 @@ import { api } from "../api";
 import { commands } from "../commands";
 import { parseSelection, useViewState } from "../diff/useViewState";
 import { NODE_TYPE_LABEL } from "../labels";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 import { ChangesPane } from "./ChangesPane";
 import { DetailPane } from "./DetailPane";
@@ -22,6 +23,7 @@ const CHANGE_KINDS = ["added", "changed", "removed", "merged"] as const;
  */
 export function ListPage() {
   const { workspaceId, proposals, setNotice, refresh } = useStore();
+  const m = useMessages();
   const [view, update] = useViewState();
   const [version, setVersion] = useState(0);
   const [tab, setTab] = useState<Tab>("detail");
@@ -150,73 +152,73 @@ export function ListPage() {
   const changeCount = base?.totals.changes.count ?? 0;
   const empty = base && base.totals.unfilteredEntities === 0 && !overview.loading;
 
-  if (!workspaceId) return <main className="clist"><p className="muted">Loading…</p></main>;
+  if (!workspaceId) return <main className="clist"><p className="muted">{m.loading}</p></main>;
 
   return (
     <main className="clist" data-testid="compact-list">
       <div className="clist-toolbar row wrap">
-        <strong>Compact List</strong>
+        <strong>{m.compactList}</strong>
         <label className="row small">
-          <span className="muted">Comparison</span>
-          <select aria-label="Comparison" value={compareValue} onChange={(e) => onCompare(e.target.value)}>
-            <option value="">Current accepted map</option>
-            <option value="last_seen">Since last seen</option>
-            {open.map((p) => <option key={p.id} value={`input:${p.id}`}>Input: {p.sourceName}{p.capture ? " (agent capture)" : ""}</option>)}
+          <span className="muted">{m.comparison}</span>
+          <select aria-label={m.comparison} value={compareValue} onChange={(e) => onCompare(e.target.value)}>
+            <option value="">{m.currentAcceptedMap}</option>
+            <option value="last_seen">{m.sinceLastSeen}</option>
+            {open.map((p) => <option key={p.id} value={`input:${p.id}`}>{m.inputOption(p.sourceName, Boolean(p.capture))}</option>)}
             {compareValue.startsWith("rev:") && <option value={compareValue}>{compareValue}</option>}
             {compareValue.startsWith("input:") && !open.some((p) => `input:${p.id}` === compareValue) && <option value={compareValue}>{compareValue}</option>}
           </select>
         </label>
         {comparison && (
-          <div role="group" aria-label="Before, Diff or After" className="row">
-            {(["before", "diff", "after"] as const).map((m) => (
-              <button key={m} type="button" className="chip" aria-pressed={identity?.mode === m} onClick={() => update({ mode: m })}>
-                {m[0]!.toUpperCase() + m.slice(1)}
+          <div role="group" aria-label={m.beforeDiffAfter} className="row">
+            {(["before", "diff", "after"] as const).map((md) => (
+              <button key={md} type="button" className="chip" aria-pressed={identity?.mode === md} onClick={() => update({ mode: md })}>
+                {{ before: m.modeBefore, diff: m.modeDiff, after: m.modeAfter }[md]}
               </button>
             ))}
           </div>
         )}
         {comparison?.kind === "input" && (
-          <div role="group" aria-label="Layer" className="row">
+          <div role="group" aria-label={m.layer} className="row">
             {(["all", "accepted", "pending"] as const).map((l) => (
               <button key={l} type="button" className="chip" aria-pressed={comparison.layer === l} onClick={() => update({ layer: l })}>
-                {l[0]!.toUpperCase() + l.slice(1)}
+                {{ all: m.layerAll, accepted: m.layerAccepted, pending: m.layerPending }[l]}
               </button>
             ))}
           </div>
         )}
-        <select aria-label="Type filter" value={nodeType} onChange={(e) => setNodeType(e.target.value as NodeType | "")}>
-          <option value="">All types</option>
+        <select aria-label={m.typeFilter} value={nodeType} onChange={(e) => setNodeType(e.target.value as NodeType | "")}>
+          <option value="">{m.allTypes}</option>
           {NODE_TYPES.map((t) => <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>)}
         </select>
         {comparison && (
           <button type="button" className="chip" aria-pressed={kinds.length > 0} onClick={() => setKinds(kinds.length ? [] : [...CHANGE_KINDS])}>
-            Changed only
+            {m.changedOnly}
           </button>
         )}
-        <button type="button" className="btn ghost small" onClick={() => void reload()}>Reload</button>
+        <button type="button" className="btn ghost small" onClick={() => void reload()}>{m.reload}</button>
         <span className="muted small" data-testid="identity">
-          {identity ? `rev ${identity.revisionSeq}${identity.revisionSeq !== identity.headSeq ? ` (head ${identity.headSeq})` : ""}` : ""}
+          {identity ? m.revHead(identity.revisionSeq, identity.revisionSeq !== identity.headSeq ? identity.headSeq : null) : ""}
           {comparison ? ` · ${comparison.label}` : ""}
         </span>
       </div>
 
-      {base?.unavailable && <p className="notice" role="status">History for this comparison is not available ({base.unavailable.reason}).</p>}
+      {base?.unavailable && <p className="notice" role="status">{m.historyUnavailable(base.unavailable.reason)}</p>}
       {overview.error && <p className="notice" role="alert">{overview.error}</p>}
 
       <div className="clist-body-grid">
-        <section className="clist-left" aria-label="Entities">
+        <section className="clist-left" aria-label={m.entities}>
           {canCreate && (
             <form className="row wrap clist-create" onSubmit={create} data-testid="create-form">
-              <select aria-label="New node type" value={newType} onChange={(e) => setNewType(e.target.value as NodeType)}>
+              <select aria-label={m.newNodeTypeAria} value={newType} onChange={(e) => setNewType(e.target.value as NodeType)}>
                 {NODE_TYPES.map((t) => <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>)}
               </select>
-              <input aria-label="New node title" placeholder="New node title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
-              <input aria-label="New node domain" placeholder="Domain" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
-              <button type="submit" className="btn primary small" disabled={!newTitle.trim()}>Create</button>
+              <input aria-label={m.newNodeTitleAria} placeholder={m.newNodeTitlePlain} value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
+              <input aria-label={m.newNodeDomainAria} placeholder={m.domain} value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
+              <button type="submit" className="btn primary small" disabled={!newTitle.trim()}>{m.create}</button>
             </form>
           )}
           {createError && <p className="danger-text" role="alert" data-testid="create-error">{createError}</p>}
-          {empty && <p className="muted" data-testid="empty-list">Nothing here yet. Create the first node above.</p>}
+          {empty && <p className="muted" data-testid="empty-list">{m.emptyListCreate}</p>}
           <div className="clist-scroll" ref={treeScroll} onScroll={() => workspaceId && savePresentation(workspaceId, { expandedGroups: [...expandedGroups], expandedNodes: [...expandedNodes], scrollTop: treeScroll.current?.scrollTop ?? 0 })}>
             <ListTree
               groups={groups}
@@ -238,15 +240,15 @@ export function ListPage() {
           </div>
         </section>
 
-        <aside className="clist-right" aria-label="Inspector">
-          <div role="tablist" className="row" aria-label="Panels">
-            <button role="tab" type="button" className="chip" aria-selected={tab === "detail"} aria-pressed={tab === "detail"} onClick={() => setTab("detail")}>Detail</button>
+        <aside className="clist-right" aria-label={m.inspector}>
+          <div role="tablist" className="row" aria-label={m.panels}>
+            <button role="tab" type="button" className="chip" aria-selected={tab === "detail"} aria-pressed={tab === "detail"} onClick={() => setTab("detail")}>{m.tabDetail}</button>
             <button role="tab" type="button" className="chip" aria-selected={tab === "changes"} aria-pressed={tab === "changes"} onClick={() => setTab("changes")} disabled={!comparison}>
-              Changes{comparison ? ` (${changeCount})` : ""}
+              {m.tabChanges}{comparison ? ` (${changeCount})` : ""}
             </button>
             {review && (
               <button role="tab" type="button" className="chip" aria-selected={tab === "review"} aria-pressed={tab === "review"} onClick={() => setTab("review")}>
-                Review ({pendingCount})
+                {m.tabReview} ({pendingCount})
               </button>
             )}
           </div>

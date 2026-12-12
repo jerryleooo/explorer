@@ -4,6 +4,7 @@ import { SOURCE_ORIGINS, type Source, type SourceOrigin, type SourcePatchResult 
 import { ApiError, api } from "../api";
 import { SourceDetailRows } from "../components/SourceDetails";
 import { SOURCE_ORIGIN_LABEL, relativeTime } from "../labels";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 
 export function SourcePage() {
@@ -12,6 +13,7 @@ export function SourcePage() {
   const navigate = useNavigate();
   const [source, setSource] = useState<Source | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const m = useMessages();
   const [editing, setEditing] = useState(false);
   const highlight = useRef<HTMLDivElement>(null);
   const [start, end] = (params.get("lines") ?? "").split("-").map(Number);
@@ -24,16 +26,16 @@ export function SourcePage() {
   }, [source]);
 
   if (error) return <main className="page"><p>{error}</p></main>;
-  if (!source) return <main className="page"><p className="muted">Loading source…</p></main>;
+  if (!source) return <main className="page"><p className="muted">{m.loadingSource}</p></main>;
   const lines = source.content.replace(/\r\n?/g, "\n").split("\n");
   const inRange = (n: number) => start !== undefined && n >= start && n <= (end || start);
 
   return (
     <main className="page source-page">
-      <button className="btn ghost small" onClick={() => navigate(-1)}>← Back</button>
+      <button className="btn ghost small" onClick={() => navigate(-1)}>{m.back}</button>
       <h2>{source.name}</h2>
       <p className="muted small">
-        {source.kind} · {SOURCE_ORIGIN_LABEL[source.origin]} · imported {relativeTime(source.createdAt)} · {lines.length} lines
+        {m.sourceMeta(source.kind, SOURCE_ORIGIN_LABEL[source.origin], relativeTime(source.createdAt), lines.length)}
       </p>
       {editing ? (
         <EditSourceDetails
@@ -49,7 +51,7 @@ export function SourcePage() {
           <dl className="facts source-details">
             <SourceDetailRows source={source} />
           </dl>
-          <button className="btn small" type="button" onClick={() => setEditing(true)}>Edit source details</button>
+          <button className="btn small" type="button" onClick={() => setEditing(true)}>{m.editSourceDetails}</button>
         </>
       )}
       <div className="source-text">
@@ -67,6 +69,7 @@ export function SourcePage() {
 /** Origin and citation details. The source text is never editable, and nodes follow the origin only when asked. */
 function EditSourceDetails({ source, onSaved, onCancel }: { source: Source; onSaved: (source: Source) => void; onCancel: () => void }) {
   const { refresh } = useStore();
+  const m = useMessages();
   const [form, setForm] = useState({
     origin: source.origin,
     author: source.author ?? "",
@@ -120,7 +123,7 @@ function EditSourceDetails({ source, onSaved, onCancel }: { source: Source; onSa
     } catch (err) {
       if (err instanceof ApiError && (err.code === "STALE_SOURCE" || err.code === "STALE_HEAD") && err.details) {
         setPreview(err.details as unknown as SourcePatchResult);
-        setMessage("The map changed while you were editing. Review the updated count, then save again.");
+        setMessage(m.mapChangedWhileEditing);
       } else {
         setMessage((err as Error).message);
       }
@@ -130,10 +133,10 @@ function EditSourceDetails({ source, onSaved, onCancel }: { source: Source; onSa
   };
 
   return (
-    <form className="stack edit-source" onSubmit={save} aria-label="Edit source details">
+    <form className="stack edit-source" onSubmit={save} aria-label={m.editSourceDetails}>
       <label className="field">
-        <span>Origin</span>
-        <select aria-label="Source origin" value={form.origin} onChange={(e) => setForm({ ...form, origin: e.target.value as SourceOrigin })}>
+        <span>{m.originField}</span>
+        <select aria-label={m.sourceOrigin} value={form.origin} onChange={(e) => setForm({ ...form, origin: e.target.value as SourceOrigin })}>
           {SOURCE_ORIGINS.map((o) => (
             <option key={o} value={o}>{SOURCE_ORIGIN_LABEL[o]}</option>
           ))}
@@ -143,35 +146,34 @@ function EditSourceDetails({ source, onSaved, onCancel }: { source: Source; onSa
         <label className="row">
           <input type="checkbox" checked={reapply} onChange={(e) => setReapply(e.target.checked)} disabled={preview.updatedNodeIds.length === 0} />
           <span>
-            Also update {preview.updatedNodeIds.length} node{preview.updatedNodeIds.length === 1 ? "" : "s"} whose perspective came only from this
-            source's classification ({others} other{others === 1 ? "" : "s"} keep their own attribution)
+            {m.alsoUpdateNodes(preview.updatedNodeIds.length, others)}
           </span>
         </label>
       )}
       <label className="field">
-        <span>Author</span>
+        <span>{m.srcAuthor}</span>
         <input value={form.author} maxLength={200} onChange={(e) => setForm({ ...form, author: e.target.value })} />
       </label>
       <label className="field">
-        <span>Publisher</span>
+        <span>{m.srcPublisher}</span>
         <input value={form.publisher} maxLength={200} onChange={(e) => setForm({ ...form, publisher: e.target.value })} />
       </label>
       <label className="field">
-        <span>Original link (saved, never fetched)</span>
+        <span>{m.originalLink}</span>
         <input type="url" value={form.originalUrl} maxLength={2048} onChange={(e) => setForm({ ...form, originalUrl: e.target.value })} placeholder="https://" />
       </label>
       <label className="field">
-        <span>Published (YYYY, YYYY-MM or YYYY-MM-DD)</span>
+        <span>{m.publishedFormat}</span>
         <input value={form.publishedAt} onChange={(e) => setForm({ ...form, publishedAt: e.target.value })} placeholder="2026-11" />
       </label>
       <label className="field">
-        <span>Reason (optional)</span>
+        <span>{m.reasonOptional}</span>
         <input value={form.reason} maxLength={280} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
       </label>
       {message && <p className="notice small" role="alert">{message}</p>}
       <div className="row">
-        <button className="btn primary" type="submit" disabled={saving}>Save details</button>
-        <button className="btn ghost" type="button" onClick={onCancel}>Cancel</button>
+        <button className="btn primary" type="submit" disabled={saving}>{m.saveDetails}</button>
+        <button className="btn ghost" type="button" onClick={onCancel}>{m.cancel}</button>
       </div>
     </form>
   );

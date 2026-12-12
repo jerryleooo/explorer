@@ -3,6 +3,7 @@ import { ConversationPanel } from "../conversation/ConversationPanel";
 import { useNavigate } from "react-router";
 import { serializeViewState } from "../../src/domain/viewState";
 import { useViewState } from "../diff/useViewState";
+import { useMessages } from "../messages";
 import { useShell } from "./ShellContext";
 import { PANEL_MAX, PANEL_MIN } from "./shellState";
 import { useOverlay } from "./useOverlay";
@@ -16,6 +17,7 @@ import { useOverlay } from "./useOverlay";
  */
 export function ContextPanel() {
   const shell = useShell();
+  const m = useMessages();
   const [, update] = useViewState();
   const navigate = useNavigate();
   const ref = useRef<HTMLElement>(null);
@@ -66,7 +68,7 @@ export function ContextPanel() {
     e.preventDefault();
   };
 
-  const title = content === "capture" ? "Capture" : "Details";
+  const title = content === "capture" ? m.panelCapture : m.panelDetails;
   const docked = panelOpen && !overlay;
   return (
     <section
@@ -94,7 +96,7 @@ export function ContextPanel() {
           className="shell-panel-resize"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize panel"
+          aria-label={m.resizePanel}
           aria-valuemin={PANEL_MIN}
           aria-valuemax={PANEL_MAX}
           aria-valuenow={shell.panelWidth}
@@ -105,8 +107,8 @@ export function ContextPanel() {
       )}
       <header className="shell-panel-head">
         <strong>{title}</strong>
-        <button type="button" className="btn ghost small" onClick={close} aria-label={mode === "mobile" ? "Back to map" : `Close ${title.toLowerCase()} panel`} data-testid="panel-close">
-          {mode === "mobile" ? "← Back to map" : "×"}
+        <button type="button" className="btn ghost small" onClick={close} aria-label={mode === "mobile" ? m.backToMapAria : m.closePanel(title)} data-testid="panel-close">
+          {mode === "mobile" ? m.backToMap : "×"}
         </button>
       </header>
       <div className="shell-panel-pane" hidden={content !== "capture"} inert={content !== "capture"} data-testid="capture-pane">

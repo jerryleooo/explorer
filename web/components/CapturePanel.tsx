@@ -3,27 +3,25 @@ import { Link } from "react-router";
 import type { CaptureStatus, CaptureView } from "../../src/capture/types";
 import { ApiError, api } from "../api";
 import { relativeTime } from "../labels";
+import { getMessages, useMessages } from "../messages";
 import { useStore } from "../store";
 import { AgentConnect } from "./AgentConnect";
 
 /** K7: nothing here says "saved" or "added". Receiving is not knowing; only a decision in review puts anything in the map. */
-const STATUS_LABEL: Record<CaptureStatus, string> = {
-  received: "Received · waiting to be organized",
-  processing: "Organizing…",
-  ready: "Draft ready to review · not in your map yet",
-  no_change: "Nothing new to review",
-  failed: "Could not be organized",
-  discarded: "Discarded",
+const statusText = (status: CaptureStatus): string => {
+  const m = getMessages();
+  return { received: m.capReceived, processing: m.capProcessing, ready: m.capReady, no_change: m.capNoChange, failed: m.capFailed, discarded: m.capDiscarded }[status];
 };
 
 /** Once review has decided the draft, the label says so; "not in your map yet" would be wrong after an accept. */
 function statusLabel(c: { status: CaptureStatus; proposal: { status: string; opCounts: { accepted: number } } | null }): string {
+  const m = getMessages();
   if (c.status === "ready" && c.proposal) {
-    if (c.proposal.status === "accepted" || (c.proposal.status !== "open" && c.proposal.opCounts.accepted > 0)) return "Reviewed · accepted changes are in your map";
-    if (c.proposal.status !== "open") return "Reviewed · nothing was added";
-    if (c.proposal.opCounts.accepted > 0) return "Partly reviewed · some accepted changes are in your map";
+    if (c.proposal.status === "accepted" || (c.proposal.status !== "open" && c.proposal.opCounts.accepted > 0)) return m.capReviewedAccepted;
+    if (c.proposal.status !== "open") return m.capReviewedNothing;
+    if (c.proposal.opCounts.accepted > 0) return m.capPartlyReviewed;
   }
-  return STATUS_LABEL[c.status];
+  return statusText(c.status);
 }
 
 interface SecretFinding {
@@ -37,6 +35,7 @@ interface SecretFinding {
  */
 export function CapturePanel() {
   const { setNotice } = useStore();
+  const m = useMessages();
   const [captures, setCaptures] = useState<CaptureView[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [agentApi, setAgentApi] = useState(false);
@@ -67,7 +66,7 @@ export function CapturePanel() {
     try {
       const { capture } = await api.uploadCapture(text, type, allow);
       setPending(null);
-      setNotice(`“${capture.title}” was received. It is not in your map yet: review the draft first.`);
+      setNotice(m.capReceivedNotice(capture.title));
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.code === "POSSIBLE_SECRET") {
@@ -75,7 +74,7 @@ export function CapturePanel() {
       } else {
         const details = e instanceof ApiError ? (e.details.details as Array<{ path: string; reason?: string }> | undefined) : undefined;
         const where = details?.length ? ` (${details.slice(0, 3).map((d) => `${d.path}: ${d.reason ?? ""}`).join("; ")})` : "";
-        setNotice(`Capture was not sent: ${(e as Error).message}${where}`);
+        setNotice(m.capNotSent((e as Error).message, where));
       }
     } finally {
       setBusy(false);
@@ -110,23 +109,22 @@ export function CapturePanel() {
   };
 
   return (
-    <section className="capture-panel" aria-label="Agent captures">
+    <section className="capture-panel" aria-label={m.agentCaptures}>
       <div className="row wrap">
-        <h2 className="grow">Captures from an agent</h2>
+        <h2 className="grow">{m.capturesFromAgent}</h2>
         <button className="btn ghost small" type="button" disabled={busy} onClick={chooseFile}>
-          Upload a capture file
+          {m.uploadCaptureFile}
         </button>
       </div>
       <p className="muted small">
-        A capture is an exploration memory prepared by an agent you used. Uploading it only creates a draft in your review list; nothing reaches
-        your map until you accept it there.
+        {m.captureExplainer}
       </p>
       <AgentConnect enabled={agentApi} />
 
       {pending && (
         <div role="alert" className="stack">
           <p>
-            <strong>This file may contain a secret.</strong> Nothing was stored. Found:
+            <strong>{m.mayContainSecret}</strong> {m.nothingStoredFound}
           </p>
           <ul className="plain">
             {pending.findings.map((f) => (
@@ -134,33 +132,33 @@ export function CapturePanel() {
             ))}
           </ul>
           <div className="row">
-            <button className="btn ghost small" type="button" onClick={() => setPending(null)}>Cancel</button>
+            <button className="btn ghost small" type="button" onClick={() => setPending(null)}>{m.cancel}</button>
             <button className="btn small" type="button" disabled={busy} onClick={() => void send(pending.text, pending.type, pending.findings.map((f) => `${f.path}|${f.kind}`))}>
-              Send anyway
+              {m.sendAnyway}
             </button>
           </div>
         </div>
       )}
 
       {captures && captures.length > 0 && (
-        <ul className="cards" aria-label="Recent captures">
+        <ul className="cards" aria-label={m.recentCaptures}>
           {captures.map((c) => (
             <li key={c.id} className="row wrap" data-capture-status={c.status}>
               <span className="grow truncate" title={c.title}>{c.title}</span>
               <span className="muted small">
-                {c.receipts[0]?.client.name ?? "manual upload"} <span title="Declared by the sender; not verified">(unverified)</span> · {c.itemCount} items · {relativeTime(c.createdAt)}
+                {c.receipts[0]?.client.name ?? m.manualUpload} <span title={m.unverifiedTitle}>{m.unverified}</span> · {m.itemsCount(c.itemCount)} · {relativeTime(c.createdAt)}
               </span>
               <span className="small">{statusLabel(c)}</span>
               {c.statusDetail && <span className="muted small">{c.statusDetail}</span>}
-              {c.proposal && c.status === "ready" && c.proposal.status === "open" && <Link to={`/proposals/${c.proposal.id}`}>Review →</Link>}
+              {c.proposal && c.status === "ready" && c.proposal.status === "open" && <Link to={`/proposals/${c.proposal.id}`}>{m.reviewArrow}</Link>}
               {(c.status === "received" || c.status === "failed") && (
                 <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.processCapture(c.id))}>
-                  {c.status === "failed" ? "Try again" : "Process"}
+                  {c.status === "failed" ? m.tryAgain : m.process}
                 </button>
               )}
               {c.status !== "discarded" && c.proposal?.status !== "accepted" && !(c.proposal && c.proposal.opCounts.accepted > 0) && (
                 <button className="btn ghost small" type="button" disabled={busy} onClick={() => void act(() => api.discardCapture(c.id))}>
-                  Discard
+                  {m.discard}
                 </button>
               )}
             </li>

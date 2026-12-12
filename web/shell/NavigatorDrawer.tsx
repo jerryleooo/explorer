@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { useMessages } from "../messages";
 import { useOverlay } from "./useOverlay";
 import { useShell } from "./ShellContext";
 
@@ -9,6 +10,7 @@ import { useShell } from "./ShellContext";
 export function NavigatorDrawer() {
   const { navOpen, setNavOpen, setNavSlot, mode } = useShell();
   const ref = useRef<HTMLElement>(null);
+  const m = useMessages();
   const overlay = mode !== "docked";
   useOverlay(ref, navOpen && overlay, () => setNavOpen(false));
   if (!navOpen) return null;
@@ -20,13 +22,13 @@ export function NavigatorDrawer() {
       data-shell="navigator"
       role={overlay ? "dialog" : "region"}
       aria-modal={overlay ? "true" : undefined}
-      aria-label="Navigator"
+      aria-label={m.navigator}
       tabIndex={-1}
     >
       <header className="shell-drawer-head">
-        <strong>{mode === "mobile" ? "Navigator" : "Maps"}</strong>
-        <button type="button" className="btn ghost small" onClick={() => setNavOpen(false)} aria-label={mode === "mobile" ? "Back to map" : "Close navigator"}>
-          {mode === "mobile" ? "← Back to map" : "×"}
+        <strong>{mode === "mobile" ? m.navigator : m.maps}</strong>
+        <button type="button" className="btn ghost small" onClick={() => setNavOpen(false)} aria-label={mode === "mobile" ? m.backToMapAria : m.closeNavigator}>
+          {mode === "mobile" ? m.backToMap : "×"}
         </button>
       </header>
       <div className="shell-drawer-body" ref={setNavSlot} />

@@ -1,5 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { parseViewState, serializeViewState } from "../src/domain/viewState";
+import { useLang } from "./conversation/i18n";
+import { useMessages } from "./messages";
 import { DemoBanner } from "./components/FirstRun";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
@@ -12,7 +14,13 @@ import { ShellProvider } from "./shell/ShellContext";
 import { TopBar } from "./shell/TopBar";
 import { StoreProvider, useStore } from "./store";
 
+/** Label maps and formatters read the active language at call time, so the tree below remounts when it changes. */
 export function App() {
+  const [lang] = useLang();
+  return <AppRoot key={lang} />;
+}
+
+function AppRoot() {
   return (
     <StoreProvider>
       <BrowserRouter>
@@ -57,12 +65,13 @@ function ProposalRedirect() {
 
 function Notice() {
   const { notice, setNotice } = useStore();
+  const m = useMessages();
   if (!notice) return null;
   return (
     <div className="notice" role="status">
       <span>{notice}</span>
       <button className="btn ghost small" onClick={() => setNotice(null)}>
-        Dismiss
+        {m.dismiss}
       </button>
     </div>
   );

@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 import { inputPath } from "./arrival";
 
@@ -6,10 +7,11 @@ import { inputPath } from "./arrival";
 export function ArrivalBanner({ onOpen }: { onOpen?: (path: string) => void }) {
   const { arrival, setArrival } = useStore();
   const navigate = useNavigate();
+  const m = useMessages();
   if (!arrival) return null;
   return (
     <span className="arrival" role="status">
-      <span className="truncate">Result ready: {arrival.sourceName}</span>
+      <span className="truncate">{m.resultReady(arrival.sourceName)}</span>
       <button
         type="button"
         className="btn small primary"
@@ -18,9 +20,9 @@ export function ArrivalBanner({ onOpen }: { onOpen?: (path: string) => void }) {
           (onOpen ?? navigate)(inputPath(arrival.id));
         }}
       >
-        Focus on changes
+        {m.focusOnChanges}
       </button>
-      <button type="button" className="btn small ghost" aria-label="Dismiss result" onClick={() => setArrival(null)}>×</button>
+      <button type="button" className="btn small ghost" aria-label={m.dismissResult} onClick={() => setArrival(null)}>×</button>
     </span>
   );
 }
