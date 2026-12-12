@@ -2542,7 +2542,7 @@ ol.plain {
 /* interchange (#16): the Import & export page */
 .data-page { max-width: 760px; }
 .data-section { display: grid; gap: 12px; margin-top: 16px; }
-.data-card { border: 1px solid var(--border, #ddd); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; justify-items: start; }
+.data-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; justify-items: start; }
 .data-card h3 { margin: 0; font-size: 1rem; }
 .data-card p { margin: 0; }
 .data-check { display: flex; gap: 8px; align-items: flex-start; }
@@ -2641,3 +2641,11 @@ ol.plain {
   }
   .first-memory-fallback > span { flex-basis: 100%; }
 }
+
+/* #61 S4: Capture tabs */
+.capture-tabs { display: flex; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--border); }
+.capture-tabs .btn.active { font-weight: 600; border-bottom: 2px solid currentColor; border-radius: 0; }
+.capture-tabpanel { overflow: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.capture-tabpanel[hidden] { display: none; }
+#capture-tabpanel-agent { padding: 8px 10px; display: block; }
+#capture-tabpanel-agent[hidden] { display: none; }

@@ -23,6 +23,9 @@ describe("#95 E2 Landing resolution", () => {
   it("waits for the graph, then goes Home with the code box focus request", () => {
     expect(resolveLanding({ intent: "capture", graphLoaded: false, graphError: null })).toBe("loading");
     expect(resolveLanding({ intent: "capture", ...settled })).toBe("home-focus-code");
+    expect(resolveLanding({ intent: "capture", ...settled, nodeCount: 0 })).toBe("home-focus-code");
+    expect(resolveLanding({ intent: "capture", ...settled, nodeCount: 3 })).toBe("map-capture-agent");
+    expect(resolveLanding({ intent: "capture", graphLoaded: false, graphError: "boom", nodeCount: 3 })).toBe("home-focus-code");
   });
   it("resolves a failed load the same way (the code box needs no graph)", () => {
     expect(resolveLanding({ intent: "capture", graphLoaded: false, graphError: "boom" })).toBe("home-focus-code");
