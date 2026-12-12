@@ -1,3 +1,4 @@
+import { TOOL_NAMES } from "../agentTools/catalog";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,10 +9,10 @@ import { GRADER_VERSION, gradeTrial, type TrialGrade } from "./graders";
 import { runConfigFor, type ScriptedAgent } from "./agents";
 import { MAX_ASSIGNMENTS } from "./score";
 import type { LoadedCase, LoadedSuite } from "./suite";
-import type { GateId } from "./types";
+import type { GateId, RunConfig } from "./types";
 
 /** Version of the evaluator-side validation contract (admission + `A` rule + exact anchors). */
-export const VALIDATOR_VERSION = "explorer-eval-validator/1";
+export const VALIDATOR_VERSION = "explorer-patch/v1";
 
 let cachedCommit: string | null = null;
 export function explorerCommit(): string {
@@ -34,7 +35,7 @@ export function environmentDigest(loaded: LoadedCase, seed: number): string {
     validator: VALIDATOR_VERSION,
     grader: GRADER_VERSION,
     retrieval: loaded.case.tools.mode === "fast_pack" ? "explorer-context-pack/1" : null,
-    toolCatalog: "n/a (slice 1)",
+    toolCatalog: loaded.case.tools.mode === "tools" ? digestOf(TOOL_NAMES) : null,
   });
 }
 
@@ -61,7 +62,7 @@ export interface TrialRecord {
   environment_digest: string;
   initial_snapshot_digest: string | null;
   observation?: {
-    mode: "full_graph" | "fast_pack";
+    mode: RunConfig["observation"];
     pack: GraphAgentEnv["observedPack"];
     retrievalAtK: Array<{ k: number; precision: number; recall: number }>;
   };
@@ -73,6 +74,7 @@ export interface TrialRecord {
     s0: number | null;
     s1: number | null;
     s2: number | null;
+    revision_digests: { s0: string; s1: string; s2: string };
     mapping: Record<string, string>;
   } | null;
   graders: Array<{
@@ -113,9 +115,7 @@ export interface TrialRecord {
 
 export function pendingReason(loaded: LoadedCase): string | null {
   const c = loaded.case;
-  if (c.interleave && c.interleave.length > 0) return "interleave needs an explicit `base` on createPatchProposal (#16 Phase C)";
-  if (c.tools.mode === "tools") return "#21 tool dispatch is pending (slice 3)";
-  if (c.kind === "qa" && c.tools.mode !== "fast_pack") return "Q&A requires delivered retrieval evidence";
+  if (c.kind === "qa" && c.tools.mode === "none") return "Q&A requires delivered retrieval evidence";
   return null;
 }
 
@@ -172,18 +172,34 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     env = await GraphAgentEnv.reset({ loaded, seed, driver, scratchDir: input.scratchDir });
     record.initial_snapshot_digest = env.initialDigest;
     const started = performance.now();
-    const observation = await env.observe();
+    const observedEnv = env;
+    const observation = await env.observe(agent.kind === "legacy");
+    const recordObservation = (): NonNullable<TrialRecord["observation"]> => {
+      const pack = observedEnv.observedPack;
+      const retrieval = loaded.case.expected.retrieval;
+      const refs = observedEnv.refs;
+      const relevant = new Set(retrieval?.relevant.map((ref) => refs[ref]));
+      const retrievalAtK = retrieval && pack ? retrieval.k.map((k) => {
+        const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
+        return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };
+      }) : [];
+      return { mode: observation.observationMode, pack, retrievalAtK };
+    };
+    if (agent.unsupported?.(loaded.case)) {
+      record.observation = recordObservation();
+      record.metrics.latency_ms = Math.round(performance.now() - started);
+      record.status = "failed";
+      record.graders = [{
+        kind: "grounding", version: GRADER_VERSION, passed: false, score: 0, rationale: "unsupported_by_baseline",
+        failure_kind: null, critical_failed: false, checks: [],
+      }];
+      return record;
+    }
     const run = runConfigFor(agent, observation.observationMode);
-    const pack = env.observedPack;
-    const retrieval = loaded.case.expected.retrieval;
-    const refs = env.refs;
-    const relevant = new Set(retrieval?.relevant.map((ref) => refs[ref]));
-    const retrievalAtK = retrieval && pack ? retrieval.k.map((k) => {
-      const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
-      return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };
-    }) : [];
-    record.observation = { mode: observation.observationMode, pack, retrievalAtK };
-    const ctx = { observation, loaded, refs: env.refs, rawRepo: env.rawRepository() };
+    const ctx = {
+      observation, loaded, refs: env.refs, rawRepo: env.rawRepository(),
+      callTool: observation.observationMode === "tools" ? env.callTool.bind(env) : undefined,
+    };
     let raw = await agent.act(ctx, { attempt: 0, feedback: null });
     // Bounded repair: validate without committing and feed diagnostics back; a candidate counts valid only if the validator says so.
     for (let attempt = 1; attempt <= (agent.maxRepairs ?? 0); attempt++) {
@@ -194,6 +210,9 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     }
     record.metrics.latency_ms = Math.round(performance.now() - started);
     const result = await env.submit(raw, run);
+    record.metrics.tool_call_count = env.toolCounts.calls;
+    record.metrics.retrieval_failure_count = env.toolCounts.failures;
+    record.observation = recordObservation();
     const evidence = await env.evidence();
     const grade = await gradeTrial({ env, result, evidence });
     record.qaScore = grade.qaScore;
@@ -208,6 +227,7 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
       s0: result.s0.seq,
       s1: result.s1.seq,
       s2: result.s2.seq,
+      revision_digests: { s0: digestOf(evidence.graphS0), s1: digestOf(evidence.graphS1), s2: digestOf(evidence.graphS2) },
       mapping: grade.score.mapping,
     };
     const { qaScore } = grade;
@@ -325,7 +345,7 @@ export function buildReport(input: { runId: string; suite: LoadedSuite; agent: P
     suite_version: input.suite.suite.version,
     agent_id: input.agent.id,
     agent_kind: input.agent.kind,
-    labelled: input.agent.kind === "scripted" ? "scripted agent: tests the graders; not model success and excluded from model metrics" : input.agent.kind,
+    labelled: input.agent.kind === "scripted" ? "scripted agent: tests the graders; not model success and excluded from model metrics" : `${input.agent.kind}: offline artifact; no provider or model execution`,
     driver: input.driver,
     seeds: input.seeds,
     grader_version: GRADER_VERSION,

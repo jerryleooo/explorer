@@ -4,7 +4,7 @@ import type { Pack } from "../retrieval/pack";
 export interface ObservedExcerpt extends EvidenceRef {
   lineStart: number;
   lineEnd: number;
-  quote: string;
+  quote?: string;
 }
 
 type PackRecord =
@@ -23,7 +23,7 @@ export function observePack(pack: Pack) {
       excerpts.push({ ...record.ref, lineStart: record.lines[0], lineEnd: record.lines[1], quote: record.quote });
     }
   }
-  return { nodeIds: [...pack.nodeIds], edgeIds, excerpts, chars: pack.chars, bytes: pack.bytes, estimatedTokens: pack.estimatedTokens };
+  return { nodeIds: [...pack.nodeIds], edgeIds, excerpts, sourceIds: [...new Set(excerpts.map((item) => item.sourceId))], anchorIds: [...new Set(excerpts.flatMap((item) => item.anchorId ? [item.anchorId] : []))], chars: pack.chars, bytes: pack.bytes, estimatedTokens: pack.estimatedTokens };
 }
 
 export type ObservedPack = ReturnType<typeof observePack>;

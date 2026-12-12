@@ -356,8 +356,31 @@ export async function runValidatePatch(
     const { ToolError } = await import("./errors");
     throw new ToolError("REVISION_NOT_GRANTED");
   }
-  const baseRevision = { seq: grant.revision.seq, revisionId: grant.revision.revisionId };
-  const producingClaimOrigin = grant.producingClaimOrigin;
+  return validatePatchAtRevision(db, {
+    workspaceId: grant.workspaceId,
+    principalId: grant.principalId,
+    revision: grant.revision,
+    producingClaimOrigin: grant.producingClaimOrigin,
+    producingSpeaker: null,
+    taskSourceIds: grant.turnSourceIds,
+  }, input, opts);
+}
+
+/** Pure validation shared by the authorized tool and the evaluator at its authoritative S0. */
+export async function validatePatchAtRevision(
+  db: SqlDatabase,
+  context: {
+    workspaceId: ToolGrant["workspaceId"];
+    principalId: ToolGrant["principalId"];
+    revision: ToolGrant["revision"];
+    producingClaimOrigin: ToolGrant["producingClaimOrigin"];
+    producingSpeaker: string | null;
+    taskSourceIds: readonly string[];
+  },
+  input: ReturnType<typeof parseToolInput<"graph_validate_patch">>,
+  opts: { toolCallId: string | null; deadlineMs: number; now: () => Date; log?: (l: Record<string, unknown>) => void },
+) {
+  const { revision: baseRevision, producingClaimOrigin, producingSpeaker } = context;
 
   // Schema and normalization: the parser `POST /api/patches` uses. Failures are diagnostics, not exceptions.
   // That parser drops `node.sourceId` (the proposal route supplies one itself); here an explicit citation is kept so it can be checked.
@@ -400,7 +423,7 @@ export async function runValidatePatch(
 
   const session = new Session(
     db,
-    { workspaceId: grant.workspaceId, principal: { kind: "agent_grant", id: grant.principalId }, pinnedRevision: baseRevision },
+    { workspaceId: context.workspaceId, principal: { kind: "agent_grant", id: context.principalId }, pinnedRevision: baseRevision },
     { ...DEFAULT_LIMITS, deadlineMs: opts.deadlineMs, maxSourceBytes: LIMITS.sourceBytes },
     { seq: baseRevision.seq, revisionId: baseRevision.revisionId, fromCursor: false },
     { useIndex: false, now: () => Date.now(), queryId: opts.toolCallId ?? "validate" },
@@ -412,7 +435,7 @@ export async function runValidatePatch(
     if (closure.untriedRefs.length || session.partial.size) {
       return finish("unavailable", { seq: session.head, drift: [] }, [diag("LIMIT_EXCEEDED", null, "sourceRefs", `evidence refs not resolved (work cap): ${closure.untriedRefs.join(", ") || "closure"}`, false)]);
     }
-    const authorized = new Set([...closure.proven, ...grant.turnSourceIds]);
+    const authorized = new Set([...closure.proven, ...context.taskSourceIds]);
 
     let counter = 0;
     let materialized;
@@ -430,7 +453,10 @@ export async function runValidatePatch(
         sanitizeClaimAttribution,
       });
     } catch (err) {
-      if (err instanceof UnprocessableError) return finish("invalid", { seq: session.head, drift: [] }, [diag(err.code ?? "INVALID_PATCH", null, null, err.message)]);
+      if (err instanceof UnprocessableError) {
+        const opId = typeof err.details?.opId === "string" ? err.details.opId : null;
+        return finish("invalid", { seq: session.head, drift: [] }, [diag(err.code ?? "INVALID_PATCH", opId, null, err.message)]);
+      }
       throw err;
     }
     derived = materialized.operations.map((o) => ({ id: o.id, op: o.op, dependsOn: o.dependsOn }));
@@ -440,7 +466,7 @@ export async function runValidatePatch(
     const validation = validatePatch(materialized.operations, closure.graph, materialized.draftNodes, materialized.draftEdges, {
       validSourceIds: new Set([...authorized, CANDIDATE_SOURCE]),
       producingClaimOrigin,
-      producingSpeaker: null,
+      producingSpeaker,
     });
     const unauthorizedOps = new Set<string>();
     const anchorItems: Array<{ opId: string; sourceId: string; lineStart: number; lineEnd: number; quote: string }> = [];

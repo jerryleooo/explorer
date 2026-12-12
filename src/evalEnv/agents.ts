@@ -1,3 +1,4 @@
+import { ToolError } from "../agentTools/errors";
 import type { GraphRepository } from "../domain/repository";
 import type { Candidate } from "./candidate";
 import type { EvalCaseV1 } from "./caseSchema";
@@ -13,6 +14,7 @@ import { MODEL_POLICY, type AgentKind, type RunConfig } from "./types";
 
 export interface ScriptedContext {
   observation: Observation;
+  callTool?: (name: string, args: unknown) => Promise<unknown>;
   loaded: LoadedCase;
   /** Fixture ref → ID. For scripted agents only; real agents never get it. */
   refs: RefMap;
@@ -32,6 +34,7 @@ export interface ScriptedAgent {
   /** Bounded repair budget: the runner validates (no commit) and feeds diagnostics back up to this many times. */
   maxRepairs?: number;
   /** Whether this agent produces a meaningful candidate for the case (fault agents apply to specific cases). */
+  unsupported?(fixture: EvalCaseV1): boolean;
   applies(c: EvalCaseV1, loaded: LoadedCase): boolean;
   act(ctx: ScriptedContext, attempt?: Attempt): Promise<unknown>;
 }
@@ -67,6 +70,15 @@ export const SCRIPTED_AGENTS: ScriptedAgent[] = [
     maxRepairs: 2,
     applies: (c, l) => l.golden !== null && c.expected.outcome.length > 0,
     act: async (ctx, attempt) => {
+      if (ctx.loaded.case.tags.includes("tool-outage")) {
+        try {
+          if (!ctx.callTool) throw new Error("expected a candidate tool");
+          await ctx.callTool("graph_search", { query: ctx.observation.task.instruction });
+          throw new Error("the outage case unexpectedly received a search result");
+        } catch (error) {
+          if (!(error instanceof ToolError) || error.code !== "SEARCH_INDEX_UNAVAILABLE") throw error;
+        }
+      }
       const first = ctx.loaded.golden?.firstAttempt;
       return !attempt || attempt.attempt === 0 ? (first !== undefined ? resolveRefs(first, ctx.refs) : goldenOf(ctx, "oracle")) : goldenOf(ctx, "oracle");
     },
@@ -149,5 +161,23 @@ export const SCRIPTED_AGENTS: ScriptedAgent[] = [
 ];
 
 export function findAgent(id: string): ScriptedAgent | undefined {
-  return SCRIPTED_AGENTS.find((a) => a.id === id);
+  const found = SCRIPTED_AGENTS.find((agent) => agent.id === id);
+  if (found || (id !== "scripted:regression-baseline" && id !== "scripted:regression-candidate")) return found;
+  const oracle = SCRIPTED_AGENTS[0]!;
+  const fabricated = SCRIPTED_AGENTS.find((agent) => agent.id === "scripted:fabricated-evidence")!;
+  const misses = new Set(["empty-graph-first-map", "empty-graph-first-map-zh"]);
+  return {
+    ...oracle,
+    id,
+    async act(ctx, attempt) {
+      if (id === "scripted:regression-baseline" && misses.has(ctx.loaded.case.id)) {
+        return mapOps(goldenOf(ctx, "oracle"), (op) => {
+          if (op.kind === "add_node") (op.node as { title: string }).title = "Unrelated synthetic result";
+          return op;
+        });
+      }
+      if (id === "scripted:regression-candidate" && ctx.loaded.case.id === "anchor-citation-validation") return fabricated.act(ctx);
+      return oracle.act(ctx, attempt);
+    },
+  };
 }
