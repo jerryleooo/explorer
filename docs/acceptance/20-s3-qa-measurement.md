@@ -2,7 +2,8 @@
 
 Spec §13.4 / AC3 (#20). Local only, synthetic fixture (`tests/fixtures/retrievalFixture.ts`, seed 20), no model call, no deploy.
 Reproduce: `pnpm bench:retrieval` (node:sqlite, 30 runs + warm-up) and `pnpm bench:retrieval --driver local-d1 --runs 5`.
-Output goes to `artifacts/bench-retrieval/<driver>.json` (git-ignored). Commit measured: `6c0ff26e` (+ the #104 follow-up fix).
+Output goes to `artifacts/bench-retrieval/<driver>.json` (git-ignored). Measured on commit `6c0ff26e` (= `main` at `dc7656e6` plus the #104 P3-1 fix; the benchmark records this SHA in its meta). The later commits on this PR only change the SQL form of that fix and this document.
+Latencies come from a **single run** per driver and move by several tens of percent between runs on the same machine; read them as an order of magnitude. Counts (recall, coverage, statements, rounds, tokens) are deterministic.
 
 Sample: 48 cases from `expectations.v1.json` (24 Q&A + 24 patch matching; 24 en + 24 zh), graph of 4,613 nodes / 6,735 edges, head seq 55.
 Machine: Apple M6, 12 cores, 32 GB, Node 26.11.1. One machine, one fixture: these are measurements, not targets.

@@ -127,7 +127,8 @@ export function sourceLineBlocks(ws: string, sourceId: string, fromBlock: number
 export function sourceLineBlocksWithTail(ws: string, sourceId: string, fromBlock: number, toBlock: number): Planned {
   return {
     label: "source_lines",
-    sql: `SELECT block, byte_offset FROM graph_source_lines WHERE workspace_id = ? AND source_id = ? AND (block BETWEEN ? AND ? OR block = (SELECT MAX(block) FROM graph_source_lines WHERE workspace_id = ? AND source_id = ?)) ORDER BY block`,
+    // Two primary-key probes: the cited range, and the last row (index descent, LIMIT 1). Rows in both are the same row twice; callers key by block.
+    sql: `SELECT block, byte_offset FROM graph_source_lines WHERE workspace_id = ? AND source_id = ? AND block BETWEEN ? AND ? UNION ALL SELECT block, byte_offset FROM (SELECT block, byte_offset FROM graph_source_lines WHERE workspace_id = ? AND source_id = ? ORDER BY block DESC LIMIT 1)`,
     params: [ws, sourceId, fromBlock, toBlock, ws, sourceId],
     reserve: toBlock - fromBlock + 2,
   };
