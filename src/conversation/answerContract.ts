@@ -1,3 +1,4 @@
+import { CONTEXT_POLICY, structuredResultPolicy } from "../import/capabilityPolicies";
 import { z } from "zod";
 
 /**
@@ -92,12 +93,14 @@ export const ANSWER_LIMITS = { timeout_ms: 120000, max_output_tokens: 8000, max_
 export function answerCapabilityDefinition() {
   return {
     kind: "single_agent",
-    version: Number(ANSWER_SCHEMA_VERSION),
+    version: 2,
     interaction_mode: "completion",
     instructions: { system: ANSWER_INSTRUCTIONS, user_template: ANSWER_USER_TEMPLATE },
     tools: [],
     input_schema: z.toJSONSchema(AnswerInputSchema),
     output_schema: z.toJSONSchema(AnswerOutputSchema),
+    context_policy: CONTEXT_POLICY,
+    structured_result_policy: structuredResultPolicy("sha256:93c85a197d6e42333c53ee2288a58b4973e0f769145f195e49c88ea5fd185418"),
     limits: ANSWER_LIMITS,
   };
 }

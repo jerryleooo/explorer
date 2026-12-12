@@ -1,7 +1,8 @@
+import { patchArtifactToLegacy } from "./patchArtifact";
 import { z } from "zod";
 import type { GenerationType, SourceAnchor } from "../domain/types";
 import { normalizeClaimOrigin } from "../domain/types";
-import { sourceLines } from "../import/extraction";
+import { quoteOfLines, sourceLines } from "../import/extraction";
 import { AgentaabError, AgentaabRuntimeClient, type AgentaabConfig } from "../import/agentaabRuntime";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { readTurnContext } from "./context";
@@ -31,7 +32,7 @@ export function renderDocuments(sources: readonly TurnSource[]): { text: string;
     const key = `S${i + 1}`;
     const lines = sourceLines(s.content);
     keys.set(key, { id: s.id, lines: lines.length });
-    return `<document key="${key}" name=${JSON.stringify(s.name)} kind="${s.kind}" origin="${s.origin}">\n${lines.map((line, n) => `L${n + 1}: ${line}`).join("\n")}\n</document>`;
+    return `<document key="${key}" source_id=${JSON.stringify(s.id)} name=${JSON.stringify(s.name)} kind="${s.kind}" origin="${s.origin}">\n${lines.map((line, n) => `L${n + 1}: ${line}`).join("\n")}\n</document>`;
   });
   return { text: blocks.join("\n\n"), keys };
 }
@@ -52,8 +53,17 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? 
  * rewrites) are the one thing dropped with a note. Nothing here trusts an ID or a quote: the shared normalizer checks every
  * existing ID against the context manifest (C5) and every anchor against the real source lines.
  */
-export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string, DocumentRef>, allowedNodeIds: ReadonlySet<string>): ProducerOutput {
-  const parsed = RuntimePatchOutputSchema.safeParse(raw);
+export function toProducerOutput(raw: unknown, sourcesByKey: ReadonlyMap<string, DocumentRef>, allowedNodeIds: ReadonlySet<string>, artifactSources?: readonly TurnSource[]): ProducerOutput {
+  const artifact = typeof raw === "object" && raw !== null && Object.hasOwn(raw, "patch");
+  const documents = artifactSources && new Map(artifactSources.map((source) => [source.id, sourceLines(source.content)]));
+  const quoteMatches = documents && ((sourceId: string, span: SourceAnchor) => {
+    const lines = documents.get(sourceId);
+    return !!lines && span.lineEnd >= span.lineStart && span.lineEnd <= lines.length
+      && quoteOfLines(lines.slice(span.lineStart - 1, span.lineEnd)) === span.quote;
+  });
+  const parsed = RuntimePatchOutputSchema.safeParse(
+    artifact ? patchArtifactToLegacy(raw, sourcesByKey, quoteMatches) : artifactSources ? null : raw,
+  );
   if (!parsed.success) throw mismatch();
   const out = parsed.data;
   const nodes: ProducerNode[] = [];
@@ -187,13 +197,13 @@ async function draftUnderRevision(repo: SqlGraphRepository, proposalId: string):
 
 /**
  * The agentaab-backed AI organize producer (§4, §6): reads #20 context at the pinned revision, sends one completion
- * to `propose-graph-patch`, checks the release, parses the contract and maps the operations. Single-completion path
- * only: the tool path needs #21 and agentaab #1472/#1473 (§6.1) and is not simulated.
+ * to `propose-graph-patch`, checks the release, parses the contract and maps the operations. The v2 release uses
+ * a run-scoped validator grant supplied by TurnService.
  */
 export class AgentaabPatchProducer implements AiProducer {
   /** The identity this deployment will invoke, recorded on the turn before the first invocation. */
   get capability(): { id: string; release: string | null; schemaVersion: string } {
-    return { id: PATCH_CAPABILITY_ID, release: this.config.release ?? null, schemaVersion: PATCH_SCHEMA_VERSION };
+    return { id: PATCH_CAPABILITY_ID, release: this.config.release ?? null, schemaVersion: this.config.requireStructuredResult ? "2" : PATCH_SCHEMA_VERSION };
   }
 
   constructor(
@@ -244,9 +254,9 @@ export class AgentaabPatchProducer implements AiProducer {
     if (request.expectedRelease && pinned && request.expectedRelease !== pinned) {
       throw new ProducerError(`This turn was started on capability release ${request.expectedRelease}, but this deployment is now pinned to ${pinned}. Retrying would change the release; submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
     }
-    const schema = request.expectedSchemaVersion ?? PATCH_SCHEMA_VERSION;
-    if (schema !== PATCH_SCHEMA_VERSION) {
-      throw new ProducerError(`This turn was started on schema version ${schema}, but this deployment speaks ${PATCH_SCHEMA_VERSION}. Submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+    const schema = request.expectedSchemaVersion ?? this.capability.schemaVersion;
+    if (schema !== this.capability.schemaVersion) {
+      throw new ProducerError(`This turn was started on schema version ${schema}, but this deployment speaks ${this.capability.schemaVersion}. Submit it again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
     }
     if (!pinned) throw new ProducerError("This deployment has no pinned capability release (AGENTAAB_PATCH_RELEASE).", "invalid_configuration", false, false);
     let runtime: Awaited<ReturnType<AgentaabRuntimeClient["discover"]>>;
@@ -264,7 +274,7 @@ export class AgentaabPatchProducer implements AiProducer {
     if (missing.length) throw new ProducerError(`The published ${PATCH_CAPABILITY_ID} capability does not accept: ${missing.join(", ")}. Publish the current definition.`, "capability_out_of_date", false, false);
     let result: Awaited<ReturnType<AgentaabRuntimeClient["complete"]>>;
     try {
-      result = await client.complete(runtime.endpoint, inputs, request.signal);
+      result = await client.complete(runtime.endpoint, inputs, request.signal, request.runtime);
     } catch (err) {
       if (err instanceof AgentaabError) {
         const retryable = err.status >= 500 || err.status === 429 || err.code === "runtime_unavailable";
@@ -276,7 +286,7 @@ export class AgentaabPatchProducer implements AiProducer {
     // The invocation ran: from here on a failure may have been charged. An artifact is accepted only from the pinned release.
     if (result.release !== pinned) throw releaseMismatch(pinned, result.release, true);
     if (result.schemaVersion !== null && result.schemaVersion !== schema) throw schemaMismatch(schema, result.schemaVersion, true);
-    const output = toProducerOutput(result.output, keys, context.allowedNodeIds);
+    const output = toProducerOutput(result.output, keys, context.allowedNodeIds, this.config.requireStructuredResult ? request.sources : undefined);
     return {
       output,
       manifest: context.manifest,
