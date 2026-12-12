@@ -12,6 +12,8 @@ const config = readFileSync(`${dir}/wrangler.json`, "utf8");
 const checks = [
   ["no local identity (worker/auth/localIdentity.ts)", !bundle.includes("local-dev@explorer.invalid")],
   ["no local AI stand-in (worker/devAi.ts)", !bundle.includes("This is the local development stand-in")],
+  ["no dev-only device TTL switch (#95 §16.7)", !bundle.includes("EXPLORER_DEV_DEVICE_TTL_S")],
+  ["no dev-only capture switch (#95 §16.7)", !bundle.includes("EXPLORER_DEV_CAPTURE_API")],
   ["the capture class is gated on CAPTURE_API_ENABLED", bundle.includes("CAPTURE_API_ENABLED")],
   ["the built config does not enable the capture class", !/"CAPTURE_API_ENABLED"\s*:\s*"(1|true)"/i.test(config)],
 ];

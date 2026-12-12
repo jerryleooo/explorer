@@ -53,7 +53,7 @@ export function GraphPage() {
   const mapDomain = rawDomain ? decodeURIComponent(rawDomain) : null;
   const isFocusMode = Boolean(nodeId);
 
-  const { graph, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
+  const { graph, graphError, retryLoad, sources, aiExtraction, mutate, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [viewState, update] = useViewState();
@@ -304,6 +304,16 @@ export function GraphPage() {
   useEffect(() => publish({ startRun: runs.start }), [publish, runs.start]);
   useEffect(() => () => publish({ selectionKey: null, railCounts: null, contextCandidate: null, startRun: null }), [publish]);
 
+  if (!graph && graphError) {
+    return (
+      <main className="page">
+        <section role="alert" className="stack">
+          <p>Could not load your map: {graphError}</p>
+          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>Retry</button></div>
+        </section>
+      </main>
+    );
+  }
   if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
   if (isDiff) {
     return (
