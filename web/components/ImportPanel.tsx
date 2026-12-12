@@ -21,7 +21,7 @@ function OriginOptions() {
 const noChangeNotice = (proposals: Proposal[]) =>
   `No new knowledge changes detected in ${proposals.map((p) => `“${p.sourceName}”`).join(", ")}.`;
 
-export function ImportPanel({ domains }: { domains: string[] }) {
+export function ImportPanel({ domains, showCapture = true }: { domains: string[]; showCapture?: boolean }) {
   const { aiExtraction, refresh, setNotice, setArrival } = useStore();
   const navigate = useNavigate();
   const { withPerspective } = usePerspective();
@@ -285,7 +285,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
           </div>
         </form>
       )}
-      <CapturePanel />
+      {showCapture && <CapturePanel />}
     </section>
   );
 }

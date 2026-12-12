@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { ADD_RELATED_HINT, FIRST_RUN_STEPS, TAGLINE } from "../copy";
 import { useStore } from "../store";
 
@@ -18,10 +17,6 @@ export function EmptyState() {
     <section className="hero empty-state" data-testid="home-empty-state" aria-labelledby="empty-title">
       <h2 id="empty-title" className="hero-title">{TAGLINE.title}</h2>
       <p>{TAGLINE.lead}</p>
-      <div className="row wrap">
-        <Link className="btn primary" to="/map">Paste a note or AI conversation</Link>
-        <span className="muted small">…or drop a Markdown or text file below.</span>
-      </div>
       {!demo && (
         <p className="muted small" data-testid="sample-hint">
           Want to look around first? Run <code>pnpm demo</code> for a separate sample workspace — a made-up research trail

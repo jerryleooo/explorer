@@ -61,12 +61,12 @@ test("A0 clean workspace: friendly empty state with one next step, a hint on the
   await page.goto("/");
   const empty = page.getByTestId("home-empty-state");
   await expect(empty).toContainText("see how your understanding changes");
-  await expect(empty.getByRole("link", { name: "Paste a note or AI conversation" })).toBeVisible();
+  await expect(page.getByTestId("first-memory-card").getByRole("link", { name: "Paste a note or AI conversation" })).toBeVisible();
   await expect(page.getByTestId("sample-hint")).toContainText("pnpm demo");
   await expect(page.getByTestId("demo-banner")).toHaveCount(0);
   await expect(page.getByTestId("first-run")).toHaveCount(0);
   await page.screenshot({ path: `${out}/B-A0-home-empty.png` });
-  await empty.getByRole("link", { name: "Paste a note or AI conversation" }).click();
+  await page.getByTestId("first-memory-card").getByRole("link", { name: "Paste a note or AI conversation" }).click();
   await expect(page).toHaveURL(/\/map$/);
   await expect(page.getByTestId("empty-map-hint")).toBeVisible();
   // #61: the composer's panel is closed until Capture is chosen.

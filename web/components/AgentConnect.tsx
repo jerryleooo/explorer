@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { DeviceRequestView, GrantSummary } from "../../src/capture/deviceTypes";
 import { ApiError, api } from "../api";
 import { relativeTime } from "../labels";
-import { captureInstruction } from "../../src/capture/prompt";
+import type { Harness } from "../../src/capture/prompt";
+import { InstructionCopy } from "../capture/InstructionCopy";
 import { useStore } from "../store";
 
 const TTL_OPTIONS = [
@@ -15,7 +16,24 @@ const TTL_OPTIONS = [
  * "From an agent" (#42 §8.1): the person types the code the agent showed, sees what is being asked, and approves a narrow,
  * short-lived, upload-only connection. Nothing here reads the map, and approving never moves anything into it.
  */
-export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
+export function AgentConnect({
+  enabled = true,
+  harness,
+  showConnections = true,
+  onChange,
+  scopePlaceholder,
+  intro = true,
+}: {
+  enabled?: boolean;
+  harness?: Harness;
+  /** The first-memory card lists connections itself (with Stop); everywhere else the list is here. */
+  showConnections?: boolean;
+  /** Called after a request was approved (with its id and when the code stops working), denied, or a connection revoked. */
+  onChange?: (event: { type: "approved"; requestId: string; expiresAt: string } | { type: "denied" | "revoked" }) => void;
+  scopePlaceholder?: string;
+  /** The first-memory card has its own heading, so it hides this one. */
+  intro?: boolean;
+}) {
   const { setNotice } = useStore();
   const [code, setCode] = useState("");
   const [request, setRequest] = useState<DeviceRequestView | null>(null);
@@ -24,8 +42,6 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [grants, setGrants] = useState<GrantSummary[]>([]);
-  const [scope, setScope] = useState("");
-  const [shown, setShown] = useState<string | null>(null);
 
   const loadGrants = useCallback(async () => {
     try {
@@ -48,20 +64,6 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     }
   };
 
-  // The instruction carries this page's origin and the guide URL, never a token or a code.
-  const copyInstruction = async (variant: "url" | "inline") => {
-    const text = captureInstruction({ origin: window.location.origin, scope, variant });
-    try {
-      await navigator.clipboard.writeText(text);
-      setError(null);
-      setShown(null);
-      setNotice("Instruction copied. Paste it into your agent.");
-    } catch {
-      setError("Could not copy automatically. Select the text in the box below and copy it.");
-      setShown(text);
-    }
-  };
-
   const find = () =>
     run(async () => {
       const { request: found } = await api.lookupDevice(code);
@@ -72,11 +74,12 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const approve = () =>
     request &&
     run(async () => {
-      await api.approveDevice(request.id, { userCode: code, ttlSeconds: ttl, maxUploads: uploads });
+      const { request: approved } = await api.approveDevice(request.id, { userCode: code, ttlSeconds: ttl, maxUploads: uploads });
       setNotice("The agent can now upload to your review list. Nothing goes into your map without your review.");
       setRequest(null);
       setCode("");
       await loadGrants();
+      onChange?.({ type: "approved", requestId: approved.id, expiresAt: approved.expiresAt });
     });
   const deny = () =>
     request &&
@@ -84,11 +87,13 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       await api.denyDevice(request.id);
       setRequest(null);
       setCode("");
+      onChange?.({ type: "denied" });
     });
   const revoke = (id: string) =>
     run(async () => {
       await api.revokeCaptureGrant(id);
       await loadGrants();
+      onChange?.({ type: "revoked" });
     });
 
   // An exhausted grant can no longer upload but still reads its receipts until it expires, so it stays revocable.
@@ -99,20 +104,15 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     <div className="agent-connect stack" data-testid="agent-connect">
       {enabled ? (
         <>
-      <h3>Hand an exploration to Explorer</h3>
-      <p className="muted small">
-        Copy an instruction and paste it into the agent where you did the exploring. It tells the agent to show you what it will send and wait for your yes.
-      </p>
-      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder="Optional: what to focus on" aria-label="What to focus on" />
-      <div className="row wrap">
-        <button className="btn small" type="button" onClick={() => void copyInstruction("url")}>
-          Copy instruction
-        </button>
-        <button className="btn ghost small" type="button" onClick={() => void copyInstruction("inline")} title="For an agent that cannot open web pages: it prepares a file you upload yourself">
-          Copy instruction (no web access)
-        </button>
-      </div>
-      {shown && <textarea readOnly rows={6} value={shown} aria-label="Instruction to copy" onFocus={(e) => e.currentTarget.select()} />}
+      {intro && (
+        <>
+          <h3>Hand an exploration to Explorer</h3>
+          <p className="muted small">
+            Copy an instruction and paste it into the agent where you did the exploring. It tells the agent to show you what it will send and wait for your yes.
+          </p>
+        </>
+      )}
+      <InstructionCopy harness={harness} placeholder={scopePlaceholder} />
       <h3>Connect an agent</h3>
       <p className="muted small">
         Your agent shows a short code. Enter it here to let it upload exploration memories for you to review. It cannot read your map or change it. Codes last 10 minutes.
@@ -174,7 +174,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
         active.length > 0 && <p className="muted small">Agent capture is switched off on this server. Connections made earlier can still be revoked here.</p>
       )}
       {error && <p role="alert" className="small">{error}</p>}
-      {active.length > 0 && (
+      {showConnections && active.length > 0 && (
         <ul className="plain" aria-label="Active agent connections">
           {active.map((g) => (
             <li key={g.id} className="row wrap">

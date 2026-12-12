@@ -2568,3 +2568,56 @@ ol.plain {
 .reader-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .reader-more-body { padding: 0 0 10px; }
 .reader-more-body .section { border-top: 0; padding-top: 0; }
+/* #95 O2: the first-memory card on an empty Home */
+.first-memory {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.first-memory h2 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  font-size: 22px;
+  margin: 0;
+}
+.first-memory p {
+  margin: 0;
+}
+.first-memory .segmented button {
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.first-memory .btn,
+.first-memory input {
+  min-height: 36px;
+}
+@media (max-width: 600px) {
+  .first-memory {
+    padding: 14px;
+  }
+  .first-memory .segmented {
+    display: flex;
+    width: 100%;
+  }
+  .first-memory .segmented button {
+    flex: 1 1 0;
+    min-height: 44px;
+  }
+  .first-memory .btn,
+  .first-memory input {
+    min-height: 44px;
+  }
+  .first-memory input,
+  .first-memory-fallback .btn {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .first-memory-fallback .btn {
+    text-align: center;
+  }
+}

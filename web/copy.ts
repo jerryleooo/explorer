@@ -23,3 +23,17 @@ export const FIRST_RUN_STEPS = [
 ] as const;
 
 export const ADD_RELATED_HINT = "Add a related source to see what changes";
+
+/** The first-memory card on an empty Home (#95 §16.4). None of it says "saved" or "added" before a review decision (K7). */
+export const FIRST_MEMORY = {
+  title: "Bring in memory from your AI tool",
+  lead: "Hand Explorer what you already worked out with Claude Code or Codex. You choose what goes, and you review it before it becomes your map.",
+  help: "Explorer cannot see your tool, so what goes in is limited by the instruction you paste and by what you approve in the tool. Nothing reaches your map until you review it here.",
+  scopePlaceholder: "What to bring in, e.g. “the pricing research from today’s session”",
+  off: "This Explorer does not accept direct connections from tools. Your tool prepares a file, and you upload it here.",
+  harnesses: [
+    { id: "claude-code", label: "Claude Code" },
+    { id: "codex", label: "Codex" },
+    { id: "other", label: "Another agent" },
+  ],
+} as const;
