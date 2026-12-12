@@ -8,7 +8,7 @@ import { alwaysFailingAi } from "./devAi";
  * Test switches for the onboarding acceptance (#95 §16.7). They arrive as Worker bindings that Vite sets in `serve` mode
  * only (vite.config.ts), and these names appear nowhere in the deployed entry (scripts/check-bundle.mjs).
  */
-const devCaptureOptions = (): CaptureApiOptions => ({
+export const devCaptureOptions = (): CaptureApiOptions => ({
   ...localCaptureOptions(),
   enabled: (env) => (env as { EXPLORER_DEV_CAPTURE_API?: string }).EXPLORER_DEV_CAPTURE_API !== "off",
   deviceTtlS: (env) => Number((env as { EXPLORER_DEV_DEVICE_TTL_S?: string }).EXPLORER_DEV_DEVICE_TTL_S) || undefined,

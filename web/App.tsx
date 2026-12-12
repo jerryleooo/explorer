@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import { resolveLanding } from "../src/capture/landing";
 import { parseViewState } from "../src/domain/viewState";
 import { DemoBanner } from "./components/FirstRun";
 import { GraphPage } from "./pages/GraphPage";
@@ -51,10 +52,9 @@ export function App() {
 function Landing() {
   const location = useLocation();
   const { graph, graphError } = useStore();
-  if (parseViewState(location.search).intent === "capture") {
-    if (!graph && !graphError) return <main className="page"><p className="muted">Loading…</p></main>;
-    return <Navigate to="/" state={{ focus: "agent-code" }} replace />;
-  }
+  const resolution = resolveLanding({ intent: parseViewState(location.search).intent, graphLoaded: Boolean(graph), graphError });
+  if (resolution === "loading") return <main className="page"><p className="muted">Loading…</p></main>;
+  if (resolution === "home-focus-code") return <Navigate to="/" state={{ focus: "agent-code" }} replace />;
   return <HomePage />;
 }
 

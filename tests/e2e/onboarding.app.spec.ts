@@ -92,3 +92,18 @@ test("AC-O10a (ii): two quick visits while the graph is loading resolve once, wi
   // Landing replaced its own entry: the history holds the blank page and the two visits at most, never a loop.
   expect(await page.evaluate(() => history.length)).toBeLessThanOrEqual(3);
 });
+
+test("AC-O10a (iii): a failed load is explained on /map and /list too, not just on Home", async ({ page }) => {
+  let failing = true;
+  await page.route("**/api/graph", (route) => (failing ? route.abort() : route.continue()));
+  for (const path of ["/map", "/list"]) {
+    await page.goto(path);
+    await expect(page.getByRole("status").filter({ hasText: "Could not load graph" })).toBeVisible();
+  }
+  await page.goto("/map");
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load your map" })).toBeVisible();
+  failing = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load your map" })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Could not load graph" })).toHaveCount(0);
+});

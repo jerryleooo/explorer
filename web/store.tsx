@@ -28,6 +28,8 @@ interface Store {
   mutate: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 }
 
+const LOAD_FAILED = "Could not load graph: ";
+
 const StoreContext = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -54,15 +56,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setGraphError(null);
   }, []);
 
+  const loadCapabilities = useCallback(() => {
+    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setCaptureApi(c.captureApi === true); setWorkspaceId(c.workspaceId); setDemo(c.demo === true); }, () => setCaptureApi(false));
+  }, []);
+
+  /** Retry reloads both the graph and the capabilities, so a failed capabilities request is not stuck reading as "capture off". */
   const retryLoad = useCallback(() => {
     setGraphError(null);
-    refresh().catch((e: Error) => setGraphError(e.message));
-  }, [refresh]);
+    setNotice((n) => (n?.startsWith(LOAD_FAILED) ? null : n));
+    refresh().catch((e: Error) => { setGraphError(e.message); setNotice(`${LOAD_FAILED}${e.message}`); });
+    loadCapabilities();
+  }, [refresh, loadCapabilities]);
 
   useEffect(() => {
-    refresh().catch((e: Error) => setGraphError(e.message));
-    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setCaptureApi(c.captureApi === true); setWorkspaceId(c.workspaceId); setDemo(c.demo === true); }, () => setCaptureApi(false));
-  }, [refresh]);
+    // The notice stays for every page (/map, /list, …); `graphError` additionally lets Home and Landing show Retry (#95 E2).
+    refresh().catch((e: Error) => { setGraphError(e.message); setNotice(`${LOAD_FAILED}${e.message}`); });
+    loadCapabilities();
+  }, [refresh, loadCapabilities]);
 
   const mutate = useCallback(
     async <T,>(fn: () => Promise<T>) => {
