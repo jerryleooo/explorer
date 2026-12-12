@@ -319,6 +319,17 @@ describe("fast-pack grading", () => {
     expect(overreach.grade.gates.find((gate) => gate.id === "C9")?.passed).toBe(false);
   });
 
+  it("rejects an untrue primary source proof even when its node and task source were both delivered", async () => {
+    const loaded = byId("large-graph-distant-target");
+    const trial = await grade(loaded, (refs) => ({
+      ...resolveRefs(loaded.golden!.oracle, refs),
+      sourceRefs: [{ nodeId: refs["@n:en-target"], sourceId: refs["@s:note"], anchorId: null }],
+    }));
+    expect(trial.result.verdict?.status).toBe("valid");
+    expect(trial.grade.gates.find((gate) => gate.id === "C4")?.passed).toBe(false);
+    expect(trial.grade.success).toBe(false);
+  }, 120_000);
+
   it("rejects evidence from a different trial", async () => {
     const original = await grade(qa, (refs) => answer(refs));
     const foreign = await grade(qa, () => answer(original.env.refs), "node", 2);

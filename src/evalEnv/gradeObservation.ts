@@ -45,7 +45,11 @@ export function gradeObservation(env: GraphAgentEnv, result: SubmitResult, evide
     for (const ref of candidate.sourceRefs ?? []) {
       requireObserved(ref.sourceId, sources);
       requireObserved(ref.nodeId, nodes);
-      if (ref.anchorId !== null && !pack.anchorIds.includes(ref.anchorId)) unseen.add(ref.anchorId);
+      const provenAtS0 = ref.anchorId === null
+        ? evidence.graphS0.nodes.some((node) => node.id === ref.nodeId && node.provenance.sourceId === ref.sourceId && node.provenance.anchor != null)
+        : evidence.graphS0.anchors.some((anchor) => anchor.id === ref.anchorId && anchor.nodeId === ref.nodeId && anchor.sourceId === ref.sourceId);
+      const delivered = pack.excerpts.some((excerpt) => excerpt.nodeId === ref.nodeId && excerpt.sourceId === ref.sourceId && excerpt.anchorId === ref.anchorId);
+      if (!provenAtS0 || !delivered) unseen.add(`source proof ${ref.nodeId}/${ref.sourceId}/${ref.anchorId ?? "primary"}`);
     }
   }
 
