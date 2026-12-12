@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { PatchOperation } from "../../src/domain/types";
 import type { ProjectionReview } from "../../src/projection/contract";
 import { useReview } from "../diff/useReview";
+import { useMessages } from "../messages";
 
 export interface ReviewPanelProps {
   review: ProjectionReview;
@@ -18,6 +19,7 @@ export interface ReviewPanelProps {
  * as the map, bound to the review version this panel was read at.
  */
 export function ReviewPanel({ review, onDone, onOpenEntity, selectedOp, onSelectOp }: ReviewPanelProps) {
+  const m = useMessages();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const ops = useMemo(() => review.ops.map((op) => ({ op: { id: op.id, dependsOn: op.dependsOn } as PatchOperation, label: op.label, blocked: op.blocked })), [review.ops]);
   const { busy, dependencies, conflict, error, retry, accept, reject, refreshReview, dismiss } = useReview(
@@ -38,16 +40,16 @@ export function ReviewPanel({ review, onDone, onOpenEntity, selectedOp, onSelect
   const open = review.status === "open";
 
   return (
-    <section aria-label="Review" className="clist-review" data-testid="review-panel" data-review-seq={review.reviewSeq}>
+    <section aria-label={m.tabReview} className="clist-review" data-testid="review-panel" data-review-seq={review.reviewSeq}>
       <p className="muted small">
-        Input <code>{review.proposalId}</code> · {review.status} · review version {review.reviewSeq} · head rev {review.headSeq}
+        {m.inputStatusLine(review.proposalId, review.status, review.reviewSeq, review.headSeq)}
       </p>
-      {review.ops.length === 0 && <p className="muted" data-testid="no-pending-ops">No pending operations.</p>}
+      {review.ops.length === 0 && <p className="muted" data-testid="no-pending-ops">{m.noPendingOps}</p>}
       <ul className="clist-ops">
         {review.ops.map((op) => (
           <li key={op.id} className={`${op.blocked ? "blocked " : ""}${selectedOp === op.id ? "selected" : ""}`} data-testid={`op-${op.id}`}>
             <label className="row">
-              <input type="checkbox" checked={picked.has(op.id)} disabled={busy || !open} onChange={() => toggle(op.id)} aria-label={`Select ${op.label}`} />
+              <input type="checkbox" checked={picked.has(op.id)} disabled={busy || !open} onChange={() => toggle(op.id)} aria-label={m.selectOp(op.label)} />
               <button
                 type="button"
                 className="linklike grow"
@@ -63,58 +65,58 @@ export function ReviewPanel({ review, onDone, onOpenEntity, selectedOp, onSelect
               <code>{op.id}</code> · {op.status}
               {op.dependsOn.length > 0 && (
                 <>
-                  {" "}· needs {op.dependsOn.map((dep) => <code key={dep}>{dep}</code>)}
+                  {" "}· {m.needs} {op.dependsOn.map((dep) => <code key={dep}>{dep}</code>)}
                 </>
               )}
             </div>
-            {op.blocked && <div className="small danger-text">Blocked: {op.blocked}</div>}
+            {op.blocked && <div className="small danger-text">{m.blockedReason(op.blocked)}</div>}
           </li>
         ))}
       </ul>
       {open && review.ops.length > 0 && (
         <div className="row wrap">
           <button type="button" className="btn primary small" disabled={busy || chosen.length === 0} onClick={() => accept(chosen)}>
-            Accept selected ({chosen.length})
+            {m.acceptSelected(chosen.length)}
           </button>
           <button type="button" className="btn small" disabled={busy || chosen.length === 0} onClick={() => reject(chosen)}>
-            Reject selected
+            {m.rejectSelected}
           </button>
           <button type="button" className="btn ghost small" disabled={busy} onClick={refreshReview}>
-            Refresh onto head
+            {m.refreshOntoHead}
           </button>
         </div>
       )}
       {dependencies && (
         <div className="notice" role="alert" data-testid="dependency-prompt">
           <span>
-            Also needs {dependencies.missing.map((id) => <code key={id}>{id}</code>)}.
+            {m.alsoNeeds} {dependencies.missing.map((id) => <code key={id}>{id}</code>)}.
           </span>
           <button type="button" className="btn small" onClick={() => accept(dependencies.accept, true)}>
-            Accept with prerequisites
+            {m.acceptWithPrereqs}
           </button>
           <button type="button" className="btn ghost small" onClick={dismiss}>
-            Cancel
+            {m.cancel}
           </button>
         </div>
       )}
       {conflict && (
         <div className="notice" role="alert" data-testid="review-conflict">
           <span>
-            {conflict.changed ? "This input was reviewed elsewhere." : conflict.message} Nothing was applied; the list reloaded from the server — review again.
+            {conflict.changed ? m.reviewedElsewhere : conflict.message} {m.nothingAppliedReload}
             {conflict.items.map((item) => (
               <span key={item.opId} className="small"> · <code>{item.opId}</code>: {item.reason}</span>
             ))}
           </span>
           <button type="button" className="btn ghost small" onClick={dismiss}>
-            Dismiss
+            {m.dismissBtn}
           </button>
         </div>
       )}
       {error && (
         <div className="notice" role="alert" data-testid="review-error">
           <span>{error}</span>
-          {retry && <button type="button" className="btn small" onClick={retry}>Retry</button>}
-          <button type="button" className="btn ghost small" onClick={dismiss}>Dismiss</button>
+          {retry && <button type="button" className="btn small" onClick={retry}>{m.retry}</button>}
+          <button type="button" className="btn ghost small" onClick={dismiss}>{m.dismissBtn}</button>
         </div>
       )}
     </section>

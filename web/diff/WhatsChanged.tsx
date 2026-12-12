@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import type { ComparisonView } from "../../src/domain/comparisonView";
-import { changeTypeOf, summaryLines, viewChanges } from "../../src/domain/diffView";
+import { changeTypeOf, viewChanges } from "../../src/domain/diffView";
 import { api } from "../api";
+import { summaryLines } from "../labels";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 
 export const LAST_SEEN_PATH = "/map?view=diff&compare=last_seen";
@@ -36,15 +38,16 @@ function summaryOf(view: ComparisonView) {
 
 export function WhatsChangedCard() {
   const { proposals, setNotice } = useStore();
+  const m = useMessages();
   const { view, reload } = useWhatsChanged();
   const awaiting = proposals.length;
   if (!view) return null;
   const { lines, frontiers, titles, range } = summaryOf(view);
   return (
-    <section aria-label="What's changed">
-      <h2>What’s changed</h2>
+    <section aria-label={m.whatsChanged}>
+      <h2>{m.whatsChanged}</h2>
       <article className="hero whats-changed" data-testid="whats-changed">
-        <p className="muted">Since you last looked · {range}</p>
+        <p className="muted">{m.sinceYouLastLooked(range)}</p>
         <ul className="change-summary">
           {lines.map((line) => <li key={line.type}>{line.text}</li>)}
         </ul>
@@ -53,23 +56,23 @@ export function WhatsChangedCard() {
             {frontiers.map(({ change }) => (
               <li key={change.changeId}>
                 ◎ {changeTypeOf(change).slice("frontier-".length)}: {titles.get(change.entityId) ?? change.entityId}{" "}
-                <Link to={`/graph/${change.entityId}`}>Continue →</Link>
+                <Link to={`/graph/${change.entityId}`}>{m.continueArrow}</Link>
               </li>
             ))}
           </ul>
         )}
         <div className="row wrap">
-          <Link className="btn primary" to={LAST_SEEN_PATH}>Review</Link>
+          <Link className="btn primary" to={LAST_SEEN_PATH}>{m.review}</Link>
           <button
             type="button"
             className="btn"
             onClick={() => void markSeen(view.comparison.contextSeq).then(reload, (e: Error) => setNotice(e.message))}
           >
-            Mark as seen
+            {m.markAsSeen}
           </button>
           {awaiting > 0 && (
             <Link to={`/proposals/${proposals[0]!.id}`}>
-              {awaiting} {awaiting === 1 ? "input" : "inputs"} awaiting review →
+              {m.inputsAwaiting(awaiting)}
             </Link>
           )}
         </div>
@@ -83,6 +86,7 @@ const dismissedKey = "explorer.chip.dismissed";
 /** Compact map reminder. Dismissing hides the chip; it is not an acknowledgement. */
 export function WhatsChangedChip({ onOpen }: { onOpen: (path: string) => void }) {
   const { proposals, setNotice } = useStore();
+  const m = useMessages();
   const { view, reload } = useWhatsChanged();
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(dismissedKey));
   if (!view) return null;
@@ -91,20 +95,20 @@ export function WhatsChangedChip({ onOpen }: { onOpen: (path: string) => void })
   if (dismissed === key) return null;
   return (
     <div className="whats-changed-chip" data-testid="whats-changed-chip">
-      <span>Since last seen · {range} · {lines.map((l) => l.text).join(", ")}</span>
-      <button type="button" className="btn small primary" onClick={() => onOpen(LAST_SEEN_PATH)}>Review</button>
+      <span>{m.sinceLastSeenChip(range, lines.map((l) => l.text).join(", "))}</span>
+      <button type="button" className="btn small primary" onClick={() => onOpen(LAST_SEEN_PATH)}>{m.review}</button>
       <button type="button" className="btn small" onClick={() => void markSeen(view.comparison.contextSeq).then(reload, (e: Error) => setNotice(e.message))}>
-        Mark as seen
+        {m.markAsSeen}
       </button>
       {proposals.length > 0 && (
         <button type="button" className="link" onClick={() => onOpen(`/map?view=diff&compare=input:${proposals[0]!.id}`)}>
-          {proposals.length} {proposals.length === 1 ? "input" : "inputs"} awaiting review →
+          {m.inputsAwaiting(proposals.length)}
         </button>
       )}
       <button
         type="button"
         className="btn small ghost"
-        aria-label="Dismiss"
+        aria-label={m.dismissAria}
         onClick={() => {
           sessionStorage.setItem(dismissedKey, key);
           setDismissed(key);

@@ -25,6 +25,7 @@ import { readCamera, useRuns, writeCamera, type RunSources } from "../diff/useRu
 import { parseSelection, useViewState } from "../diff/useViewState";
 import { WhatsChangedChip } from "../diff/WhatsChanged";
 import { NODE_TYPE_LABEL } from "../labels";
+import { useMessages } from "../messages";
 import { usePerspective } from "../perspective";
 import { useStore } from "../store";
 
@@ -68,6 +69,7 @@ export function GraphPage() {
   // Local state before #61; now remembered, because the Navigator drawer unmounts when it is closed (P11).
   const [onlyFrontiers, setOnlyFrontiers] = usePersistentBool(STORAGE.frontierOnly, false);
   const shell = useShell();
+  const m = useMessages();
   const [localSelection, setLocalSelection] = useState<Selection>(nodeId ? { kind: "node", id: nodeId } : null);
   const selection: Selection = urlSelection ? parseSelection(viewState.sel) : localSelection;
   const setSelection = useCallback(
@@ -235,7 +237,7 @@ export function GraphPage() {
         if (interrupted()) setArrival(proposal);
         else navigate(withPerspective(inputPath(proposal.id)));
       } catch (e) {
-        setNotice(`Explore next failed: ${(e as Error).message}`);
+        setNotice(m.exploreNextFailed((e as Error).message));
       } finally {
         interrupted();
         setExploring(false);
@@ -308,13 +310,13 @@ export function GraphPage() {
     return (
       <main className="page">
         <section role="alert" className="stack">
-          <p>Could not load your map: {graphError}</p>
-          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>Retry</button></div>
+          <p>{m.couldNotLoadMap(graphError)}</p>
+          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>{m.retry}</button></div>
         </section>
       </main>
     );
   }
-  if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
+  if (!graph) return <main className="page"><p className="muted">{m.loading}</p></main>;
   if (isDiff) {
     return (
       <DiffWorkspace
@@ -339,7 +341,7 @@ export function GraphPage() {
   if (isFocusMode && focusResult && focusResult.visible.size === 0) {
     return (
       <main className="page">
-        <p>This node no longer exists. <Link to="/">Back to frontiers</Link></p>
+        <p>{m.nodeGone} <Link to="/">{m.backToFrontiers}</Link></p>
       </main>
     );
   }
@@ -357,13 +359,13 @@ export function GraphPage() {
   };
   const hudActions: HudAction[] = [
     // §4.2: Review (and its menu) is the way in. Only a comparison already in the URL leaves a way back to it here.
-    ...(viewState.compare ? [{ id: "changes", label: "Changes", ghost: true, onClick: () => update({ view: "diff" }) } satisfies HudAction] : []),
-    { id: "add-node", label: "+ Node", onClick: () => setShowAddModal(true) },
+    ...(viewState.compare ? [{ id: "changes", label: m.hudChanges, ghost: true, onClick: () => update({ view: "diff" }) } satisfies HudAction] : []),
+    { id: "add-node", label: m.hudAddNode, onClick: () => setShowAddModal(true) },
     ...(exploreTargetId
-      ? [{ id: "explore-next", label: exploring ? "Exploring…" : "✦ Explore next layer", primary: true, disabled: exploring, onClick: () => void handleExploreNext(exploreTargetId) } satisfies HudAction]
+      ? [{ id: "explore-next", label: exploring ? m.hudExploring : m.hudExploreNext, primary: true, disabled: exploring, onClick: () => void handleExploreNext(exploreTargetId) } satisfies HudAction]
       : []),
-    ...(selectedNode && selectedNode.id !== nodeId ? [{ id: "focus", label: "Focus", ghost: true, onClick: () => openNode(selectedNode.id) } satisfies HudAction] : []),
-    ...(isFocusMode && selectedNode ? [{ id: "collapse", label: "Collapse", ghost: true, onClick: collapseSelected } satisfies HudAction] : []),
+    ...(selectedNode && selectedNode.id !== nodeId ? [{ id: "focus", label: m.hudFocus, ghost: true, onClick: () => openNode(selectedNode.id) } satisfies HudAction] : []),
+    ...(isFocusMode && selectedNode ? [{ id: "collapse", label: m.hudCollapse, ghost: true, onClick: collapseSelected } satisfies HudAction] : []),
   ];
 
   const nodeReader =
@@ -451,14 +453,14 @@ export function GraphPage() {
             />
           </ReactFlowProvider>
           <MapHud
-            scope={mapDomain ?? "All maps"}
+            scope={mapDomain ?? m.allMaps}
             breadcrumbs={isFocusMode ? path.map((id) => ({ id, title: titleOf(id), to: focusPath(id, location.search), current: id === nodeId })) : undefined}
             counts={{ shown: visibleNodes.length, total: laidOut.size, frontiers: frontierCount }}
             perspective={perspective}
             onShowAll={() => setPerspective(null)}
             onlyFrontiers={onlyFrontiers}
             depth={isFocusMode ? { value: depth, less: () => setDepth((d) => Math.max(d - 1, 1)), more: () => setDepth((d) => Math.min(d + 1, 8)) } : undefined}
-            cameraSlot={runs.canBack ? <button className="btn small" onClick={goBack}>← Back to context</button> : undefined}
+            cameraSlot={runs.canBack ? <button className="btn small" onClick={goBack}>{m.backToContext}</button> : undefined}
             actions={hudActions}
           />
           <div className="canvas-notices">
@@ -483,15 +485,15 @@ export function GraphPage() {
       {showAddModal && (
         <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
           <div className="modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h3>Create node</h3>
+            <h3>{m.createNode}</h3>
             <form className="stack" onSubmit={handleCreateNode}>
               <label className="field">
-                <span>Title</span>
-                <input autoFocus value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="A question, hypothesis, or finding…" />
+                <span>{m.title}</span>
+                <input autoFocus value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={m.newNodeTitlePh} />
               </label>
               <div className="row">
                 <label className="field grow">
-                  <span>Type</span>
+                  <span>{m.typeField}</span>
                   <select value={newType} onChange={(e) => setNewType(e.target.value as NodeType)}>
                     {NODE_TYPES.map((t) => (
                       <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
@@ -499,12 +501,12 @@ export function GraphPage() {
                   </select>
                 </label>
                 <label className="field grow">
-                  <span>Domain</span>
+                  <span>{m.domain}</span>
                   <input
                     list="add-node-domains"
                     value={newDomain}
                     onChange={(e) => setNewDomain(e.target.value)}
-                    placeholder={activeDomain && activeDomain !== "General" ? activeDomain : "Optional"}
+                    placeholder={activeDomain && activeDomain !== "General" ? activeDomain : m.optional}
                   />
                   <datalist id="add-node-domains">
                     {domains.map((d) => (
@@ -514,8 +516,8 @@ export function GraphPage() {
                 </label>
               </div>
               <div className="row" style={{ justifyContent: "flex-end", marginTop: 8 }}>
-                <button className="btn ghost" type="button" onClick={() => setShowAddModal(false)}>Cancel</button>
-                <button className="btn primary" type="submit" disabled={!newTitle.trim()}>Create</button>
+                <button className="btn ghost" type="button" onClick={() => setShowAddModal(false)}>{m.cancel}</button>
+                <button className="btn primary" type="submit" disabled={!newTitle.trim()}>{m.create}</button>
               </div>
             </form>
           </div>
@@ -526,7 +528,7 @@ export function GraphPage() {
         <div className="modal-backdrop" onClick={() => setShowImportModal(false)}>
           <div className="modal-card wide" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-              <h3 style={{ margin: 0 }}>Import research material</h3>
+              <h3 style={{ margin: 0 }}>{m.importResearch}</h3>
               <button className="btn ghost small" type="button" onClick={() => setShowImportModal(false)}>×</button>
             </div>
             <ImportPanel domains={domains} />

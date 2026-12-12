@@ -18,14 +18,8 @@ import {
   type NodeType,
   type Source,
 } from "../../src/domain/types";
-import {
-  attributionConflict,
-  attributionViolation,
-  describeMergedAnchor,
-  formatPerspective,
-  originallyExtractedAs,
-  perspectiveOf,
-} from "../../src/domain/attribution";
+import { attributionConflict, attributionViolation, describeMergedAnchor, originallyExtractedAs, perspectiveOf } from "../../src/domain/attribution";
+import { formatPerspective } from "../labels";
 import type { KeptSeparatePair } from "../../src/domain/repository";
 import { api } from "../api";
 import { SourceDetailRows } from "./SourceDetails";
@@ -42,6 +36,7 @@ import {
   formatClaimAttribution,
   relativeTime,
 } from "../labels";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
 
 export type Mutate = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
@@ -62,6 +57,7 @@ interface NodeInspectorProps {
 /** §6: a node opens as a reader; Edit opens the form, Cancel or Esc returns (asking first if there are unsaved changes). */
 export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onFocusNode, onDeleted }: NodeInspectorProps) {
   const { sources } = useStore();
+  const m = useMessages();
   const [editing, setEditing] = useState(false);
   const [reveal, setReveal] = useState({ branch: 0, frontier: 0 });
   // Keyboard users: leaving the editor puts focus back on the button that opened it.
@@ -102,44 +98,44 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
   };
 
   const remove = async () => {
-    if (!confirm(`Delete "${node.title}" and its connections?`)) return;
+    if (!confirm(m.confirmDeleteNode(node.title))) return;
     await mutate(() => api.deleteNode(node.id));
     onDeleted();
   };
 
   const closeEditor = () => {
-    if (dirty && !confirm("Discard changes?")) return;
+    if (dirty && !confirm(m.discardChanges)) return;
     setForm(formOf(node));
     setEditing(false);
   };
 
   const more = (
     <>
-      <Disclosure id="connections" title="Connections">
+      <Disclosure id="connections" title={m.rdConnections}>
         <Connections node={node} graph={graph} mutate={mutate} onSelectNode={onSelectNode} />
       </Disclosure>
-      <Disclosure id="frontier" title="Frontier details" reveal={reveal.frontier}>
+      <Disclosure id="frontier" title={m.rdFrontierDetails} reveal={reveal.frontier}>
         <FrontierSection node={node} mutate={mutate} />
       </Disclosure>
-      <Disclosure id="branch" title="Add branch" reveal={reveal.branch}>
+      <Disclosure id="branch" title={m.rdAddBranch} reveal={reveal.branch}>
         <AddChild node={node} mutate={mutate} onCreated={onSelectNode} />
       </Disclosure>
-      <Disclosure id="provenance" title="Provenance & perspective">
+      <Disclosure id="provenance" title={m.rdProvenance}>
         <ProvenanceSection node={node} source={source} mutate={mutate} />
       </Disclosure>
-      <Disclosure id="duplicates" title="Merge duplicate · My own version · Kept separate">
+      <Disclosure id="duplicates" title={m.rdDuplicates}>
         <MakeMyOwnVersion node={node} mutate={mutate} onCreated={onSelectNode} />
         <KeptSeparate node={node} mutate={mutate} onSelectNode={onSelectNode} />
         <MergeInto node={node} graph={graph} mutate={mutate} onMerged={onSelectNode} />
       </Disclosure>
-      <Disclosure id="position" title="Position">
+      <Disclosure id="position" title={m.rdPosition}>
         <SpatialSection node={node} mutate={mutate} />
       </Disclosure>
-      <Disclosure id="history" title="History">
+      <Disclosure id="history" title={m.rdHistory}>
         <Revisions node={node} />
       </Disclosure>
-      <Disclosure id="delete" title={node.proposalId !== null ? "Reject suggestion" : "Delete"}>
-        <button className="btn danger ghost" type="button" onClick={remove}>{node.proposalId !== null ? "Reject suggestion" : "Delete node"}</button>
+      <Disclosure id="delete" title={node.proposalId !== null ? m.rejectSuggestion : m.rdDelete}>
+        <button className="btn danger ghost" type="button" onClick={remove}>{node.proposalId !== null ? m.rejectSuggestion : m.deleteNode}</button>
       </Disclosure>
     </>
   );
@@ -160,7 +156,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
         draftActions={
           node.proposalId !== null && onAcceptNode ? (
             <div className="row">
-              <button className="btn primary" type="button" onClick={() => onAcceptNode(node.id)}>Accept node</button>
+              <button className="btn primary" type="button" onClick={() => onAcceptNode(node.id)}>{m.acceptNode}</button>
             </div>
           ) : undefined
         }
@@ -171,21 +167,21 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
   return (
     <div className="inspector" data-testid="node-editor" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeEditor(); } }}>
       <div className="row inspector-head">
-        <strong className="grow">Edit node</strong>
+        <strong className="grow">{m.editNode}</strong>
       </div>
       <form onSubmit={save} onKeyDown={saveOnCmdEnter} className="stack">
         <div className="row">
-          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as NodeType })} aria-label="Node type">
+          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as NodeType })} aria-label={m.nodeType}>
             {NODE_TYPES.map((t) => (
               <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
             ))}
           </select>
-          <input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder="Domain" aria-label="Domain" />
+          <input value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} placeholder={m.domain} aria-label={m.domain} />
         </div>
-        <textarea className="title-input" rows={2} autoFocus value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} aria-label="Title" />
-        <textarea rows={4} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Notes (Markdown)" aria-label="Notes" />
+        <textarea className="title-input" rows={2} autoFocus value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} aria-label={m.title} />
+        <textarea rows={4} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder={m.notesPlaceholder} aria-label={m.notes} />
         <label className="field">
-          <span>Exploration state</span>
+          <span>{m.explorationState}</span>
           <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as NodeStatus })}>
             {NODE_STATUSES.map((s) => (
               <option key={s} value={s}>{STATUS_LABEL[s]}</option>
@@ -194,18 +190,18 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
         </label>
         {form.status !== "open" && (
           <label className="field">
-            <span>Why it stopped / conclusion</span>
+            <span>{m.whyStopped}</span>
             <textarea rows={2} value={form.stopNote} onChange={(e) => setForm({ ...form, stopNote: e.target.value })} />
           </label>
         )}
         <label className="field">
-          <span>Confidence {form.confidence === "" ? "—" : `${form.confidence}%`}</span>
+          <span>{m.confidence} {form.confidence === "" ? "—" : `${form.confidence}%`}</span>
           <input type="range" min={0} max={100} step={5} value={form.confidence === "" ? 50 : form.confidence} onChange={(e) => setForm({ ...form, confidence: e.target.value })} />
         </label>
         <div className="row">
-          <button className="btn primary" type="submit" disabled={!dirty}>Save</button>
-          {dirty && <button className="btn ghost" type="button" onClick={() => setForm(formOf(node))}>Revert</button>}
-          <button className="btn ghost" type="button" onClick={closeEditor}>Cancel</button>
+          <button className="btn primary" type="submit" disabled={!dirty}>{m.save}</button>
+          {dirty && <button className="btn ghost" type="button" onClick={() => setForm(formOf(node))}>{m.revert}</button>}
+          <button className="btn ghost" type="button" onClick={closeEditor}>{m.cancel}</button>
           <span className="hint">⌘↵</span>
         </div>
       </form>
@@ -236,6 +232,7 @@ function frontierFormOf(node: ExplorationNode) {
 }
 
 function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
+  const m = useMessages();
   const [form, setForm] = useState(() => frontierFormOf(node));
   const savedFrontier = JSON.stringify(frontierFormOf(node));
   useEffect(() => setForm(frontierFormOf(node)), [savedFrontier]); // eslint-disable-line react-hooks/exhaustive-deps -- same: reset on content, not identity
@@ -252,14 +249,14 @@ function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Muta
   return (
     <section className="section">
       <div className="section-head">
-        <h3>Frontier</h3>
+        <h3>{m.frontier}</h3>
         <label className="switch">
           <input
             type="checkbox"
             checked={Boolean(f)}
             onChange={() => mutate(() => (f ? api.clearFrontier(node.id) : api.setFrontier(node.id, {})))}
           />
-          <span>{f ? "On" : "Off"}</span>
+          <span>{f ? m.on : m.off}</span>
         </label>
       </div>
       {f && (
@@ -271,13 +268,13 @@ function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Muta
           }}
         >
           <p className="muted small">
-            {f.generationType === "ai_generated" ? "✦ Suggested by AI" : f.authorship === "ai" ? "✦ Extracted by AI from the source" : "Created by you"}
-            {!f.approvedByHuman && " · pending review"} · last explored {relativeTime(f.lastExploredAt)}
+            {f.generationType === "ai_generated" ? m.frontierSuggestedAi : f.authorship === "ai" ? m.frontierExtractedAi : m.frontierCreatedByYou}
+            {!f.approvedByHuman && m.pendingReviewSuffix}{m.lastExploredAgo(relativeTime(f.lastExploredAt))}
           </p>
           <div className="row">
             {(["potential", "uncertainty"] as const).map((key) => (
               <label key={key} className="field">
-                <span>{key === "potential" ? "Potential" : "Uncertainty"}</span>
+                <span>{key === "potential" ? m.potential : m.uncertainty}</span>
                 <select value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}>
                   <option value="">—</option>
                   {LEVELS.map((l) => (
@@ -287,13 +284,13 @@ function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Muta
               </label>
             ))}
           </div>
-          <input value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} placeholder="Next action if resumed" />
-          <input value={form.blockedBy} onChange={(e) => setForm({ ...form, blockedBy: e.target.value })} placeholder="Blocked by" />
-          <input value={form.reopenCondition} onChange={(e) => setForm({ ...form, reopenCondition: e.target.value })} placeholder="Reopen when…" />
+          <input value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} placeholder={m.nextActionPlaceholder} />
+          <input value={form.blockedBy} onChange={(e) => setForm({ ...form, blockedBy: e.target.value })} placeholder={m.blockedByPlaceholder} />
+          <input value={form.reopenCondition} onChange={(e) => setForm({ ...form, reopenCondition: e.target.value })} placeholder={m.reopenPlaceholder} />
           <div className="row">
-            <button className="btn" type="submit">Save frontier</button>
+            <button className="btn" type="submit">{m.saveFrontier}</button>
             <button className="btn ghost" type="button" onClick={() => mutate(() => api.setFrontier(node.id, { ...payload(), touch: true }))}>
-              Mark explored now
+              {m.markExploredNow}
             </button>
           </div>
         </form>
@@ -303,6 +300,7 @@ function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Muta
 }
 
 function AddChild({ node, mutate, onCreated }: { node: ExplorationNode; mutate: Mutate; onCreated: (id: string) => void }) {
+  const m = useMessages();
   const [title, setTitle] = useState("");
   const [type, setType] = useState<NodeType>("hypothesis");
   const [edgeType, setEdgeType] = useState<EdgeType>("led_to");
@@ -317,40 +315,41 @@ function AddChild({ node, mutate, onCreated }: { node: ExplorationNode; mutate: 
   };
   return (
     <section className="section">
-      <h3>Add branch</h3>
+      <h3>{m.addBranch}</h3>
       <form className="stack" onSubmit={submit}>
         <div className="row">
-          <select value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} aria-label="Relation">
+          <select value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} aria-label={m.relation}>
             {EDGE_TYPES.map((t) => (
               <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>
             ))}
           </select>
-          <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label="New node type">
+          <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label={m.newNodeType}>
             {NODE_TYPES.map((t) => (
               <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
             ))}
           </select>
         </div>
-        <input id="quick-add-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="New node title… (press N)" />
+        <input id="quick-add-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={m.newNodeTitlePlaceholder} />
       </form>
     </section>
   );
 }
 
 function SpatialSection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
-  const coords = node.x != null && node.y != null ? `X ${Math.round(node.x)} · Y ${Math.round(node.y)}` : "Auto layout";
+  const m = useMessages();
+  const coords = node.x != null && node.y != null ? `X ${Math.round(node.x)} · Y ${Math.round(node.y)}` : m.autoLayout;
   return (
     <section className="section">
       <div className="section-head">
-        <h3>Position</h3>
+        <h3>{m.position}</h3>
         <button
           className={`btn small${node.pinned ? " primary" : " ghost"}`}
           type="button"
           disabled={!node.pinned && (node.x == null || node.y == null)}
-          title={node.x == null || node.y == null ? "Drag the card once before locking its position" : undefined}
+          title={node.x == null || node.y == null ? m.lockTitle : undefined}
           onClick={() => void mutate(() => api.updateNode(node.id, { pinned: !node.pinned }))}
         >
-          {node.pinned ? "⌖ Locked" : "⌖ Lock position"}
+          {node.pinned ? m.locked : m.lockPosition}
         </button>
       </div>
       <p className="muted small" style={{ margin: "4px 0 0" }}>{coords}</p>
@@ -369,6 +368,7 @@ function Connections({
   mutate: Mutate;
   onSelectNode: (id: string) => void;
 }) {
+  const m = useMessages();
   const [targetId, setTargetId] = useState("");
   const [edgeType, setEdgeType] = useState<EdgeType>("led_to");
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -384,7 +384,7 @@ function Connections({
         <select
           className="edge-inline-select"
           value={e.type}
-          aria-label="Relation type"
+          aria-label={m.relationType}
           onChange={(ev) => void mutate(() => api.updateEdge(e.id, ev.target.value as EdgeType))}
         >
           {EDGE_TYPES.map((t) => (
@@ -396,12 +396,12 @@ function Connections({
             {other.title}
           </button>
         ) : (
-          <span className="muted grow">(outside this view)</span>
+          <span className="muted grow">{m.outsideView}</span>
         )}
         <button
           className="btn ghost small"
           type="button"
-          title="Remove relation"
+          title={m.removeRelation}
           onClick={() => void mutate(() => api.deleteEdge(e.id))}
         >
           ×
@@ -412,7 +412,7 @@ function Connections({
 
   return (
     <section className="section">
-      <h3>Connections · {incoming.length + outgoing.length}</h3>
+      <h3>{m.connections(incoming.length + outgoing.length)}</h3>
       {incoming.length + outgoing.length > 0 && (
         <ul className="plain connection-list">
           {incoming.map((e) => item(e, e.sourceId, "←"))}
@@ -431,19 +431,19 @@ function Connections({
           }}
         >
           <div className="row">
-            <select value={edgeType} onChange={(ev) => setEdgeType(ev.target.value as EdgeType)} aria-label="Link type">
+            <select value={edgeType} onChange={(ev) => setEdgeType(ev.target.value as EdgeType)} aria-label={m.linkType}>
               {EDGE_TYPES.map((t) => (
                 <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>
               ))}
             </select>
-            <select value={targetId} onChange={(ev) => setTargetId(ev.target.value)} aria-label="Target node">
-              <option value="">Link to node…</option>
+            <select value={targetId} onChange={(ev) => setTargetId(ev.target.value)} aria-label={m.targetNode}>
+              <option value="">{m.linkToNode}</option>
               {candidates.map((n) => (
                 <option key={n.id} value={n.id}>{n.title}</option>
               ))}
             </select>
           </div>
-          <button className="btn small" type="submit" disabled={!targetId}>+ Add relation</button>
+          <button className="btn small" type="submit" disabled={!targetId}>{m.addRelation}</button>
         </form>
       )}
     </section>
@@ -451,15 +451,16 @@ function Connections({
 }
 
 export function ProvenanceSection({ node, source, mutate }: { node: ExplorationNode; source?: Source; mutate?: Mutate }) {
+  const m = useMessages();
   const p = node.provenance;
   const anchor = p.anchor;
   const mergedAnchor = describeMergedAnchor(node);
 
   return (
     <section className="section">
-      <h3>Provenance</h3>
+      <h3>{m.provenance}</h3>
       <dl className="facts">
-        <dt>Perspective</dt>
+        <dt>{m.perspective}</dt>
         <dd>
           {formatClaimAttribution(node.claimAttribution)}
           {node.claimAttribution.evidence && <div className="muted small">{node.claimAttribution.evidence}</div>}
@@ -467,29 +468,29 @@ export function ProvenanceSection({ node, source, mutate }: { node: ExplorationN
         </dd>
         {source && (
           <>
-            <dt>Source origin</dt>
+            <dt>{m.sourceOriginTerm}</dt>
             <dd>{SOURCE_ORIGIN_LABEL[source.origin]}</dd>
             <SourceDetailRows source={source} />
           </>
         )}
-        <dt>Created by</dt>
+        <dt>{m.createdBy}</dt>
         <dd>{AUTHORSHIP_LABEL[node.authorship]} {authorshipMark(node.authorship)}</dd>
-        <dt>Generation</dt>
+        <dt>{m.generation}</dt>
         <dd>{GENERATION_LABEL[p.generationType]}</dd>
         {p.capabilityId && (
           <>
-            <dt>Capability</dt>
+            <dt>{m.capability}</dt>
             <dd>{p.capabilityId}@{p.capabilityVersion}</dd>
           </>
         )}
         {p.model && (
           <>
-            <dt>Model</dt>
+            <dt>{m.model}</dt>
             <dd>{p.model}</dd>
           </>
         )}
-        <dt>Approval</dt>
-        <dd>{node.approvedByHuman ? `Approved by you${node.approvedAt ? ` · ${new Date(node.approvedAt).toLocaleString()}` : ""}` : "Pending review"}</dd>
+        <dt>{m.approval}</dt>
+        <dd>{node.approvedByHuman ? m.approvedByYou(node.approvedAt ? new Date(node.approvedAt).toLocaleString() : null) : m.pendingReview}</dd>
       </dl>
       {p.sourceId && (
         <div className="anchor">
@@ -501,7 +502,7 @@ export function ProvenanceSection({ node, source, mutate }: { node: ExplorationN
           )}
           {anchor && <blockquote>{anchor.quote}</blockquote>}
           <Link to={`/sources/${p.sourceId}${anchor ? `?lines=${anchor.lineStart}-${anchor.lineEnd}` : ""}`}>
-            Open source{anchor ? ` · lines ${anchor.lineStart}${anchor.lineEnd !== anchor.lineStart ? `–${anchor.lineEnd}` : ""}` : ""} →
+            {m.openSource(anchor ? m.linesRange(anchor.lineStart, anchor.lineEnd) : null)}
           </Link>
         </div>
       )}
@@ -511,6 +512,7 @@ export function ProvenanceSection({ node, source, mutate }: { node: ExplorationN
 
 /** Corrects whose perspective a node expresses; the original extraction stays visible in the audit trail. */
 function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate: Mutate }) {
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const [origin, setOrigin] = useState(node.claimAttribution.origin);
   const [speaker, setSpeaker] = useState(node.claimAttribution.speaker ?? "");
@@ -552,15 +554,15 @@ function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate
 
   return (
     <>
-      {original && <div className="muted small">Originally extracted as: {formatClaimAttribution(original)}</div>}
+      {original && <div className="muted small">{m.originallyExtractedAs} {formatClaimAttribution(original)}</div>}
       {!open ? (
         <button className="link small" type="button" onClick={() => setOpen(true)}>
-          Correct
+          {m.correct}
         </button>
       ) : (
-        <form className="stack perspective-correction" onSubmit={save} aria-label="Correct perspective">
+        <form className="stack perspective-correction" onSubmit={save} aria-label={m.correctPerspective}>
           <label className="field">
-            <span>Whose perspective is this?</span>
+            <span>{m.whosePerspective}</span>
             <select value={origin} onChange={(e) => setOrigin(e.target.value as typeof origin)}>
               {CLAIM_ORIGINS.map((o) => (
                 <option key={o} value={o} disabled={o === "personal" && personalBlocked !== null} title={o === "personal" ? (personalBlocked ?? undefined) : undefined}>
@@ -570,11 +572,11 @@ function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate
             </select>
           </label>
           {personalBlocked && <p className="muted small">{personalBlocked}</p>}
-          <input value={speaker} onChange={(e) => setSpeaker(e.target.value)} placeholder="Speaker or publication (optional)" aria-label="Speaker" maxLength={120} />
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why? (optional)" aria-label="Reason" maxLength={280} />
+          <input value={speaker} onChange={(e) => setSpeaker(e.target.value)} placeholder={m.speakerPlaceholder} aria-label={m.speaker} maxLength={120} />
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={m.reasonPlaceholder} aria-label={m.reason} maxLength={280} />
           <div className="row">
-            <button className="btn small primary" type="submit" disabled={!changed}>Save</button>
-            <button className="btn small ghost" type="button" onClick={() => setOpen(false)}>Cancel</button>
+            <button className="btn small primary" type="submit" disabled={!changed}>{m.save}</button>
+            <button className="btn small ghost" type="button" onClick={() => setOpen(false)}>{m.cancel}</button>
           </div>
         </form>
       )}
@@ -583,6 +585,7 @@ function PerspectiveCorrection({ node, mutate }: { node: ExplorationNode; mutate
 }
 
 function MergeInto({ node, graph, mutate, onMerged }: { node: ExplorationNode; graph: Graph; mutate: Mutate; onMerged: (id: string) => void }) {
+  const m = useMessages();
   const [target, setTarget] = useState("");
   const [confirming, setConfirming] = useState(false);
   const options = graph.nodes.filter((n) => n.id !== node.id);
@@ -598,7 +601,7 @@ function MergeInto({ node, graph, mutate, onMerged }: { node: ExplorationNode; g
   };
   return (
     <section className="section">
-      <h3>Merge duplicate</h3>
+      <h3>{m.mergeDuplicate}</h3>
       <div className="row">
         <select
           value={target}
@@ -606,33 +609,30 @@ function MergeInto({ node, graph, mutate, onMerged }: { node: ExplorationNode; g
             setTarget(e.target.value);
             setConfirming(false);
           }}
-          aria-label="Merge into"
+          aria-label={m.mergeInto}
         >
-          <option value="">Merge this node into…</option>
+          <option value="">{m.mergeThisInto}</option>
           {options.map((n) => (
             <option key={n.id} value={n.id}>{n.title}</option>
           ))}
         </select>
         <button className="btn" disabled={!target} onClick={() => (differs ? setConfirming(true) : void doMerge())}>
-          Merge
+          {m.merge}
         </button>
       </div>
       {differs && intoView && (
         <p className="small" role="note">
-          <strong>Different perspectives:</strong> {formatPerspective(from)} vs {formatPerspective(intoView)}
+          <strong>{m.differentPerspectives}</strong> {formatPerspective(from)} vs {formatPerspective(intoView)}
         </p>
       )}
       {confirming && differs && intoView && (
-        <div className="stack" role="alertdialog" aria-label="Merge across perspectives">
-          <span className="small">
-            Merging blends the two perspectives into Mixed. Both originals stay in history. To keep your own claim separate, cancel and use
-            "Make my own version" instead.
-          </span>
+        <div className="stack" role="alertdialog" aria-label={m.mergeAcrossPerspectives}>
+          <span className="small">{m.mergeBlendWarning}</span>
           <div className="row">
             <button className="btn primary small" type="button" onClick={() => void doMerge({ fromId: node.id, intoId: target, from, into: intoView })}>
-              Merge anyway (result: Mixed)
+              {m.mergeAnyway}
             </button>
-            <button className="btn ghost small" type="button" onClick={() => setConfirming(false)}>Cancel</button>
+            <button className="btn ghost small" type="button" onClick={() => setConfirming(false)}>{m.cancel}</button>
           </div>
         </div>
       )}
@@ -642,6 +642,7 @@ function MergeInto({ node, graph, mutate, onMerged }: { node: ExplorationNode; g
 
 /** A claim that is not mine stays untouched; the user writes their own stance beneath it (S4). */
 function MakeMyOwnVersion({ node, mutate, onCreated }: { node: ExplorationNode; mutate: Mutate; onCreated: (id: string) => void }) {
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<NodeType>(node.type);
   const [title, setTitle] = useState(node.title);
@@ -665,7 +666,7 @@ function MakeMyOwnVersion({ node, mutate, onCreated }: { node: ExplorationNode; 
   };
   return (
     <section className="section">
-      <h3>My own version</h3>
+      <h3>{m.myOwnVersion}</h3>
       {!open ? (
         <button
           className="btn small"
@@ -676,20 +677,20 @@ function MakeMyOwnVersion({ node, mutate, onCreated }: { node: ExplorationNode; 
             setOpen(true);
           }}
         >
-          Make my own version
+          {m.makeMyOwnVersion}
         </button>
       ) : (
         <form className="stack" onSubmit={submit}>
-          <span className="small muted">Creates a new claim labelled "My thinking", linked beneath this one. This claim stays as it is.</span>
-          <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label="My version type">
+          <span className="small muted">{m.myVersionHint}</span>
+          <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label={m.myVersionType}>
             {NODE_TYPES.map((t) => (
               <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
             ))}
           </select>
-          <textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="My version title" />
+          <textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} aria-label={m.myVersionTitle} />
           <div className="row">
-            <button className="btn primary small" type="submit" disabled={!title.trim()}>Save my version</button>
-            <button className="btn ghost small" type="button" onClick={() => setOpen(false)}>Cancel</button>
+            <button className="btn primary small" type="submit" disabled={!title.trim()}>{m.saveMyVersion}</button>
+            <button className="btn ghost small" type="button" onClick={() => setOpen(false)}>{m.cancel}</button>
           </div>
         </form>
       )}
@@ -701,6 +702,7 @@ const LINK_AS: EdgeType[] = ["contradicts", "supports", "similar_to"];
 
 /** Pairs a review kept apart (or a rejected merge), offered once both nodes are on the map. */
 function KeptSeparate({ node, mutate, onSelectNode }: { node: ExplorationNode; mutate: Mutate; onSelectNode: (id: string) => void }) {
+  const m = useMessages();
   const [pairs, setPairs] = useState<KeptSeparatePair[]>([]);
   const [linked, setLinked] = useState<Record<string, EdgeType>>({});
   useEffect(() => {
@@ -717,16 +719,16 @@ function KeptSeparate({ node, mutate, onSelectNode }: { node: ExplorationNode; m
   if (pairs.length === 0) return null;
   return (
     <section className="section">
-      <h3>Kept separate</h3>
+      <h3>{m.keptSeparate}</h3>
       {pairs.map((pair) => (
         <div key={pair.otherNodeId} className="stack">
           <span className="small">
-            Kept separate from{" "}
+            {m.keptSeparateFrom}{" "}
             <button type="button" className="link" onClick={() => onSelectNode(pair.otherNodeId)}>{pair.otherTitle}</button>
             {pair.otherAttribution && <span className="muted"> ({formatPerspective(pair.otherAttribution)})</span>}
           </span>
           <div className="row">
-            <span className="small muted">Link as…</span>
+            <span className="small muted">{m.linkAs}</span>
             {LINK_AS.map((edgeType) => (
               <button
                 key={edgeType}
@@ -748,6 +750,7 @@ function KeptSeparate({ node, mutate, onSelectNode }: { node: ExplorationNode; m
 }
 
 function Revisions({ node }: { node: ExplorationNode }) {
+  const m = useMessages();
   const [revisions, setRevisions] = useState<NodeRevision[]>([]);
   useEffect(() => {
     let live = true;
@@ -759,12 +762,12 @@ function Revisions({ node }: { node: ExplorationNode }) {
   if (revisions.length === 0) return null;
   return (
     <section className="section">
-      <h3>History</h3>
+      <h3>{m.history}</h3>
       <ol className="plain revisions">
         {revisions.map((r, i) => (
           <li key={r.id}>
             <span className="muted">
-              v{i + 1} · {r.actorType === "ai" ? `✦ ${GENERATION_LABEL[r.generationType]}` : i === 0 ? GENERATION_LABEL[r.generationType] : "You edited"} ·{" "}
+              v{i + 1} · {r.actorType === "ai" ? `✦ ${GENERATION_LABEL[r.generationType]}` : i === 0 ? GENERATION_LABEL[r.generationType] : m.youEdited} ·{" "}
               {relativeTime(r.createdAt)}
             </span>
             <div>{r.content.title}</div>
@@ -777,16 +780,17 @@ function Revisions({ node }: { node: ExplorationNode }) {
 
 /** §6: an edge reads first (relation, endpoints, who made it); Edit opens the relation type, Delete stays one action away. */
 export function EdgeInspector({ edge, graph, mutate, onDeleted }: { edge: ExplorationEdge; graph: Graph; mutate: Mutate; onDeleted: () => void }) {
+  const m = useMessages();
   const [editing, setEditing] = useState(false);
   const title = (id: string) => graph.nodes.find((n) => n.id === id)?.title ?? "?";
   return (
     <div className="inspector" data-testid="edge-reader" onKeyDown={(e) => { if (e.key === "Escape" && editing) { e.stopPropagation(); setEditing(false); } }}>
-      <h3>Relation</h3>
+      <h3>{m.relationHeading}</h3>
       <p>
         <strong>{title(edge.sourceId)}</strong>
         <br />
         {editing ? (
-          <select value={edge.type} onChange={(e) => mutate(() => api.updateEdge(edge.id, e.target.value as EdgeType))} aria-label="Relation type">
+          <select value={edge.type} onChange={(e) => mutate(() => api.updateEdge(edge.id, e.target.value as EdgeType))} aria-label={m.relationType}>
             {EDGE_TYPES.map((t) => (
               <option key={t} value={t}>{EDGE_TYPE_LABEL[t]}</option>
             ))}
@@ -798,21 +802,21 @@ export function EdgeInspector({ edge, graph, mutate, onDeleted }: { edge: Explor
         <strong>{title(edge.targetId)}</strong>
       </p>
       <dl className="facts">
-        <dt>Created by</dt>
-        <dd>{edge.authorship === "ai" ? "✦ AI inferred relation" : "You"}</dd>
+        <dt>{m.createdBy}</dt>
+        <dd>{edge.authorship === "ai" ? m.aiInferredRelation : m.you}</dd>
         {edge.provenance.capabilityId && (
           <>
-            <dt>Capability</dt>
+            <dt>{m.capability}</dt>
             <dd>{edge.provenance.capabilityId}@{edge.provenance.capabilityVersion}</dd>
           </>
         )}
-        <dt>Approval</dt>
-        <dd>{edge.approvedByHuman ? "Accepted by you" : "Pending review"}</dd>
+        <dt>{m.approval}</dt>
+        <dd>{edge.approvedByHuman ? m.acceptedByYou : m.pendingReview}</dd>
       </dl>
-      {edge.provenance.sourceId && <Link to={`/sources/${edge.provenance.sourceId}`}>Open source →</Link>}
+      {edge.provenance.sourceId && <Link to={`/sources/${edge.provenance.sourceId}`}>{m.openSourceArrow}</Link>}
       <div className="row">
         <button className="btn small primary" type="button" onClick={() => setEditing((v) => !v)} aria-pressed={editing}>
-          {editing ? "Done" : "Edit"}
+          {editing ? m.done : m.edit}
         </button>
         <button
           className="btn danger ghost"
@@ -821,7 +825,7 @@ export function EdgeInspector({ edge, graph, mutate, onDeleted }: { edge: Explor
             onDeleted();
           }}
         >
-          Delete relation
+          {m.deleteRelation}
         </button>
       </div>
     </div>

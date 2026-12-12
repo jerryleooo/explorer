@@ -11,6 +11,7 @@ import { ImportPanel } from "../components/ImportPanel";
 import { ArrivalBanner } from "../diff/ArrivalBanner";
 import { WhatsChangedCard } from "../diff/WhatsChanged";
 import { LEVEL_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, relativeTime } from "../labels";
+import { getMessages, useMessages } from "../messages";
 import { focusCaptureTarget } from "../focusTarget";
 import { useStore } from "../store";
 
@@ -18,6 +19,7 @@ type FrontierFilter = "all" | "actionable" | "blocked" | "ai";
 
 export function HomePage() {
   const { graph, proposals, graphError, retryLoad, captureApi } = useStore();
+  const m = useMessages();
   useFocusRequest(Boolean(graph) || Boolean(graphError), captureApi !== null);
   const [sort, setSort] = useState<FrontierSort>("priority");
   const [filter, setFilter] = useState<FrontierFilter>("all");
@@ -41,14 +43,14 @@ export function HomePage() {
     return (
       <main className="page home">
         <section role="alert" className="stack">
-          <p>Could not load your map: {graphError}</p>
-          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>Retry</button></div>
+          <p>{m.couldNotLoadMap(graphError)}</p>
+          <div className="row"><button className="btn primary" type="button" onClick={retryLoad}>{m.retry}</button></div>
         </section>
         <CapturePanel />
       </main>
     );
   }
-  if (!graph) return <main className="page"><p className="muted">Loading…</p></main>;
+  if (!graph) return <main className="page"><p className="muted">{m.loading}</p></main>;
 
   return (
     <main className="page home">
@@ -59,16 +61,16 @@ export function HomePage() {
 
       {proposals.length > 0 && (
         <section>
-          <h2>Waiting for your review</h2>
+          <h2>{m.waitingForReview}</h2>
           <ul className="cards">
             {proposals.map((p) => (
               <li key={p.id}>
                 <Link to={`/proposals/${p.id}`} className="proposal-row">
-                  <span className="draft-badge">Proposed graph</span>
+                  <span className="draft-badge">{m.proposedGraph}</span>
                   <span className="grow">{p.sourceName}</span>
                   {p.capture && <CaptureBadge clientName={p.capture.clientName} />}
                   <span className="muted small">{p.domain || "—"} · {relativeTime(p.createdAt)}</span>
-                  <span>Review →</span>
+                  <span>{m.reviewArrow}</span>
                 </Link>
               </li>
             ))}
@@ -80,33 +82,33 @@ export function HomePage() {
 
       {hero ? (
         <section>
-          <h2>Continue exploring</h2>
+          <h2>{m.continueExploring}</h2>
           <HeroCard node={hero} />
         </section>
       ) : graph.nodes.length > 0 ? (
         <section className="empty">
-          <h2>No open frontiers</h2>
-          <p className="muted">Mark a node as a frontier to see it here: an unanswered question, an untested hypothesis, a branch you paused.</p>
+          <h2>{m.noOpenFrontiers}</h2>
+          <p className="muted">{m.noOpenFrontiersHint}</p>
         </section>
       ) : null}
 
       {frontiers.length > 1 && (
         <section>
           <div className="section-head">
-            <h2>Other frontiers</h2>
+            <h2>{m.otherFrontiers}</h2>
             <div className="row">
-              <select value={filter} onChange={(e) => setFilter(e.target.value as FrontierFilter)} aria-label="Filter frontiers">
-                <option value="all">All</option>
-                <option value="actionable">Actionable</option>
-                <option value="blocked">Blocked</option>
-                <option value="ai">AI-suggested</option>
+              <select value={filter} onChange={(e) => setFilter(e.target.value as FrontierFilter)} aria-label={m.filterFrontiers}>
+                <option value="all">{m.filterAll}</option>
+                <option value="actionable">{m.filterActionable}</option>
+                <option value="blocked">{m.filterBlocked}</option>
+                <option value="ai">{m.filterAi}</option>
               </select>
-              <select value={sort} onChange={(e) => setSort(e.target.value as FrontierSort)} aria-label="Sort frontiers">
-                <option value="priority">Priority</option>
-                <option value="freshness">Recently explored</option>
-                <option value="stale">Longest untouched</option>
-                <option value="potential">Potential</option>
-                <option value="uncertainty">Uncertainty</option>
+              <select value={sort} onChange={(e) => setSort(e.target.value as FrontierSort)} aria-label={m.sortFrontiers}>
+                <option value="priority">{m.sortPriority}</option>
+                <option value="freshness">{m.sortFreshness}</option>
+                <option value="stale">{m.sortStale}</option>
+                <option value="potential">{m.sortPotential}</option>
+                <option value="uncertainty">{m.sortUncertainty}</option>
               </select>
             </div>
           </div>
@@ -120,7 +122,7 @@ export function HomePage() {
               </ul>
             </div>
           ))}
-          {others.length === 0 && <p className="muted">Nothing matches this filter.</p>}
+          {others.length === 0 && <p className="muted">{m.nothingMatchesFilter}</p>}
         </section>
       )}
 
@@ -149,44 +151,45 @@ function useFocusRequest(graphSettled: boolean, capabilitiesKnown: boolean) {
 }
 
 function stoppedBecause(n: FrontierNode): string | null {
-  return n.stopNote || (n.frontier.blockedBy ? `blocked by ${n.frontier.blockedBy}` : null) || (n.status !== "open" ? STATUS_LABEL[n.status] : null);
+  return n.stopNote || (n.frontier.blockedBy ? getMessages().blockedBy(n.frontier.blockedBy) : null) || (n.status !== "open" ? STATUS_LABEL[n.status] : null);
 }
 
 function HeroCard({ node }: { node: FrontierNode }) {
   const navigate = useNavigate();
+  const m = useMessages();
   const reason = stoppedBecause(node);
   return (
     <article className="hero">
       <div className="hero-meta">
         <span className={`type-chip type-${node.type}`}>{NODE_TYPE_LABEL[node.type]}</span>
         {node.domain && <span className="muted">{node.domain}</span>}
-        {node.frontier.authorship !== "human" && <span className="ai-tag">✦ {node.frontier.generationType === "ai_generated" ? "Suggested by AI" : "AI extracted"}</span>}
+        {node.frontier.authorship !== "human" && <span className="ai-tag">✦ {node.frontier.generationType === "ai_generated" ? m.suggestedByAi : m.aiExtracted}</span>}
       </div>
       <h3 className="hero-title">{node.title}</h3>
       <dl className="hero-facts">
-        <dt>Last explored</dt>
+        <dt>{m.lastExplored}</dt>
         <dd>{relativeTime(node.frontier.lastExploredAt)}</dd>
         {reason && (
           <>
-            <dt>Stopped because</dt>
+            <dt>{m.stoppedBecause}</dt>
             <dd>{reason}</dd>
           </>
         )}
         {node.frontier.nextAction && (
           <>
-            <dt>Next step</dt>
+            <dt>{m.nextStep}</dt>
             <dd>{node.frontier.nextAction}</dd>
           </>
         )}
         {node.frontier.reopenCondition && (
           <>
-            <dt>Reopen when</dt>
+            <dt>{m.reopenWhen}</dt>
             <dd>{node.frontier.reopenCondition}</dd>
           </>
         )}
       </dl>
       <button className="btn primary" onClick={() => navigate(`/graph/${node.id}`)} autoFocus>
-        Continue →
+        {m.continueBtn}
       </button>
     </article>
   );
@@ -194,6 +197,7 @@ function HeroCard({ node }: { node: FrontierNode }) {
 
 function FrontierRow({ node }: { node: FrontierNode }) {
   const f = node.frontier;
+  const m = useMessages();
   const reason = stoppedBecause(node);
   return (
     <li>
@@ -201,12 +205,12 @@ function FrontierRow({ node }: { node: FrontierNode }) {
         <span className="grow">
           <span className="frontier-title">{node.title}</span>
           <span className="muted small">
-            {f.nextAction ? `next: ${f.nextAction}` : reason ?? NODE_TYPE_LABEL[node.type]}
-            {f.authorship !== "human" && " · ✦ AI suggested, not yet explored"}
+            {f.nextAction ? m.nextPrefix(f.nextAction) : reason ?? NODE_TYPE_LABEL[node.type]}
+            {f.authorship !== "human" && m.aiSuggestedNotExplored}
           </span>
         </span>
-        {f.potential && <span className={`level level-${f.potential}`}>{LEVEL_LABEL[f.potential]} potential</span>}
-        {f.uncertainty && <span className="level">{LEVEL_LABEL[f.uncertainty]} uncertainty</span>}
+        {f.potential && <span className={`level level-${f.potential}`}>{m.potentialLevel(LEVEL_LABEL[f.potential])}</span>}
+        {f.uncertainty && <span className="level">{m.uncertaintyLevel(LEVEL_LABEL[f.uncertainty])}</span>}
         {node.status !== "open" && <span className={`status status-${node.status}`}>{STATUS_LABEL[node.status]}</span>}
         <span className="muted small nowrap">{relativeTime(f.lastExploredAt)}</span>
       </Link>
@@ -217,6 +221,7 @@ function FrontierRow({ node }: { node: FrontierNode }) {
 /** Zoomed-out view: one line per exploration root, grouped by domain. */
 function Explorations() {
   const { graph } = useStore();
+  const m = useMessages();
   const roots = useMemo(() => {
     if (!graph) return [];
     const index = indexGraph(graph);
@@ -225,14 +230,14 @@ function Explorations() {
   if (!graph || roots.length === 0) return null;
   return (
     <section>
-      <h2>Explorations</h2>
+      <h2>{m.explorations}</h2>
       {groupByDomain(roots).map((group) => (
         <div key={group.domain} className="domain-group">
           <h3>{group.domain}</h3>
           <ul className="plain explorations">
             {group.nodes.map((n) => (
               <li key={n.id}>
-                <Link to={`/graph/${n.id}`}>{n.title}</Link> <span className="muted small">[{countDescendants(graph, n.id) + 1} nodes]</span>
+                <Link to={`/graph/${n.id}`}>{n.title}</Link> <span className="muted small">[{m.nodesCount(countDescendants(graph, n.id) + 1)}]</span>
               </li>
             ))}
           </ul>
@@ -244,6 +249,7 @@ function Explorations() {
 
 function NewExploration({ domains }: { domains: string[] }) {
   const { mutate } = useStore();
+  const m = useMessages();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -259,22 +265,22 @@ function NewExploration({ domains }: { domains: string[] }) {
   if (!open) {
     return (
       <p className="manual">
-        <button className="link" onClick={() => setOpen(true)}>Or start an exploration by hand</button>
+        <button className="link" onClick={() => setOpen(true)}>{m.startByHandLink}</button>
       </p>
     );
   }
   return (
     <section>
-      <h2>Start by hand</h2>
+      <h2>{m.startByHand}</h2>
       <form className="row wrap" onSubmit={submit}>
-        <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label="Type">
+        <select value={type} onChange={(e) => setType(e.target.value as NodeType)} aria-label={m.typeLabel}>
           {NODE_TYPES.map((t) => (
             <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
           ))}
         </select>
-        <input className="grow" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Can Chain X have solver-latency arbitrage?" />
-        <input list="domain-options-manual" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="Domain" />
-        <button className="btn primary" disabled={!title.trim()}>Create</button>
+        <input className="grow" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={m.newTitlePlaceholder} />
+        <input list="domain-options-manual" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder={m.domainPlaceholder} />
+        <button className="btn primary" disabled={!title.trim()}>{m.create}</button>
       </form>
       <datalist id="domain-options-manual">
         {domains.map((d) => (
