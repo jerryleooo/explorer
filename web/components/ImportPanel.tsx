@@ -21,7 +21,7 @@ function OriginOptions() {
 
 const noChangeNotice = (proposals: Proposal[]) => getMessages().noChangeNotice(proposals.map((p) => `“${p.sourceName}”`).join(", "));
 
-export function ImportPanel({ domains }: { domains: string[] }) {
+export function ImportPanel({ domains, showCapture = true }: { domains: string[]; showCapture?: boolean }) {
   const { aiExtraction, refresh, setNotice, setArrival } = useStore();
   const m = useMessages();
   const navigate = useNavigate();
@@ -289,7 +289,7 @@ export function ImportPanel({ domains }: { domains: string[] }) {
           </div>
         </form>
       )}
-      <CapturePanel />
+      {showCapture && <CapturePanel />}
     </section>
   );
 }

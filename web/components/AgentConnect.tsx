@@ -2,24 +2,32 @@ import { useCallback, useEffect, useState } from "react";
 import type { DeviceRequestView, GrantSummary } from "../../src/capture/deviceTypes";
 import { ApiError, api } from "../api";
 import { relativeTime } from "../labels";
-import { captureInstruction } from "../../src/capture/prompt";
-import { getMessages, useMessages } from "../messages";
+import type { Harness } from "../../src/capture/prompt";
+import { InstructionCopy } from "../capture/InstructionCopy";
+import { useMessages } from "../messages";
 import { useStore } from "../store";
-
-const ttlOptions = () => {
-  const m = getMessages();
-  return [
-    { label: m.ttl10, seconds: 600 },
-    { label: m.ttl30, seconds: 1800 },
-    { label: m.ttl60, seconds: 3600 },
-  ];
-};
 
 /**
  * "From an agent" (#42 §8.1): the person types the code the agent showed, sees what is being asked, and approves a narrow,
  * short-lived, upload-only connection. Nothing here reads the map, and approving never moves anything into it.
  */
-export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
+export function AgentConnect({
+  enabled = true,
+  harness,
+  connections,
+  onChange,
+  scopePlaceholder,
+  intro = true,
+}: {
+  enabled?: boolean;
+  harness?: Harness;
+  connections?: GrantSummary[];
+  /** Called after a request was approved (with its id and when the code stops working), denied, or a connection revoked. */
+  onChange?: (event: { type: "approved"; requestId: string; expiresAt: string } | { type: "denied" | "revoked" }) => void;
+  scopePlaceholder?: string;
+  /** The first-memory card has its own heading, so it hides this one. */
+  intro?: boolean;
+}) {
   const { setNotice } = useStore();
   const m = useMessages();
   const [code, setCode] = useState("");
@@ -29,16 +37,16 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [grants, setGrants] = useState<GrantSummary[]>([]);
-  const [scope, setScope] = useState("");
-  const [shown, setShown] = useState<string | null>(null);
 
+  const managesConnections = connections === undefined;
   const loadGrants = useCallback(async () => {
+    if (!managesConnections) return;
     try {
       setGrants((await api.captureGrants()).grants);
     } catch {
       setGrants([]);
     }
-  }, []);
+  }, [managesConnections]);
   useEffect(() => void loadGrants(), [loadGrants]);
 
   const run = async (fn: () => Promise<void>) => {
@@ -53,20 +61,6 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
     }
   };
 
-  // The instruction carries this page's origin and the guide URL, never a token or a code.
-  const copyInstruction = async (variant: "url" | "inline") => {
-    const text = captureInstruction({ origin: window.location.origin, scope, variant });
-    try {
-      await navigator.clipboard.writeText(text);
-      setError(null);
-      setShown(null);
-      setNotice(m.instructionCopied);
-    } catch {
-      setError(m.copyFailed);
-      setShown(text);
-    }
-  };
-
   const find = () =>
     run(async () => {
       const { request: found } = await api.lookupDevice(code);
@@ -77,11 +71,12 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
   const approve = () =>
     request &&
     run(async () => {
-      await api.approveDevice(request.id, { userCode: code, ttlSeconds: ttl, maxUploads: uploads });
+      const { request: approved } = await api.approveDevice(request.id, { userCode: code, ttlSeconds: ttl, maxUploads: uploads });
       setNotice(m.agentCanUpload);
       setRequest(null);
       setCode("");
       await loadGrants();
+      onChange?.({ type: "approved", requestId: approved.id, expiresAt: approved.expiresAt });
     });
   const deny = () =>
     request &&
@@ -89,33 +84,25 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
       await api.denyDevice(request.id);
       setRequest(null);
       setCode("");
+      onChange?.({ type: "denied" });
     });
   const revoke = (id: string) =>
     run(async () => {
       await api.revokeCaptureGrant(id);
       await loadGrants();
+      onChange?.({ type: "revoked" });
     });
 
   // An exhausted grant can no longer upload but still reads its receipts until it expires, so it stays revocable.
-  const active = grants.filter((g) => g.state === "active" || g.state === "exhausted");
+  const active = (connections ?? grants).filter((g) => g.state === "active" || g.state === "exhausted");
   if (!enabled && active.length === 0) return null;
 
   return (
     <div className="agent-connect stack" data-testid="agent-connect">
       {enabled ? (
         <>
-      <h3>{m.handToExplorer}</h3>
-      <p className="muted small">{m.handToExplorerHint}</p>
-      <input value={scope} onChange={(e) => setScope(e.target.value)} maxLength={300} placeholder={m.focusPlaceholder} aria-label={m.focusLabel} />
-      <div className="row wrap">
-        <button className="btn small" type="button" onClick={() => void copyInstruction("url")}>
-          {m.copyInstruction}
-        </button>
-        <button className="btn ghost small" type="button" onClick={() => void copyInstruction("inline")} title={m.copyInstructionNoWebTitle}>
-          {m.copyInstructionNoWeb}
-        </button>
-      </div>
-      {shown && <textarea readOnly rows={6} value={shown} aria-label={m.instructionToCopy} onFocus={(e) => e.currentTarget.select()} />}
+      {intro && <><h3>{m.handToExplorer}</h3><p className="muted small">{m.handToExplorerHint}</p></>}
+      <InstructionCopy harness={harness} placeholder={scopePlaceholder} primary={harness !== undefined} />
       <h3>{m.connectAgent}</h3>
       <p className="muted small">{m.connectAgentHint}</p>
       {!request ? (
@@ -145,7 +132,7 @@ export function AgentConnect({ enabled = true }: { enabled?: boolean }) {
             <label className="small">
               {m.validFor}{" "}
               <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))} aria-label={m.validFor}>
-                {ttlOptions().filter((o) => o.seconds <= request.defaults.ttlMaxSeconds).map((o) => (
+                {[{ label: m.ttl10, seconds: 600 }, { label: m.ttl30, seconds: 1800 }, { label: m.ttl60, seconds: 3600 }].filter((o) => o.seconds <= request.defaults.ttlMaxSeconds).map((o) => (
                   <option key={o.seconds} value={o.seconds}>{o.label}</option>
                 ))}
               </select>

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { FIRST_RUN_STEP_IDS, TAGLINE_VARIANT } from "../copy";
 import { useMessages } from "../messages";
 import { useStore } from "../store";
@@ -22,10 +21,6 @@ export function EmptyState() {
     <section className="hero empty-state" data-testid="home-empty-state" aria-labelledby="empty-title">
       <h2 id="empty-title" className="hero-title">{TAGLINE_VARIANT === "mindmap" ? m.taglineTitleMindmap : m.taglineTitle}</h2>
       <p>{m.taglineLead}</p>
-      <div className="row wrap">
-        <Link className="btn primary" to="/map">{m.pasteCta}</Link>
-        <span className="muted small">{m.orDropFile}</span>
-      </div>
       {!demo && (
         <p className="muted small" data-testid="sample-hint">
           {cmdBefore}<code>pnpm demo</code>{docBetween}<code>docs/getting-started.md</code>{docAfter}

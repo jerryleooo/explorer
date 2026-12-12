@@ -7,6 +7,7 @@ import { NODE_TYPES, type NodeType } from "../../src/domain/types";
 import { api } from "../api";
 import { EmptyState, FirstRunChecklist } from "../components/FirstRun";
 import { CapturePanel } from "../components/CapturePanel";
+import { FirstMemoryCard } from "../onboarding/FirstMemoryCard";
 import { ImportPanel } from "../components/ImportPanel";
 import { ArrivalBanner } from "../diff/ArrivalBanner";
 import { WhatsChangedCard } from "../diff/WhatsChanged";
@@ -52,12 +53,14 @@ export function HomePage() {
   }
   if (!graph) return <main className="page"><p className="muted">{m.loading}</p></main>;
 
+  const noMap = graph.nodes.length === 0;
   return (
     <main className="page home">
+      {noMap && <FirstMemoryCard />}
       <ArrivalBanner />
-      {graph.nodes.length === 0 && proposals.length === 0 && <EmptyState />}
+      {noMap && proposals.length === 0 && <EmptyState />}
       <FirstRunChecklist />
-      <ImportPanel domains={domains} />
+      <ImportPanel domains={domains} showCapture={!noMap} />
 
       {proposals.length > 0 && (
         <section>
