@@ -57,10 +57,28 @@ export function ContextPanel() {
     setTab(next);
     if (next === "agent") setAgentSeen(true);
   };
+  // Tabs pattern: arrow keys move between tabs, and only the selected tab is in the tab order.
+  const onTabKey = (e: ReactKeyboardEvent) => {
+    const order = ["paste", "agent"] as const;
+    const at = order.indexOf(tab);
+    let next: (typeof order)[number] | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") next = order[(at + 1) % order.length] ?? null;
+    else if (e.key === "Home") next = order[0] ?? null;
+    else if (e.key === "End") next = order[order.length - 1] ?? null;
+    if (!next) return;
+    e.preventDefault();
+    chooseTab(next);
+    document.getElementById(`capture-tab-${next}`)?.focus();
+  };
 
   // Opening Capture puts the cursor in the composer, unless the deep link asked for the agent tab (then the code box, below).
+  // With the agent tab already showing, the composer is inert: focus the tab's own target instead of losing focus.
   useEffect(() => {
-    if (content === "capture" && !wantsAgent) document.getElementById("convo-text")?.focus({ preventScroll: true });
+    if (content !== "capture" || wantsAgent) return;
+    if (tab === "agent") focusCaptureTarget(ref.current ?? document);
+    else document.getElementById("convo-text")?.focus({ preventScroll: true });
+    // Only when Capture opens; switching tabs by hand keeps focus on the tab button.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content, wantsAgent]);
 
   // `Landing` hands over { captureTab: "agent", focus: "agent-code" } (#95 E2). Open the tab, focus the code box (or Upload a
@@ -74,7 +92,7 @@ export function ContextPanel() {
     });
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsAgent, location.key]);
+  }, [wantsAgent]);
 
   const startResize = (e: ReactPointerEvent) => {
     e.preventDefault();
@@ -148,6 +166,8 @@ export function ContextPanel() {
               id={`capture-tab-${id}`}
               aria-selected={tab === id}
               aria-controls={`capture-tabpanel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
+              onKeyDown={onTabKey}
               className={`btn ghost small${tab === id ? " active" : ""}`}
               onClick={() => chooseTab(id)}
             >

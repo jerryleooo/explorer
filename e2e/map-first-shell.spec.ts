@@ -249,3 +249,28 @@ test.describe("AC-W4 axe, light and dark", () => {
     });
   }
 });
+
+test("Capture tabs: roving tabindex, arrow keys, and reopening on From an agent keeps focus in the panel", async ({ page }) => {
+  await openMap(page);
+  await page.getByTestId("intent-capture").click();
+  const paste = page.getByRole("tab", { name: "Paste / upload" });
+  const agent = page.getByRole("tab", { name: "From an agent" });
+  await expect(paste).toHaveAttribute("tabindex", "0");
+  await expect(agent).toHaveAttribute("tabindex", "-1");
+  await paste.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(agent).toBeFocused();
+  await expect(agent).toHaveAttribute("aria-selected", "true");
+  await expect(paste).toHaveAttribute("tabindex", "-1");
+  await page.keyboard.press("ArrowLeft");
+  await expect(paste).toBeFocused();
+  await expect(paste).toHaveAttribute("aria-selected", "true");
+  // Close and reopen while From an agent is selected: focus must land on something visible inside the panel, not a hidden composer.
+  await agent.click();
+  await page.getByTestId("panel-close").click();
+  await page.getByTestId("intent-capture").click();
+  await expect(agent).toHaveAttribute("aria-selected", "true");
+  await expect
+    .poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-shell="context-panel"]') && document.activeElement !== document.body))
+    .toBe(true);
+});
