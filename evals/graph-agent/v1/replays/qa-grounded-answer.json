@@ -1,0 +1,10 @@
+{
+  "case": "qa-grounded-answer",
+  "candidate": {
+    "kind": "answer",
+    "text": "The policy allows three attempts.",
+    "citations": [
+      { "nodeId": "@n:e", "anchorId": "@a:cap", "sourceId": "@s:design", "lineStart": 2, "lineEnd": 2 }
+    ]
+  }
+}

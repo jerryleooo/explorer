@@ -2,6 +2,7 @@ import { buildRetrievalFixture } from "../../tests/fixtures/retrievalFixture";
 import { ConflictError, UnprocessableError } from "../domain/repository";
 import type { GraphRepository, NewPatchOpInput } from "../domain/repository";
 import type { AttributionConflictPair, ExplorationEdge, MergeConflictConfirmation, ExplorationNode, GraphDiff, NodeSourceAnchor, RevisionRef } from "../domain/types";
+import { encodeExistingGraph, estimateTokens } from "../retrieval/pack";
 import { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { sourceLines } from "../import/extraction";
 import { quoteOfLines } from "./anchors";
@@ -38,7 +39,7 @@ interface ObservationBase {
   toolCatalog: string[];
 }
 
-export type Observation = ObservationBase & ({ observationMode: "fast_pack"; pack: string } | { observationMode: "tools" } | {
+export type Observation = ObservationBase & ({ observationMode: "fast_pack"; pack: string } | { observationMode: "tools" } | { observationMode: "legacy"; graph: { nodes: Array<Pick<ExplorationNode, "id" | "type" | "title" | "domain">>; edges: []; anchors: [] } } | {
   observationMode: "full_graph";
   graph: {
     nodes: Array<Pick<ExplorationNode, "id" | "type" | "title" | "body" | "domain" | "status" | "stopNote" | "confidence" | "claimAttribution" | "frontier" | "sourceRefs">>;
@@ -269,7 +270,7 @@ export class GraphAgentEnv {
   // --- agent-visible surface ---------------------------------------------------------------------------------
 
   /** Everything an agent may see (E3). Contains no expectations, graders, golden patches or other cases. */
-  async observe(): Promise<Observation> {
+  async observe(legacy = false): Promise<Observation> {
     this.agentEndHashes = null;
     const taskIds = new Set(this.sourceIds.task);
     const sources = await this.repo.listSources();
@@ -284,11 +285,11 @@ export class GraphAgentEnv {
       head: this.s0,
       toolCatalog: [],
     };
-    if (this.loaded.case.tools.mode === "tools") {
+    if (!legacy && this.loaded.case.tools.mode === "tools") {
       this.toolTrial ??= await ToolTrial.open(this);
       return { ...base, observationMode: "tools", toolCatalog: this.toolTrial.tools };
     }
-    if (this.loaded.case.tools.mode === "fast_pack") {
+    if (!legacy && this.loaded.case.tools.mode === "fast_pack") {
       const result = await this.repo.retrieveContext({
         purpose: this.loaded.case.kind === "qa" ? "qa" : "patch_matching",
         query: [base.task.instruction, ...base.sources.flatMap((source) => source.lines)].join("\n").slice(0, 400_000),
@@ -299,6 +300,18 @@ export class GraphAgentEnv {
       return { ...base, observationMode: "fast_pack", pack: result.data.pack.text };
     }
     const graph = await this.repo.getGraphAt(this.s0.seq);
+    if (legacy) {
+      const head = await this.repo.getGraph();
+      const ordered = head.nodes.slice(0, 400);
+      const ids = ordered.map((node) => node.id);
+      const { text } = encodeExistingGraph(ordered);
+      this.deliveredPack = { nodeIds: ids, edgeIds: [], excerpts: [], sourceIds: [], anchorIds: [], chars: text.length, bytes: Buffer.byteLength(text), estimatedTokens: estimateTokens(text) };
+      return {
+        ...base,
+        observationMode: "legacy",
+        graph: { nodes: ordered.map(({ id, type, title, domain }) => ({ id, type, title, domain })), edges: [], anchors: [] },
+      };
+    }
     return {
       ...base,
       observationMode: "full_graph",

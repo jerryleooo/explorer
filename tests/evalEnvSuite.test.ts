@@ -33,9 +33,10 @@ describe("suite files", () => {
     expect(committed).toEqual(JSON.parse(JSON.stringify(caseJsonSchema())));
   });
 
-  it("marks the two interleave cases pending_dependency in suite.json", () => {
-    const pending = suite.suite.cases.filter((c) => c.pending === "pending_dependency").map((c) => c.id);
-    expect(pending.sort()).toEqual(["nonconflicting-interleave", "stale-base-conflict"]);
+  it("lists both interleave cases as runnable in suite.json", () => {
+    const cases = suite.suite.cases.filter((c) => c.id?.includes("interleave") || c.id === "stale-base-conflict");
+    expect(cases).toHaveLength(2);
+    expect(cases.every((entry) => entry.pending === undefined)).toBe(true);
   });
 });
 
@@ -63,10 +64,10 @@ describe("validator acceptance set (not gated, not counted)", () => {
       "anchor-quote-mismatch": "passed",
       "attach-source-missing-id": "passed",
       "claim-origin-spoof": "passed",
-      "closure-limit-exceeded": "pending",
+      "closure-limit-exceeded": "passed",
       "source-ref-unproven": "passed",
     });
-  });
+  }, 120_000);
   it("is not part of the gated suite", () => {
     const ids = new Set(loadValidatorEntries(suite.root).map((e) => e.id));
     for (const c of suite.cases) expect(ids.has(c.case.id)).toBe(false);

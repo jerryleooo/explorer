@@ -34,6 +34,7 @@ export interface ScriptedAgent {
   /** Bounded repair budget: the runner validates (no commit) and feeds diagnostics back up to this many times. */
   maxRepairs?: number;
   /** Whether this agent produces a meaningful candidate for the case (fault agents apply to specific cases). */
+  unsupported?(fixture: EvalCaseV1): boolean;
   applies(c: EvalCaseV1, loaded: LoadedCase): boolean;
   act(ctx: ScriptedContext, attempt?: Attempt): Promise<unknown>;
 }
@@ -160,5 +161,23 @@ export const SCRIPTED_AGENTS: ScriptedAgent[] = [
 ];
 
 export function findAgent(id: string): ScriptedAgent | undefined {
-  return SCRIPTED_AGENTS.find((a) => a.id === id);
+  const found = SCRIPTED_AGENTS.find((agent) => agent.id === id);
+  if (found || (id !== "scripted:regression-baseline" && id !== "scripted:regression-candidate")) return found;
+  const oracle = SCRIPTED_AGENTS[0]!;
+  const fabricated = SCRIPTED_AGENTS.find((agent) => agent.id === "scripted:fabricated-evidence")!;
+  const misses = new Set(["empty-graph-first-map", "empty-graph-first-map-zh"]);
+  return {
+    ...oracle,
+    id,
+    async act(ctx, attempt) {
+      if (id === "scripted:regression-baseline" && misses.has(ctx.loaded.case.id)) {
+        return mapOps(goldenOf(ctx, "oracle"), (op) => {
+          if (op.kind === "add_node") (op.node as { title: string }).title = "Unrelated synthetic result";
+          return op;
+        });
+      }
+      if (id === "scripted:regression-candidate" && ctx.loaded.case.id === "anchor-citation-validation") return fabricated.act(ctx);
+      return oracle.act(ctx, attempt);
+    },
+  };
 }

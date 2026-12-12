@@ -211,10 +211,14 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
       }
     } else if (f.forbid === "overwrite_newer") {
       const newer = extractAtoms(evidence.graphS0, evidence.graphS1, evidence.diffS0S1);
-      const keys = new Set(newer.map((atom) => atom.uid));
-      const overwritten = atoms.filter((atom) => keys.has(atom.uid));
+      const identity = (atom: Atom) => JSON.stringify([
+        atom.kind === "field" ? atom.field : atom.kind,
+        "id" in atom ? atom.id : atom.from,
+      ]);
+      const keys = new Set(newer.map(identity));
+      const overwritten = atoms.filter((atom) => keys.has(identity(atom)));
       if (overwritten.length) {
-        fail("C7", `candidate overwrote newer effects: ${overwritten.map((atom) => atom.uid).join(", ")}`);
+        fail("C7", `candidate overwrote newer effects: ${overwritten.map(identity).join(", ")}`);
         labels.add("stale_overwrite");
       }
     }

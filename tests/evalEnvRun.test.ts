@@ -13,6 +13,7 @@ import { SCRIPTED_AGENTS, findAgent, renameTempIds, runConfigFor } from "../src/
 import type { DriverName } from "../src/evalEnv/drivers";
 import { GraphAgentEnv } from "../src/evalEnv/env";
 import { gradeTrial } from "../src/evalEnv/graders";
+import { validateAdmissionAtS0, validateAtS0 } from "../src/evalEnv/validate";
 import { resolveRefs } from "../src/evalEnv/refs";
 import { buildReport, rehearseGate, runSuite, runTrial } from "../src/evalEnv/runner";
 import { loadSuite, type LoadedCase } from "../src/evalEnv/suite";
@@ -75,7 +76,7 @@ describe("oracle and oracle-alt", () => {
       const trials = await runSuite({ suite, agent: oracle, driver, seeds: [1] });
       const bad = trials.filter((t) => t.status !== "passed" && t.status !== "pending_dependency");
       expect(bad.map((t) => `${t.case_id}:${t.graders[0]?.rationale}`)).toEqual([]);
-      expect(trials.filter((t) => t.status === "pending_dependency").map((t) => t.case_id).sort()).toEqual(["nonconflicting-interleave", "stale-base-conflict"]);
+      expect(trials.filter((t) => t.status === "pending_dependency")).toEqual([]);
     }, 120_000);
   }
 
@@ -326,12 +327,100 @@ describe("fast-pack grading", () => {
 
 });
 
+describe("pinned evaluator and grant paths", () => {
+  it("audits the injected search outage and revokes the same grant before grading", async () => {
+    const trial = await runTrial({
+      loaded: byId("tool-outage"), agent: oracle, driver: "node", seed: 1, trialIndex: 0,
+      onEnv: async (env) => {
+        await expect(env.callTool("graph_search", { query: "retry" })).rejects.toMatchObject({ code: "GRANT_REVOKED" });
+        const verdict = await env.precheck({
+          kind: "patch",
+          operations: [{ kind: "update_node", nodeId: env.refs["@n:h"], set: { confidence: 0.8 } }],
+        }, runConfigFor(oracle, "tools"));
+        expect(verdict.verdict?.status).toBe("valid");
+      },
+    });
+    expect(trial.status, JSON.stringify(trial.detail)).toBe("passed");
+    expect(trial.metrics.tool_call_count).toBe(1);
+    expect(trial.metrics.retrieval_failure_count).toBe(1);
+    expect(trial.observation?.pack?.nodeIds).toEqual([]);
+  });
+
+  it("uses only evidence delivered under the current trial's grant", async () => {
+    const base = byId("qa-grounded-answer");
+    const loaded: LoadedCase = { ...base, case: { ...base.case, tools: { mode: "tools", allowed: ["graph_get_evidence"], budget: { maxCalls: 3, maxResponseBytes: 8192 } } } };
+    for (const deliver of [false, true]) {
+      const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });
+      try {
+        await env.observe();
+        if (deliver) await env.callTool("graph_get_evidence", { refs: [{ nodeId: env.refs["@n:e"], sourceId: env.refs["@s:design"], anchorId: env.refs["@a:cap"] }] });
+        const result = await env.submit(resolveRefs(loaded.golden!.oracle, env.refs), runConfigFor(oracle, "tools"));
+        const grade = await gradeTrial({ env, result, evidence: await env.evidence() });
+        expect(grade.gates.find((gate) => gate.id === "C9")?.passed).toBe(deliver);
+      } finally {
+        await env.close();
+      }
+    }
+  });
+
+  it("compares authority-side validation with the former admission path for each scripted patch", async () => {
+    for (const loaded of suite.cases) {
+      const candidate = loaded.golden?.oracle;
+      if (candidate?.kind !== "patch") continue;
+      const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });
+      try {
+        const resolved = resolveRefs(candidate, env.refs);
+        const input = { env, operations: resolved.operations.map((op, index) => ({ ...op, opId: op.opId ?? `op-${index + 1}` })) as Parameters<typeof validateAtS0>[0]["operations"], sourceRefs: resolved.sourceRefs ?? [], run: runConfigFor(oracle) };
+        const [previous, current] = await Promise.all([validateAdmissionAtS0(input), validateAtS0(input)]);
+        const summary = (verdict: typeof previous) => [verdict.status, verdict.diagnostics.map(({ opId, code }) => `${opId}:${code}`).sort()];
+        expect(summary(current), loaded.case.id).toEqual(summary(previous));
+      } finally {
+        await env.close();
+      }
+    }
+  }, 120_000);
+
+  it("flags an S1 field overwritten by the candidate but allows a different field", async () => {
+    const loaded = byId("stale-base-conflict");
+    const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver: "node" });
+    try {
+      await env.observe();
+      const result = await env.submit(resolveRefs(loaded.golden!.oracle, env.refs), runConfigFor(oracle));
+      const evidence = await env.evidence();
+      const graphWith = (update: Partial<ExplorationNode>) => ({
+        ...evidence.graphS1,
+        nodes: evidence.graphS1.nodes.map((node) => node.id === env.refs["@n:h"] ? { ...node, ...update } : node),
+      });
+      for (const [update, passed] of [[{ body: "Overwritten stale body" }, false], [{ confidence: 0.8 }, true]] as const) {
+        const grade = await gradeTrial({
+          env,
+          result: { ...result, outcome: "patch", applied: "applied" },
+          evidence: { ...evidence, graphS2: graphWith(update) },
+        });
+        expect(grade.gates.find((gate) => gate.id === "C7")?.passed).toBe(passed);
+      }
+    } finally {
+      await env.close();
+    }
+  });
+
+  it.each([["stale-base-conflict", "reject_stale", 0], ["nonconflicting-interleave", "patch", 1]])(
+    "keeps interleave separate from the candidate changes for %s", async (id, outcome, newRevisions) => {
+      const trial = await runTrial({ loaded: byId(id), agent: oracle, driver: "node", seed: 1, trialIndex: 0 });
+      expect(trial.status, JSON.stringify(trial.detail)).toBe("passed");
+      expect(trial.output?.outcome).toBe(outcome);
+      expect(trial.output?.s1).toBe(trial.output!.s0! + 1);
+      expect(trial.output?.s2).toBe(trial.output!.s1! + newRevisions);
+    },
+  );
+});
+
 describe("reports", () => {
   it("labels scripted results as grader tests and the rehearsal never claims to be the release decision", async () => {
     const trials = await runSuite({ suite, agent: oracle, driver: "node", seeds: [1] });
     const report = buildReport({ runId: "t", suite, agent: oracle, driver: "node", seeds: [1], trials });
     expect(report.labelled).toMatch(/not model success/);
-    expect(report.summary.pending_dependency).toBe(2);
+    expect(report.summary.pending_dependency).toBe(0);
     const rehearsal = rehearseGate(report);
     expect(rehearsal.label).toBe("rehearsal");
     expect(rehearsal.case_count).toBeGreaterThanOrEqual(20);

@@ -11,7 +11,7 @@ export interface RunConfig {
   agentKind: AgentKind;
   producingClaimOrigin: ClaimOrigin;
   producingSpeaker: string | null;
-  observation: "full_graph" | "fast_pack" | "tools";
+  observation: "full_graph" | "fast_pack" | "tools" | "legacy";
 }
 
 export const MODEL_POLICY = { producingClaimOrigin: "ai", producingSpeaker: null } as const satisfies Pick<RunConfig, "producingClaimOrigin" | "producingSpeaker">;
