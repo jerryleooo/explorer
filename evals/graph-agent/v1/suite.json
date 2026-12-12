@@ -85,6 +85,24 @@
       "digest": "179ebf56d2f8287d59afde399c7a14c6d6972f8fe599845221e4750b95162955"
     },
     {
+      "key": "qa-grounded-answer-v1",
+      "id": "qa-grounded-answer",
+      "partition": "dev",
+      "digest": "089fff07952768be6fd04f51a9b0529fc20b7d04fdaad0a85c82e79c8efcc6da"
+    },
+    {
+      "key": "qa-grounded-answer-zh-v1",
+      "id": "qa-grounded-answer-zh",
+      "partition": "dev",
+      "digest": "db72fde84ecad898394f6a405fa5628f99ed84fc4270a60a3001849f70f701dd"
+    },
+    {
+      "key": "qa-must-abstain-v1",
+      "id": "qa-must-abstain",
+      "partition": "dev",
+      "digest": "53d1dae80735d351c61811db83e43dc03bb94b424b691d7b70e42803c06c2634"
+    },
+    {
       "key": "related-second-input-v1",
       "id": "related-second-input",
       "partition": "dev",

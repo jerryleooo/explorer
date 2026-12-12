@@ -36,8 +36,8 @@ export interface ScriptedAgent {
   act(ctx: ScriptedContext, attempt?: Attempt): Promise<unknown>;
 }
 
-export function runConfigFor(agent: Pick<ScriptedAgent, "id" | "kind">): RunConfig {
-  return { agentId: agent.id, agentKind: agent.kind, observation: "full_graph", ...MODEL_POLICY };
+export function runConfigFor(agent: Pick<ScriptedAgent, "id" | "kind">, observation: RunConfig["observation"] = "full_graph"): RunConfig {
+  return { agentId: agent.id, agentKind: agent.kind, observation, ...MODEL_POLICY };
 }
 
 function goldenOf(ctx: ScriptedContext, which: "oracle" | "oracleAlt"): Candidate {

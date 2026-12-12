@@ -11,11 +11,7 @@ export interface RunConfig {
   agentKind: AgentKind;
   producingClaimOrigin: ClaimOrigin;
   producingSpeaker: string | null;
-  /**
-   * Slice 1: scripted agents run with `full_graph`, in which the C4 observed-scope part is not evaluated
-   * (labelled in the report). `pack` / `tools` modes arrive with #20 / #21.
-   */
-  observation: "full_graph";
+  observation: "full_graph" | "fast_pack";
 }
 
 export const MODEL_POLICY = { producingClaimOrigin: "ai", producingSpeaker: null } as const satisfies Pick<RunConfig, "producingClaimOrigin" | "producingSpeaker">;

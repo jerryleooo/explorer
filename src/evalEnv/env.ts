@@ -8,6 +8,7 @@ import { parseCandidate, toPatchInput, type Candidate, type PatchCandidate } fro
 import { digestOf, mulberry32 } from "./digest";
 import type { MergeBaseline } from "./effects";
 import { createEvalDatabase, type DriverName, type EvalDatabase } from "./drivers";
+import { observePack, type ObservedPack } from "./observedPack";
 import { resolveRefs, type RefMap } from "./refs";
 import { snapshotDigest, tableHashes, type TableHashes } from "./snapshot";
 import type { LoadedCase } from "./suite";
@@ -26,20 +27,23 @@ export interface ObservedSource {
   lines: string[];
 }
 
-export interface Observation {
+interface ObservationBase {
   caseKey: string;
   task: { instruction: string; inputSourceIds: string[]; focusNodeIds: string[] };
   sources: ObservedSource[];
   head: RevisionRef;
   /** Slice 1: no tool surface. */
   toolCatalog: string[];
+}
+
+export type Observation = ObservationBase & ({ observationMode: "fast_pack"; pack: string } | {
   observationMode: "full_graph";
   graph: {
     nodes: Array<Pick<ExplorationNode, "id" | "type" | "title" | "body" | "domain" | "status" | "stopNote" | "confidence" | "claimAttribution" | "frontier" | "sourceRefs">>;
     edges: Array<Pick<ExplorationEdge, "id" | "sourceId" | "targetId" | "type">>;
     anchors: NodeSourceAnchor[];
   };
-}
+});
 
 export type TerminalOutcome = "patch" | "noop" | "clarify" | "answer" | "abstain" | "reject_stale" | "invalid" | "error";
 
@@ -88,6 +92,11 @@ export class GraphAgentEnv {
   private startHashes: TableHashes = {};
   private agentEndHashes: TableHashes | null = null;
   private submitted = false;
+  private deliveredPack: ObservedPack | null = null;
+
+  get observedPack(): ObservedPack | null {
+    return this.deliveredPack ? structuredClone(this.deliveredPack) : null;
+  }
   private closed = false;
 
   private constructor(
@@ -236,10 +245,9 @@ export class GraphAgentEnv {
   /** Everything an agent may see (E3). Contains no expectations, graders, golden patches or other cases. */
   async observe(): Promise<Observation> {
     this.agentEndHashes = null;
-    const graph = await this.repo.getGraphAt(this.s0.seq);
     const taskIds = new Set(this.sourceIds.task);
     const sources = await this.repo.listSources();
-    return {
+    const base: ObservationBase = {
       caseKey: this.loaded.key,
       task: {
         instruction: this.loaded.case.task.instruction,
@@ -249,6 +257,20 @@ export class GraphAgentEnv {
       sources: sources.filter((s) => taskIds.has(s.id)).map((s) => ({ id: s.id, name: s.name, kind: s.kind, origin: s.origin, lines: sourceLines(s.content) })),
       head: this.s0,
       toolCatalog: [],
+    };
+    if (this.loaded.case.tools.mode === "fast_pack") {
+      const result = await this.repo.retrieveContext({
+        purpose: this.loaded.case.kind === "qa" ? "qa" : "patch_matching",
+        query: [base.task.instruction, ...base.sources.flatMap((source) => source.lines)].join("\n").slice(0, 400_000),
+        focus: base.task.focusNodeIds,
+        revision: this.s0.seq,
+      });
+      this.deliveredPack = observePack(result.data.pack);
+      return { ...base, observationMode: "fast_pack", pack: result.data.pack.text };
+    }
+    const graph = await this.repo.getGraphAt(this.s0.seq);
+    return {
+      ...base,
       observationMode: "full_graph",
       graph: {
         nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, title: n.title, body: n.body, domain: n.domain, status: n.status, stopNote: n.stopNote, confidence: n.confidence, claimAttribution: n.claimAttribution, frontier: n.frontier, sourceRefs: n.sourceRefs })),
