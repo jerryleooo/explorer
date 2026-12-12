@@ -50,7 +50,7 @@ const clientHint = (harness: Harness, variant: "url" | "inline"): string | null 
 
 /** Sandbox with an egress allowlist (#110 J5): say so first, then the file route or an allowlist; no relay domain. */
 function unreachable(base: string): string {
-  let host = base;
+  let host = base; // hostname only: a port is not part of an allowlist entry
   try {
     host = new URL(base).hostname;
   } catch {
