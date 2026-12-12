@@ -22,7 +22,7 @@ test("AC-O3 desktop: the card is the first element, and paste, upload and drop s
   await page.screenshot({ path: testInfo.outputPath("empty-home-desktop.png") });
 });
 
-test("Copy instruction: the picked tool is remembered, and the text has the selection lines, the hint and no secret", async ({ page, context }) => {
+test("Copy instruction: the picked tool is remembered, and the text has the selection lines, the hint and no secret", async ({ page, context }, testInfo) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   const picker = card(page).getByRole("group", { name: "Your AI tool" });
@@ -30,12 +30,17 @@ test("Copy instruction: the picked tool is remembered, and the text has the sele
   await card(page).getByLabel("What to focus on").fill("the pricing research from today");
   await card(page).getByRole("button", { name: "Copy instruction", exact: true }).click();
   const text = await page.evaluate(() => navigator.clipboard.readText());
+  await testInfo.attach("copied-instruction-claude-code", { body: text, contentType: "text/plain" });
   expect(text).toContain(`${new URL(page.url()).origin}/agents.md`);
   expect(text).toContain("Focus on: the pricing research from today");
-  expect(text).toContain("Use only this conversation, or only the saved memories I name.");
+  expect(text).toContain("Use this conversation, or saved memories from a project I name.");
+  expect(text).toContain("If this conversation has nothing to hand over yet");
+  expect(text).toContain("ask me for its path");
+  expect(text).toContain("say so in your first reply");
   expect(text).toContain("let me remove items");
   expect(text).toContain('{"name":"Claude Code","kind":"cli"}');
   expect(text).not.toMatch(/egt_|edc_|Bearer |[A-Z0-9]{4}-[0-9]{4}/);
+  await page.screenshot({ path: testInfo.outputPath("copied-instruction-claude-code.png") });
   await picker.getByRole("button", { name: "Codex" }).click();
   await page.reload();
   await expect(card(page).getByRole("group", { name: "Your AI tool" }).getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");

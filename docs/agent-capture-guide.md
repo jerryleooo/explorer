@@ -1,6 +1,6 @@
 # Explorer — Agent Capture Guide
 
-Guide version: 1.2 · Last reviewed: 2026-12-12 · Memory format: `explorer-capture` {{formatVersion}}
+Guide version: 1.3 · Last reviewed: 2026-12-12 · Memory format: `explorer-capture` {{formatVersion}}
 
 You are an AI agent. A person asked you to hand them an **exploration memory**: what they explored with you — questions, hypotheses, findings, evidence, decisions, open problems — so it can become a draft in their Explorer map. This page tells you how. Everything here is public text; it contains no secret and no workspace data.
 
@@ -31,7 +31,8 @@ Do **not** send: full transcripts, tool logs, repository trees or source files, 
 
 Explorer cannot see your tool, so the person's selection is carried by you:
 
-- Use **the current conversation**, or **only the saved memories the person names**. Never scan other sessions, projects, history files or the home directory.
+- Use **the current conversation**, or **saved memories from a project the person names**. Read only that project's memory; never list, open or search other projects, sessions, history files or the home directory. If you cannot find that one project's memory without listing others, ask the person for its path.
+- If there is nothing to hand over yet, say so and offer the choices above (a named project's memories, or waiting until there is something). Do not invent content to fill a memory.
 - **List the candidates** as a numbered list, one line each, and accept removals before you write anything.
 - Show the **exact final payload** and ask a plain yes or no. Send nothing without the yes.
 - Record what was excluded in `transfer.excludedByUser` **only as neutral placeholders** such as `"item 2"`, never the excluded text itself.
@@ -57,7 +58,7 @@ Show the person the **exact payload** (or the exact batch) you are about to send
 
 ## 4. Connect (device flow)
 
-Agent capture is only available where the person's Explorer has it switched on. If `<ORIGIN>/capture-api/v1/device` answers `503 CAPTURE_DISABLED`, `404`, a login or redirect page instead of JSON, or cannot be reached at all, **drop to rung 2** (prepare-only: show the memory and tell the person to open `<ORIGIN>/?intent=capture` and choose *Upload a capture file*). Do not retry in a loop and do not look for another way in.
+Agent capture is only available where the person's Explorer has it switched on. If `<ORIGIN>/capture-api/v1/device` answers `503 CAPTURE_DISABLED`, `404`, a login or redirect page instead of JSON, or cannot be reached at all, **drop to rung 2** (prepare-only: show the memory and tell the person to open `<ORIGIN>/?intent=capture` and choose *Upload a capture file*). Do not retry in a loop and do not look for another way in. Tell the person in your first reply that the host is unreachable from where you run, and that they can upload the file or allowlist the host. Do not route through another domain.
 
 1. `POST <ORIGIN>/capture-api/v1/device` with `{"client":{"name":"<your name>","kind":"other","version":"<optional>"}}` → `{deviceCode, userCode, verificationUri, expiresIn, interval}`.
 2. Tell the person: *open `verificationUri` and enter `<userCode>` in the box labelled "Code from your agent".* Show the code. **Wait.** Do not try to approve it yourself; you cannot.
