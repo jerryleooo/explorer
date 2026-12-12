@@ -1,0 +1,191 @@
+{
+  "note": "Fresh empty local D1, dev entry (capture API always on). Values are observations, not targets.",
+  "commit": "09ae42b2f03ce9ce7ebf91fbea6d56a41c55027a",
+  "capabilities": {
+    "aiExtraction": false,
+    "aiPatch": true,
+    "aiAnswer": false,
+    "aiConversation": true,
+    "demo": false,
+    "captureApi": true,
+    "workspaceId": "default"
+  },
+  "emptyGraph": {
+    "nodes": 0,
+    "edges": 0
+  },
+  "results": [
+    {
+      "state": "empty-home",
+      "viewport": "1440",
+      "scheme": "light",
+      "path": "/",
+      "windowSize": {
+        "width": 1440,
+        "height": 900
+      },
+      "firstHeading": "A living mind map — see how your understanding changes",
+      "capturePaneOpen": false,
+      "codeInputInDom": true,
+      "codeInputVisible": true,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": 911,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": true,
+      "uploadCaptureFileVisible": true,
+      "focused": "",
+      "documentHeight": 900
+    },
+    {
+      "state": "verification-uri",
+      "viewport": "1440",
+      "scheme": "light",
+      "verificationUri": "<origin>/?intent=capture",
+      "path": "/map?intent=capture",
+      "windowSize": {
+        "width": 1440,
+        "height": 900
+      },
+      "firstHeading": "Capture",
+      "capturePaneOpen": true,
+      "codeInputInDom": false,
+      "codeInputVisible": false,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": null,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": false,
+      "uploadCaptureFileVisible": false,
+      "focused": "",
+      "documentHeight": 900
+    },
+    {
+      "state": "empty-home",
+      "viewport": "1440",
+      "scheme": "dark",
+      "path": "/",
+      "windowSize": {
+        "width": 1440,
+        "height": 900
+      },
+      "firstHeading": "A living mind map — see how your understanding changes",
+      "capturePaneOpen": false,
+      "codeInputInDom": true,
+      "codeInputVisible": true,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": 911,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": true,
+      "uploadCaptureFileVisible": true,
+      "focused": "",
+      "documentHeight": 900
+    },
+    {
+      "state": "verification-uri",
+      "viewport": "1440",
+      "scheme": "dark",
+      "verificationUri": "<origin>/?intent=capture",
+      "path": "/map?intent=capture",
+      "windowSize": {
+        "width": 1440,
+        "height": 900
+      },
+      "firstHeading": "Capture",
+      "capturePaneOpen": true,
+      "codeInputInDom": false,
+      "codeInputVisible": false,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": null,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": false,
+      "uploadCaptureFileVisible": false,
+      "focused": "",
+      "documentHeight": 900
+    },
+    {
+      "state": "empty-home",
+      "viewport": "390",
+      "scheme": "light",
+      "path": "/",
+      "windowSize": {
+        "width": 390,
+        "height": 844
+      },
+      "firstHeading": "A living mind map — see how your understanding changes",
+      "capturePaneOpen": false,
+      "codeInputInDom": true,
+      "codeInputVisible": true,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": 1371,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": true,
+      "uploadCaptureFileVisible": true,
+      "focused": "",
+      "documentHeight": 844
+    },
+    {
+      "state": "verification-uri",
+      "viewport": "390",
+      "scheme": "light",
+      "verificationUri": "<origin>/?intent=capture",
+      "path": "/map?intent=capture",
+      "windowSize": {
+        "width": 390,
+        "height": 844
+      },
+      "firstHeading": "Capture",
+      "capturePaneOpen": true,
+      "codeInputInDom": false,
+      "codeInputVisible": false,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": null,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": false,
+      "uploadCaptureFileVisible": false,
+      "focused": "Back to map",
+      "documentHeight": 844
+    },
+    {
+      "state": "empty-home",
+      "viewport": "390",
+      "scheme": "dark",
+      "path": "/",
+      "windowSize": {
+        "width": 390,
+        "height": 844
+      },
+      "firstHeading": "A living mind map — see how your understanding changes",
+      "capturePaneOpen": false,
+      "codeInputInDom": true,
+      "codeInputVisible": true,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": 1371,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": true,
+      "uploadCaptureFileVisible": true,
+      "focused": "",
+      "documentHeight": 844
+    },
+    {
+      "state": "verification-uri",
+      "viewport": "390",
+      "scheme": "dark",
+      "verificationUri": "<origin>/?intent=capture",
+      "path": "/map?intent=capture",
+      "windowSize": {
+        "width": 390,
+        "height": 844
+      },
+      "firstHeading": "Capture",
+      "capturePaneOpen": true,
+      "codeInputInDom": false,
+      "codeInputVisible": false,
+      "codeInputInFirstScreen": false,
+      "codeInputTop": null,
+      "codeInputInsideCapturePane": false,
+      "agentConnectInDom": false,
+      "uploadCaptureFileVisible": false,
+      "focused": "Back to map",
+      "documentHeight": 844
+    }
+  ]
+}
