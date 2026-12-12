@@ -1,0 +1,9 @@
+{
+  "name": "explorer-capture-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run on your own machine: pick saved AI-tool memories, preview them, and send them to Explorer's review queue (#110 slice B).",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "explorer-capture": "bin/explorer-capture.mjs" }
+}

@@ -3,8 +3,9 @@
   "compilerOptions": {
     "lib": ["ES2023"],
     "types": ["node", "./worker-configuration.d.ts"],
+    "allowImportingTsExtensions": true,
     "tsBuildInfoFile": "./node_modules/.tmp/node.tsbuildinfo"
   },
-  "include": ["tests", "scripts/**/*.ts", "src", "worker", "web/shell/shellState.ts", "web/messageCatalogue.ts", "e2e/knowledgeWrites.ts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.app.config.ts", "playwright.activation.config.ts", "playwright.onboarding.config.ts"],
+  "include": ["tests", "scripts/**/*.ts", "src", "packages/capture-cli/src", "worker", "web/shell/shellState.ts", "web/messageCatalogue.ts", "e2e/knowledgeWrites.ts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.app.config.ts", "playwright.activation.config.ts", "playwright.onboarding.config.ts"],
   "exclude": ["tests/e2e"]
 }
