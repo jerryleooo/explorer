@@ -2614,6 +2614,7 @@ ol.plain {
     padding: 14px;
     gap: 8px;
   }
+  .first-memory .agent-connect { gap: 4px; }
   .first-memory .segmented {
     display: flex;
     width: 100%;
@@ -2636,6 +2637,7 @@ ol.plain {
     display: grid;
     place-items: center;
     text-align: center;
+    white-space: normal;
   }
   .first-memory-fallback > span { flex-basis: 100%; }
 }

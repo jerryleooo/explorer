@@ -10,7 +10,13 @@ test.describe.configure({ mode: "serial" });
 test("AC-O3 @narrow: paste and upload are in the first screen, the code box and Copy instruction too, with no sideways scroll", async ({ page }, testInfo) => {
   await page.goto("/");
   const card = page.getByTestId("first-memory-card");
-  for (const target of [card.getByRole("link", { name: "Paste a note or AI conversation" }), card.getByRole("button", { name: "Upload a capture file" }), codeBox(page), card.getByRole("button", { name: "Copy instruction", exact: true })]) {
+  for (const target of [
+    card.getByRole("link", { name: "Paste a note or AI conversation" }),
+    card.getByRole("button", { name: "Upload a capture file" }),
+    card.getByText("…or drop a Markdown or text file below."),
+    codeBox(page),
+    card.getByRole("button", { name: "Copy instruction", exact: true }),
+  ]) {
     await expect(target).toBeVisible();
     const box = (await target.boundingBox())!;
     expect(box.y + box.height, "inside the first screen").toBeLessThanOrEqual(844);
