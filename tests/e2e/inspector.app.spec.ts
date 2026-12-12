@@ -25,6 +25,7 @@ test("unsaved notes survive a graph reload that does not change the node's form 
   // (The form has no frontier switch any more, so the `f` shortcut does it; focus leaves the field first.)
   await toggleFrontier(page);
   await expect.poll(async () => (await (await request.get("/api/graph")).json()).nodes.find((n: any) => n.id === node.id).frontier !== null).toBe(true);
+  await expect(page.getByTestId("frontier-state"), "the form shows the frontier switched on").toHaveText("Frontier: On");
   await expect(notes, "unsaved notes are still there").toHaveValue("typed, not saved yet");
   await expect(save).toBeEnabled();
 

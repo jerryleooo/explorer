@@ -72,6 +72,7 @@ test("AC-M1: edit, add a branch, mark a frontier and delete — all manual, none
   // Add branch → two actions: the button, then the field.
   const count = (await graph()).nodes.length;
   await pane(page).getByRole("button", { name: "Add branch", exact: true }).click();
+  await expect(page.locator("#quick-add-title"), "focus moves into the opened section").toBeFocused();
   await page.locator("#quick-add-title").fill("Manual branch from the reader");
   await page.locator("#quick-add-title").press("Enter");
   await expect.poll(async () => (await graph()).nodes.length).toBe(count + 1);
@@ -80,6 +81,10 @@ test("AC-M1: edit, add a branch, mark a frontier and delete — all manual, none
   await expect(pane(page).locator(".reader-title")).toHaveText("Manual branch from the reader");
   await pane(page).getByRole("button", { name: "Mark as frontier" }).click();
   await expect.poll(async () => Boolean((await graph()).nodes.find((n) => n.title === "Manual branch from the reader")?.frontier)).toBe(true);
+
+  // Clear it again from the reader, one action, then mark it for the rest of the test.
+  await pane(page).getByRole("button", { name: "Clear frontier" }).click();
+  await expect.poll(async () => Boolean((await graph()).nodes.find((n) => n.title === "Manual branch from the reader")?.frontier)).toBe(false);
 
   // Delete with its confirmation: More → Delete → confirm.
   await pane(page).locator("details.reader-more").filter({ hasText: "Delete" }).first().locator("summary").click();

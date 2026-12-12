@@ -150,6 +150,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
         onAddBranch={() => setReveal((r) => ({ ...r, branch: r.branch + 1 }))}
         onEditFrontier={() => setReveal((r) => ({ ...r, frontier: r.frontier + 1 }))}
         onMarkFrontier={() => void mutate(() => api.setFrontier(node.id, {}))}
+        onClearFrontier={() => void mutate(() => api.clearFrontier(node.id))}
         onFocus={onFocusNode ? () => onFocusNode(node.id) : undefined}
         onCenter={onCenterNode ? () => onCenterNode(node.id) : undefined}
         onExplore={onExploreNext ? () => onExploreNext(node.id) : undefined}
@@ -168,6 +169,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
     <div className="inspector" data-testid="node-editor" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeEditor(); } }}>
       <div className="row inspector-head">
         <strong className="grow">{m.editNode}</strong>
+        <span className="muted small" data-testid="frontier-state">{m.frontierState(!!node.frontier)}</span>
       </div>
       <form onSubmit={save} onKeyDown={saveOnCmdEnter} className="stack">
         <div className="row">
@@ -284,7 +286,7 @@ function FrontierSection({ node, mutate }: { node: ExplorationNode; mutate: Muta
               </label>
             ))}
           </div>
-          <input value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} placeholder={m.nextActionPlaceholder} />
+          <input data-autofocus value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} placeholder={m.nextActionPlaceholder} />
           <input value={form.blockedBy} onChange={(e) => setForm({ ...form, blockedBy: e.target.value })} placeholder={m.blockedByPlaceholder} />
           <input value={form.reopenCondition} onChange={(e) => setForm({ ...form, reopenCondition: e.target.value })} placeholder={m.reopenPlaceholder} />
           <div className="row">
@@ -329,7 +331,7 @@ function AddChild({ node, mutate, onCreated }: { node: ExplorationNode; mutate: 
             ))}
           </select>
         </div>
-        <input id="quick-add-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={m.newNodeTitlePlaceholder} />
+        <input id="quick-add-title" data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={m.newNodeTitlePlaceholder} />
       </form>
     </section>
   );
