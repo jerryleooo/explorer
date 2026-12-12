@@ -2,7 +2,7 @@ import { normalizeSourceOrigin, type ClaimAttribution, type SourceOrigin } from 
 import { MAX_QUOTE, quoteOfLines } from "../import/extraction";
 import { AnchorWindows, NodeStates, Round } from "./reader";
 import type { Planned, Session } from "./session";
-import { anchorFromRow, anchorsByIds, sourceLineBlocks, sourceMeta, sourceMetaAt, sourceMetaFromRow, sourceSpan, type AnchorState, type NodeState, type SourceMeta } from "./statements";
+import { anchorFromRow, anchorsByIds, sourceLineBlocksWithTail, sourceMeta, sourceMetaAt, sourceMetaFromRow, sourceSpan, type AnchorState, type NodeState, type SourceMeta } from "./statements";
 import { LINES_PER_BLOCK, splitLines } from "./sourceLines";
 import { evidenceTrust } from "./trust";
 import type { EntityRef, EvidenceItem, EvidenceRef } from "./types";
@@ -153,16 +153,19 @@ export async function readExcerpts(
     const last = Math.max(first, Math.min(a.lineEnd, first + opts.maxLines - 1));
     const b0 = Math.floor((first - 1) / LINES_PER_BLOCK);
     const b1 = Math.floor((last - 1) / LINES_PER_BLOCK);
-    roundA.add(need(sourceLineBlocks(session.ws, a.ref.sourceId, b0, b1 + 1), ess(a)), (rows) => {
+    roundA.add(need(sourceLineBlocksWithTail(session.ws, a.ref.sourceId, b0, b1 + 1), ess(a)), (rows) => {
       if (!rows) skipped.add(a);
       const offsets = new Map((rows ?? []).map((r) => [(r as { block: number }).block, (r as { byte_offset: number }).byte_offset]));
       const from = offsets.get(b0);
       const topBlock = Math.max(...offsets.keys(), -1);
       const to = offsets.get(b1 + 1) ?? (topBlock >= b0 ? offsets.get(topBlock) : undefined);
-      if (rows && offsets.size === 0) unindexed.set(a, { first, lines: last - first + 1 });
+      if (rows && rows.length === 0) unindexed.set(a, { first, lines: last - first + 1 });
       spans.set(a, from === undefined || to === undefined || !rows ? null : { from, to, b0, first, lines: last - first + 1 });
     });
   }
+  // The hold is an estimate for the common indexed path (about 2 statements per required citation). An unindexed source costs
+  // up to FALLBACK_CHUNKS more in the extra round; required (essential) statements are not limited by the hold, so they
+  // are never starved by it, but optional ones may be skipped as work_cap.
   const essentialCount = assocs.filter(ess).length;
   session.reserve({ rounds: 0, statements: essentialCount, rows: essentialCount * 2 });
   await roundA.run(session);

@@ -34,6 +34,23 @@ describe("locateLines (§7.1 fallback chunk reader)", () => {
     expect(locateLines(full, 1, 1)).toBe("work_cap");
     expect(locateLines(full, 3, 1)).toBe("work_cap");
   });
+  it("a line that ends with an LF in the very last read byte is found (exactly 4 x 64 KiB)", () => {
+    const body = "b".repeat(FALLBACK_CHUNK_BYTES * FALLBACK_CHUNKS - 4) + "end\n";
+    const all = enc("first\n" + body.slice(6));
+    expect(all.length).toBe(FALLBACK_CHUNK_BYTES * FALLBACK_CHUNKS);
+    const c = Array.from({ length: FALLBACK_CHUNKS }, (_, k) => all.slice(k * FALLBACK_CHUNK_BYTES, (k + 1) * FALLBACK_CHUNK_BYTES));
+    expect(dec(locateLines(c, 1, 1))).toBe("first");
+    expect(dec(locateLines(c, 2, 1))).toBe(body.slice(6, -1));
+    // Line 3 would start after the last read byte and the source may continue: not known to exist.
+    expect(locateLines(c, 3, 1)).toBe("work_cap");
+  });
+  it("a multi-line citation that starts after line 1 and spans a chunk boundary is returned whole", () => {
+    const l2 = "x".repeat(FALLBACK_CHUNK_BYTES - 4);
+    const all = enc("l1\n" + l2 + "\nl3\nl4");
+    const c = [all.slice(0, FALLBACK_CHUNK_BYTES), all.slice(FALLBACK_CHUNK_BYTES), new Uint8Array(), new Uint8Array()];
+    expect(dec(locateLines(c, 2, 2))).toBe(l2 + "\nl3");
+    expect(dec(locateLines(c, 3, 2))).toBe("l3\nl4");
+  });
   it("is work_cap when a chunk was skipped by a cap", () => {
     expect(locateLines([enc("a\n"), null, new Uint8Array(), new Uint8Array()], 1, 1)).toBe("work_cap");
   });
@@ -89,4 +106,22 @@ describe("unindexed source evidence (§7.1 fallback)", () => {
     await svc.getNodes(ctx, { ids: ["exact-bytes-node", "large-source-node"], evidencePerNode: 3 });
     expect(await count()).toBe(before);
   });
+});
+
+describe("an indexed source is never mistaken for an unindexed one (review P3-1)", () => {
+  it("a cited block outside the returned rows, with the terminal row present, takes no fallback read", async () => {
+    const { db: db2 } = await openFixtureCopy();
+    const s2 = new GraphQueryService(db2);
+    const indexed = await s2.getNodes(ctx, { ids: ["large-source-node"], evidencePerNode: 3 });
+    const sourceId = indexed.data.nodes[0]!.evidence[0]!.ref.sourceId;
+    // Keep only the terminal row: every cited block is now beyond what the index covers, like a line past the end of the source.
+    await db2.all(
+      `DELETE FROM graph_source_lines WHERE source_id = ? AND block < (SELECT MAX(block) FROM graph_source_lines WHERE source_id = ?)`,
+      [sourceId, sourceId],
+    );
+    const r = await s2.getNodes(ctx, { ids: ["large-source-node"], evidencePerNode: 3 });
+    expect(r.completeness).toBe("complete");
+    expect(r.trace.sourceBytesRead).toBe(0);
+    expect(r.data.nodes[0]!.evidence.filter((e) => e.quoteVerified)).toHaveLength(0);
+  }, 120_000);
 });
