@@ -14,6 +14,7 @@ import { buildReport, rehearseGate, renderMarkdown, runSuite, writeReport, type 
 import { DEFAULT_SUITE_ROOT, loadSuite } from "../src/evalEnv/suite";
 import { legacyAgent, replayAgent } from "../src/evalEnv/replay";
 import { platformCases, platformTrials } from "../src/evalEnv/platformExport";
+import { exportDogfoodBundleV1 } from "../src/evalEnv/semanticGrade";
 import { runValidatorSet } from "../src/evalEnv/validatorSet";
 
 const RUNS_DIR = resolve("eval-runs");
@@ -35,6 +36,7 @@ const USAGE = `usage: pnpm eval:graph <command>
   validator [--driver node|node-file|d1shim|local-d1]
   run --agent scripted:<name>|replay:<file>|legacy:<file> --suite dev [--driver node|node-file|d1shim|local-d1] [--seeds 1..N] [--concurrency N] [--case <id>]
   export <report.json>
+  export-semantic <report.json> [--out <file>]
   platform-check --agentaab <checkout> <baseline.json> <candidate.json>
   gate --rehearse <report.json | run-id>
   manifest [--write]        regenerate suite.json from the case files
@@ -89,6 +91,20 @@ export async function main(args: string[]): Promise<number> {
     if (!args[1]) return fail("export requires a report.json path");
     const report = JSON.parse(readFileSync(resolve(args[1]), "utf8")) as Report;
     console.log(JSON.stringify({ cases: platformCases(loadSuite()), trials: platformTrials(report) }, null, 2));
+    return 0;
+  }
+  if (command === "export-semantic") {
+    if (!args[1]) return fail("export-semantic requires a report.json path");
+    const report = JSON.parse(readFileSync(resolve(args[1]), "utf8")) as Report;
+    const bundle = exportDogfoodBundleV1(loadSuite(), report);
+    const json = `${JSON.stringify(bundle, null, 2)}\n`;
+    const outPath = flag(args, "--out");
+    if (outPath) {
+      writeFileSync(resolve(outPath), json);
+      console.log(`exported ${bundle.semantic_grades.length} semantic grades to ${resolve(outPath)}`);
+    } else {
+      console.log(json);
+    }
     return 0;
   }
   if (command === "platform-check") {

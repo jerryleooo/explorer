@@ -63,6 +63,8 @@ export interface SubmitResult {
   candidate: Candidate | null;
   /** Op ids as submitted to validation and test apply. */
   operations: NewPatchOpInput[];
+  /** Canonical SHA-256 digest of the submitted candidate (from #21 validator when available, else canonical raw hash). */
+  candidateDigest: `sha256:${string}`;
   s0: RevisionRef;
   s1: RevisionRef;
   s2: RevisionRef;
@@ -366,9 +368,11 @@ export class GraphAgentEnv {
     }
     this.markAgentEnd();
     const s0 = this.s0;
-    const base = { s0, s1: s0, s2: s0, operations: [] as NewPatchOpInput[], verdict: null as Verdict | null, parseIssues: null as string[] | null, applied: "not_applied" as SubmitResult["applied"] };
-    const finish = async (r: Omit<SubmitResult, "s0" | "s1" | "s2" | "operations" | "verdict" | "parseIssues" | "applied"> & Partial<SubmitResult>): Promise<SubmitResult> => {
-      const result: SubmitResult = { ...base, ...r } as SubmitResult;
+    const fallbackDigest = `sha256:${digestOf(raw ?? null)}` as const;
+    const base = { s0, s1: s0, s2: s0, operations: [] as NewPatchOpInput[], verdict: null as Verdict | null, parseIssues: null as string[] | null, applied: "not_applied" as SubmitResult["applied"], candidateDigest: fallbackDigest };
+    const finish = async (r: Omit<SubmitResult, "s0" | "s1" | "s2" | "operations" | "verdict" | "parseIssues" | "applied" | "candidateDigest"> & Partial<SubmitResult>): Promise<SubmitResult> => {
+      const candidateDigest = r.candidateDigest ?? r.verdict?.candidateDigest ?? fallbackDigest;
+      const result: SubmitResult = { ...base, ...r, candidateDigest } as SubmitResult;
       this.lastResult = result;
       return result;
     };

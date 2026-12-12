@@ -24,6 +24,7 @@ export function platformTrials(report: Report) {
       status: trial.status,
       output: trial.output ? {
         outcome: trial.output.outcome,
+        candidate_digest: trial.output.candidate_digest,
         ...(trial.partition === "dev" ? { atoms: trial.output.atoms } : {}),
         environment_digest: trial.environment_digest,
         initial_snapshot_digest: trial.initial_snapshot_digest,
