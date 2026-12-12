@@ -16,19 +16,27 @@ export interface InstructionOptions {
 
 export type Harness = "claude-code" | "codex" | "other";
 
-const HARNESS: Record<Exclude<Harness, "other">, { name: string; memories: string }> = {
-  "claude-code": { name: "Claude Code", memories: "this project's memory" },
-  codex: { name: "Codex", memories: "your saved memories for this project" },
+/** `named` is the per-tool rule for a project the person names. Codex's exact location is unverified (#110 B research), so no path is named. */
+const HARNESS: Record<Exclude<Harness, "other">, { name: string; named: string }> = {
+  "claude-code": {
+    name: "Claude Code",
+    named: `If I name a project, read only that project's memory folder under ~/.claude/projects/ and list its entries by title first. If you cannot locate that one folder without listing other projects, ask me for its path.`,
+  },
+  codex: {
+    name: "Codex",
+    named: `If I name a project, read only that project's saved memories and list its entries by title first. If you cannot locate them without listing other projects, ask me for their path.`,
+  },
 };
 
 /** What the person's tool must do before anything is sent. Explorer cannot see the tool, so this is advisory (§16.10). */
 function selectionLines(harness: Harness): string[] {
   const lines = [
-    `Use only this conversation, or only the saved memories I name. Do not search other sessions, projects, history files or my home directory.`,
+    `Use this conversation, or saved memories from a project I name. Do not list, open or search any other project, session, history file or my home directory on your own.`,
+    `If this conversation has nothing to hand over yet, do not stop silently. Tell me, and offer two choices: saved memories from a project I name, or waiting until we have explored something.`,
     `Before you write the memory, list what you plan to include as a numbered list (one line each) and let me remove items. Then show me the final payload and wait for my yes.`,
     `Send at most one memory per upload; keep it to what matters (the guide's limits apply).`,
   ];
-  if (harness !== "other") lines.splice(1, 0, `If I ask for saved memories, use only the entries I name from ${HARNESS[harness].memories}, and list them by title first.`);
+  if (harness !== "other") lines.splice(2, 0, HARNESS[harness].named);
   return lines;
 }
 
@@ -39,6 +47,17 @@ const clientHint = (harness: Harness, variant: "url" | "inline"): string | null 
     : variant === "url"
       ? `The client hint for this connection is {"name":"${HARNESS[harness].name}","kind":"cli"}.`
       : `Set the memory's "client" to {"name":"${HARNESS[harness].name}","kind":"${harness}"}.`;
+
+/** Sandbox with an egress allowlist (#110 J5): say so first, then the file route or an allowlist; no relay domain. */
+function unreachable(base: string): string {
+  let host = base;
+  try {
+    host = new URL(base).hostname;
+  } catch {
+    /* keep the raw origin */
+  }
+  return `If you cannot reach that address (for example a sandbox that blocks it), say so in your first reply. Then prepare the memory as explorer-capture.json and show it to me; I will upload the file myself, or allowlist ${host} and ask you to retry.`;
+}
 
 const clean = (s: string) => s.replace(/[\r\n]+/g, " ").trim().slice(0, 300);
 
@@ -55,7 +74,7 @@ export function captureInstruction({ origin, scope, variant, harness }: Instruct
       ...selection,
       hint,
       `Rules: show me the exact payload and get my yes before uploading; never send credentials or things I did not mean to share; tell me it was "received" for review, never "saved".`,
-      `If you cannot reach that address, prepare the memory as explorer-capture.json, show it to me, and I will upload the file myself.`,
+      harness ? unreachable(base) : `If you cannot reach that address, prepare the memory as explorer-capture.json, show it to me, and I will upload the file myself.`,
     ]
       .filter(Boolean)
       .join("\n");

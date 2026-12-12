@@ -4,7 +4,8 @@ import { captureInstruction, type Harness } from "../src/capture/prompt";
 
 const origin = "https://explorer.example";
 const SELECTION = [
-  /Use only this conversation, or only the saved memories I name\. Do not search other sessions, projects, history files or my home directory\./,
+  /Use this conversation, or saved memories from a project I name\. Do not list, open or search any other project, session, history file or my home directory on your own\./,
+  /If this conversation has nothing to hand over yet, do not stop silently\. Tell me, and offer two choices: saved memories from a project I name, or waiting until we have explored something\./,
   /list what you plan to include as a numbered list \(one line each\) and let me remove items\. Then show me the final payload and wait for my yes\./,
   /Send at most one memory per upload/,
 ];
@@ -31,14 +32,35 @@ describe("captureInstruction harness variants (#95 §16.5)", () => {
     }
   }
 
-  it("Claude Code and Codex name only the memories the person names, and carry their own client hint", () => {
-    const cc = captureInstruction({ origin, variant: "url", harness: "claude-code" });
-    expect(cc).toContain("use only the entries I name from this project's memory, and list them by title first");
-    expect(cc).toContain('{"name":"Claude Code","kind":"cli"}');
-    const cx = captureInstruction({ origin, variant: "url", harness: "codex" });
-    expect(cx).toContain("use only the entries I name from your saved memories for this project, and list them by title first");
-    expect(cx).toContain('{"name":"Codex","kind":"cli"}');
-    expect(captureInstruction({ origin, variant: "url", harness: "other" })).not.toMatch(/client hint|entries I name/);
+  it("Claude Code and Codex carry the named-project rule with an ask-for-the-path fallback, and their own client hint", () => {
+    for (const variant of ["url", "inline"] as const) {
+      const cc = captureInstruction({ origin, variant, harness: "claude-code" });
+      expect(cc).toContain("read only that project's memory folder under ~/.claude/projects/ and list its entries by title first");
+      expect(cc).toContain("ask me for its path");
+      const cx = captureInstruction({ origin, variant, harness: "codex" });
+      expect(cx).toContain("read only that project's saved memories and list its entries by title first");
+      expect(cx).toContain("ask me for their path");
+      expect(cx).not.toContain("~/.codex");
+      const other = captureInstruction({ origin, variant, harness: "other" });
+      expect(other).not.toMatch(/client hint|If I name a project/);
+    }
+    expect(captureInstruction({ origin, variant: "url", harness: "claude-code" })).toContain('{"name":"Claude Code","kind":"cli"}');
+    expect(captureInstruction({ origin, variant: "url", harness: "codex" })).toContain('{"name":"Codex","kind":"cli"}');
+  });
+
+  it("the url variant names the origin's host when it is unreachable; the inline variant has no network line", () => {
+    for (const harness of ["claude-code", "codex", "other"] as Harness[]) {
+      const url = captureInstruction({ origin: `${origin}/`, variant: "url", harness });
+      expect(url).toContain("say so in your first reply");
+      expect(url).toContain("allowlist explorer.example and ask you to retry");
+      expect(captureInstruction({ origin, variant: "inline", harness })).not.toContain("allowlist");
+    }
+  });
+
+  it("with no harness the old unreachable line is kept byte-for-byte", () => {
+    expect(captureInstruction({ origin, variant: "url" }).split("\n").at(-1)).toBe(
+      "If you cannot reach that address, prepare the memory as explorer-capture.json, show it to me, and I will upload the file myself.",
+    );
   });
 
   it("the inline variant's client hint uses a kind the capture schema accepts", () => {
