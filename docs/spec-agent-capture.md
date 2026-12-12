@@ -577,7 +577,7 @@ Cause: `src/capture/deviceFlow.ts:111` returns `verificationPath: "/?intent=capt
   - Active connections made earlier stay listed and revocable, as `AgentConnect` already does when `enabled` is false.
   - **Focus fallback:** `Landing`'s `focus: "agent-code"` targets the code box when it exists, otherwise **Upload a capture file**, otherwise nothing. It never errors. After #61 S4 the same rule applies inside Capture → From an agent.
   - *Why:* the alternative (hiding the card) would put paste back as the only first-run action on every deployment that has not opted in, which is the gap #95 closes. Rung 2 keeps the same consent, provenance and review path.
-  - Covered by AC-O10b (`capture-off` project, §16.9). The focus fallback itself is O1 and covered by AC-O10a.
+  - Covered by AC-O10b (`capture-off` project, §16.9). The focus fallback is O1 code. Its no-code-box branch (focus **Upload a capture file**, else nothing) is covered in O1 by the unit test in §16.9, and in the browser by AC-O10b once O2 lands. AC-O10a covers only the code-box branch, because capture is on in its project.
 - **E5 – Expired or unknown code.** This is the existing 404 path ("That code was not found, or it has expired. Ask the agent for a new one."). The card adds one line, "Codes last 10 minutes", next to the box. No server change.
 
 ### 16.4 The first-memory card (empty Home)
