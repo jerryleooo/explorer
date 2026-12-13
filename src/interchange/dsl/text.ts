@@ -127,13 +127,30 @@ export function jsonTok(value: unknown, width = 4096): string {
 export function joinTokens(tokens: string[], continuation = "  "): string {
   let out = "";
   let prevBlock = false;
+  let lineLen = 0; // length of the current physical line
   for (const token of tokens) {
-    if (out === "") out = token;
-    else out += prevBlock ? `\n${continuation}${token}` : ` ${token}`;
+    if (out === "") {
+      out = token;
+      lineLen = token.length;
+    } else if (prevBlock) {
+      out += `\n${continuation}${token}`;
+      lineLen = continuation.length + token.length;
+    } else if (lineLen + 1 + token.length > FOLD_LINE_CHARS) {
+      // Continuation lines are newline-insensitive, so a long list (e.g. `refs`) folds between any two tokens and
+      // never produces a physical line the reader's line limit would refuse.
+      out += `\n${continuation}${token}`;
+      lineLen = continuation.length + token.length;
+    } else {
+      out += ` ${token}`;
+      lineLen += 1 + token.length;
+    }
     prevBlock = token.includes("\n");
+    if (prevBlock) lineLen = token.length - token.lastIndexOf("\n") - 1;
   }
   return out;
 }
+
+const FOLD_LINE_CHARS = 1024;
 
 /** Appends the list separators: `a, b, c`. A block token ends its line, so its comma becomes a token of its own. */
 export function commaList(tokens: string[]): string[] {

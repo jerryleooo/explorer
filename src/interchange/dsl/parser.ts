@@ -6,7 +6,7 @@
  * (`lower.ts`) turns it into the EGF JSON object it denotes.
  */
 import { API_LIMITS, type InterchangeLimits } from "../limits";
-import { diag, type Diagnostic } from "../diagnostics";
+import { diag, excerpt, type Diagnostic } from "../diagnostics";
 import { Cursor, Fail, Rec, mergeSpan } from "./cursor";
 import {
   anchorFields,
@@ -113,7 +113,7 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
     const m = /^(\d+)\.(\d+)$/.exec(version.v);
     if (!m) throw new Fail("DSL_SYNTAX", version.span, "the grammar version must be MAJOR.MINOR");
     grammar = { major: Number(m[1]), minor: Number(m[2]) };
-    if (grammar.major !== GRAMMAR_MAJOR) throw new Fail("UNSUPPORTED_VERSION", version.span, `grammar version ${version.v} is not supported (this reader supports ${GRAMMAR_MAJOR}.x)`);
+    if (grammar.major !== GRAMMAR_MAJOR) throw new Fail("UNSUPPORTED_VERSION", version.span, `grammar version ${excerpt(version.v)} is not supported (this reader supports ${GRAMMAR_MAJOR}.x)`);
     const k = open.enumWord("`graph` or `patch`");
     if (k.v !== "graph" && k.v !== "patch") throw new Fail("DSL_SYNTAX", k.span, "expected `graph` or `patch`");
     kind = k.v;

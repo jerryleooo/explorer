@@ -346,7 +346,7 @@ export function parseOp(c: Cursor, r: Rec, env: ParseEnv): void {
     if (target.v !== "node" && target.v !== "edge") throw new Fail("DSL_SYNTAX", target.span, `\`${key}\` takes \`node\` or \`edge\``);
     key = `${key} ${target.v}`;
   }
-  const spec = SPECS[key];
+  const spec = Object.hasOwn(SPECS, key) ? SPECS[key] : undefined; // own keys only: `constructor` is not a verb
   if (!spec) {
     c.unknownField(verbTok, "an operation");
     return;
@@ -369,7 +369,7 @@ export function parseOp(c: Cursor, r: Rec, env: ParseEnv): void {
       ids.forEach((id, i) => r.set(["dependsOn", i], id.v, id.span));
       continue;
     }
-    const clause = spec.clauses[word];
+    const clause = Object.hasOwn(spec.clauses, word) ? spec.clauses[word] : undefined;
     if (clause) {
       c.next();
       c.use(word, t.span);

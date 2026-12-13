@@ -5,7 +5,7 @@
  *   lowerEgdl(ast)   → EGF JSON + source map
  *   printEgdl(json)  → deterministic text
  */
-import { prettyCanonical } from "../canonical";
+import { canonicalize, prettyCanonical } from "../canonical";
 import { boundDiagnostics, type Diagnostic } from "../diagnostics";
 import { API_LIMITS, type InterchangeLimits } from "../limits";
 import { validateArtifact, type ValidationResult } from "../validate";
@@ -67,7 +67,8 @@ export async function validateEgdl(text: string, options: { limits?: Interchange
   if (!compiled.artifact || dslErrors) {
     return { valid: false, kind: null, formatVersion: null, counts: {}, diagnostics: compiled.diagnostics, lossReport: [], ...(compiled.artifact ? { lowered: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}) };
   }
-  const result = await validateArtifact(compiled.artifact, { limits });
+  // Validate the same canonical bytes an import would send, so the EGF size and depth limits apply on every path.
+  const result = await validateArtifact(new TextEncoder().encode(canonicalize(compiled.artifact)), { limits });
   const map = compiled.sourceMap!;
   // #16 reports the same temp-ID mistakes by JSON Pointer; the DSL already said it with a better name
   const dslPaths = compiled.diagnostics.filter((d) => d.code === "DUPLICATE_TEMP_ID" || d.code === "UNKNOWN_TEMP_ID").map((d) => d.path);

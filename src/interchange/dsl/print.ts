@@ -127,5 +127,10 @@ export function printEgdl(artifact: Record<string, any>, options: PrintOptions =
   const text = `${out.join("")}${body.map((b) => `\n${b}`).join("")}${trailing?.length ? `\n${trailing.join("\n")}\n` : ""}`;
   const bytes = text.length * 3 > limits.documentBytes ? new TextEncoder().encode(text).length : 0;
   if (bytes > limits.documentBytes) throw new PrintError(`the printed document is ${bytes} bytes; the limit is ${limits.documentBytes} (use JSON)`);
+  if (text.length > limits.lineChars) {
+    for (const physical of text.split("\n")) {
+      if (physical.length > limits.lineChars) throw new PrintError(`a printed line is ${physical.length} characters; the limit is ${limits.lineChars} (use JSON)`);
+    }
+  }
   return text;
 }
