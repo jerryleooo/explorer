@@ -164,4 +164,30 @@ describe("D5: packContext and encodeContextPacket enforce <=2000 chars and token
     expect(packet.omitted).toEqual([]);
     expect(packet.items).toHaveLength(1);
   });
+
+  it("encodeContextPacket terminates cleanly when token truncation lands on a UTF-16 surrogate pair", () => {
+    const node: RetrievedNode = {
+      ...makeNode("n_surrogate", "", 100),
+      title: `abc😀${"x".repeat(40)}`,
+    };
+    const p21 = encodeContextPacket([node], [], {
+      packetId: "pkt_surr_21",
+      revision: { seq: 4, revisionId: "rev_4" },
+      maxTokens: 21,
+    });
+    expect(p21.completeness).toBe("partial");
+
+    const p22 = encodeContextPacket([node], [], {
+      packetId: "pkt_surr_22",
+      revision: { seq: 4, revisionId: "rev_4" },
+      maxTokens: 22,
+    });
+    expect(p22.completeness).toBe("partial");
+    expect(p22.omitted).toContainEqual({ category: "truncated_text", count: 1 });
+    expect(p22.items).toHaveLength(1);
+    const text = p22.items[0]!.text!;
+    expect(text).toBe("abc");
+    const last = text.charCodeAt(text.length - 1);
+    expect(last < 0xd800 || last > 0xdbff).toBe(true);
+  });
 });

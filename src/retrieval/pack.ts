@@ -221,8 +221,12 @@ function fitTextToTokens(text: string, maxTokens: number): string {
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     const candidate = truncateUtf16(text, mid);
-    if (estimateTokens(candidate) <= maxTokens) lo = candidate.length;
-    else hi = mid - 1;
+    if (estimateTokens(candidate) <= maxTokens) {
+      if (candidate.length === lo) break;
+      lo = candidate.length;
+    } else {
+      hi = mid - 1;
+    }
   }
   return truncateUtf16(text, lo);
 }
