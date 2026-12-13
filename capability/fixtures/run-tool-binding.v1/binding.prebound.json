@@ -74,66 +74,998 @@
       "transport": "mcp_streamable_http",
       "tool_source": "https://explorer.example/mcp",
       "expected_audience": "explorer-tools/v1",
-      "tools": [
+      "allowed_tools": [
         {
           "tool_id": "graph_search",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "patch_matching",
+                  "qa",
+                  "focus"
+                ]
+              },
+              "filters": {
+                "type": "object",
+                "properties": {
+                  "nodeTypes": {
+                    "maxItems": 6,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "question",
+                        "hypothesis",
+                        "evidence",
+                        "experiment",
+                        "finding",
+                        "opportunity"
+                      ]
+                    }
+                  },
+                  "statuses": {
+                    "maxItems": 7,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "validated",
+                        "rejected",
+                        "blocked",
+                        "parked",
+                        "low_roi",
+                        "needs_more_evidence"
+                      ]
+                    }
+                  },
+                  "domains": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "perspectives": {
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "external",
+                        "ai",
+                        "other"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "maxBodyChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_get_nodes",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "ids": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "maxBodyChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "evidencePerNode": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_get_neighborhood",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "ids": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "out",
+                  "in",
+                  "both"
+                ]
+              },
+              "edgeTypes": {
+                "maxItems": 7,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "led_to",
+                    "supports",
+                    "contradicts",
+                    "derived_from",
+                    "requires",
+                    "blocked_by",
+                    "similar_to"
+                  ]
+                }
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4
+              },
+              "fanout": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "maxNodes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "filters": {
+                "type": "object",
+                "properties": {
+                  "nodeTypes": {
+                    "maxItems": 6,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "question",
+                        "hypothesis",
+                        "evidence",
+                        "experiment",
+                        "finding",
+                        "opportunity"
+                      ]
+                    }
+                  },
+                  "statuses": {
+                    "maxItems": 7,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "validated",
+                        "rejected",
+                        "blocked",
+                        "parked",
+                        "low_roi",
+                        "needs_more_evidence"
+                      ]
+                    }
+                  },
+                  "domains": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "perspectives": {
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "external",
+                        "ai",
+                        "other"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxBodyChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_get_evidence",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "refs": {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "anchorId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "anchorId",
+                    "sourceId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 80
+              },
+              "maxChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8000
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "refs"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_validate_patch",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "operations": {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "sourceRefs": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "anchorId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "anchorId",
+                    "sourceId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "operations"
+            ],
+            "additionalProperties": false
+          }
         }
-      ]
+      ],
+      "limits": {
+        "max_calls": 50,
+        "max_response_bytes_total": 2097152,
+        "max_call_ms": 2000,
+        "max_parallel_calls": 1
+      }
     },
     "rest_v1": {
       "binding_id": "explorer_graph_read",
       "transport": "rest_v1",
       "tool_source": "https://explorer.example/api/v1/tools",
       "expected_audience": "explorer-tools/v1",
-      "tools": [
+      "allowed_tools": [
         {
           "tool_id": "graph_search",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "patch_matching",
+                  "qa",
+                  "focus"
+                ]
+              },
+              "filters": {
+                "type": "object",
+                "properties": {
+                  "nodeTypes": {
+                    "maxItems": 6,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "question",
+                        "hypothesis",
+                        "evidence",
+                        "experiment",
+                        "finding",
+                        "opportunity"
+                      ]
+                    }
+                  },
+                  "statuses": {
+                    "maxItems": 7,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "validated",
+                        "rejected",
+                        "blocked",
+                        "parked",
+                        "low_roi",
+                        "needs_more_evidence"
+                      ]
+                    }
+                  },
+                  "domains": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "perspectives": {
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "external",
+                        "ai",
+                        "other"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "cursor": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "maxBodyChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_get_nodes",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "ids": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "maxBodyChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "evidencePerNode": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_get_neighborhood",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "ids": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "out",
+                  "in",
+                  "both"
+                ]
+              },
+              "edgeTypes": {
+                "maxItems": 7,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "led_to",
+                    "supports",
+                    "contradicts",
+                    "derived_from",
+                    "requires",
+                    "blocked_by",
+                    "similar_to"
+                  ]
+                }
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4
+              },
+              "fanout": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "maxNodes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "filters": {
+                "type": "object",
+                "properties": {
+                  "nodeTypes": {
+                    "maxItems": 6,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "question",
+                        "hypothesis",
+                        "evidence",
+                        "experiment",
+                        "finding",
+                        "opportunity"
+                      ]
+                    }
+                  },
+                  "statuses": {
+                    "maxItems": 7,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "validated",
+                        "rejected",
+                        "blocked",
+                        "parked",
+                        "low_roi",
+                        "needs_more_evidence"
+                      ]
+                    }
+                  },
+                  "domains": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "perspectives": {
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "external",
+                        "ai",
+                        "other"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxBodyChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_get_evidence",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "refs": {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "anchorId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "anchorId",
+                    "sourceId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 80
+              },
+              "maxChars": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8000
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "refs"
+            ],
+            "additionalProperties": false
+          }
         },
         {
           "tool_id": "graph_validate_patch",
-          "read_only": true,
-          "parallel_safe": true
+          "effect": "read_only",
+          "parallel_safe": true,
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "operations": {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "sourceRefs": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "anchorId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "anchorId",
+                    "sourceId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "revision": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "seq",
+                  "revisionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "operations"
+            ],
+            "additionalProperties": false
+          }
         }
-      ]
+      ],
+      "limits": {
+        "max_calls": 50,
+        "max_response_bytes_total": 2097152,
+        "max_call_ms": 2000,
+        "max_parallel_calls": 1
+      }
     }
   }
 }
