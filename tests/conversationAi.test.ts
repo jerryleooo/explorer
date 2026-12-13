@@ -139,7 +139,7 @@ describe("renderDocuments", () => {
       { id: "s-1", name: "notes.md", kind: "markdown", origin: "personal", content: "a\r\nb", messageKind: "attachment" },
       { id: "s-2", name: "Pasted text", kind: "text", origin: "unknown", content: "c", messageKind: "text" },
     ]);
-    expect(text).toContain('<document key="S1" name="notes.md" kind="markdown" origin="personal">\nL1: a\nL2: b\n</document>');
+    expect(text).toContain('<document key="S1" source_id="s-1" name="notes.md" kind="markdown" origin="personal">\nL1: a\nL2: b\n</document>');
     expect(text).toContain('key="S2"');
     expect([...keys]).toEqual([["S1", { id: "s-1", lines: 2 }], ["S2", { id: "s-2", lines: 1 }]]);
     expect(() => PatchInputSchema.parse({ documents: text, graph_context: "", draft_under_revision: "", user_instruction: "", focus: "", domain_hint: "" })).not.toThrow();

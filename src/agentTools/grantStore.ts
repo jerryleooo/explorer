@@ -341,6 +341,14 @@ export class GrantStore {
   }
 
   /** Idempotent. */
+  async revokeClientRun(workspaceId: string, principalId: string, clientRunId: string): Promise<void> {
+    await this.db.batch([{
+      sql: `UPDATE agent_tool_grants SET revoked_at = ? WHERE workspace_id = ? AND principal_id = ?
+            AND client_run_id = ? AND run_issuer = 'agentaab' AND revoked_at IS NULL`,
+      params: [this.iso(), workspaceId, principalId, clientRunId],
+    }]);
+  }
+
   async revoke(id: string): Promise<void> {
     await this.db.batch([{ sql: `UPDATE agent_tool_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, params: [this.iso(), id] }]);
   }

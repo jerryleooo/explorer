@@ -1,5 +1,5 @@
 import type { ExtractorInfo } from "../domain/types";
-import { AgentaabError, AgentaabRuntimeClient, type AgentaabConfig } from "../import/agentaabRuntime";
+import { AgentaabError, AgentaabRuntimeClient, type AgentaabConfig, type CompletionOptions } from "../import/agentaabRuntime";
 import { ANSWER_CAPABILITY_ID, ANSWER_SCHEMA_VERSION, AnswerInputSchema, type AnswerOutput } from "./answerContract";
 import { toAnswerOutput } from "./answerValidation";
 import { ProducerError } from "./errors";
@@ -12,6 +12,7 @@ export interface AnswerRequest {
   draftContext: string;
   language: "en" | "zh";
   signal: AbortSignal;
+  runtime?: CompletionOptions;
   /** On a retry, the release and schema version the first attempt started on (§6.1). */
   expectedRelease?: string;
   expectedSchemaVersion?: string;
@@ -44,7 +45,7 @@ export class AgentaabAnswerer implements AiAnswerer {
   ) {}
 
   get capability(): { id: string; release: string | null; schemaVersion: string } {
-    return { id: ANSWER_CAPABILITY_ID, release: this.config.release ?? null, schemaVersion: ANSWER_SCHEMA_VERSION };
+    return { id: ANSWER_CAPABILITY_ID, release: this.config.release ?? null, schemaVersion: this.config.requireStructuredResult ? "2" : ANSWER_SCHEMA_VERSION };
   }
 
   async answer(request: AnswerRequest): Promise<AnswerProduction> {
@@ -62,9 +63,9 @@ export class AgentaabAnswerer implements AiAnswerer {
     if (request.expectedRelease && request.expectedRelease !== pinned) {
       throw new ProducerError(`This turn was started on capability release ${request.expectedRelease}, but this deployment is now pinned to ${pinned}. Ask again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
     }
-    const schema = request.expectedSchemaVersion ?? ANSWER_SCHEMA_VERSION;
-    if (schema !== ANSWER_SCHEMA_VERSION) {
-      throw new ProducerError(`This turn was started on schema version ${schema}, but this deployment speaks ${ANSWER_SCHEMA_VERSION}. Ask again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
+    const schema = request.expectedSchemaVersion ?? this.capability.schemaVersion;
+    if (schema !== this.capability.schemaVersion) {
+      throw new ProducerError(`This turn was started on schema version ${schema}, but this deployment speaks ${this.capability.schemaVersion}. Ask again as a new turn.`, "CAPABILITY_RELEASE_MISMATCH", false, false);
     }
     let runtime: Awaited<ReturnType<AgentaabRuntimeClient["discover"]>>;
     try {
@@ -81,7 +82,7 @@ export class AgentaabAnswerer implements AiAnswerer {
     if (missing.length) throw new ProducerError(`The published ${ANSWER_CAPABILITY_ID} capability does not accept: ${missing.join(", ")}. Publish the current definition.`, "capability_out_of_date", false, false);
     let result: Awaited<ReturnType<AgentaabRuntimeClient["complete"]>>;
     try {
-      result = await client.complete(runtime.endpoint, inputs, request.signal);
+      result = await client.complete(runtime.endpoint, inputs, request.signal, request.runtime);
     } catch (err) {
       if (err instanceof AgentaabError) {
         const retryable = err.status >= 500 || err.status === 429 || err.code === "runtime_unavailable";

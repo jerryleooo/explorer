@@ -1,3 +1,4 @@
+import { agentaabEndUserId, GrantStore } from "../src/agentTools/grantStore";
 import { LimitExceededError } from "../src/interchange/errors";
 import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
@@ -91,10 +92,13 @@ export type Bindings = Env & AccessBindings & {
   AGENTAAB_PATCH_RUNTIME_TOKEN?: string;
   AGENTAAB_PATCH_GUEST_ID?: string;
   AGENTAAB_PATCH_RELEASE?: string;
+  AGENTAAB_PATCH_TOOL_ORIGIN?: string;
   AGENTAAB_ANSWER_BUSINESS_SLUG?: string;
   AGENTAAB_ANSWER_RUNTIME_TOKEN?: string;
   AGENTAAB_ANSWER_GUEST_ID?: string;
   AGENTAAB_ANSWER_RELEASE?: string;
+  AGENTAAB_ANSWER_STRUCTURED_RESULT?: string;
+  AGENTAAB_EXTRACTION_STRUCTURED_RESULT?: string;
 };
 export type AppEnv = { Bindings: Bindings; Variables: { repo: SqlGraphRepository; identity: Identity; access: AccessContext; namespaces: SqlNamespaceStore; db: D1SqlDatabase; toolCaller: VerifiedCaller } };
 
@@ -232,8 +236,18 @@ function parseDiffProjection(c: { req: { query: (name: string) => string | undef
 }
 
 /** AI runs through the agentaab capability; without it, the no-AI structural importer is used. */
-function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined): GraphExtractor {
-  const agentaab = agentaabConfigFrom(env);
+async function extractionConfig(c: Context<AppEnv>) {
+  const config = agentaabConfigFrom(c.env);
+  if (!config) return null;
+  return {
+    ...config,
+    requireStructuredResult: c.env.AGENTAAB_EXTRACTION_STRUCTURED_RESULT === "1",
+    ...(config.runtimeToken.startsWith("sk_app_") ? { onBehalfOf: await agentaabEndUserId(c.var.access.actor) } : {}),
+  };
+}
+
+async function extractorFor(c: Context<AppEnv>, requested: "ai" | "structural" | undefined): Promise<GraphExtractor> {
+  const agentaab = await extractionConfig(c);
   if (requested === "structural" || !agentaab) {
     if (requested === "ai") throw new ValidationError("AI extraction is not configured (set AGENTAAB_BUSINESS_SLUG and AGENTAAB_RUNTIME_TOKEN)");
     return new HeuristicExtractor();
@@ -243,7 +257,7 @@ function extractorFor(env: Bindings, requested: "ai" | "structural" | undefined)
 
 // `demo` is true only for the sample-workspace entry (worker/demo.ts, `pnpm demo`); the deployed entry never sets it (#29 §3.3).
 app.get("/capabilities", (c) => {
-  const aiPatch = options.ai !== undefined || configIsUsable(conversationConfigFrom(c.env, "patch"));
+  const aiPatch = aiProducerFor(c) !== undefined;
   const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
   return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, captureApi: captureApi.enabled(c.env), workspaceId: c.var.access.workspaceId });
 });
@@ -552,7 +566,7 @@ app.post("/nodes/:id/merge", async (c) => {
 app.get("/nodes/:id/kept-separate", async (c) => c.json(await c.var.repo.listKeptSeparate(c.req.param("id"))));
 app.post("/nodes/:id/explore", async (c) => {
   const { useAi } = parseExplore(await optionalBody(c));
-  const agentaab = agentaabConfigFrom(c.env);
+  const agentaab = await extractionConfig(c);
   const extractor = useAi && agentaab ? new AgentaabGraphExtractor(agentaab) : null;
   return creationResponse(c, await exploreNextLayer(c.var.repo, c.req.param("id"), extractor, { ...headerKey(c), useAi }));
 });
@@ -574,7 +588,7 @@ app.delete("/edges/:id", async (c) => {
 app.post("/imports", async (c) => {
   const { extractor, ...request } = parseImport(await c.req.json());
   const submission = { ...request, ...headerKey(c), extractorChoice: extractor };
-  return creationResponse(c, await importSource(c.var.repo, extractorFor(c.env, extractor), submission));
+  return creationResponse(c, await importSource(c.var.repo, await extractorFor(c, extractor), submission));
 });
 app.get("/proposals", async (c) => c.json(await c.var.repo.listProposals()));
 app.get("/proposals/:id", async (c) => c.json(await c.var.repo.getProposal(c.req.param("id"))));
@@ -619,14 +633,34 @@ app.post("/proposals/:id/merge-candidates", async (c) => {
 function aiProducerFor(c: Context<AppEnv>): AiProducer | undefined {
   if (options.ai) return options.ai;
   const config = conversationConfigFrom(c.env, "patch");
-  return configIsUsable(config) ? new AgentaabPatchProducer(c.var.repo, config) : undefined;
+  if (!configIsUsable(config)) return undefined;
+  const origin = c.env.AGENTAAB_PATCH_TOOL_ORIGIN;
+  if (origin && !patchToolConfig(c)) return undefined;
+  return new AgentaabPatchProducer(c.var.repo, { ...config, requireStructuredResult: !!origin });
+}
+
+function patchToolConfig(c: Context<AppEnv>) {
+  const url = URL.parse(c.env.AGENTAAB_PATCH_TOOL_ORIGIN ?? "");
+  const config = conversationConfigFrom(c.env, "patch");
+  if (!url || url.protocol !== "https:" || url.href !== url.origin + "/" || !configIsUsable(config) || !config.runtimeToken.startsWith("sk_app_")) return undefined;
+  return { store: new GrantStore(c.var.db), origin: url.origin, appSlug: config.businessSlug };
 }
 function answererFor(c: Context<AppEnv>): AiAnswerer | undefined {
   if (options.answerer) return options.answerer;
   const config = conversationConfigFrom(c.env, "answer");
-  return configIsUsable(config) ? new AgentaabAnswerer(config) : undefined;
+  return configIsUsable(config) ? new AgentaabAnswerer({ ...config, requireStructuredResult: c.env.AGENTAAB_ANSWER_STRUCTURED_RESULT === "1" }) : undefined;
 }
-const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, { ai: aiProducerFor(c), answerer: answererFor(c) });
+const turns = (c: Context<AppEnv>) => new TurnService(c.var.repo, {
+  ai: aiProducerFor(c),
+  answerer: answererFor(c),
+  runtime: {
+    workspaceId: c.var.access.workspaceId,
+    principalId: c.var.access.actor,
+    patch: options.ai ? undefined : patchToolConfig(c),
+    patchDelegated: !options.ai && conversationConfigFrom(c.env, "patch")?.runtimeToken.startsWith("sk_app_"),
+    answerDelegated: !options.answerer && conversationConfigFrom(c.env, "answer")?.runtimeToken.startsWith("sk_app_"),
+  },
+});
 
 app.get("/conversation", async (c) => {
   const beforeSeq = c.req.query("beforeSeq");
