@@ -15,7 +15,7 @@
  * Textual encoding (#17, `docs/egdl/`): `.egdl` files are accepted by validate/import, and
  *   pnpm egf fmt <file.egdl>... [--check]
  *   pnpm egf dsl to-json <file.egdl> [-o <file>]
- *   pnpm egf dsl from-json <file.egf.json> [--profile full] [-o <file>]
+ *   pnpm egf dsl from-json <file.egf.json> [--profile full|readable] [-o <file>]
  *   pnpm egf export snapshot --format egdl ...
  */
 import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,8 +27,9 @@ import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { canonicalize } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
-import { compileEgdl, dslLimitsFor, egdlToJson, formatEgdl, locate, printEgdl, PrintError, validateEgdl, type SourceMap } from "../src/interchange/dsl";
-import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
+import { compileEgdlForImport, dslLimitsFor, egdlToJson, formatEgdl, locate, printEgdl, PrintError, validateEgdl, type SourceMap } from "../src/interchange/dsl";
+import { readableContextFor, readableProbeFor } from "../src/interchange/dsl/workspace";
+import { ImportRejectedError, checkImportable, importArtifact, previewImport } from "../src/interchange/importer";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
 import { EGF_VERSION } from "../src/interchange/schema";
@@ -77,7 +78,7 @@ const USAGE = `usage:
   egf schemas
   egf fmt <file.egdl>... [--check]
   egf dsl to-json <file.egdl> [-o <file>]
-  egf dsl from-json <file.egf.json> [--profile full] [-o <file>]
+  egf dsl from-json <file.egf.json> [--profile full|readable] [-o <file>]
   (validate, import and export snapshot --format egdl also work with .egdl text)`;
 
 const isEgdlPath = (file: string, bytes?: Uint8Array | null) =>
@@ -119,7 +120,19 @@ export async function main(args: string[]): Promise<number> {
           printDiagnostics(read.diagnostics, file);
           return 1;
         }
-        const result = await validateEgdl(read.text, { limits: CLI_LIMITS });
+        // a readable graph document is an edit against a workspace revision: `--db` supplies the baseline
+        const dbForReadable = flag("db");
+        const readableDb = dbForReadable && existsSync(dbForReadable) ? new FileSqliteDatabase(dbForReadable) : null;
+        let result;
+        try {
+          const workspaceId = flag("workspace") ?? "default";
+          const readable = readableDb
+            ? () => readableProbeFor({ db: readableDb, workspaceId, repo: new SqlGraphRepository(readableDb, { workspaceId }), namespaces: new SqlNamespaceStore(readableDb, workspaceId), limits: CLI_LIMITS }, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })
+            : null;
+          result = await validateEgdl(read.text, { limits: CLI_LIMITS, readable });
+        } finally {
+          readableDb?.close();
+        }
         const description = describeValidation(result, CLI_LIMITS);
         if (flag("json")) console.log(JSON.stringify(description, null, 2));
         else {
@@ -212,6 +225,7 @@ export async function main(args: string[]): Promise<number> {
       const isZip = bytes !== null && bytes.length > 3 && bytes[0] === 0x50 && bytes[1] === 0x4b;
       let input: { body?: Uint8Array; archive?: Map<string, Uint8Array> };
       let sourceMap: SourceMap | undefined;
+      let egdlText: string | undefined;
       if (!isDir && isEgdlPath(file, bytes)) {
         // the text is only an encoding: it lowers to the EGF object and goes through the same reviewed import (#17 D1/D2)
         const read = readEgdlText(file);
@@ -219,14 +233,8 @@ export async function main(args: string[]): Promise<number> {
           printDiagnostics(read.diagnostics, file);
           return 1;
         }
-        const compiled = await compileEgdl(read.text, { limits: CLI_LIMITS, dslLimits: dslLimitsFor(CLI_LIMITS) });
-        if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
-          printDiagnostics(compiled.diagnostics, file);
-          console.error("rejected; nothing was written");
-          return 1;
-        }
-        sourceMap = compiled.sourceMap;
-        input = { body: new TextEncoder().encode(canonicalize(compiled.artifact)) };
+        egdlText = read.text;
+        input = {};
       } else if (isDir || isZip) {
         const read = isDir ? readArchiveDir(file, CLI_LIMITS) : readZip(bytes!, CLI_LIMITS);
         if (!read.files) {
@@ -241,13 +249,25 @@ export async function main(args: string[]): Promise<number> {
       try {
         const workspaceId = flag("workspace") ?? "default";
         const deps = { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS };
-        if (flags.has("dry-run")) {
-          const preview = await previewImport(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head") });
+        const dryRun = flags.has("dry-run");
+        if (egdlText !== undefined) {
+          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, ...(dryRun ? {} : { precheck: (artifact: Record<string, unknown>) => checkImportable(deps, { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(artifact)), layout, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) }), readable: (phase) => (dryRun ? readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : phase === "commit" ? readableContextFor(deps, { create: true, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })) });
+          if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
+            printDiagnostics(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, file);
+            console.error("rejected; nothing was written");
+            return 1;
+          }
+          sourceMap = compiled.sourceMap;
+          input = { body: new TextEncoder().encode(canonicalize(compiled.artifact)) };
+        }
+        const explainRemovedReferences = egdlText !== undefined;
+        if (dryRun) {
+          const preview = await previewImport(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences });
           if (sourceMap) (preview as { diagnostics: Diagnostic[] }).diagnostics = locate(preview.diagnostics, sourceMap);
           console.log(JSON.stringify(preview, null, 2));
           return preview.valid ? 0 : 1;
         }
-        const result = await importArtifact(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
+        const result = await importArtifact(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
         console.log(`${result.job.status}  proposal=${result.proposal.id}  operations=${result.counts.operations}  newSources=${result.counts.newSources}  digest=${result.job.artifactDigest}`);
         printDiagnostics(sourceMap ? locate(result.diagnostics, sourceMap) : result.diagnostics, file);
         console.error(`nothing was accepted: review the proposal at ${result.reviewPath}`);
@@ -313,7 +333,7 @@ export async function main(args: string[]): Promise<number> {
       const file = positional[2];
       if (!file || !existsSync(file)) throw new ValidationError("dsl from-json needs an existing .egf.json file");
       const profile = flag("profile") ?? "full";
-      if (profile !== "full") throw new ValidationError("only --profile full is available in this build");
+      if (profile !== "full" && profile !== "readable") throw new ValidationError("--profile must be full or readable");
       const validation = await validateArtifact(new Uint8Array(readFileSync(file)), { limits: CLI_LIMITS });
       if (!validation.valid || !validation.artifact || (validation.kind !== "snapshot" && validation.kind !== "patch")) {
         for (const d of validation.diagnostics) console.error(`${d.severity.toUpperCase()} ${d.code} ${d.path || "/"} ${d.message}`);
@@ -322,7 +342,7 @@ export async function main(args: string[]): Promise<number> {
       }
       let text: string;
       try {
-        text = printEgdl(validation.artifact as unknown as Record<string, unknown>, { profile: "full", limits: dslLimitsFor(CLI_LIMITS) });
+        text = printEgdl(validation.artifact as unknown as Record<string, unknown>, { profile, limits: dslLimitsFor(CLI_LIMITS) });
       } catch (error) {
         if (error instanceof PrintError) {
           console.error(`${error.code}: ${error.message}`);
@@ -364,9 +384,9 @@ export async function main(args: string[]): Promise<number> {
         let text = jsonText;
         if (format === "egdl") {
           const profile = flag("profile") ?? "full";
-          if (profile !== "full") throw new ValidationError("only --profile full is available in this build");
+          if (profile !== "full" && profile !== "readable") throw new ValidationError("--profile must be full or readable");
           try {
-            text = printEgdl(snapshot as unknown as Record<string, unknown>, { profile: "full", limits: dslLimitsFor(CLI_LIMITS) });
+            text = printEgdl(snapshot as unknown as Record<string, unknown>, { profile, limits: dslLimitsFor(CLI_LIMITS) });
           } catch (error) {
             if (error instanceof PrintError) throw new ValidationError(`${error.code}: ${error.message}`);
             throw error;

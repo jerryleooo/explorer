@@ -1,6 +1,6 @@
 import { agentaabEndUserId, GrantStore } from "../src/agentTools/grantStore";
 import { LimitExceededError } from "../src/interchange/errors";
-import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
+import { ImportRejectedError, checkImportable, importArtifact, previewImport } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
@@ -8,7 +8,8 @@ import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { canonicalize } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
-import { compileEgdl, DSL_API_LIMITS, locate, printEgdl, PrintError, validateEgdl, GRAMMAR_VERSION } from "../src/interchange/dsl";
+import { readableContextFor, readableProbeFor } from "../src/interchange/dsl/workspace";
+import { compileEgdlForImport, DSL_API_LIMITS, locate, printEgdl, PrintError, validateEgdl, GRAMMAR_VERSION } from "../src/interchange/dsl";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
 import { describeValidation, validateArtifact } from "../src/interchange/validate";
@@ -20,7 +21,7 @@ import { CaptureError } from "../src/capture/errors";
 import { CAPTURE_LIMITS } from "../src/capture/limits";
 import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
-import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
+import { ConflictError, NotFoundError, StorageIntegrityError, UnprocessableError, ValidationError } from "../src/domain/repository";
 import { AgentaabAnswerer, type AiAnswerer } from "../src/conversation/aiAnswerer";
 import { AgentaabPatchProducer } from "../src/conversation/aiPatcher";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
@@ -207,6 +208,10 @@ const onError = (err: Error, c: Context<AppEnv>) => {
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
   if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
+  if (err instanceof StorageIntegrityError) {
+    console.error(err.message, JSON.stringify(err.details ?? {}));
+    return c.json({ error: err.message, code: err.code }, 500);
+  }
   if (err instanceof AgentaabError) return c.json({ error: err.message, code: err.code }, err.status >= 500 ? 502 : 422);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (isSchemaMigrationError(err)) {
@@ -274,7 +279,7 @@ app.get("/interchange/capabilities", (c) =>
     import: { kinds: ["snapshot", "patch"], options: { layout: ["keep", "ignore"], rebaseToCurrentHead: true }, explicitBase: true },
     legacy: [{ version: 1 }],
     // Optional text encoding of Snapshot and Patch (#17): the JSON stays canonical; `text/x-egdl` bodies lower to it.
-    dsl: { name: "egdl", grammarVersions: [GRAMMAR_VERSION], contentType: "text/x-egdl", fileExtension: ".egdl", profiles: ["full"], export: { encoding: "egdl" }, limits: DSL_API_LIMITS },
+    dsl: { name: "egdl", grammarVersions: [GRAMMAR_VERSION], contentType: "text/x-egdl", fileExtension: ".egdl", profiles: ["full", "readable"], export: { encoding: "egdl" }, limits: DSL_API_LIMITS },
     limits: API_LIMITS,
   }),
 );
@@ -287,12 +292,13 @@ app.get("/interchange/snapshot", async (c) => {
   const encoding = c.req.query("encoding") ?? "json";
   if (encoding !== "json" && encoding !== "egdl") throw new ValidationError("encoding must be json or egdl");
   const profile = c.req.query("profile") ?? "full";
-  if (profile !== "full") throw new ValidationError("profile must be full (the readable profile is not available yet)");
+  if (profile !== "full" && profile !== "readable") throw new ValidationError("profile must be full or readable");
+  if (profile === "readable" && encoding !== "egdl") throw new ValidationError("profile=readable needs encoding=egdl");
   const { snapshot, text: jsonText } = await exportSnapshotText({ repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS }, params);
   if (encoding === "egdl") {
     let text: string;
     try {
-      text = printEgdl(snapshot as unknown as Record<string, unknown>, { profile: "full", limits: DSL_API_LIMITS });
+      text = printEgdl(snapshot as unknown as Record<string, unknown>, { profile, limits: DSL_API_LIMITS });
     } catch (error) {
       // the text form would exceed the EGDL document limit: JSON is the only lossless form of this graph
       if (error instanceof PrintError) return c.json({ error: error.message, code: error.code }, 413);
@@ -352,18 +358,20 @@ app.post("/interchange/validate", async (c) => {
   const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (contentType === EGDL_TYPE) {
     const text = await readEgdlText(c);
-    const validated = await validateEgdl(text, { limits: API_LIMITS });
+    const importDeps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
+    const validated = await validateEgdl(text, { limits: API_LIMITS, readable: () => readableProbeFor(importDeps, { rebaseToCurrentHead: c.req.query("rebaseToCurrentHead") === "1" }) });
     if (c.req.query("preview") === "1" && validated.valid && validated.lowered) {
       const layout = c.req.query("layout");
       if (layout !== undefined && layout !== "keep" && layout !== "ignore") throw new ValidationError("layout must be keep or ignore");
       const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
       const previewed = await previewImport(deps, {
+        explainRemovedReferences: true,
         body: new TextEncoder().encode(canonicalize(validated.lowered)),
         layout: layout as "keep" | "ignore" | undefined,
         rebaseToCurrentHead: c.req.query("rebaseToCurrentHead") === "1",
       });
       const located = validated.sourceMap ? locate(previewed.diagnostics, validated.sourceMap) : previewed.diagnostics;
-      return c.json({ ...previewed, diagnostics: [...validated.diagnostics.filter((d) => d.severity !== "error"), ...located] }, pureLimit(located) ? 413 : 200);
+      return c.json({ ...previewed, lossReport: [...validated.lossReport, ...previewed.lossReport], ...(validated.compiledAgainst ? { compiledAgainst: validated.compiledAgainst } : {}), diagnostics: [...validated.diagnostics.filter((d) => d.severity !== "error"), ...located] }, pureLimit(located) ? 413 : 200);
     }
     const body = describeValidation(validated, API_LIMITS);
     return c.json({ ...body, ...(validated.unedited === undefined ? {} : { unedited: validated.unedited }) }, pureLimit(validated.diagnostics) ? 413 : 200);
@@ -441,22 +449,31 @@ app.post("/interchange/imports", async (c) => {
   }
   if (contentType === EGDL_TYPE) {
     const text = await readEgdlText(c);
-    const compiled = await compileEgdl(text, { limits: API_LIMITS });
-    if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
-      throw new ImportRejectedError(compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
-    }
     const layout = c.req.query("layout");
     if (layout !== undefined && layout !== "keep" && layout !== "ignore") throw new ValidationError("layout must be keep or ignore");
     const rebase = c.req.query("rebaseToCurrentHead");
     if (rebase !== undefined && rebase !== "0" && rebase !== "1") throw new ValidationError("rebaseToCurrentHead must be 0 or 1");
+    const importDeps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
+    const precheck = (artifact: Record<string, unknown>) =>
+      checkImportable(importDeps, { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(artifact)), layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" });
+    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, precheck, readable: (phase) => (phase === "commit" ? readableContextFor(importDeps, { create: true, rebaseToCurrentHead: rebase === "1" }) : readableProbeFor(importDeps, { rebaseToCurrentHead: rebase === "1" })) });
+    if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
+      throw new ImportRejectedError(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
+    }
+    const request = { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(compiled.artifact)), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
+    const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
     try {
-      const created = await importArtifact(
-        { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
-        { body: new TextEncoder().encode(canonicalize(compiled.artifact)), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" },
-      );
-      return creationResponse(c, created);
+      const created = await importArtifact(deps, request);
+      // what the readable compiler decided on the author's behalf (baseline, submitter, written-ID mapping) stays on the review surface
+      return creationResponse(c, { ...created, lossReport: [...compiled.lossReport, ...created.lossReport] });
     } catch (error) {
       if (error instanceof ImportRejectedError && compiled.sourceMap) throw new ImportRejectedError(locate(error.diagnostics, compiled.sourceMap), error.status, error.message);
+      if (error instanceof ConflictError && (error.code === "REFERENCE_REMOVED_SINCE_BASE" || error.code === "PREVIEW_STALE")) {
+        // lost the race against the creation batch: nothing was written; say what the head is now, in the author's terms
+        const now = await previewImport(deps, { ...request, idempotencyKey: undefined });
+        const diagnostics = compiled.sourceMap ? locate(now.diagnostics, compiled.sourceMap) : now.diagnostics;
+        return c.json({ error: error.message, code: error.code, ...(error.code === "REFERENCE_REMOVED_SINCE_BASE" ? { diagnostics } : {}), preview: { ...now, diagnostics } }, 409);
+      }
       throw error;
     }
   }

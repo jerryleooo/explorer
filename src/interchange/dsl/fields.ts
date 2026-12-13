@@ -17,6 +17,8 @@ export type Rec_ = Record<string, any>;
 export interface PrintCtx {
   /** Fold width for block strings and JSON literals. */
   width: number;
+  /** `fmt` of a readable document: a written empty `refs` is an edit (clear the references), so it is kept. */
+  keepEmpty?: boolean;
 }
 
 export interface FieldDef {
@@ -357,9 +359,9 @@ export function refsField(kw: string, path: Path, elideEmpty = false): FieldDef 
       r.set(path, ids.map((i) => i.v), span);
       ids.forEach((id, i) => r.set([...path, i], id.v, id.span));
     },
-    print: (rec) => {
+    print: (rec, ctx) => {
       const list = get(rec, path);
-      if (!Array.isArray(list) || (list.length === 0 && elideEmpty)) return null;
+      if (!Array.isArray(list) || (list.length === 0 && elideEmpty && !ctx.keepEmpty)) return null;
       return [kw, ...commaList(list.map((id: string) => idTok(id)))];
     },
   };
@@ -432,6 +434,44 @@ export const frontierNodeField: FieldDef = {
 
 export { FRONTIER_KEYS, FRONTIER_FIELD };
 
+/** Readable frontier: the five knowledge keys only (no `explored`, `by`, `generation`, `approved-history`). */
+export const frontierReadableField: FieldDef = {
+  kw: "frontier",
+  covers: ["potential", "uncertainty", "nextAction", "blockedBy", "reopenCondition"].map((k) => `frontier/${k}`),
+  shape: "frontier none | frontier potential (level|null) uncertainty (level|null) next (string|null) blocked-by (string|null) reopen (string|null)",
+  parse: (c, r, kw) => {
+    if (c.takeWord("none")) {
+      r.set(["frontier"], null, kw.span); // written `none`: the edit asks for no frontier (absent = untouched)
+      return;
+    }
+    const values: Array<[string, { v: unknown; span: Span }]> = [];
+    for (const key of FRONTIER_KEYS) {
+      c.expectWord(key);
+      values.push([FRONTIER_FIELD[key], key === "potential" || key === "uncertainty" ? c.nullableEnum(key, true) : c.str(key, true)]);
+    }
+    r.set(["frontier"], {}, mergeSpan(kw.span, values[values.length - 1]![1].span));
+    for (const [key, value] of values) r.set(["frontier", key], value.v, value.span);
+  },
+  print: (rec, ctx) => {
+    const f = rec.frontier;
+    if (f === null) return ["frontier", "none"];
+    if (!f || typeof f !== "object") return null;
+    return [
+      "frontier",
+      "potential",
+      f.potential ?? "null",
+      "uncertainty",
+      f.uncertainty ?? "null",
+      "next",
+      nullableStrTok(f.nextAction ?? null, ctx.width),
+      "blocked-by",
+      nullableStrTok(f.blockedBy ?? null, ctx.width),
+      "reopen",
+      nullableStrTok(f.reopenCondition ?? null, ctx.width),
+    ];
+  },
+};
+
 // ---------------------------------------------------------------------------------------------- record field tables
 
 export function nodeFields(env: () => ParseEnv): FieldDef[] {
@@ -452,6 +492,29 @@ export function nodeFields(env: () => ParseEnv): FieldDef[] {
     atField,
   ];
 }
+
+/** The readable profile (spec §2): what a person edits. No attribution, provenance, timestamps, layout or extensions. */
+export function nodeFieldsReadable(): FieldDef[] {
+  return [
+    enumField("status", ["status"]),
+    textField("domain", ["domain"]),
+    claimField(["claimAttribution"], "declared"),
+    strField("body", ["body"]),
+    numField("confidence", ["confidence"], true),
+    strField("stop", ["stopNote"], true),
+    refsField("refs", ["sourceRefs"], true),
+    frontierReadableField,
+  ];
+}
+
+export const edgeFieldsReadable = (): FieldDef[] => [];
+
+/** `anchor <node> <source> lines a-b quote "…" [claim …]` (readable: no anchor ID, no timestamp). */
+export function anchorFieldsReadable(): FieldDef[] {
+  return [anchorFields()[0]!, anchorFields()[1]!, claimField(["claimAttribution"], "declared")];
+}
+
+export const sourceFieldsReadable = (): FieldDef[] => sourceFields().filter((d) => d.kw !== "created");
 
 export function edgeFields(env: () => ParseEnv, prefix: Path = []): FieldDef[] {
   return [

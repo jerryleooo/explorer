@@ -3,7 +3,8 @@
  * proposal through #6 (`input_kind = 'interchange'`) together with its own source rows and the `interchange_jobs` row, in the
  * single creation batch. Nothing here accepts, rejects or decides; no accepted row, revision or cursor is written (F1).
  */
-import { UnprocessableError, type NewPatchProposal } from "../domain/repository";
+import { findRemovedReferences } from "../domain/removedReferences";
+import { ConflictError, UnprocessableError, type NewPatchProposal } from "../domain/repository";
 import type { GraphDiff, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
@@ -35,6 +36,11 @@ export interface ImportRequest {
   idempotencyKey?: string;
   layout?: "keep" | "ignore";
   rebaseToCurrentHead?: boolean;
+  /**
+   * Text (EGDL) imports: report a creating op whose reference was removed since the base as located diagnostics on the
+   * statement (spec-graph-dsl §5.3). JSON requests keep #6's own `422 REFERENCE_REMOVED_SINCE_BASE` body.
+   */
+  explainRemovedReferences?: boolean;
 }
 
 export class ImportRejectedError extends Error {
@@ -135,16 +141,18 @@ async function prepare(deps: ImportDeps, request: ImportRequest): Promise<Prepar
 async function compileArtifact(
   deps: ImportDeps,
   artifact: ImportableSnapshot | PatchArtifact,
-  o: { namespace: string; headSeq: number; jobId: string; digest: string; layout: "keep" | "ignore"; rebase: boolean },
+  o: { namespace: string; headSeq: number; jobId: string; digest: string; layout: "keep" | "ignore"; rebase: boolean; standIn?: boolean },
 ): Promise<CompiledImport> {
   const repo = deps.repo;
-  const [atHead, sources, drafts] = await Promise.all([repo.getGraphAt(o.headSeq), repo.listSources(), repo.listOpenDrafts()]);
+  // `standIn`: the workspace has no revision history yet and a check must not create one; its live graph is read as it is
+  const [atHead, sources, drafts] = await Promise.all([o.standIn ? repo.getLiveSnapshot() : repo.getGraphAt(o.headSeq), repo.listSources(), repo.listOpenDrafts()]);
   const used = new Set<string>([...atHead.nodes.map((n) => n.id), ...atHead.edges.map((e) => e.id), ...drafts.map((d) => d.id)]);
   const ctx: CompileContext = {
     namespace: o.namespace,
     headSeq: o.headSeq,
-    revisionIdAt: (seq) => repo.revisionIdAt(seq),
+    revisionIdAt: (seq) => (o.standIn ? Promise.resolve(null) : repo.revisionIdAt(seq)),
     graphAt: async (seq) => {
+      if (o.standIn) return { graph: { nodes: [], edges: [] }, anchors: [] };
       const at = await repo.getGraphAt(seq);
       return { graph: { nodes: at.nodes, edges: at.edges }, anchors: at.anchors };
     },
@@ -159,6 +167,25 @@ async function compileArtifact(
     options: { layout: o.layout, rebaseToCurrentHead: o.rebase },
   };
   return artifact.kind === "snapshot" ? compileSnapshot(artifact, ctx) : compilePatch(artifact, ctx);
+}
+
+/**
+ * Creating ops whose canonical node reference was removed (or merged away) since the patch's base cannot be stored as
+ * conflict drafts (real foreign keys): the whole request is refused with zero writes (spec-graph-dsl §5.3), in Preview and
+ * Create review alike. Ops that only modify existing entities keep #6's `conflict` behaviour.
+ */
+async function removedReferenceDiagnostics(deps: ImportDeps, compiled: CompiledImport, headSeq: number): Promise<Diagnostic[]> {
+  if (compiled.base === undefined || compiled.base >= headSeq) return [];
+  const [atBase, atHead, changes] = await Promise.all([deps.repo.getGraphAt(compiled.base), deps.repo.getGraphAt(headSeq), deps.repo.changesBetween(compiled.base, headSeq)]);
+  return findRemovedReferences(compiled.operations, atBase, atHead, changes).map((r) => ({
+    ...diag(
+      "REFERENCE_REMOVED_SINCE_BASE",
+      "",
+      `${r.id.slice(0, 60)} was ${r.mergedInto ? `merged into ${r.mergedInto.slice(0, 60)}` : "removed"} in revision ${r.changedInSeq}; re-export, or ${r.mergedInto ? "point the reference at the node it was merged into" : "drop the reference"}`,
+      { severity: "error", ...(r.opId && compiled.artifactOpIds[r.opId] ? { opId: compiled.artifactOpIds[r.opId]! } : {}) },
+    ),
+    details: { id: r.id, role: r.role, changedInSeq: r.changedInSeq, ...(r.mergedInto ? { mergedInto: r.mergedInto } : {}) },
+  }));
 }
 
 export interface ImportPreview {
@@ -199,6 +226,7 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   const rebase = request.rebaseToCurrentHead === true;
   const artifact = { ...a, namespace: a.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
   const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId: "dry-run", digest: prepared.digest, layout, rebase });
+  if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
   const bounded = boundDiagnostics(compiled.diagnostics, deps.limits.diagnostics);
   const byKind: Record<string, number> = {};
   for (const op of compiled.operations) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
@@ -212,6 +240,59 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   };
 }
 
+/** A deterministic stand-in for the namespace a read-only check compiles against before one is minted. */
+export const UNMINTED_NAMESPACE = "00000000-0000-4000-8000-000000000000";
+
+/**
+ * Everything that would reject an import into a workspace that still has something to initialize (no revision history, or no
+ * namespace yet), found without writing anything. With history the check reads the real head; without it, a stand-in over the live
+ * graph. #6's own proposal admission runs as well. Empty when the import would be created.
+ */
+async function checkUninitializedImport(deps: ImportDeps, prepared: Prepared, o: { layout: "keep" | "ignore"; rebase: boolean; explainRemovedReferences: boolean; baselined: boolean }): Promise<Diagnostic[]> {
+  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
+  const namespace = stored?.namespace ?? UNMINTED_NAMESPACE;
+  const headSeq = o.baselined ? (await deps.repo.getHead()).seq : 0;
+  const probe = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
+  const dry = await compileArtifact(deps, probe, { namespace, headSeq, jobId: "dry-run", digest: prepared.digest, layout: o.layout, rebase: o.rebase, standIn: !o.baselined });
+  if (o.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, headSeq)));
+  if (dry.diagnostics.some((d) => d.severity === "error")) return dry.diagnostics;
+  try {
+    await deps.repo.checkPatchAdmission({ inputKind: "interchange", extractor: { capabilityId: "interchange-import", capabilityVersion: "1" }, operations: dry.operations }, dry.newSources.map((s) => s.id));
+  } catch (error) {
+    if (error instanceof UnprocessableError) {
+      const mapped = patchErrors(error, dry.artifactOpIds);
+      if (mapped) return [...dry.diagnostics, ...mapped];
+    }
+    throw error;
+  }
+  return dry.diagnostics;
+}
+
+/** Does this workspace still have a baseline or a namespace to mint? A rejected import must mint neither. */
+async function needsInitialization(deps: ImportDeps): Promise<{ needed: boolean; baselined: boolean }> {
+  const baselined = (await deps.repo.peekHistory()).baselined;
+  if (!baselined) return { needed: true, baselined };
+  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
+  return { needed: !stored?.namespace, baselined };
+}
+
+/**
+ * For a text import that could initialize the workspace: would the import be refused? Writes nothing. Lets the caller refuse
+ * before it mints the namespace or baseline a readable document is compiled against.
+ */
+export async function checkImportable(deps: ImportDeps, request: ImportRequest): Promise<Diagnostic[]> {
+  let prepared: Prepared;
+  try {
+    prepared = await prepare(deps, request);
+  } catch (error) {
+    if (error instanceof ImportRejectedError) return error.diagnostics;
+    throw error;
+  }
+  const init = await needsInitialization(deps);
+  if (!init.needed) return [];
+  return checkUninitializedImport(deps, prepared, { layout: request.layout ?? "keep", rebase: request.rebaseToCurrentHead === true, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
+}
+
 export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
   const prepared = await prepare(deps, request);
   const digest = prepared.digest;
@@ -223,12 +304,21 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
 
+  // A workspace with no revision history or no namespace is initialized by its first successful import, never by a rejected one:
+  // check read-only first and refuse before the baseline, the namespace or any job exists.
+  const init = await needsInitialization(deps);
+  if (init.needed) {
+    const problems = await checkUninitializedImport(deps, prepared, { layout, rebase, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
+    if (problems.some((d) => d.severity === "error")) throw new ImportRejectedError(problems);
+  }
+
   return repo.withCreationKey(request.idempotencyKey, identity, async (receipt) => {
     const namespace = await deps.namespaces.getOrCreateNamespace();
     const artifact = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
     const head = await repo.getHead();
     const jobId = crypto.randomUUID();
     const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId, digest, layout, rebase });
+    if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
     if (compiled.diagnostics.some((d) => d.severity === "error")) throw new ImportRejectedError(compiled.diagnostics);
 
     const ts = now().toISOString();
@@ -295,6 +385,11 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
       });
       return body(created);
     } catch (error) {
+      if (request.explainRemovedReferences && error instanceof UnprocessableError && error.code === "REFERENCE_REMOVED_SINCE_BASE") {
+        // lost the race against a removal between the check above and the creation: zero writes, and a 409 so the caller
+        // re-previews (the same answer as when the foreign-key batch loses it, spec-graph-dsl §5.3)
+        throw new ConflictError(error.message, "REFERENCE_REMOVED_SINCE_BASE", error.details);
+      }
       if (error instanceof UnprocessableError) {
         const mapped = patchErrors(error, compiled.artifactOpIds);
         if (mapped) throw new ImportRejectedError([...compiled.diagnostics, ...mapped]);

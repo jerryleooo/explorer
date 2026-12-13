@@ -39,6 +39,7 @@ import {
 import { materializePatchInputs, pickExpectFromNode } from "../domain/patchAdmission";
 import {
   ConflictError,
+  StorageIntegrityError,
   NotFoundError,
   UnprocessableError,
   ValidationError,
@@ -2051,6 +2052,34 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   /**
+   * #6's proposal admission (materialize, validate, apply) run against the accepted graph as it is, writing NOTHING, not even the
+   * lazy baseline. A caller that must not initialize a workspace for a request #6 would refuse asks this first; it throws exactly
+   * what `createPatchProposalCore` would throw. Operations are checked as based on the head (no explicit base).
+   */
+  async checkPatchAdmission(input: Pick<NewPatchProposal, "operations" | "inputKind" | "extractor" | "domain" | "producingClaimOrigin" | "producingSpeaker">, extraSourceIds: string[] = []): Promise<void> {
+    const ts = this.timestamp();
+    const baselined = (await this.peekHistory()).baselined;
+    const head = baselined
+      ? (await this.getHead()).revision
+      : ({ id: "unmaterialized-baseline", seq: 0, parentSeq: null, reviewBaseSeq: null, kind: "baseline", actorType: "system", proposalId: null, sessionId: null, historyComplete: false, summary: {}, createdAt: ts } as unknown as GraphRevision);
+    await this.prepareProposal({
+      head,
+      graph: await this.getGraph(),
+      ts,
+      source: { id: this.newId(), name: "admission check", origin: "unknown", insert: null },
+      domain: input.domain ?? "",
+      extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
+      inputKind: input.inputKind ?? "patch",
+      operations: input.operations,
+      mergeCandidates: [],
+      producingClaimOrigin: input.producingClaimOrigin,
+      producingSpeaker: input.producingSpeaker,
+      extraSources: extraSourceIds.map((id) => ({ id, insert: { sql: "", params: [] }, lineStmts: [] })),
+      receiptBody: (result) => result,
+    });
+  }
+
+  /**
    * The creation path itself, callable inside a caller's own `withCreationKey` (the reviewed import hashes its artifact and options,
    * not the ops it minted IDs for). `extras` adds what that import writes in the same batch: its own source rows, the proposal's
    * fixed source and the job row, so that all of it commits or none of it does.
@@ -2138,7 +2167,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           receiptBody: extras.receiptBody ?? ((result) => result),
         });
       } catch (err) {
-        if (isForeignKeyError(err) && input.base !== undefined && input.base < head.seq) return this.explainForeignKeyRace(input, baseGraph, baseSeq);
+        if (isForeignKeyError(err)) return this.explainForeignKeyRace(input, baseGraph, baseSeq, head.seq);
         throw err;
       }
     }
@@ -2149,14 +2178,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
    * from the head as it is now, never as a 500 (#17 §5.3). A removed reference is a 409 `REFERENCE_REMOVED_SINCE_BASE`;
    * if every reference is still there the caller's view is simply out of date (`PREVIEW_STALE`).
    */
-  private async explainForeignKeyRace(input: NewPatchProposal, baseGraph: Graph, baseSeq: number): Promise<never> {
+  private async explainForeignKeyRace(input: NewPatchProposal, baseGraph: Graph, baseSeq: number, checkedHeadSeq: number): Promise<never> {
     const head = await this.getHead();
     const [headGraph, changes] = await Promise.all([this.getGraph(), this.loadChangesInRange(baseSeq, head.seq)]);
     const removed = findRemovedReferences(input.operations, baseGraph, headGraph, changes);
     if (removed.length > 0) {
       throw new ConflictError("a node this patch points at was removed while the proposal was being created", "REFERENCE_REMOVED_SINCE_BASE", removedDetails(removed, baseSeq, head.seq));
     }
-    throw new ConflictError("the graph changed while the proposal was being created; preview again", "PREVIEW_STALE", { base: baseSeq, headSeq: head.seq });
+    if (head.seq > checkedHeadSeq) {
+      throw new ConflictError("the graph changed while the proposal was being created; preview again", "PREVIEW_STALE", { base: baseSeq, headSeq: head.seq });
+    }
+    // every reference is present and the head did not move: drift does not explain the failure, so re-previewing would not fix it
+    throw new StorageIntegrityError("the proposal could not be stored although every reference exists and the head did not move", {
+      base: baseSeq,
+      headSeq: head.seq,
+      opIds: input.operations.map((o) => o.opId).filter((id): id is string => typeof id === "string").slice(0, 50),
+    });
   }
 
   /** The single creation batch for imports, explore-next and typed patches (§4.1). */
@@ -4850,6 +4887,11 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   // ==================== Private Helpers ====================
+
+  /** The graph changes of revisions `(fromSeq, toSeq]`, oldest first (read-only; used to say when something was removed). */
+  async changesBetween(fromSeq: number, toSeq: number): Promise<GraphRevisionChange[]> {
+    return this.loadChangesInRange(fromSeq, toSeq);
+  }
 
   private async loadChangesInRange(fromSeq: number, toSeq: number): Promise<GraphRevisionChange[]> {
     const rows = await this.db.all<GraphRevisionChangeRow>(

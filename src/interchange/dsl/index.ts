@@ -6,10 +6,11 @@
  *   printEgdl(json)  → deterministic text
  */
 import { canonicalize, prettyCanonical } from "../canonical";
-import { boundDiagnostics, type Diagnostic } from "../diagnostics";
+import { boundDiagnostics, diag, type Diagnostic, type LossEntry } from "../diagnostics";
 import { API_LIMITS, type InterchangeLimits } from "../limits";
 import { validateArtifact, type ValidationResult } from "../validate";
 import { lowerEgdl, type SourceMap } from "./lower";
+import { compileReadable, type ReadableContext, type ReadableResult } from "./readable";
 import { parseEgdl, type EgdlAst, type ParseOptions } from "./parser";
 import { printEgdl, type PrintOptions } from "./print";
 import { dslLimitsFor } from "./limits";
@@ -23,20 +24,32 @@ export type { Span } from "./lexer";
 
 export interface CompileResult {
   artifact?: Record<string, unknown>;
+  /** Readable graph documents: the print-shaped view (there is no artifact until `compileReadable` sees a baseline). */
+  view?: Record<string, unknown>;
   sourceMap?: SourceMap;
   diagnostics: Diagnostic[];
+  lossReport?: LossEntry[];
   unedited?: boolean;
   ast?: EgdlAst;
 }
 
+export interface CompileOptions extends ParseOptions {
+  /** Where a readable patch's new sources get their `createdAt` from (only asked when the document has sources). */
+  stamp?: () => Promise<string | undefined>;
+}
+
 /** parse + lower. `artifact` is absent when the text did not parse. */
-export async function compileEgdl(text: string, options: ParseOptions = {}): Promise<CompileResult> {
+export async function compileEgdl(text: string, options: CompileOptions = {}): Promise<CompileResult> {
   const parsed = parseEgdl(text, options);
   if (!parsed.ast) return { diagnostics: parsed.diagnostics };
-  const lowered = await lowerEgdl(parsed.ast);
+  const needsStamp = parsed.ast.profile === "readable" && parsed.ast.kind === "patch" && parsed.ast.statements.some((s) => s.kind === "source");
+  const stamp = needsStamp ? await options.stamp?.() : undefined;
+  const lowered = await lowerEgdl(parsed.ast, stamp ? { stamp } : {});
   return {
     ...(lowered.artifact ? { artifact: lowered.artifact } : {}),
+    ...(lowered.view ? { view: lowered.view } : {}),
     sourceMap: lowered.sourceMap,
+    ...(lowered.lossReport?.length ? { lossReport: lowered.lossReport } : {}),
     diagnostics: [...parsed.diagnostics, ...lowered.diagnostics],
     ...(lowered.unedited === undefined ? {} : { unedited: lowered.unedited }),
     ast: parsed.ast,
@@ -44,6 +57,8 @@ export async function compileEgdl(text: string, options: ParseOptions = {}): Pro
 }
 
 export interface EgdlValidation extends ValidationResult {
+  /** Readable graph documents: the revision the compiled Patch was written against and how it was found. */
+  compiledAgainst?: ReadableResult["compiledAgainst"];
   /** The lowered EGF object, present whenever lowering succeeded (valid or not). */
   lowered?: Record<string, unknown>;
   sourceMap?: SourceMap;
@@ -60,10 +75,30 @@ export function locate(diagnostics: Diagnostic[], map: SourceMap): Diagnostic[] 
 }
 
 /** Syntax + lowering + full #16 validation. Writes nothing (D2). Diagnostics carry `location`. */
-export async function validateEgdl(text: string, options: { limits?: InterchangeLimits } = {}): Promise<EgdlValidation> {
+/** The baseline for readable graph documents: given up front, or fetched only when the document turns out to need it. */
+export type ReadableProvider = ReadableContext | null | ((phase?: "check" | "commit") => Promise<ReadableContext | null>);
+const resolveProvider = async (p: ReadableProvider | undefined, phase: "check" | "commit" = "check"): Promise<ReadableContext | null> => (typeof p === "function" ? p(phase) : (p ?? null));
+
+export async function validateEgdl(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider } = {}): Promise<EgdlValidation> {
   const limits = options.limits ?? API_LIMITS;
-  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits) });
+  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits), stamp: async () => (await resolveProvider(options.readable))?.head.createdAt });
   const dslErrors = compiled.diagnostics.some((d) => d.severity === "error");
+  if (compiled.ast?.profile === "readable" && compiled.ast.kind === "graph" && !dslErrors) {
+    // A readable graph is an edit against a baseline: without a workspace there is nothing to compile it against.
+    const readableCtx = await resolveProvider(options.readable);
+    if (!readableCtx) {
+      const note = { ...diag("READABLE_NEEDS_WORKSPACE", "", "a readable graph document is compiled against a workspace revision; the syntax is valid — preview it against a workspace to see what it would propose", { severity: "info" }), location: { line: 1, column: 1 } };
+      return { valid: true, kind: null, formatVersion: null, counts: {}, diagnostics: [...compiled.diagnostics, note], lossReport: [], sourceMap: compiled.sourceMap! };
+    }
+    const r = await compileReadable(compiled.ast, readableCtx);
+    const diagnostics = [...compiled.diagnostics, ...r.diagnostics];
+    if (!r.patch || r.diagnostics.some((d) => d.severity === "error")) {
+      return { valid: false, kind: null, formatVersion: null, counts: {}, diagnostics, lossReport: r.lossReport, sourceMap: r.sourceMap, compiledAgainst: r.compiledAgainst };
+    }
+    const result = await validateArtifact(new TextEncoder().encode(canonicalize(r.patch)), { limits });
+    const located = locate([...diagnostics, ...result.diagnostics], r.sourceMap);
+    return { ...result, valid: !located.some((d) => d.severity === "error"), diagnostics: located, lossReport: [...r.lossReport, ...result.lossReport], lowered: r.patch, sourceMap: r.sourceMap, compiledAgainst: r.compiledAgainst };
+  }
   if (!compiled.artifact || dslErrors) {
     return { valid: false, kind: null, formatVersion: null, counts: {}, diagnostics: compiled.diagnostics, lossReport: [], ...(compiled.artifact ? { lowered: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}) };
   }
@@ -75,7 +110,72 @@ export async function validateEgdl(text: string, options: { limits?: Interchange
   const theirs = result.diagnostics.filter((d) => !dslPaths.some((p) => p !== "" && (p === d.path || p.startsWith(`${d.path}/`)) && (d.code === "DUPLICATE_ID" || d.code === "UNKNOWN_REFERENCE")));
   const diagnostics = locate([...compiled.diagnostics, ...theirs], map);
   const valid = !diagnostics.some((d) => d.severity === "error");
-  return { ...result, valid, diagnostics, lowered: compiled.artifact, sourceMap: map, ...(compiled.unedited === undefined ? {} : { unedited: compiled.unedited }) };
+  return { ...result, valid, diagnostics, lossReport: [...(compiled.lossReport ?? []), ...result.lossReport], lowered: compiled.artifact, sourceMap: map, ...(compiled.unedited === undefined ? {} : { unedited: compiled.unedited }) };
+}
+
+export interface ImportCompile {
+  artifact?: Record<string, unknown>;
+  sourceMap?: SourceMap;
+  diagnostics: Diagnostic[];
+  lossReport: ReadableResult["lossReport"];
+  compiledAgainst?: ReadableResult["compiledAgainst"];
+}
+
+/** What an import sends to #16: the artifact a document denotes (a readable graph document compiles to a Patch). */
+export async function compileEgdlForImport(
+  text: string,
+  options: {
+    limits?: InterchangeLimits;
+    readable?: ReadableProvider;
+    /** What would make the import refuse the provisional artifact (#6 admission, …), asked before anything is initialized. */
+    precheck?: (artifact: Record<string, unknown>) => Promise<Diagnostic[]>;
+  } = {},
+): Promise<ImportCompile> {
+  // The `check` phase never writes. Only a document it accepted, compiled against a stand-in workspace, is compiled again
+  // in the `commit` phase, where the provider may initialize the workspace (baseline, namespace).
+  const first = await compileForImport(text, options, "check");
+  if (!first.provisional || !first.artifact || first.diagnostics.some((d) => d.severity === "error")) {
+    const { provisional: _p, ...rest } = first;
+    return rest;
+  }
+  if (options.precheck) {
+    const refused = await options.precheck(first.artifact);
+    if (refused.some((d) => d.severity === "error")) {
+      const { provisional: _p, ...rest } = first;
+      return { ...rest, diagnostics: [...rest.diagnostics, ...(rest.sourceMap ? locate(refused, rest.sourceMap) : refused)] };
+    }
+  }
+  // #16 validation of the provisional artifact: whatever it rejects must be rejected before the workspace is initialized
+  const checked = await validateArtifact(new TextEncoder().encode(canonicalize(first.artifact)), { limits: options.limits ?? API_LIMITS });
+  if (checked.diagnostics.some((d) => d.severity === "error")) {
+    const { provisional: _p, ...rest } = first;
+    return { ...rest, diagnostics: [...rest.diagnostics, ...(rest.sourceMap ? locate(checked.diagnostics, rest.sourceMap) : checked.diagnostics)] };
+  }
+  const { provisional: _q, ...second } = await compileForImport(text, options, "commit");
+  return second;
+}
+
+async function compileForImport(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider }, phase: "check" | "commit"): Promise<ImportCompile & { provisional?: boolean }> {
+  const limits = options.limits ?? API_LIMITS;
+  let provisional = false;
+  const resolve = async () => {
+    const ctx = await resolveProvider(options.readable, phase);
+    if (ctx?.provisional) provisional = true;
+    return ctx;
+  };
+  // a patch's source timestamp is the head's, or the epoch before there is one: it never needs the workspace to be created
+  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits), stamp: async () => (await resolveProvider(options.readable, "check"))?.head.createdAt });
+  const failed = compiled.diagnostics.some((d) => d.severity === "error");
+  if (compiled.ast?.profile === "readable" && compiled.ast.kind === "graph" && !failed) {
+    const ctx = await resolve();
+    if (!ctx) {
+      const note = { ...diag("READABLE_NEEDS_WORKSPACE", "", "a readable graph document is compiled against a workspace revision and cannot be imported without one", { severity: "error" }), location: { line: 1, column: 1 } };
+      return { diagnostics: [...compiled.diagnostics, note], lossReport: [] };
+    }
+    const r = await compileReadable(compiled.ast, ctx);
+    return { ...(r.patch ? { artifact: r.patch } : {}), sourceMap: r.sourceMap, diagnostics: [...compiled.diagnostics, ...r.diagnostics], lossReport: r.lossReport, compiledAgainst: r.compiledAgainst, provisional };
+  }
+  return { ...(compiled.artifact ? { artifact: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}), diagnostics: compiled.diagnostics, lossReport: compiled.lossReport ?? [], provisional };
 }
 
 /** `egf fmt`: parse → lower → print in the document's own profile; comments stay with their statements (spec §4.7). */
@@ -83,11 +183,14 @@ export async function formatEgdl(text: string, options: { limits?: InterchangeLi
   const limits = options.limits ?? API_LIMITS;
   const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits) });
   // semantic diagnostics (unknown temp IDs, …) do not stop formatting: only text that did not parse does
-  if (!compiled.artifact || !compiled.ast) return { diagnostics: compiled.diagnostics };
-  const printed = printEgdl(compiled.artifact, {
+  const printable = compiled.view ?? compiled.artifact;
+  if (!printable || !compiled.ast) return { diagnostics: compiled.diagnostics };
+  const printed = printEgdl(printable, {
     profile: compiled.ast.profile,
     digest: compiled.ast.digest?.value ?? null,
+    ...(compiled.ast.header.value.submitter ? { submitter: compiled.ast.header.value.submitter as { kind: string; name: string } } : {}),
     comments: compiled.ast.commentsByKey,
+    ...(compiled.ast.profile === "readable" ? { keepEmpty: true } : {}),
     limits: dslLimitsFor(limits),
   });
   return { text: printed, diagnostics: compiled.diagnostics };
@@ -96,6 +199,10 @@ export async function formatEgdl(text: string, options: { limits?: InterchangeLi
 /** `egf dsl to-json`: the canonical pretty JSON of the lowered artifact. */
 export async function egdlToJson(text: string, options: { limits?: InterchangeLimits } = {}): Promise<{ json?: string; diagnostics: Diagnostic[] }> {
   const compiled = await compileEgdl(text, { limits: options.limits ?? API_LIMITS });
+  if (compiled.ast?.profile === "readable" && compiled.ast.kind === "graph" && !compiled.diagnostics.some((d) => d.severity === "error")) {
+    const note = { ...diag("READABLE_NEEDS_WORKSPACE", "", "a readable graph document has no JSON form of its own: it is compiled against a workspace revision into a Patch (use `egf import --dry-run --db …`)", { severity: "error" }), location: { line: 1, column: 1 } };
+    return { diagnostics: [...compiled.diagnostics, note] };
+  }
   if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) return { diagnostics: compiled.diagnostics };
   return { json: prettyCanonical(compiled.artifact), diagnostics: compiled.diagnostics };
 }

@@ -16,7 +16,11 @@ export async function buildEgdlFiles(): Promise<Record<string, string>> {
     "docs/egdl/examples/snapshot-graph-f.egdl": printEgdl(example("snapshot-graph-f.egf.json")),
     "docs/egdl/examples/snapshot-scoped-boundary.egdl": printEgdl(example("snapshot-scoped-boundary.egf.json")),
     "docs/egdl/examples/patch-example.egdl": printEgdl(example("patch-example.egf.json")),
+    "docs/egdl/examples/snapshot-graph-f.readable.egdl": printEgdl(example("snapshot-graph-f.egf.json"), { profile: "readable" }),
+    "docs/egdl/examples/patch-example.readable.egdl": printEgdl(example("patch-example.egf.json"), { profile: "readable", submitter: { kind: "ai", name: "capability@1.2" } }),
     "tests/fixtures/egdl/graph-rich.egdl": printEgdl(await richSnapshot()),
+    "tests/fixtures/egdl/graph-rich.readable.egdl": printEgdl(await richSnapshot(), { profile: "readable" }),
     "tests/fixtures/egdl/patch-all-verbs.egdl": printEgdl(await richPatch()),
+    "tests/fixtures/egdl/patch-all-verbs.readable.egdl": printEgdl(await richPatch(), { profile: "readable" }),
   };
 }

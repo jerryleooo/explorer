@@ -244,11 +244,15 @@ describe("creating ops that point at a node removed since the base (#17 §5.3 ap
   it("race: a foreign-key failure with every reference still present is 409 PREVIEW_STALE, zero writes", async () => {
     const { shim, seed, leaf, base, post, repo } = await seedWithLeaf();
     await repo.updateNode(seed.q.id, { body: "head moves so base < head" });
-    shim.beforeBatch = () => {
+    const second = new SqlGraphRepository(new D1SqlDatabase(shim.asD1Database()));
+    let before = "";
+    shim.beforeBatch = async () => {
       shim.beforeBatch = undefined;
+      // the head moves again between the creation's own read and its batch (#17 §5.3: drift explains the failure)
+      await second.updateNode(seed.q.id, { body: "head moves during the creation" });
+      before = rowCounts(shim);
       throw new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT");
     };
-    const before = rowCounts(shim);
     const res = await post("/patches", { base, idempotencyKey: "k-stale", operations: [{ kind: "add_edge", edge: { sourceId: seed.q.id, targetId: leaf.id, type: "led_to" } }] });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("PREVIEW_STALE");

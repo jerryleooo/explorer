@@ -397,6 +397,17 @@ export class UnprocessableError extends Error {
   }
 }
 
+/** A write failed in a way no caller-visible drift explains (#17 §5.3): a storage fault, never reported as a stale preview. */
+export class StorageIntegrityError extends Error {
+  readonly code = "STORAGE_INTEGRITY_ERROR";
+  constructor(
+    message: string,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
 export class ConflictError extends Error {
   constructor(
     message: string,

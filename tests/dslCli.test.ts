@@ -63,7 +63,7 @@ describe("egf CLI — EGDL (#17)", () => {
     const bad = join(dir, "bad.egf.json");
     writeFileSync(bad, '{"format":"explorer-graph"}');
     expect(await main(["dsl", "from-json", bad])).toBe(1);
-    expect(await main(["dsl", "from-json", json, "--profile", "readable"])).toBe(2);
+    expect(await main(["dsl", "from-json", json, "--profile", "terse"])).toBe(2);
   });
 
   it("`fmt` rewrites an unformatted file in place and `--check` then passes; broken text exits 1 with line:column", async () => {
@@ -130,5 +130,74 @@ describe("egf CLI — EGDL (#17)", () => {
     db.close();
     expect(await main(["import", text, "--db", other])).toBe(0);
     expect(out.join("\n")).toMatch(/proposal_created/);
+  });
+
+  it("readable profile: export, fmt, validate (with and without --db), dry-run and import of an edit", async () => {
+    const text = join(dir, "readable.egdl");
+    expect(await main(["export", "snapshot", "--db", dbPath, "--deterministic", "--format", "egdl", "--profile", "readable", "-o", text])).toBe(0);
+    expect(readFileSync(text, "utf8").startsWith("egdl 1.0 graph profile=readable\n")).toBe(true);
+    expect(await main(["fmt", "--check", text])).toBe(0);
+    // without a workspace the syntax is valid but there is nothing to compile against
+    out.length = 0;
+    expect(await main(["validate", text])).toBe(0);
+    expect(out.join("\n")).toContain("READABLE_NEEDS_WORKSPACE");
+    expect(await main(["validate", text, "--db", dbPath])).toBe(0);
+    // `dsl to-json` has no JSON form for a readable graph
+    expect(await main(["dsl", "to-json", text])).toBe(1);
+    // an edit: change a confidence
+    const edited = join(dir, "edited.egdl");
+    writeFileSync(edited, readFileSync(text, "utf8").replace("  confidence 0.6\n", "  confidence 0.9\n"));
+    out.length = 0;
+    expect(await main(["import", edited, "--db", dbPath, "--dry-run"])).toBe(0);
+    expect(out.join("\n")).toContain("update_node");
+    const proposals = () => {
+      const raw = new DatabaseSync(dbPath);
+      const n = (raw.prepare("SELECT COUNT(*) AS n FROM proposals").get() as { n: number }).n;
+      raw.close();
+      return n;
+    };
+    const before = proposals();
+    out.length = 0;
+    expect(await main(["import", edited, "--db", dbPath])).toBe(0);
+    expect(proposals()).toBe(before + 1);
+    // a readable patch from JSON
+    const json = join(dir, "g.egf.json");
+    await main(["export", "snapshot", "--db", dbPath, "--deterministic", "-o", json]);
+    expect(await main(["dsl", "from-json", json, "--profile", "readable", "-o", join(dir, "from-json.egdl")])).toBe(0);
+    expect(readFileSync(join(dir, "from-json.egdl"), "utf8")).toBe(readFileSync(text, "utf8"));
+  });
+
+  it("a rejected import (#6 admission) leaves a fresh database exactly as it was", async () => {
+    const fresh = join(dir, "fresh.sqlite");
+    migrated(fresh);
+    const counts = () => {
+      const raw = new DatabaseSync(fresh);
+      const n = ["workspaces", "graph_revisions", "graph_cursors", "proposals", "interchange_jobs"].map((t) => (raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n).join(",");
+      raw.close();
+      return n;
+    };
+    const before = counts();
+    const bad = join(dir, "blank.egdl");
+    writeFileSync(bad, 'egdl 1.0 graph profile=readable\nnamespace 00000000-0000-4000-8000-000000000001\n\nnode n question "   "\n');
+    expect(await main(["import", bad, "--db", fresh])).toBe(1);
+    expect(counts()).toBe(before);
+    const good = join(dir, "good.egdl");
+    writeFileSync(good, 'egdl 1.0 graph profile=readable\nnamespace 00000000-0000-4000-8000-000000000001\n\nnode n question "Fine"\n');
+    expect(await main(["import", good, "--db", fresh])).toBe(0);
+    expect(counts()).not.toBe(before);
+  });
+
+  it("a rejected patch import does not mint the namespace of a workspace that has history but none", async () => {
+    const count = () => {
+      const raw = new DatabaseSync(dbPath);
+      const n = (raw.prepare(`SELECT COUNT(*) AS n FROM workspaces`).get() as { n: number }).n;
+      raw.close();
+      return n;
+    };
+    expect(count()).toBe(0);
+    const bad = join(dir, "bad-patch.egdl");
+    writeFileSync(bad, 'egdl 1.0 patch profile=readable\nnamespace 00000000-0000-4000-8000-000000000003\nbase 0 unknown\n\nop a: add node $x question "   "\n');
+    expect(await main(["import", bad, "--db", dbPath])).toBe(1);
+    expect(count()).toBe(0);
   });
 });
