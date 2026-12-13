@@ -45,7 +45,7 @@ const READABLE_FIELDS: Record<string, Set<string>> = {
   edge: new Set(edgeFieldsReadable().map((d) => d.kw)),
   anchor: new Set(anchorFieldsReadable().map((d) => d.kw)),
 };
-const READABLE_HEADERS = new Set(["egdl", "format-version", "namespace", "generator", "revision", "base"]);
+const READABLE_HEADERS = new Set(["egdl", "format-version", "namespace", "base"]);
 /** `add` op fields that carry attribution or layout: filled by the compiler in readable documents. */
 const READABLE_OP_DROPPED = new Set(["generation", "x", "y"]);
 
@@ -57,6 +57,7 @@ const fieldRow = (record: string, d: FieldDef): MatrixRow => {
 export function fieldMatrix(): MatrixRow[] {
   const rows: MatrixRow[] = HEADER_ROWS.map((h) => ({ record: "header", keyword: h.keyword, shape: h.shape, covers: h.covers, position: "field", profiles: READABLE_HEADERS.has(h.keyword) ? ["full", "readable"] : ["full"] }));
   rows.push({ record: "header", keyword: "generator", shape: 'generator ("app" | "human" | "ai") string', covers: [], position: "field", profiles: ["readable"] });
+  rows.push({ record: "header", keyword: "revision", shape: "revision int id", covers: ["revision/seq", "revision/revisionId"], position: "field", profiles: ["readable"] });
   const both: Array<"full" | "readable"> = ["full", "readable"];
   const pos = (record: string, shape: string, covers: string[]): MatrixRow => ({ record, keyword: record.split(" ")[0]!, shape, covers, position: "positional", profiles: record === "boundary" ? ["full"] : both });
   rows.push(pos("source", "source id kind origin string [sha256]", ["id", "kind", "origin", "name", "contentHash"]));

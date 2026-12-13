@@ -189,6 +189,14 @@ export async function lowerEgdl(ast: EgdlAst, options: LowerOptions = {}): Promi
  * from `add` ops, which the submitter header fills. A readable GRAPH is not an EGF record set: it has no artifact and is
  * compiled against a baseline by `compileReadable`; here it only yields the print-shaped `view` that `fmt` re-prints.
  */
+/**
+ * Text nobody vouches for never gains a personal claim (§5.3): unless the submitter is a declared human, a written
+ * `claim personal` on a new entity or an anchor is recorded as `unknown`.
+ */
+export function submitterClaim(submitterKind: string | undefined, claim: any): any {
+  return submitterKind !== "human" && claim?.origin === "personal" ? { ...claim, origin: "unknown" } : claim;
+}
+
 async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<LowerResult> {
   const spans = new Map<string, Span>();
   const diagnostics: Diagnostic[] = [];
@@ -209,6 +217,7 @@ async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<Lower
   if (ast.kind === "graph") {
     const view: Record<string, any> = {
       kind: "snapshot",
+      ...(h.formatVersion !== undefined ? { formatVersion: h.formatVersion } : {}),
       namespace: h.namespace,
       ...(h.revision !== undefined ? { revision: { namespace: h.namespace, ...h.revision } } : {}),
       sources: await readableSources(),
@@ -245,18 +254,25 @@ async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<Lower
   }
   art.sources = await readableSources();
   const ops = stmts("op");
+  // the artifact carries what the compiler decided (attribution); `view` stays what the author wrote, for `fmt`
+  const written = ops.map((s) => s.rec.value);
   art.operations = ops.map((s, i) => {
     place(spans, s.rec, `/operations/${i}`);
-    const op = s.rec.value.op as Record<string, any> | undefined;
-    if (op?.kind === "add_node" && op.node) op.node.generationType = generationType;
+    const value = structuredClone(s.rec.value) as Record<string, any>;
+    const op = value.op as Record<string, any> | undefined;
+    if (op?.kind === "add_node" && op.node) {
+      op.node.generationType = generationType;
+      if (op.node.claimAttribution) op.node.claimAttribution = submitterClaim(submitter?.kind, op.node.claimAttribution);
+    }
+    if (op?.kind === "attach_source" && op.claimAttribution) op.claimAttribution = submitterClaim(submitter?.kind, op.claimAttribution);
     if (op?.kind === "add_edge") op.generationType = generationType;
-    return s.rec.value;
+    return value;
   });
   diagnostics.push(...checkTempIds(ops));
   try {
     art.contentDigest = await artifactDigest(art);
     spans.set("/contentDigest", ast.openingSpan);
-    return { artifact: art, sourceMap: new SourceMap(spans, new Map(art.operations.flatMap((o: { opId?: unknown }, i: number) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics };
+    return { artifact: art, view: { ...art, operations: written }, sourceMap: new SourceMap(spans, new Map(art.operations.flatMap((o: { opId?: unknown }, i: number) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics };
   } catch (error) {
     if (error instanceof CanonicalError) {
       diagnostics.push(at("INVALID_UTF8", ast.openingSpan, `the document cannot be made canonical: ${error.message}`));

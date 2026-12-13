@@ -74,8 +74,8 @@ export function locate(diagnostics: Diagnostic[], map: SourceMap): Diagnostic[] 
 
 /** Syntax + lowering + full #16 validation. Writes nothing (D2). Diagnostics carry `location`. */
 /** The baseline for readable graph documents: given up front, or fetched only when the document turns out to need it. */
-export type ReadableProvider = ReadableContext | null | (() => Promise<ReadableContext | null>);
-const resolveProvider = async (p: ReadableProvider | undefined): Promise<ReadableContext | null> => (typeof p === "function" ? p() : (p ?? null));
+export type ReadableProvider = ReadableContext | null | ((phase?: "check" | "commit") => Promise<ReadableContext | null>);
+const resolveProvider = async (p: ReadableProvider | undefined, phase: "check" | "commit" = "check"): Promise<ReadableContext | null> => (typeof p === "function" ? p(phase) : (p ?? null));
 
 export async function validateEgdl(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider } = {}): Promise<EgdlValidation> {
   const limits = options.limits ?? API_LIMITS;
@@ -121,19 +121,37 @@ export interface ImportCompile {
 
 /** What an import sends to #16: the artifact a document denotes (a readable graph document compiles to a Patch). */
 export async function compileEgdlForImport(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider } = {}): Promise<ImportCompile> {
+  // The `check` phase never writes. Only a document it accepted, compiled against a stand-in workspace, is compiled again
+  // in the `commit` phase, where the provider may initialize the workspace (baseline, namespace).
+  const first = await compileForImport(text, options, "check");
+  if (!first.provisional || !first.artifact || first.diagnostics.some((d) => d.severity === "error")) {
+    const { provisional: _p, ...rest } = first;
+    return rest;
+  }
+  const { provisional: _q, ...second } = await compileForImport(text, options, "commit");
+  return second;
+}
+
+async function compileForImport(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider }, phase: "check" | "commit"): Promise<ImportCompile & { provisional?: boolean }> {
   const limits = options.limits ?? API_LIMITS;
-  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits), stamp: async () => (await resolveProvider(options.readable))?.head.createdAt });
+  let provisional = false;
+  const resolve = async () => {
+    const ctx = await resolveProvider(options.readable, phase);
+    if (ctx?.provisional) provisional = true;
+    return ctx;
+  };
+  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits), stamp: async () => (await resolve())?.head.createdAt });
   const failed = compiled.diagnostics.some((d) => d.severity === "error");
   if (compiled.ast?.profile === "readable" && compiled.ast.kind === "graph" && !failed) {
-    const ctx = await resolveProvider(options.readable);
+    const ctx = await resolve();
     if (!ctx) {
       const note = { ...diag("READABLE_NEEDS_WORKSPACE", "", "a readable graph document is compiled against a workspace revision and cannot be imported without one", { severity: "error" }), location: { line: 1, column: 1 } };
       return { diagnostics: [...compiled.diagnostics, note], lossReport: [] };
     }
     const r = await compileReadable(compiled.ast, ctx);
-    return { ...(r.patch ? { artifact: r.patch } : {}), sourceMap: r.sourceMap, diagnostics: [...compiled.diagnostics, ...r.diagnostics], lossReport: r.lossReport, compiledAgainst: r.compiledAgainst };
+    return { ...(r.patch ? { artifact: r.patch } : {}), sourceMap: r.sourceMap, diagnostics: [...compiled.diagnostics, ...r.diagnostics], lossReport: r.lossReport, compiledAgainst: r.compiledAgainst, provisional };
   }
-  return { ...(compiled.artifact ? { artifact: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}), diagnostics: compiled.diagnostics, lossReport: [] };
+  return { ...(compiled.artifact ? { artifact: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}), diagnostics: compiled.diagnostics, lossReport: [], provisional };
 }
 
 /** `egf fmt`: parse → lower → print in the document's own profile; comments stay with their statements (spec §4.7). */
@@ -141,13 +159,14 @@ export async function formatEgdl(text: string, options: { limits?: InterchangeLi
   const limits = options.limits ?? API_LIMITS;
   const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits) });
   // semantic diagnostics (unknown temp IDs, …) do not stop formatting: only text that did not parse does
-  const printable = compiled.artifact ?? compiled.view;
+  const printable = compiled.view ?? compiled.artifact;
   if (!printable || !compiled.ast) return { diagnostics: compiled.diagnostics };
   const printed = printEgdl(printable, {
     profile: compiled.ast.profile,
     digest: compiled.ast.digest?.value ?? null,
     ...(compiled.ast.header.value.submitter ? { submitter: compiled.ast.header.value.submitter as { kind: string; name: string } } : {}),
     comments: compiled.ast.commentsByKey,
+    ...(compiled.ast.profile === "readable" ? { keepEmpty: true } : {}),
     limits: dslLimitsFor(limits),
   });
   return { text: printed, diagnostics: compiled.diagnostics };

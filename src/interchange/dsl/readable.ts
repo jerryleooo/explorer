@@ -16,7 +16,7 @@ import { diag, type Diagnostic, type LossEntry } from "../diagnostics";
 import { EGF_FORMAT } from "../schema";
 import { GENERATOR } from "../snapshot";
 import { DEFAULT_FORMAT_VERSION } from "./keywords";
-import { SourceMap } from "./lower";
+import { SourceMap, submitterClaim } from "./lower";
 import type { Span } from "./lexer";
 import type { EgdlAst, Statement } from "./parser";
 
@@ -32,6 +32,8 @@ export interface ReadableContext {
   /** Graph changes in `(seq, head]`, to say when a removed entity was removed. */
   changesSince(seq: number): Promise<GraphRevisionChange[]>;
   options: { rebaseToCurrentHead?: boolean };
+  /** A stand-in for a workspace that has no baseline or namespace yet: good for checking a document, never for creating from. */
+  provisional?: boolean;
 }
 
 export interface ReadableResult {
@@ -58,6 +60,7 @@ export async function tempFor(kind: "node" | "edge", id: string): Promise<string
 
 const claimNorm = (c: { origin?: unknown; speaker?: unknown; evidence?: unknown } | null | undefined) => ({ origin: c?.origin ?? "unknown", speaker: c?.speaker ?? null, evidence: c?.evidence ?? null });
 const sameClaim = (a: any, b: any) => deepEqual(claimNorm(a), claimNorm(b));
+
 
 const here = (span: Span): Diagnostic["location"] => ({ line: span.line, column: span.column, endLine: span.endLine, endColumn: span.endColumn });
 
@@ -128,6 +131,11 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
   // ---- the submitter decides attribution of new entities (§5.3): never `personal` for text nobody vouches for
   const submitter = h.submitter as { kind: "app" | "human" | "ai"; name: string } | undefined;
   const generationType = submitter?.kind === "human" ? "human" : submitter?.kind === "ai" ? "ai_generated" : "import";
+  const guardClaim = (claim: any) => {
+    const guarded = claimNorm(submitterClaim(submitter?.kind, claim));
+    if (guarded.origin !== claimNorm(claim).origin) note("claim_not_personal", "a `claim personal` written by a submitter who is not a declared human was recorded as `unknown`", 1);
+    return guarded;
+  };
   note("attribution", `new entities are attributed to the submitter (${submitter ? `${submitter.kind} ${submitter.name.slice(0, 40)}` : "undeclared external submission"}, generation ${generationType}); omitted profile fields of existing entities are taken from the baseline`);
 
   // ---- pure-add: every statement must be new and every reference must stay inside the document
@@ -141,6 +149,14 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
         const ref = String(s.rec.value[end]);
         if (!docNodes.has(ref)) fail("READABLE_BASE_REQUIRED", s.rec.spans.get(`/${end}`) ?? s.span, `without a \`revision\` line an edge may only connect nodes written in the same document; \`${ref.slice(0, 40)}\` is not`);
       }
+    }
+    for (const s of sourceStmts) {
+      const id = String(s.rec.value.id);
+      if (localSources.has(id)) fail("READABLE_BASE_REQUIRED", s.rec.spans.get("/id") ?? s.span, `source \`${id.slice(0, 40)}\` already exists in the workspace: a document without a \`revision\` line can only add new entities`);
+    }
+    for (const s of anchorStmts) {
+      const src = String(s.rec.value.sourceId);
+      if (!docSources.has(src)) fail("READABLE_BASE_REQUIRED", s.rec.spans.get("/sourceId") ?? s.span, `without a \`revision\` line an anchor may only cite a source written in the same document; \`${src.slice(0, 40)}\` is not`);
     }
     for (const s of anchorStmts) {
       const ref = String(s.rec.value.nodeId);
@@ -157,7 +173,8 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
   // ---- operations
   const operations: Op[] = [];
   const opStatement: Statement[] = [];
-  const tempOf = new Map<string, string>(); // written node/edge ID → temp ID
+  const tempOf = new Map<string, string>(); // written node ID → temp ID
+  const edgeTempOf = new Map<string, string>(); // written edge ID → temp ID (a node and an edge may be written with the same ID)
   const creator = new Map<string, string>(); // temp ID → opId of the op that creates it
   const nextOpId = () => `r${operations.length + 1}`;
   const push = (s: Statement, op: Json, dependsOn: string[] = []): string => {
@@ -177,7 +194,7 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
   }
   for (const s of edgeStmts) {
     const id = String(s.rec.value.id);
-    if (!baseEdges.has(id) && !headEdges.has(id)) tempOf.set(id, await tempFor("edge", id));
+    if (!baseEdges.has(id) && !headEdges.has(id)) edgeTempOf.set(id, await tempFor("edge", id));
   }
 
   const usesSource = (id: string) => {
@@ -202,7 +219,7 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
     const temp = tempOf.get(id)!;
     const node: Json = { type: v.type, title: v.title, generationType };
     for (const key of ["body", "domain", "confidence", "status", "stopNote"]) if (v[key] !== undefined) node[key] = v[key];
-    if (v.claimAttribution !== undefined) node.claimAttribution = claimNorm(v.claimAttribution);
+    if (v.claimAttribution !== undefined) node.claimAttribution = guardClaim(v.claimAttribution);
     if (v.frontier) node.frontier = { ...v.frontier };
     const opId = push(s, { kind: "add_node", nodeId: temp, node });
     creator.set(temp, opId);
@@ -283,7 +300,7 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
     const source = endpoint("sourceId");
     const target = endpoint("targetId");
     if (source === null || target === null) continue;
-    const temp = tempOf.get(id)!;
+    const temp = edgeTempOf.get(id)!;
     const deps = [source, target].map((t) => creator.get(t)).filter((x): x is string => x !== undefined);
     const opId = push(s, { kind: "add_edge", edgeId: temp, sourceId: source, targetId: target, type: v.type, generationType }, [...new Set(deps)]);
     creator.set(temp, opId);
@@ -299,7 +316,7 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
     usesSource(sourceId);
     const lines = linesOf(a.rec.value);
     const op: Json = { kind: "attach_source", nodeId: nodeRef, sourceId, anchor: lines };
-    if (a.rec.value.claimAttribution !== undefined) op.claimAttribution = claimNorm(a.rec.value.claimAttribution);
+    if (a.rec.value.claimAttribution !== undefined) op.claimAttribution = guardClaim(a.rec.value.claimAttribution);
     push(a, op, dependsOn);
   }
 
@@ -317,7 +334,7 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
       expect.confidence = was.confidence ?? null;
     }
     if (v.claimAttribution !== undefined && !sameClaim(was.claimAttribution, v.claimAttribution)) {
-      set.claimAttribution = claimNorm(v.claimAttribution);
+      set.claimAttribution = guardClaim(v.claimAttribution);
       expect.claimAttribution = claimNorm(was.claimAttribution);
     }
     if (v.sourceRefs !== undefined && !deepEqual(v.sourceRefs, was.sourceRefs ?? [])) {

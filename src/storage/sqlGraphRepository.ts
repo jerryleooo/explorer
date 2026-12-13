@@ -39,6 +39,7 @@ import {
 import { materializePatchInputs, pickExpectFromNode } from "../domain/patchAdmission";
 import {
   ConflictError,
+  StorageIntegrityError,
   NotFoundError,
   UnprocessableError,
   ValidationError,
@@ -2138,7 +2139,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           receiptBody: extras.receiptBody ?? ((result) => result),
         });
       } catch (err) {
-        if (isForeignKeyError(err) && input.base !== undefined && input.base < head.seq) return this.explainForeignKeyRace(input, baseGraph, baseSeq);
+        if (isForeignKeyError(err)) return this.explainForeignKeyRace(input, baseGraph, baseSeq, head.seq);
         throw err;
       }
     }
@@ -2149,14 +2150,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
    * from the head as it is now, never as a 500 (#17 §5.3). A removed reference is a 409 `REFERENCE_REMOVED_SINCE_BASE`;
    * if every reference is still there the caller's view is simply out of date (`PREVIEW_STALE`).
    */
-  private async explainForeignKeyRace(input: NewPatchProposal, baseGraph: Graph, baseSeq: number): Promise<never> {
+  private async explainForeignKeyRace(input: NewPatchProposal, baseGraph: Graph, baseSeq: number, checkedHeadSeq: number): Promise<never> {
     const head = await this.getHead();
     const [headGraph, changes] = await Promise.all([this.getGraph(), this.loadChangesInRange(baseSeq, head.seq)]);
     const removed = findRemovedReferences(input.operations, baseGraph, headGraph, changes);
     if (removed.length > 0) {
       throw new ConflictError("a node this patch points at was removed while the proposal was being created", "REFERENCE_REMOVED_SINCE_BASE", removedDetails(removed, baseSeq, head.seq));
     }
-    throw new ConflictError("the graph changed while the proposal was being created; preview again", "PREVIEW_STALE", { base: baseSeq, headSeq: head.seq });
+    if (head.seq > checkedHeadSeq) {
+      throw new ConflictError("the graph changed while the proposal was being created; preview again", "PREVIEW_STALE", { base: baseSeq, headSeq: head.seq });
+    }
+    // every reference is present and the head did not move: drift does not explain the failure, so re-previewing would not fix it
+    throw new StorageIntegrityError("the proposal could not be stored although every reference exists and the head did not move", {
+      base: baseSeq,
+      headSeq: head.seq,
+      opIds: input.operations.map((o) => o.opId).filter((id): id is string => typeof id === "string").slice(0, 50),
+    });
   }
 
   /** The single creation batch for imports, explore-next and typed patches (§4.1). */

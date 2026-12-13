@@ -8,7 +8,7 @@ import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { canonicalize } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
-import { readableContextFor } from "../src/interchange/dsl/workspace";
+import { readableContextFor, readableProbeFor } from "../src/interchange/dsl/workspace";
 import { compileEgdlForImport, DSL_API_LIMITS, locate, printEgdl, PrintError, validateEgdl, GRAMMAR_VERSION } from "../src/interchange/dsl";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
@@ -21,7 +21,7 @@ import { CaptureError } from "../src/capture/errors";
 import { CAPTURE_LIMITS } from "../src/capture/limits";
 import { TurnService, type AiProducer } from "../src/conversation/turnService";
 import type { AccessBindings, Identity } from "./auth/access";
-import { ConflictError, NotFoundError, UnprocessableError, ValidationError } from "../src/domain/repository";
+import { ConflictError, NotFoundError, StorageIntegrityError, UnprocessableError, ValidationError } from "../src/domain/repository";
 import { AgentaabAnswerer, type AiAnswerer } from "../src/conversation/aiAnswerer";
 import { AgentaabPatchProducer } from "../src/conversation/aiPatcher";
 import { AgentaabError, AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
@@ -208,6 +208,10 @@ const onError = (err: Error, c: Context<AppEnv>) => {
   if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   if (err instanceof UnprocessableError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 422);
   if (err instanceof ConflictError) return c.json({ error: err.message, code: err.code, ...(err.details ?? {}) }, 409);
+  if (err instanceof StorageIntegrityError) {
+    console.error(err.message, JSON.stringify(err.details ?? {}));
+    return c.json({ error: err.message, code: err.code }, 500);
+  }
   if (err instanceof AgentaabError) return c.json({ error: err.message, code: err.code }, err.status >= 500 ? 502 : 422);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (isSchemaMigrationError(err)) {
@@ -367,7 +371,7 @@ app.post("/interchange/validate", async (c) => {
         rebaseToCurrentHead: c.req.query("rebaseToCurrentHead") === "1",
       });
       const located = validated.sourceMap ? locate(previewed.diagnostics, validated.sourceMap) : previewed.diagnostics;
-      return c.json({ ...previewed, ...(validated.compiledAgainst ? { compiledAgainst: validated.compiledAgainst } : {}), diagnostics: [...validated.diagnostics.filter((d) => d.severity !== "error"), ...located] }, pureLimit(located) ? 413 : 200);
+      return c.json({ ...previewed, lossReport: [...validated.lossReport, ...previewed.lossReport], ...(validated.compiledAgainst ? { compiledAgainst: validated.compiledAgainst } : {}), diagnostics: [...validated.diagnostics.filter((d) => d.severity !== "error"), ...located] }, pureLimit(located) ? 413 : 200);
     }
     const body = describeValidation(validated, API_LIMITS);
     return c.json({ ...body, ...(validated.unedited === undefined ? {} : { unedited: validated.unedited }) }, pureLimit(validated.diagnostics) ? 413 : 200);
@@ -450,18 +454,24 @@ app.post("/interchange/imports", async (c) => {
     const rebase = c.req.query("rebaseToCurrentHead");
     if (rebase !== undefined && rebase !== "0" && rebase !== "1") throw new ValidationError("rebaseToCurrentHead must be 0 or 1");
     const importDeps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
-    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, readable: () => readableContextFor(importDeps, { create: true, rebaseToCurrentHead: rebase === "1" }) });
+    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, readable: (phase) => (phase === "commit" ? readableContextFor(importDeps, { create: true, rebaseToCurrentHead: rebase === "1" }) : readableProbeFor(importDeps, { rebaseToCurrentHead: rebase === "1" })) });
     if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
       throw new ImportRejectedError(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
     }
+    const request = { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(compiled.artifact)), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
+    const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
     try {
-      const created = await importArtifact(
-        { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS },
-        { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(compiled.artifact)), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" },
-      );
-      return creationResponse(c, created);
+      const created = await importArtifact(deps, request);
+      // what the readable compiler decided on the author's behalf (baseline, submitter, written-ID mapping) stays on the review surface
+      return creationResponse(c, { ...created, lossReport: [...compiled.lossReport, ...created.lossReport] });
     } catch (error) {
       if (error instanceof ImportRejectedError && compiled.sourceMap) throw new ImportRejectedError(locate(error.diagnostics, compiled.sourceMap), error.status, error.message);
+      if (error instanceof ConflictError && (error.code === "REFERENCE_REMOVED_SINCE_BASE" || error.code === "PREVIEW_STALE")) {
+        // lost the race against the creation batch: nothing was written; say what the head is now, in the author's terms
+        const now = await previewImport(deps, { ...request, idempotencyKey: undefined });
+        const diagnostics = compiled.sourceMap ? locate(now.diagnostics, compiled.sourceMap) : now.diagnostics;
+        return c.json({ error: error.message, code: error.code, ...(error.code === "REFERENCE_REMOVED_SINCE_BASE" ? { diagnostics } : {}), preview: { ...now, diagnostics } }, 409);
+      }
       throw error;
     }
   }

@@ -11,7 +11,7 @@ export interface RemovedReference {
   opId: string | null;
   /** Position of the op in the request. */
   index: number;
-  role: "edge.sourceId" | "edge.targetId" | "attach_source.nodeId";
+  role: "edge.sourceId" | "edge.targetId" | "attach_source.nodeId" | "add_node.possibleDuplicateOf";
   id: string;
   changedInSeq: number;
   /** Where the node went when it was merged (the end of the merge chain that is still present at the head). */
@@ -52,6 +52,8 @@ export function findRemovedReferences(
       check(index, opId, "edge.targetId", op.edge.targetId);
     } else if (op.kind === "attach_source") {
       check(index, opId, "attach_source.nodeId", op.nodeId);
+    } else if (op.kind === "add_node" && op.possibleDuplicateOf) {
+      check(index, opId, "add_node.possibleDuplicateOf", op.possibleDuplicateOf.nodeId);
     }
   });
   return found;

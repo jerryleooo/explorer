@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { diag } from "../diagnostics";
 import { anchorFields, anchorFieldsReadable, edgeFields, edgeFieldsReadable, nodeFields, nodeFieldsReadable, outsideField, printFields, sourceFields, sourceFieldsReadable, type PrintCtx, type Rec_ } from "./fields";
-import { GRAMMAR_VERSION } from "./keywords";
+import { DEFAULT_FORMAT_VERSION, GRAMMAR_VERSION } from "./keywords";
 import { DSL_API_LIMITS, type DslLimits } from "./limits";
 import { printOp } from "./ops";
 import type { Profile } from "./parser";
@@ -28,6 +28,8 @@ export interface PrintOptions {
   /** Comments to emit before the statement/header line with that key (`node:n_1`, `header:namespace`, `""` = trailing). */
   comments?: ReadonlyMap<string, readonly string[]>;
   limits?: DslLimits;
+  /** `fmt` keeps what the author wrote, including an explicitly empty `refs` (readable). */
+  keepEmpty?: boolean;
   /** Readable profile: who submits the text (`generator app|human|ai "name"`, spec §5.3). Kept by `fmt`. */
   submitter?: { kind: string; name: string };
 }
@@ -55,7 +57,7 @@ export function printEgdl(artifact: Record<string, any>, options: PrintOptions =
   const profile = options.profile ?? "full";
   const readable = profile === "readable";
   const limits = options.limits ?? DSL_API_LIMITS;
-  const ctx: PrintCtx = { width: limits.foldChars };
+  const ctx: PrintCtx = { width: limits.foldChars, ...(options.keepEmpty ? { keepEmpty: true } : {}) };
   const comments = options.comments;
   const kind = artifact.kind === "patch" ? "patch" : "graph";
   const out: string[] = [];
@@ -66,7 +68,8 @@ export function printEgdl(artifact: Record<string, any>, options: PrintOptions =
     out.push(`${c?.length ? c.map((x) => `${x}\n`).join("") : ""}${joinTokens(tokens, "  ")}\n`);
   };
   line("egdl", ["egdl", GRAMMAR_VERSION, kind, `profile=${profile}`]);
-  if (artifact.formatVersion !== undefined && !readable) line("format-version", ["format-version", String(artifact.formatVersion)]);
+  // readable text carries no format version unless it is not the default: `fmt` must not change what a document says
+  if (artifact.formatVersion !== undefined && (!readable || String(artifact.formatVersion) !== DEFAULT_FORMAT_VERSION)) line("format-version", ["format-version", String(artifact.formatVersion)]);
   if (typeof artifact.namespace === "string") line("namespace", ["namespace", idTok(artifact.namespace)]);
   if (readable && options.submitter) line("generator", ["generator", options.submitter.kind, strTok(options.submitter.name, ctx.width)]);
   const g = readable ? undefined : artifact.generator;

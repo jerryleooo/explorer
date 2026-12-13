@@ -17,6 +17,8 @@ export type Rec_ = Record<string, any>;
 export interface PrintCtx {
   /** Fold width for block strings and JSON literals. */
   width: number;
+  /** `fmt` of a readable document: a written empty `refs` is an edit (clear the references), so it is kept. */
+  keepEmpty?: boolean;
 }
 
 export interface FieldDef {
@@ -357,9 +359,9 @@ export function refsField(kw: string, path: Path, elideEmpty = false): FieldDef 
       r.set(path, ids.map((i) => i.v), span);
       ids.forEach((id, i) => r.set([...path, i], id.v, id.span));
     },
-    print: (rec) => {
+    print: (rec, ctx) => {
       const list = get(rec, path);
-      if (!Array.isArray(list) || (list.length === 0 && elideEmpty)) return null;
+      if (!Array.isArray(list) || (list.length === 0 && elideEmpty && !ctx.keepEmpty)) return null;
       return [kw, ...commaList(list.map((id: string) => idTok(id)))];
     },
   };
