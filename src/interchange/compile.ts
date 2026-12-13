@@ -508,7 +508,44 @@ export async function compilePatch(patch: PatchArtifact, ctx: CompileContext): P
   };
 
   const needsRebase = !known && !ctx.options.rebaseToCurrentHead;
-  patch.operations.forEach((operation, index) => {
+
+  // #16 lets an operation precede the operations it depends on, and accepts transitive dependencies; #6 wants the
+  // creators first and a direct dependency on each draft node an edge or source touches. Compile in dependency order
+  // (stable, so an already-ordered patch is untouched) and keep the original index for diagnostic pointers.
+  const introducerOf = new Map<string, string>();
+  for (const o of patch.operations) {
+    if (o.op.kind === "add_node") introducerOf.set(o.op.nodeId, o.opId);
+    else if (o.op.kind === "add_edge") introducerOf.set(o.op.edgeId, o.opId);
+  }
+  const indexByOpId = new Map(patch.operations.map((o, i) => [o.opId, i]));
+  const order: number[] = [];
+  const placed = new Set<number>();
+  // Iterative post-order DFS: dependency chains can be as long as the operation limit, so no recursion.
+  const place = (root: number): void => {
+    if (placed.has(root)) return;
+    const stack: Array<{ i: number; next: number }> = [{ i: root, next: 0 }];
+    const onStack = new Set<number>([root]);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const deps = patch.operations[frame.i]!.dependsOn;
+      if (frame.next < deps.length) {
+        const j = indexByOpId.get(deps[frame.next++]!);
+        if (j !== undefined && !placed.has(j) && !onStack.has(j)) {
+          stack.push({ i: j, next: 0 });
+          onStack.add(j);
+        }
+        continue;
+      }
+      stack.pop();
+      onStack.delete(frame.i);
+      placed.add(frame.i);
+      order.push(frame.i);
+    }
+  };
+  patch.operations.forEach((_, i) => place(i));
+
+  order.forEach((index) => {
+    const operation = patch.operations[index]!;
     const path = `/operations/${index}`;
     const { op } = operation;
     if (needsRebase && touchesExisting(op)) {
@@ -518,6 +555,13 @@ export async function compilePatch(patch: PatchArtifact, ctx: CompileContext): P
       return;
     }
     const dependsOn = operation.dependsOn.map((d) => opIdMap.get(d)).filter((d): d is string => d !== undefined);
+    if (op.kind === "add_edge" || op.kind === "attach_source") {
+      for (const ref of op.kind === "add_edge" ? [op.sourceId, op.targetId] : [op.nodeId]) {
+        const creator = isTemp(ref) ? introducerOf.get(ref) : undefined;
+        const mapped = creator !== undefined && creator !== operation.opId ? opIdMap.get(creator) : undefined;
+        if (mapped !== undefined && !dependsOn.includes(mapped)) dependsOn.push(mapped);
+      }
+    }
     if (operation.dependsOn.some((d) => skippedOps.has(d))) {
       skippedOps.add(operation.opId);
       if (op.kind === "add_node") skippedTemps.add(op.nodeId);

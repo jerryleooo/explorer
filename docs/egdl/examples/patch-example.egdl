@@ -1,0 +1,19 @@
+egdl 1.0 patch profile=full
+format-version 1.0
+namespace 00000000-0000-4000-8000-00000000e9f1
+generator explorer "0.1.0" schema-level "0007"
+base 24 id-00122
+features
+requires
+digest sha256:556212a5d62718f05b9714cde8760c26d3d58f66d32735fdb7cecd89084e7b0b
+
+op op1: add node $e2 evidence "台积电 raised CoWoS capacity"
+  body "Supply-chain report: capacity target +20%"
+  domain chips
+  confidence 0.7
+  generation human
+  claim external speaker "Supply Chain Report" evidence null
+
+op op2: add edge $x $e2 supports id-00008 after op1
+
+op op3: update node id-00008 set confidence 0.7 expect confidence 0.6

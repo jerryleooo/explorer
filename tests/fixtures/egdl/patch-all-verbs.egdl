@@ -1,0 +1,88 @@
+egdl 1.0 patch profile=full
+format-version 1.0
+namespace 6f1c2a9e-0000-4000-8000-000000000017
+generator explorer "0.1.0" schema-level "0007"
+base 12 rev_9d1c
+features
+requires
+digest sha256:843b2a290ada38dca306db57dc6252ebda4f4544037972b76abd04400a761d99
+
+source s_new text external "analyst.txt" sha256:a6ea8bcdd7a448a533883dacdb4889842a331f531cb437ad0e4e29fc90109845
+  created "2026-12-01T09:00:01.000Z"
+  text """
+    Analyst: HBM3E yields improved in Q3.
+    second line
+
+    """
+
+op add-e2: add node $e2 evidence "HBM3E yields improved"
+  body """
+    line 1
+    line 2
+    """
+  domain chips
+  confidence 0.7
+  status open
+  stop null
+  generation ai_extracted
+  anchor lines 1-1 quote "Analyst: HBM3E yields improved in Q3."
+  claim external speaker "Analyst" evidence null
+  frontier potential high next null
+  x 12.5
+  y null
+  duplicate-of n_H reason "same claim, other wording"
+
+op add-bare: add node $n.2 question "minimal" anchor none claim frontier none
+
+op link: add edge $x n_H supports $e2 after add-e2 generation ai_extracted
+
+op link2: add edge $a.b:c $e2 led_to $n.2 after add-e2, add-bare
+
+op conf: update node n_H set confidence 0.7 expect confidence 0.5
+
+op stop: update node n_H
+  set type finding title "New title" body "b" status validated stop null domain fabs claim personal refs s_new, s_notes
+  expect stop "waiting for data" refs
+
+op reopen: set-status n_R open stop null expect status parked
+
+op reopen2: set-status n_R blocked
+
+op front: set-frontier n_R
+  set potential high uncertainty null next "Re-check after Q4" blocked-by null reopen null
+  expect none
+
+op front2: set-frontier n_Q
+  set potential low uncertainty null next null blocked-by null reopen null
+  expect potential high uncertainty null next "x" blocked-by null reopen null
+
+op front3: set-frontier n_Q set potential low uncertainty null next null blocked-by null reopen null
+
+op unfront: clear-frontier n_Z expect potential low uncertainty high next null blocked-by null reopen null
+
+op unfront2: clear-frontier n_Y
+
+op retype: update edge e_3 set type contradicts expect type similar_to
+
+op retype2: update edge e_3 set type led_to
+
+op drop: remove edge e_9 expect type blocked_by
+
+op drop2: remove edge e_10
+
+op gone: remove node n_old expect title "Obsolete question" confidence null
+
+op gone2: remove node n_old2
+
+op fold: merge n_dup into n_H
+
+op fold2: merge $e2 into n_H after add-e2
+
+op cite: attach n_E1
+  source s_new
+  lines 1-1 quote "Analyst: HBM3E yields improved in Q3."
+  claim external speaker "Analyst"
+
+op cite2: attach $e2 after add-e2 source s_new anchor none claim
+
+op cite3: attach n_E1

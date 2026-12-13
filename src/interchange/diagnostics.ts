@@ -38,6 +38,16 @@ export const DIAGNOSTIC_CODES = [
   "ALREADY_PENDING",
   "APPROVAL_NOT_TRANSFERRED",
   "UNRESOLVED_BOUNDARY",
+  // Textual DSL (#17, spec-graph-dsl §4, §7)
+  "DSL_SYNTAX",
+  "DSL_LIMIT",
+  "DSL_AMBIGUOUS",
+  "DSL_EXPORT_TOO_LARGE",
+  "INVALID_NULL",
+  "INVALID_CREATED_ID",
+  "DUPLICATE_TEMP_ID",
+  "UNKNOWN_TEMP_ID",
+  "DOCUMENT_EDITED",
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
@@ -52,8 +62,8 @@ export interface Diagnostic {
   entity?: { type: "node" | "edge" | "frontier" | "anchor" | "source" | "revision" | "proposal" | "operation"; id: string };
   /** Never echoes more than 120 characters of artifact content. */
   message: string;
-  /** Reserved for the textual DSL (#17). */
-  location?: { line: number; column: number };
+  /** Position in the textual DSL document (#17); 1-based, `endColumn` exclusive. Absent for JSON artifacts. */
+  location?: { line: number; column: number; endLine?: number; endColumn?: number };
   /** For `LIMIT_EXCEEDED`: which limit and its bound (spec §9.1 `{ limit, max }`). */
   limit?: { name: string; max: number };
 }

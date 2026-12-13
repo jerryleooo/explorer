@@ -211,7 +211,7 @@ function negotiate(doc: Record<string, unknown>): Negotiated {
   const major = Number(version[1]);
   const minor = Number(version[2]);
   if (major !== EGF_MAJOR) {
-    return { diagnostics: [diag("UNSUPPORTED_VERSION", "/formatVersion", `format version ${doc.formatVersion} is not supported (this reader supports ${EGF_MAJOR}.x)`)] };
+    return { diagnostics: [diag("UNSUPPORTED_VERSION", "/formatVersion", `format version ${excerpt(doc.formatVersion)} is not supported (this reader supports ${EGF_MAJOR}.x)`)] };
   }
   const supported = new Set<string>(SUPPORTED_FEATURES);
   const requires = Array.isArray(doc.requires) ? doc.requires : [];
