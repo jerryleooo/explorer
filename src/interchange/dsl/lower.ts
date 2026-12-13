@@ -77,9 +77,12 @@ const at = (code: Diagnostic["code"], span: Span, message: string, severity: Dia
   location: here(span),
 });
 
+/** Used only when no workspace is at hand (a pure syntax check); imports pass the head revision's timestamp. */
+const EPOCH = "1970-01-01T00:00:00.000Z";
+
 export interface LowerOptions {
-  /** Timestamp for sources of readable documents, which carry none (`createdAt` is filled at compile time). */
-  now?: () => Date;
+  /** `createdAt` of the sources of a readable patch, which carry none; deterministic so the same text is the same artifact. */
+  stamp?: string;
 }
 
 export async function lowerEgdl(ast: EgdlAst, options: LowerOptions = {}): Promise<LowerResult> {
@@ -193,7 +196,7 @@ async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<Lower
   spans.set("", ast.openingSpan);
   for (const [pointer, span] of ast.header.spans) spans.set(pointer, span);
   const stmts = (kind: Statement["kind"]) => ast.statements.filter((s) => s.kind === kind);
-  const stamp = (options.now ?? (() => new Date()))().toISOString();
+  const stamp = options.stamp ?? EPOCH;
   const submitter = h.submitter as { kind: string } | undefined;
   const generationType = submitter?.kind === "human" ? "human" : submitter?.kind === "ai" ? "ai_generated" : "import";
 

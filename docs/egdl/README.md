@@ -34,18 +34,29 @@ The first line is `egdl <major>.<minor> <snapshot|patch> [profile=<full|readable
 keywords; a parser rejects an unknown major and any unknown keyword in a known version. The grammar version is
 independent of the EGF format version.
 
+## Profiles
+
+- `full` — every #16 `knowledge` field, lossless; imports exactly as declared (approval metadata is never applied).
+- `readable` — what a person edits: no attribution, provenance, timestamps, layout, anchor IDs, extensions or `boundary`. A readable **graph** document is not an EGF record set: it is compiled as an *edit* against a fixed baseline (`revision <seq> <id>`) into a sparse #16 Patch (`compileReadable`), which then goes through the same compile and review path as any patch.
+  - Edit detection first: a statement with no edited field emits nothing, whatever happened at head since. A field that is not written is never compared (absent ≠ default, D4).
+  - Edited entity gone at head → `TARGET_REMOVED_SINCE_BASE`; ID created after the export → `ID_CREATED_SINCE_BASE`; unknown `revision` → `BASE_REVISION_UNKNOWN`; `rebaseToCurrentHead` → `OPTION_NOT_APPLICABLE`.
+  - No `revision` line: a pure-add document, compiled against the head at compile time; anything that refers to an existing ID → `READABLE_BASE_REQUIRED`.
+  - New entities get temp IDs (`$n.<id>` / `$e.<id>`, or `$h.`/`$g.` + SHA-256 when the ID does not fit) and the attribution of the submitter named in `generator app|human|ai "name"` (default: `import`, claim `unknown`, never `personal`).
+  - A creating op whose canonical reference was removed or merged away since the base is `REFERENCE_REMOVED_SINCE_BASE` (located, zero writes) for readable *and* full patch documents.
+  - Without a workspace (`egf validate` without `--db`) a readable graph document is only syntax-checked (`READABLE_NEEDS_WORKSPACE`, info).
+
 ## Status and deviations from the spec
 
-Delivered (#17 steps 1–4): the `full` profile, library (`src/interchange/dsl`), CLI and API content type.
+Delivered: the `full` profile (slice 1, #120) and the `readable` profile (parse, print, `fmt`, `compileReadable`, CLI and API, the `generator app|human|ai` header, `REFERENCE_REMOVED_SINCE_BASE` diagnostics).
 
-Not yet delivered (follow-up slice): the `readable` profile, `compileReadable`, `REFERENCE_REMOVED_SINCE_BASE`,
-§5.5 preview digests (`previewDigest` / `PREVIEW_STALE`) and storing the original DSL text as proposal source.
-`profile=readable` is rejected with a diagnostic; the `generator ai|human|app` header form is not implemented.
-Step 5 (UI "Edit as text") is out of scope.
+Not yet delivered (follow-up): §5.5 preview digests (`previewDigest` / `expectedPreviewDigest` / `PREVIEW_STALE`), per-op `OpPreview`, the original DSL text as the proposal's source content, and UI step 5 ("Edit as text").
 
 Deviations:
 
 - Parsing and lowering share a statement-level AST that keeps JSON fragments and spans, rather than a separate AST pass.
 - Scoped boundary entries use an explicit `outside <id> <type> <title> domain <d> side <s>` field.
 - Frontier inside a node is positional with marker words.
-- Elided on print and defaulted on parse: null claim `speaker`/`evidence`, empty node `sourceRefs`, edge `metadata {}`.
+- Elided on print and defaulted on parse in `full`: null claim `speaker`/`evidence`, empty node `sourceRefs`, edge `metadata {}`.
+- Readable `anchor` statements have no ID: `anchor <node> <source> lines a-b quote "…" [claim …]`.
+- Temp IDs of new edges use the `$e.`/`$g.` prefixes (nodes `$n.`/`$h.`), so a node and an edge written with the same ID cannot collide.
+- A readable document's new sources and every readable patch source take `createdAt` from the head revision (deterministic, so repeating a text is `no_change`), not from the wall clock.

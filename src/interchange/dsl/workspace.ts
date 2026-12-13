@@ -15,7 +15,7 @@ export async function readableContextFor(deps: ImportDeps, options: { create: bo
   const atHead = await repo.getGraphAt(head.seq);
   return {
     namespace,
-    head: { seq: head.seq, revisionId: head.revision.id },
+    head: { seq: head.seq, revisionId: head.revision.id, createdAt: head.revision.createdAt },
     revisionIdAt: (seq) => repo.revisionIdAt(seq),
     graphAt: async (seq) => {
       const at = await repo.getGraphAt(seq);
@@ -24,7 +24,6 @@ export async function readableContextFor(deps: ImportDeps, options: { create: bo
     headGraph: { nodes: atHead.nodes, edges: atHead.edges },
     localSources: await repo.listSources(),
     changesSince: (seq) => repo.changesBetween(seq, head.seq),
-    now: deps.now ?? (() => new Date()),
     options: { rebaseToCurrentHead: options.rebaseToCurrentHead === true },
   };
 }

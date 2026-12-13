@@ -63,7 +63,7 @@ describe("egf CLI — EGDL (#17)", () => {
     const bad = join(dir, "bad.egf.json");
     writeFileSync(bad, '{"format":"explorer-graph"}');
     expect(await main(["dsl", "from-json", bad])).toBe(1);
-    expect(await main(["dsl", "from-json", json, "--profile", "readable"])).toBe(2);
+    expect(await main(["dsl", "from-json", json, "--profile", "terse"])).toBe(2);
   });
 
   it("`fmt` rewrites an unformatted file in place and `--check` then passes; broken text exits 1 with line:column", async () => {
@@ -130,5 +130,40 @@ describe("egf CLI — EGDL (#17)", () => {
     db.close();
     expect(await main(["import", text, "--db", other])).toBe(0);
     expect(out.join("\n")).toMatch(/proposal_created/);
+  });
+
+  it("readable profile: export, fmt, validate (with and without --db), dry-run and import of an edit", async () => {
+    const text = join(dir, "readable.egdl");
+    expect(await main(["export", "snapshot", "--db", dbPath, "--deterministic", "--format", "egdl", "--profile", "readable", "-o", text])).toBe(0);
+    expect(readFileSync(text, "utf8").startsWith("egdl 1.0 graph profile=readable\n")).toBe(true);
+    expect(await main(["fmt", "--check", text])).toBe(0);
+    // without a workspace the syntax is valid but there is nothing to compile against
+    out.length = 0;
+    expect(await main(["validate", text])).toBe(0);
+    expect(out.join("\n")).toContain("READABLE_NEEDS_WORKSPACE");
+    expect(await main(["validate", text, "--db", dbPath])).toBe(0);
+    // `dsl to-json` has no JSON form for a readable graph
+    expect(await main(["dsl", "to-json", text])).toBe(1);
+    // an edit: change a confidence
+    const edited = join(dir, "edited.egdl");
+    writeFileSync(edited, readFileSync(text, "utf8").replace("  confidence 0.6\n", "  confidence 0.9\n"));
+    out.length = 0;
+    expect(await main(["import", edited, "--db", dbPath, "--dry-run"])).toBe(0);
+    expect(out.join("\n")).toContain("update_node");
+    const proposals = () => {
+      const raw = new DatabaseSync(dbPath);
+      const n = (raw.prepare("SELECT COUNT(*) AS n FROM proposals").get() as { n: number }).n;
+      raw.close();
+      return n;
+    };
+    const before = proposals();
+    out.length = 0;
+    expect(await main(["import", edited, "--db", dbPath])).toBe(0);
+    expect(proposals()).toBe(before + 1);
+    // a readable patch from JSON
+    const json = join(dir, "g.egf.json");
+    await main(["export", "snapshot", "--db", dbPath, "--deterministic", "-o", json]);
+    expect(await main(["dsl", "from-json", json, "--profile", "readable", "-o", join(dir, "from-json.egdl")])).toBe(0);
+    expect(readFileSync(join(dir, "from-json.egdl"), "utf8")).toBe(readFileSync(text, "utf8"));
   });
 });

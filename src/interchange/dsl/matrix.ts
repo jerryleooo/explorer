@@ -2,7 +2,7 @@
  * The field matrix and the grammar documents, generated from the same tables the parser and printer run on
  * (spec-graph-dsl §4.5, §4.6): `docs/egdl/grammar.ebnf` and `docs/egdl/fields.md` can not drift from the code.
  */
-import { anchorFields, edgeFields, nodeFields, outsideField, sourceFields, type FieldDef } from "./fields";
+import { anchorFields, anchorFieldsReadable, edgeFields, edgeFieldsReadable, nodeFields, nodeFieldsReadable, outsideField, sourceFields, sourceFieldsReadable, type FieldDef } from "./fields";
 import { GRAMMAR_VERSION } from "./keywords";
 import { SPECS } from "./ops";
 
@@ -38,29 +38,46 @@ export const HEADER_ROWS: Array<{ keyword: string; shape: string; covers: string
   { keyword: "digest", shape: "digest sha256", covers: ["contentDigest"] },
 ];
 
-const fieldRow = (record: string, d: FieldDef): MatrixRow => ({ record, keyword: d.kw, shape: d.shape, covers: d.covers, position: "field", profiles: ["full"] });
+/** Keywords the readable profile keeps, per record (spec §2: no attribution, provenance, timestamps, layout or extensions). */
+const READABLE_FIELDS: Record<string, Set<string>> = {
+  source: new Set(sourceFieldsReadable().map((d) => d.kw)),
+  node: new Set(nodeFieldsReadable().map((d) => d.kw)),
+  edge: new Set(edgeFieldsReadable().map((d) => d.kw)),
+  anchor: new Set(anchorFieldsReadable().map((d) => d.kw)),
+};
+const READABLE_HEADERS = new Set(["egdl", "format-version", "namespace", "generator", "revision", "base"]);
+/** `add` op fields that carry attribution or layout: filled by the compiler in readable documents. */
+const READABLE_OP_DROPPED = new Set(["generation", "x", "y"]);
+
+const fieldRow = (record: string, d: FieldDef): MatrixRow => {
+  const readable = record.startsWith("op ") ? !READABLE_OP_DROPPED.has(d.kw) : (READABLE_FIELDS[record]?.has(d.kw) ?? false);
+  return { record, keyword: d.kw, shape: d.shape, covers: d.covers, position: "field", profiles: readable ? ["full", "readable"] : ["full"] };
+};
 
 export function fieldMatrix(): MatrixRow[] {
-  const rows: MatrixRow[] = HEADER_ROWS.map((h) => ({ record: "header", keyword: h.keyword, shape: h.shape, covers: h.covers, position: "field", profiles: ["full"] }));
-  const pos = (record: string, shape: string, covers: string[]): MatrixRow => ({ record, keyword: record.split(" ")[0]!, shape, covers, position: "positional", profiles: ["full"] });
+  const rows: MatrixRow[] = HEADER_ROWS.map((h) => ({ record: "header", keyword: h.keyword, shape: h.shape, covers: h.covers, position: "field", profiles: READABLE_HEADERS.has(h.keyword) ? ["full", "readable"] : ["full"] }));
+  rows.push({ record: "header", keyword: "generator", shape: 'generator ("app" | "human" | "ai") string', covers: [], position: "field", profiles: ["readable"] });
+  const both: Array<"full" | "readable"> = ["full", "readable"];
+  const pos = (record: string, shape: string, covers: string[]): MatrixRow => ({ record, keyword: record.split(" ")[0]!, shape, covers, position: "positional", profiles: record === "boundary" ? ["full"] : both });
   rows.push(pos("source", "source id kind origin string [sha256]", ["id", "kind", "origin", "name", "contentHash"]));
   rows.push(...sourceFields().map((d) => fieldRow("source", d)));
   rows.push(pos("node", "node id node-type string", ["id", "type", "title"]));
   rows.push(...nodeFields(env).map((d) => fieldRow("node", d)));
   rows.push(pos("edge", "edge id id edge-type id", ["id", "sourceId", "type", "targetId"]));
   rows.push(...edgeFields(env).map((d) => fieldRow("edge", d)));
-  rows.push(pos("anchor", "anchor id id id", ["id", "nodeId", "sourceId"]));
+  rows.push({ ...pos("anchor", "anchor id id id", ["id", "nodeId", "sourceId"]), profiles: ["full"] });
+  rows.push({ ...pos("anchor", "anchor id id", ["nodeId", "sourceId"]), profiles: ["readable"] }); // readable anchors have no ID of their own
   rows.push(...anchorFields().map((d) => fieldRow("anchor", d)));
   rows.push(pos("boundary", "boundary id id edge-type id", ["edge/id", "edge/sourceId", "edge/type", "edge/targetId"]));
   rows.push(...edgeFields(env, ["edge"]).map((d) => fieldRow("boundary", d)));
   rows.push(fieldRow("boundary", outsideField));
   for (const [verb, spec] of Object.entries(SPECS)) {
     const record = `op ${verb}`;
-    rows.push({ record, keyword: verb, shape: `op id ":" ${spec.headShape}`, covers: [...spec.headCovers, "opId", "op/kind"], position: "positional", profiles: ["full"] });
-    rows.push({ record, keyword: "after", shape: 'after id {"," id}', covers: ["dependsOn/*"], position: "field", profiles: ["full"] });
+    rows.push({ record, keyword: verb, shape: `op id ":" ${spec.headShape}`, covers: [...spec.headCovers, "opId", "op/kind"], position: "positional", profiles: both });
+    rows.push({ record, keyword: "after", shape: 'after id {"," id}', covers: ["dependsOn/*"], position: "field", profiles: both });
     for (const d of spec.fields) rows.push(fieldRow(record, d));
     for (const [name, clause] of Object.entries(spec.clauses)) {
-      rows.push({ record, keyword: name, shape: `${name} ${clause.allowNone ? "(none | " : "("}${clause.defs.map((d) => `[${d.kw}…]`).join(" ")})`, covers: [], position: "clause", profiles: ["full"] });
+      rows.push({ record, keyword: name, shape: `${name} ${clause.allowNone ? "(none | " : "("}${clause.defs.map((d) => `[${d.kw}…]`).join(" ")})`, covers: [], position: "clause", profiles: both });
       for (const d of clause.defs) rows.push({ ...fieldRow(`${record} ${name}`, d) });
     }
   }
@@ -81,7 +98,7 @@ export function grammarEbnf(): string {
   const rows = fieldMatrix();
   const records = [...new Set(rows.filter((r) => r.record !== "header" && !/ (set|expect)$/.test(r.record)).map((r) => r.record))];
   for (const record of records) {
-    const head = rows.find((r) => r.record === record && r.position === "positional")!;
+    const head = rows.find((r) => r.record === record && r.position === "positional" && r.profiles.includes("full"))!;
     const fields = rows.filter((r) => r.record === record && r.position !== "positional").map((r) => `( ${r.shape} )`);
     lines.push(`${record.replace(/ /g, "-").padEnd(20)} = ${head.shape} , { ${fields.join(" | ") || "(* no fields *)"} } ;`);
   }

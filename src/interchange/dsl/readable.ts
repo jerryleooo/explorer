@@ -23,7 +23,7 @@ import type { EgdlAst, Statement } from "./parser";
 export interface ReadableContext {
   /** This workspace's lineage namespace. */
   namespace: string;
-  head: { seq: number; revisionId: string };
+  head: { seq: number; revisionId: string; createdAt: string };
   revisionIdAt(seq: number): Promise<string | null>;
   graphAt(seq: number): Promise<{ graph: Graph; anchors: NodeSourceAnchor[] }>;
   headGraph: Graph;
@@ -31,7 +31,6 @@ export interface ReadableContext {
   localSources: Source[];
   /** Graph changes in `(seq, head]`, to say when a removed entity was removed. */
   changesSince(seq: number): Promise<GraphRevisionChange[]>;
-  now: () => Date;
   options: { rebaseToCurrentHead?: boolean };
 }
 
@@ -354,7 +353,8 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
 
   // ---- sources: new `source` statements, plus the existing records an emitted op cites (#16 compilePatch needs them in `sources`)
   const sources: Json[] = [];
-  const ts = ctx.now().toISOString();
+  // deterministic: the same text against the same head is the same artifact (idempotency, ALREADY_PENDING)
+  const ts = ctx.head.createdAt;
   for (const s of sourceStmts) {
     const v = s.rec.value as Json;
     const id = String(v.id);
