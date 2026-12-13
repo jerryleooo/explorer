@@ -1,4 +1,5 @@
 /** Snapshot export over the repository port (spec §5.1). Reads only; the one write is the lazily minted lineage namespace. */
+import type { SqlStatement } from "../storage/sql";
 import { ConflictError, UnprocessableError, ValidationError, type GraphRepository } from "../domain/repository";
 import { HYBRID_MAP } from "../domain/spatial";
 import { isSchemaMigrationError } from "../storage/sql";
@@ -15,6 +16,8 @@ import { validateArtifact } from "./validate";
 /** Source of the stable lineage namespace of one workspace (spec §2). */
 export interface NamespaceStore {
   getOrCreateNamespace(): Promise<string>;
+  /** The namespace, or the one it would get, without creating it; `insert` creates it (null when it exists). */
+  planNamespace(): Promise<{ namespace: string; insert: SqlStatement | null }>;
 }
 
 export interface SnapshotExportParams {

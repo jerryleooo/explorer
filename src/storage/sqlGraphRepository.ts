@@ -280,6 +280,9 @@ export interface ProposalSource {
 }
 
 /** Everything `prepareProposal` needs; the head and graph are the ones the proposal is based on (§4.1 step 2). */
+/** The id of the stand-in baseline a read-only check uses before a workspace has any revision history. */
+export const STAND_IN_BASELINE_ID = "unmaterialized-baseline";
+
 export interface ProposalDraft {
   head: GraphRevision;
   graph: Graph;
@@ -296,6 +299,12 @@ export interface ProposalDraft {
   /** Statements committed with the proposal, after its rows and before the receipt (the interchange job row). */
   withProposal?: (created: PatchProposalResult) => SqlStatement[];
   previewContext?: { graph: Graph; anchors: NodeSourceAnchor[]; changes: GraphRevisionChange[] };
+  /**
+   * What a first import must create with its proposal, in the SAME batch: the workspace's namespace and baseline. If the batch
+   * fails for any reason, none of it exists afterwards. `creates` says what the statements stand for, so a lost race is told apart
+   * from an id clash.
+   */
+  initialization?: { statements: SqlStatement[]; creates: { namespace: boolean; baseline: boolean } };
   ts: string;
   source: ProposalSource;
   domain: string;
@@ -488,11 +497,33 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
    * Safe under concurrent first requests via UNIQUE(workspace_id, seq).
    */
   private async ensureBaseline(): Promise<GraphRevision> {
+    const plan = await this.planBaseline();
+    if (plan.statements.length === 0) return plan.revision;
+    try {
+      await this.db.batch(plan.statements);
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        const winner = await this.db.first<GraphRevisionRow>(
+          `SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`,
+          [this.ws],
+        );
+        if (winner) return toGraphRevision(winner);
+      }
+      throw err;
+    }
+    return plan.revision;
+  }
+
+  /**
+   * The baseline this workspace has, or the one `ensureBaseline` would write, WITHOUT writing it: `statements` is empty when it
+   * exists. A caller that must create the baseline atomically with something else (a first import) writes `statements` in its own batch.
+   */
+  async planBaseline(): Promise<{ revision: GraphRevision; statements: SqlStatement[] }> {
     const existing = await this.db.first<GraphRevisionRow>(
       `SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`,
       [this.ws],
     );
-    if (existing) return toGraphRevision(existing);
+    if (existing) return { revision: toGraphRevision(existing), statements: [] };
 
     const [graph, hasProp, hasEvt] = await Promise.all([
       this.getGraph(),
@@ -541,32 +572,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       params: [this.ws, ts],
     });
 
-    try {
-      await this.db.batch(statements);
-    } catch (err) {
-      if (isUniqueConstraintError(err)) {
-        const winner = await this.db.first<GraphRevisionRow>(
-          `SELECT * FROM graph_revisions WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1`,
-          [this.ws],
-        );
-        if (winner) return toGraphRevision(winner);
-      }
-      throw err;
-    }
-
     return {
-      id: revId,
-      seq: 0,
-      parentSeq: null,
-      reviewBaseSeq: null,
-      kind: "baseline",
-      actorType: "human",
-      proposalId: null,
-      sessionId: null,
-      historyComplete,
-      summary,
-      createdAt: ts,
-      label: baselineLabel(ts, historyComplete),
+      statements,
+      revision: {
+        id: revId,
+        seq: 0,
+        parentSeq: null,
+        reviewBaseSeq: null,
+        kind: "baseline",
+        actorType: "human",
+        proposalId: null,
+        sessionId: null,
+        historyComplete,
+        summary,
+        createdAt: ts,
+        label: baselineLabel(ts, historyComplete),
+      },
     };
   }
 
@@ -2052,34 +2073,6 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   /**
-   * #6's proposal admission (materialize, validate, apply) run against the accepted graph as it is, writing NOTHING, not even the
-   * lazy baseline. A caller that must not initialize a workspace for a request #6 would refuse asks this first; it throws exactly
-   * what `createPatchProposalCore` would throw. Operations are checked as based on the head (no explicit base).
-   */
-  async checkPatchAdmission(input: Pick<NewPatchProposal, "operations" | "inputKind" | "extractor" | "domain" | "producingClaimOrigin" | "producingSpeaker">, extraSourceIds: string[] = []): Promise<void> {
-    const ts = this.timestamp();
-    const baselined = (await this.peekHistory()).baselined;
-    const head = baselined
-      ? (await this.getHead()).revision
-      : ({ id: "unmaterialized-baseline", seq: 0, parentSeq: null, reviewBaseSeq: null, kind: "baseline", actorType: "system", proposalId: null, sessionId: null, historyComplete: false, summary: {}, createdAt: ts } as unknown as GraphRevision);
-    await this.prepareProposal({
-      head,
-      graph: await this.getGraph(),
-      ts,
-      source: { id: this.newId(), name: "admission check", origin: "unknown", insert: null },
-      domain: input.domain ?? "",
-      extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
-      inputKind: input.inputKind ?? "patch",
-      operations: input.operations,
-      mergeCandidates: [],
-      producingClaimOrigin: input.producingClaimOrigin,
-      producingSpeaker: input.producingSpeaker,
-      extraSources: extraSourceIds.map((id) => ({ id, insert: { sql: "", params: [] }, lineStmts: [] })),
-      receiptBody: (result) => result,
-    });
-  }
-
-  /**
    * The creation path itself, callable inside a caller's own `withCreationKey` (the reviewed import hashes its artifact and options,
    * not the ops it minted IDs for). `extras` adds what that import writes in the same batch: its own source rows, the proposal's
    * fixed source and the job row, so that all of it commits or none of it does.
@@ -2092,6 +2085,8 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       extraSources?: ProposalDraft["extraSources"];
       withProposal?: ProposalDraft["withProposal"];
       receiptBody?: ProposalDraft["receiptBody"];
+      /** A first import's own initialization (see `planInitialization`), written in the creation batch. `baseline` is the head it plans. */
+      initialization?: ProposalDraft["initialization"] & { baseline?: GraphRevision };
     } = {},
   ): Promise<PatchProposalResult> {
     {
@@ -2103,31 +2098,9 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${knownHead})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: knownHead });
         }
       }
-      const head = await this.ensureBaseline();
+      const head = extras.initialization?.baseline ?? (await this.ensureBaseline());
       const ts = this.timestamp();
-      const headGraph = await this.getGraph();
-      let graph = headGraph;
-      let baseSeq = head.seq;
-      let explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> = {};
-      if (input.base !== undefined) {
-        if (!Number.isInteger(input.base) || input.base < 0 || input.base > head.seq) {
-          throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${head.seq})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: head.seq });
-        }
-        if (input.base < head.seq) {
-          const at = await this.snapshotAt(input.base);
-          const changes = await this.loadChangesInRange(input.base, head.seq);
-          // Creating ops that point at a node removed since the base cannot be stored as draft rows: refuse before any write.
-          const removed = findRemovedReferences(input.operations, at.graph, headGraph, changes);
-          if (removed.length > 0) throw removedReferences(removed, input.base, head.seq);
-          baseSeq = input.base;
-          explicit = {
-            baseSeq: input.base,
-            anchors: at.anchors,
-            previewContext: { graph: headGraph, anchors: await this.loadAcceptedAnchors(), changes },
-          };
-          graph = at.graph;
-        }
-      }
+      const { graph, baseSeq, explicit } = await this.planPatchBase(input, head);
       const baseGraph = graph;
 
       let source: ProposalSource;
@@ -2163,6 +2136,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
           producingSpeaker: input.producingSpeaker,
           ...(extras.extraSources ? { extraSources: extras.extraSources } : {}),
           ...(extras.withProposal ? { withProposal: extras.withProposal } : {}),
+          ...(extras.initialization ? { initialization: { statements: extras.initialization.statements, creates: extras.initialization.creates } } : {}),
           receipt,
           receiptBody: extras.receiptBody ?? ((result) => result),
         });
@@ -2173,13 +2147,79 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
     }
   }
 
+  /** The graph a patch is validated against and the preview context of an explicit base (shared by creation and preview). */
+  private async planPatchBase(input: NewPatchProposal, head: GraphRevision): Promise<{ graph: Graph; baseSeq: number; explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> }> {
+    const headGraph = await this.getGraph();
+    let graph = headGraph;
+    let baseSeq = head.seq;
+    let explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> = {};
+    if (input.base !== undefined) {
+      if (!Number.isInteger(input.base) || input.base < 0 || input.base > head.seq) {
+        throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${head.seq})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: head.seq });
+      }
+      if (input.base < head.seq) {
+        const at = await this.snapshotAt(input.base);
+        const changes = await this.loadChangesInRange(input.base, head.seq);
+        // Creating ops that point at a node removed since the base cannot be stored as draft rows: refuse before any write.
+        const removed = findRemovedReferences(input.operations, at.graph, headGraph, changes);
+        if (removed.length > 0) throw removedReferences(removed, input.base, head.seq);
+        baseSeq = input.base;
+        explicit = {
+          baseSeq: input.base,
+          anchors: at.anchors,
+          previewContext: { graph: headGraph, anchors: await this.loadAcceptedAnchors(), changes },
+        };
+        graph = at.graph;
+      }
+    }
+    return { graph, baseSeq, explicit };
+  }
+
+  /**
+   * What `createPatchProposalCore` would create, WITHOUT writing anything (#17 §5.5): the operations with the proposal's own
+   * pending preview (`conflict` / `blocked` per op from the change rows in `(base, head]`). The workspace must already have a
+   * baseline (a preview never creates one). `extraSources` are the IDs the artifact's new sources would get.
+   */
+  async previewPatchProposal(input: NewPatchProposal, extras: { extraSourceIds?: string[] } = {}): Promise<{ operations: PatchOperation[]; preview: GraphDiff; head: GraphRevision; baseSeq: number }> {
+    const head = await this.readOnlyHead();
+    const ts = this.timestamp();
+    const { graph, baseSeq, explicit } = await this.planPatchBase(input, head);
+    const prepared = await this.prepareProposal({
+      head,
+      graph,
+      ...explicit,
+      ts,
+      source: { id: this.newId(), name: "preview", origin: "unknown", insert: null },
+      domain: input.domain ?? "",
+      extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
+      inputKind: input.inputKind ?? "patch",
+      operations: input.operations,
+      mergeCandidates: input.mergeCandidates ?? [],
+      producingClaimOrigin: input.producingClaimOrigin,
+      producingSpeaker: input.producingSpeaker,
+      extraSources: (extras.extraSourceIds ?? []).map((id) => ({ id, insert: { sql: "", params: [] }, lineStmts: [] })),
+      receiptBody: (result) => result,
+    });
+    return { operations: prepared.operations, preview: prepared.preview, head, baseSeq };
+  }
+
+  /**
+   * The head a read-only check runs against: the real one, or, for a workspace with no revision history yet, a stand-in at seq 0
+   * over the live graph (the baseline the first import would write). Never writes.
+   */
+  private async readOnlyHead(): Promise<GraphRevision> {
+    if ((await this.peekHistory()).baselined) return (await this.getHead()).revision;
+    return { id: STAND_IN_BASELINE_ID, seq: 0, parentSeq: null, reviewBaseSeq: null, kind: "baseline", actorType: "human", proposalId: null, sessionId: null, historyComplete: false, summary: emptyDiffSummary(), createdAt: this.timestamp() };
+  }
+
   /**
    * The head moved between the existence check and the creation batch and the batch rolled back on a foreign key: report why,
    * from the head as it is now, never as a 500 (#17 §5.3). A removed reference is a 409 `REFERENCE_REMOVED_SINCE_BASE`;
    * if every reference is still there the caller's view is simply out of date (`PREVIEW_STALE`).
    */
   private async explainForeignKeyRace(input: NewPatchProposal, baseGraph: Graph, baseSeq: number, checkedHeadSeq: number): Promise<never> {
-    const head = await this.getHead();
+    // read-only: a failed FIRST import rolled its baseline back with the proposal, and explaining the failure must not write it again
+    const head = await this.readOnlyHead();
     const [headGraph, changes] = await Promise.all([this.getGraph(), this.loadChangesInRange(baseSeq, head.seq)]);
     const removed = findRemovedReferences(input.operations, baseGraph, headGraph, changes);
     if (removed.length > 0) {
@@ -2199,7 +2239,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   /** The single creation batch for imports, explore-next and typed patches (§4.1). */
   private async persistProposal(draft: ProposalDraft): Promise<PatchProposalResult> {
     const { header, rows, ...created } = await this.prepareProposal(draft);
-    const statements: SqlStatement[] = [];
+    const statements: SqlStatement[] = [...(draft.initialization?.statements ?? [])];
     const guardId = draft.expectedHeadSeq !== undefined ? this.newId() : null;
     if (guardId !== null) statements.push(headGuard(this.ws, guardId, draft.expectedHeadSeq!));
     if (draft.source.insert) statements.push(draft.source.insert, ...(draft.source.lineStmts ?? []));
@@ -2216,10 +2256,22 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       if (guardId !== null && isLayoutGuardError(err)) {
         throw new ConflictError("the graph changed while the proposal was being produced; retry the import", "HEAD_MOVED", { expectedBaseSeq: draft.expectedHeadSeq });
       }
-      if (isUniqueConstraintError(err)) throw new UnprocessableError("an id in this patch is already in use", "INVALID_PATCH");
+      if (isUniqueConstraintError(err)) {
+        if (draft.initialization && (await this.initializedSince(draft.initialization.creates))) {
+          throw new ConflictError("the workspace was initialized by another request while this import was being created; preview again", "HEAD_MOVED", {});
+        }
+        throw new UnprocessableError("an id in this patch is already in use", "INVALID_PATCH");
+      }
       throw err;
     }
     return created;
+  }
+
+  /** Did another request create the namespace or the baseline this request planned to create? */
+  private async initializedSince(creates: { namespace: boolean; baseline: boolean }): Promise<boolean> {
+    if (creates.baseline && (await this.peekHistory()).baselined) return true;
+    if (creates.namespace && (await this.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [this.ws]))) return true;
+    return false;
   }
 
   /**

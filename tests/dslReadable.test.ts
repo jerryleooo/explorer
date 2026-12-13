@@ -150,10 +150,14 @@ anchor my-new-node my-src lines 1-1 quote "hello world"
     const edit = `${text}\nedge my-edge ${gone.id} supports ${packaging}\n`;
     const before = [h.count("proposals"), h.count("nodes"), h.count("edges")];
     const res = await h.post("/interchange/imports", edit);
-    expect(res.status, JSON.stringify(res.body).slice(0, 400)).toBe(422);
+    // §5.5: without `expectedPreviewDigest` the pre-creation recompile answers 409 with the code at the top level and the new preview
+    expect(res.status, JSON.stringify(res.body).slice(0, 400)).toBe(409);
+    expect(res.body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
+    expect(res.body.preview.status).toBe("invalid");
     const hit = errorsOf(res.body).find((d: any) => d.code === "REFERENCE_REMOVED_SINCE_BASE");
     expect(hit, JSON.stringify(res.body).slice(0, 400)).toBeDefined();
     expect(hit.details.id).toBe(gone.id);
+    expect(edit.split("\n")[hit.location.line - 1]).toContain("my-edge");
     expect([h.count("proposals"), h.count("nodes"), h.count("edges")]).toEqual(before);
   });
 

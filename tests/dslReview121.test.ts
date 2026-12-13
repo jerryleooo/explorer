@@ -139,7 +139,8 @@ describe("review of #121", () => {
     expect(hit?.details?.role).toBe("add_node.possibleDuplicateOf");
     expect(hit?.location?.line).toBeGreaterThan(1);
     const created = await h.post("/interchange/imports", patch);
-    expect(created.status).toBe(422);
+    expect(created.status).toBe(409); // §5.5: a removed reference without a preview digest is 409 with the code at the top level
+    expect(created.body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
     expect(codes(created.body)).toContain("REFERENCE_REMOVED_SINCE_BASE");
     expect(h.writes()).toBe(before);
   });

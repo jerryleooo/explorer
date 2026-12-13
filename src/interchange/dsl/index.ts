@@ -119,6 +119,10 @@ export interface ImportCompile {
   diagnostics: Diagnostic[];
   lossReport: ReadableResult["lossReport"];
   compiledAgainst?: ReadableResult["compiledAgainst"];
+  /** What the commit phase planned for the workspace (opaque here): hand it to the importer so it writes exactly that. */
+  initialization?: unknown;
+  /** The artifact the check phase compiled, when the commit phase compiled another: the identity of what was reviewed. */
+  reviewedArtifact?: Record<string, unknown>;
 }
 
 /** What an import sends to #16: the artifact a document denotes (a readable graph document compiles to a Patch). */
@@ -127,23 +131,15 @@ export async function compileEgdlForImport(
   options: {
     limits?: InterchangeLimits;
     readable?: ReadableProvider;
-    /** What would make the import refuse the provisional artifact (#6 admission, …), asked before anything is initialized. */
-    precheck?: (artifact: Record<string, unknown>) => Promise<Diagnostic[]>;
   } = {},
 ): Promise<ImportCompile> {
-  // The `check` phase never writes. Only a document it accepted, compiled against a stand-in workspace, is compiled again
-  // in the `commit` phase, where the provider may initialize the workspace (baseline, namespace).
+  // The `check` phase compiles against what the workspace has (a stand-in for what it lacks); that artifact is what the author
+  // reviewed. A document it accepted is compiled again in the `commit` phase against the initialization the import will write
+  // (the real namespace and baseline), which `ImportCompile.initialization` carries. Neither phase writes anything.
   const first = await compileForImport(text, options, "check");
   if (!first.provisional || !first.artifact || first.diagnostics.some((d) => d.severity === "error")) {
     const { provisional: _p, ...rest } = first;
     return rest;
-  }
-  if (options.precheck) {
-    const refused = await options.precheck(first.artifact);
-    if (refused.some((d) => d.severity === "error")) {
-      const { provisional: _p, ...rest } = first;
-      return { ...rest, diagnostics: [...rest.diagnostics, ...(rest.sourceMap ? locate(refused, rest.sourceMap) : refused)] };
-    }
   }
   // #16 validation of the provisional artifact: whatever it rejects must be rejected before the workspace is initialized
   const checked = await validateArtifact(new TextEncoder().encode(canonicalize(first.artifact)), { limits: options.limits ?? API_LIMITS });
@@ -152,15 +148,17 @@ export async function compileEgdlForImport(
     return { ...rest, diagnostics: [...rest.diagnostics, ...(rest.sourceMap ? locate(checked.diagnostics, rest.sourceMap) : checked.diagnostics)] };
   }
   const { provisional: _q, ...second } = await compileForImport(text, options, "commit");
-  return second;
+  return { ...second, reviewedArtifact: first.artifact };
 }
 
 async function compileForImport(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider }, phase: "check" | "commit"): Promise<ImportCompile & { provisional?: boolean }> {
   const limits = options.limits ?? API_LIMITS;
   let provisional = false;
+  let initialization: unknown;
   const resolve = async () => {
     const ctx = await resolveProvider(options.readable, phase);
     if (ctx?.provisional) provisional = true;
+    initialization = ctx?.initialization;
     return ctx;
   };
   // a patch's source timestamp is the head's, or the epoch before there is one: it never needs the workspace to be created
@@ -173,7 +171,7 @@ async function compileForImport(text: string, options: { limits?: InterchangeLim
       return { diagnostics: [...compiled.diagnostics, note], lossReport: [] };
     }
     const r = await compileReadable(compiled.ast, ctx);
-    return { ...(r.patch ? { artifact: r.patch } : {}), sourceMap: r.sourceMap, diagnostics: [...compiled.diagnostics, ...r.diagnostics], lossReport: r.lossReport, compiledAgainst: r.compiledAgainst, provisional };
+    return { ...(r.patch ? { artifact: r.patch } : {}), sourceMap: r.sourceMap, diagnostics: [...compiled.diagnostics, ...r.diagnostics], lossReport: r.lossReport, compiledAgainst: r.compiledAgainst, provisional, ...(initialization !== undefined ? { initialization } : {}) };
   }
   return { ...(compiled.artifact ? { artifact: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}), diagnostics: compiled.diagnostics, lossReport: compiled.lossReport ?? [], provisional };
 }
