@@ -12,7 +12,16 @@ import type { Span } from "./lexer";
 import type { EgdlAst, Statement } from "./parser";
 
 export class SourceMap {
-  constructor(private readonly spans: Map<string, Span>) {}
+  constructor(
+    private readonly spans: Map<string, Span>,
+    private readonly opIds: ReadonlyMap<string, number> = new Map(),
+  ) {}
+
+  /** The span of the statement that declares a patch operation (for diagnostics #6 reports with an empty pointer). */
+  opSpan(opId: string): Span | undefined {
+    const index = this.opIds.get(opId);
+    return index === undefined ? undefined : this.spans.get(`/operations/${index}`);
+  }
 
   /** The span of a JSON Pointer, or of its nearest ancestor that has one. */
   lookup(pointer: string): Span | undefined {
@@ -153,7 +162,7 @@ export async function lowerEgdl(ast: EgdlAst): Promise<LowerResult> {
       unedited = ast.digest.value === digest;
       if (!unedited) diagnostics.push(at("DOCUMENT_EDITED", digestSpan, "the document differs from the export its digest line describes; the digest was recomputed", "info"));
     }
-    return { artifact: art, sourceMap: new SourceMap(spans), diagnostics, ...(unedited === undefined ? {} : { unedited }) };
+    return { artifact: art, sourceMap: new SourceMap(spans, new Map(((art.operations as Array<{ opId?: unknown }> | undefined) ?? []).flatMap((o, i) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics, ...(unedited === undefined ? {} : { unedited }) };
   } catch (error) {
     if (error instanceof CanonicalError) {
       diagnostics.push(at("INVALID_UTF8", ast.openingSpan, `the document cannot be made canonical: ${error.message}`));

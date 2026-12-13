@@ -520,17 +520,27 @@ export async function compilePatch(patch: PatchArtifact, ctx: CompileContext): P
   const indexByOpId = new Map(patch.operations.map((o, i) => [o.opId, i]));
   const order: number[] = [];
   const placed = new Set<number>();
-  const visiting = new Set<number>();
-  const place = (i: number): void => {
-    if (placed.has(i) || visiting.has(i)) return;
-    visiting.add(i);
-    for (const dep of patch.operations[i]!.dependsOn) {
-      const j = indexByOpId.get(dep);
-      if (j !== undefined) place(j);
+  // Iterative post-order DFS: dependency chains can be as long as the operation limit, so no recursion.
+  const place = (root: number): void => {
+    if (placed.has(root)) return;
+    const stack: Array<{ i: number; next: number }> = [{ i: root, next: 0 }];
+    const onStack = new Set<number>([root]);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const deps = patch.operations[frame.i]!.dependsOn;
+      if (frame.next < deps.length) {
+        const j = indexByOpId.get(deps[frame.next++]!);
+        if (j !== undefined && !placed.has(j) && !onStack.has(j)) {
+          stack.push({ i: j, next: 0 });
+          onStack.add(j);
+        }
+        continue;
+      }
+      stack.pop();
+      onStack.delete(frame.i);
+      placed.add(frame.i);
+      order.push(frame.i);
     }
-    visiting.delete(i);
-    placed.add(i);
-    order.push(i);
   };
   patch.operations.forEach((_, i) => place(i));
 

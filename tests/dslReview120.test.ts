@@ -57,15 +57,52 @@ describe("review of #120 — regression tests", () => {
     expect((compiled.artifact as any).nodes.find((n: any) => n.id === snap.nodes[0].id).sourceRefs).toEqual(ids);
   });
 
-  it("P1-3: /validate, /validate?preview=1 and /imports enforce the same EGF size limit", async () => {
+  it("P1-3: /validate, /validate?preview=1 and /imports enforce the same EGF size limit (LIMIT_EXCEEDED)", async () => {
     const { post } = harness();
-    const body = "x".repeat(100_000);
-    const lines = Array.from({ length: 107 }, (_, i) => `node n${i} question "t${i}" body "${body}" domain d`);
-    const text = `egdl 1.0 graph profile=full\nnamespace local\ngenerator explorer "0.1.0" schema-level "0007"\nrevision 1 r1\n\n${lines.join("\n")}\n`;
+    // the printer folds long bodies into lines the reader accepts; 107 x 100,000 chars is < 12 MiB as EGDL, > 10 MiB as EGF
+    const snap = (await richSnapshot()) as any;
+    const template = snap.nodes[0];
+    snap.nodes = Array.from({ length: 107 }, (_, i) => ({ ...template, id: `n${i}`, body: "x".repeat(100_000), sourceRefs: [] }));
+    snap.edges = [];
+    snap.anchors = [];
+    snap.frontiers = [];
+    snap.boundary = [];
+    const text = printEgdl(snap);
+    expect(text.length).toBeLessThan(12 * 1024 * 1024);
+    expect(Math.max(...text.split("\n").map((l) => l.length))).toBeLessThan(DSL_API_LIMITS.lineChars);
     const a = await post("/interchange/validate", text);
     const b = await post("/interchange/validate?preview=1", text);
     const c = await post("/interchange/imports", text);
     expect([a.status, b.status, c.status]).toEqual([413, 413, 413]);
+    for (const r of [a, b, c]) {
+      const codes = (r.body.diagnostics ?? r.body.errors ?? []).map((d: any) => d.code);
+      expect(codes, JSON.stringify(r.body).slice(0, 300)).toContain("LIMIT_EXCEEDED");
+    }
+  });
+
+  it("a 5,000-operation dependency chain written dependants-first compiles without overflowing the stack", async () => {
+    const { repo, post, get } = harness();
+    await seedGraphF(repo);
+    const snap = JSON.parse(await get("/interchange/snapshot?deterministic=1"));
+    const n = 5000;
+    const lines = [`egdl 1.0 patch profile=full`, `namespace ${snap.namespace}`, `generator explorer "0.1.0" schema-level "0007"`, `base ${snap.revision.seq} ${snap.revision.revisionId}`, ""];
+    for (let i = n - 1; i >= 0; i--) lines.push(i === 0 ? `op o0: add node $n0 question "n0" domain d` : `op o${i}: add node $n${i} question "n${i}" domain d after o${i - 1}`);
+    const text = `${lines.join("\n")}\n`;
+    const preview = await post("/interchange/validate?preview=1", text);
+    expect(preview.status, JSON.stringify(preview.body).slice(0, 300)).toBe(200);
+    const created = await post("/interchange/imports", text);
+    expect(created.status, JSON.stringify(created.body).slice(0, 300)).toBe(201);
+  });
+
+  it("#6 diagnostics with an empty pointer are located at their operation's statement", async () => {
+    const { repo, post, get } = harness();
+    await seedGraphF(repo);
+    const snap = JSON.parse(await get("/interchange/snapshot?deterministic=1"));
+    const text = `egdl 1.0 patch profile=full\nnamespace ${snap.namespace}\ngenerator explorer "0.1.0" schema-level "0007"\nbase ${snap.revision.seq} ${snap.revision.revisionId}\n\nop bad: update node no-such-node set title "x"\n`;
+    const res = await post("/interchange/imports", text);
+    expect(res.status).toBe(422);
+    const hit = (res.body.errors ?? []).find((d: any) => d.opId === "bad");
+    expect(hit?.location?.line, JSON.stringify(res.body).slice(0, 300)).toBe(6);
   });
 
   it("P2: verbs and clauses that are inherited property names are syntax errors, not crashes", async () => {

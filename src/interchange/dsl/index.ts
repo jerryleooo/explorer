@@ -54,7 +54,7 @@ export interface EgdlValidation extends ValidationResult {
 export function locate(diagnostics: Diagnostic[], map: SourceMap): Diagnostic[] {
   return diagnostics.map((d) => {
     if (d.location) return d;
-    const span = map.lookup(d.path);
+    const span = (d.path === "" && d.opId ? map.opSpan(d.opId) : undefined) ?? map.lookup(d.path);
     return span ? { ...d, location: { line: span.line, column: span.column, endLine: span.endLine, endColumn: span.endColumn } } : d;
   });
 }
