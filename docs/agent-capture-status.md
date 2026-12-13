@@ -8,6 +8,8 @@ Design: [spec-agent-capture.md](./spec-agent-capture.md). Slices follow §13.1; 
 | **S2** Guide and agent documents | `docs/agent-capture-guide.md` → `public/agents.md`, JSON Schema, OpenAPI, example (`pnpm agent-docs:generate`, drift + no-secret tests), `src/capture/prompt.ts` instruction generator | merged (#82). the *Copy instruction* buttons (#84) and the Changes badge (#90) landed after S3 |
 | **S3** Authorization + capture API | `capture_upload` tool (`run_issuer = capture`), human-approved device flow, `/capture-api/v1` route class, `CAPTURE_API_ENABLED`, "Connect an agent" panel, [edge change and rollback](./agent-capture-edge.md) | merged (#81) (D1 decided by Jerry: path-level Bypass, switch default off; applying it needs his separate go-ahead) |
 | **S4** Local acceptance | Scripted client against the local dev entry (#91); Changes badge (#90); evidence below. **Live Codex / Claude Code (AC1b) is not run** | scripted client done; AC1b open (needs the owner's go-ahead, §11.3) |
+| **#110 B** Local backfill CLI | `packages/capture-cli` (private, zero dependencies): lists names only, reads only ticked files, device-code approval, one typed memory per upload, receipts; Graph Diff link for each capture (B3); [spec](./spec-capture-backfill-cli.md) | merged (#113, #114, #117); guide pointer in 1.4. Live run on real memories is done by the owner, not counted here |
+
 
 ## Decisions taken in S1 (not stated in the design)
 

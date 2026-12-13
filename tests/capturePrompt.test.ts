@@ -5,7 +5,7 @@ import { captureInstruction, type Harness } from "../src/capture/prompt";
 const origin = "https://explorer.example";
 const SELECTION = [
   /Use this conversation, or saved memories from a project I name\. Do not list, open or search any other project, session, history file or my home directory on your own\./,
-  /If this conversation has nothing to hand over yet, do not stop silently\. Tell me, and offer two choices: saved memories from a project I name, or waiting until we have explored something\./,
+  /If this conversation has nothing to hand over yet, do not stop silently\. Tell me, and offer three choices: running the Explorer capture CLI myself for several projects, saved memories from a project I name, or waiting until we have explored something\./,
   /list what you plan to include as a numbered list \(one line each\) and let me remove items\. Then show me the final payload and wait for my yes\./,
   /Send at most one memory per upload/,
 ];

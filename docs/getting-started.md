@@ -59,6 +59,17 @@ pnpm dev                # http://localhost:5173
 7. **Export and import.** **Import / Export** in the top bar's ⋯ menu (`/data`) downloads a map snapshot, a ZIP of the whole workspace
    (also `GET /api/interchange/archive?acknowledgeSensitive=1`) or the older single-file JSON, and imports a file for review.
 
+### Bring in memories from several projects
+
+If your Claude Code keeps saved memories for several projects, you can send the ones you choose to the review queue in one go. Run this yourself in a terminal, from your Explorer checkout (Node.js 22.18 or newer):
+
+```sh
+npx ./packages/capture-cli --list                          # project and file names only, nothing is read
+npx ./packages/capture-cli --origin http://localhost:5173
+```
+
+You tick up to 20 memories, see the exact text of each, and type `yes`. Explorer then shows a code to approve ("Up to N uploads"). Each memory arrives as a **draft**; your map changes only when you accept it. Details: [packages/capture-cli](../packages/capture-cli/README.md).
+
 The first-run checklist on Home is stored in your browser only and disappears after the second source.
 
 ## 3. Optional: AI
