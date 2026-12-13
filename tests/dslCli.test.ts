@@ -208,4 +208,30 @@ describe("egf CLI — EGDL (#17)", () => {
     expect(await main(["import", bad, "--db", dbPath])).toBe(1);
     expect(count()).toBe(0);
   });
+
+  it("a stale --expected-preview-digest writes nothing, on a fresh database and on one with history but no namespace", async () => {
+    const fresh = join(dir, "fresh2.sqlite");
+    migrated(fresh);
+    const counts = (path: string) => {
+      const raw = new DatabaseSync(path);
+      const n = ["workspaces", "graph_revisions", "graph_cursors", "proposals", "interchange_jobs"].map((t) => (raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n).join(",");
+      raw.close();
+      return n;
+    };
+    const doc = join(dir, "first.egdl");
+    writeFileSync(doc, 'egdl 1.0 graph profile=readable\nnamespace 00000000-0000-4000-8000-000000000004\n\nnode n question "Fine"\n');
+    for (const path of [fresh, dbPath]) {
+      const before = counts(path);
+      expect(await main(["import", doc, "--db", path, "--expected-preview-digest", `sha256:${"0".repeat(64)}`])).toBe(1);
+      expect(counts(path)).toBe(before);
+    }
+    // the digest of the dry run confirms the same import, and what is created is what was previewed
+    out.length = 0;
+    expect(await main(["import", doc, "--db", fresh, "--dry-run"])).toBe(0);
+    const preview = JSON.parse(out.join("\n"));
+    expect(preview.detail.previewDigest).toMatch(/^sha256:/);
+    out.length = 0;
+    expect(await main(["import", doc, "--db", fresh, "--expected-preview-digest", preview.detail.previewDigest])).toBe(0);
+    expect(out.join("\n")).toContain(`digest=${preview.detail.artifactDigest}`);
+  });
 });

@@ -28,8 +28,8 @@ import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/expor
 import { canonicalize } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
 import { compileEgdlForImport, dslLimitsFor, egdlToJson, formatEgdl, locate, printEgdl, PrintError, validateEgdl, type SourceMap } from "../src/interchange/dsl";
-import { readableContextFor, readableProbeFor } from "../src/interchange/dsl/workspace";
-import { ImportRejectedError, checkImportable, importArtifact, previewImport } from "../src/interchange/importer";
+import { readablePlanFor, readableProbeFor } from "../src/interchange/dsl/workspace";
+import { ImportRejectedError, importArtifact, previewImport, type ImportRequest, type InitPlan } from "../src/interchange/importer";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
 import { EGF_VERSION } from "../src/interchange/schema";
@@ -250,8 +250,13 @@ export async function main(args: string[]): Promise<number> {
         const workspaceId = flag("workspace") ?? "default";
         const deps = { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS };
         const dryRun = flags.has("dry-run");
+        // a text import: `reviewedBody` is the artifact the read-only preview compiles (the one the author confirms), `input.body` the one
+        // the import stores (it carries the namespace and baseline the first import creates); neither phase writes anything
+        let reviewedBody: Uint8Array | undefined;
+        let initialization: InitPlan | undefined;
         if (egdlText !== undefined) {
-          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, ...(dryRun ? {} : { precheck: (artifact: Record<string, unknown>) => checkImportable(deps, { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(artifact)), layout, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) }), readable: (phase) => (dryRun ? readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : phase === "commit" ? readableContextFor(deps, { create: true, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })) });
+          const rebaseFlag = flags.has("rebase-to-current-head");
+          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, readable: (phase) => (!dryRun && phase === "commit" ? readablePlanFor(deps, { rebaseToCurrentHead: rebaseFlag }) : readableProbeFor(deps, { rebaseToCurrentHead: rebaseFlag })) });
           if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
             printDiagnostics(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, file);
             console.error("rejected; nothing was written");
@@ -259,10 +264,13 @@ export async function main(args: string[]): Promise<number> {
           }
           sourceMap = compiled.sourceMap;
           input = { body: new TextEncoder().encode(canonicalize(compiled.artifact)) };
+          reviewedBody = new TextEncoder().encode(canonicalize(compiled.reviewedArtifact ?? compiled.artifact));
+          initialization = compiled.initialization as InitPlan | undefined;
         }
         const explainRemovedReferences = egdlText !== undefined;
+        const reviewOptions: ImportRequest = { layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, ...(egdlText !== undefined ? { sourceText: egdlText } : {}) };
         if (dryRun) {
-          const preview = await previewImport(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, detail: egdlText !== undefined });
+          const preview = await previewImport(deps, { ...input, ...reviewOptions, detail: egdlText !== undefined });
           if (sourceMap) {
             (preview as { diagnostics: Diagnostic[] }).diagnostics = locate(preview.diagnostics, sourceMap);
             if (preview.detail) preview.detail.ops = preview.detail.ops.map((o) => ({ ...o, diagnostics: locate(o.diagnostics, sourceMap!) }));
@@ -272,16 +280,15 @@ export async function main(args: string[]): Promise<number> {
         }
         const expected = flag("expected-preview-digest");
         if (expected !== undefined && egdlText !== undefined) {
-          // what the user confirmed must be what is created (spec-graph-dsl §5.5): the same dry run, compared before anything is written
-          const dry = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, readable: () => readableContextFor(deps, { create: false, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) });
-          const body = dry.artifact && !dry.diagnostics.some((d) => d.severity === "error") ? new TextEncoder().encode(canonicalize(dry.artifact)) : null;
-          const current = body ? await previewImport(deps, { body, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, detail: true }) : null;
-          if (current?.detail?.previewDigest !== expected) {
-            console.error(`PREVIEW_STALE the preview changed (now ${current?.detail?.previewDigest ?? "invalid"}); review it again with --dry-run. Nothing was written.`);
+          // what the user confirmed must be what is created (spec-graph-dsl §5.5): the same read-only preview as `--dry-run`, compared
+          // before the import is created
+          const current = await previewImport(deps, { body: reviewedBody!, ...reviewOptions, detail: true });
+          if (current.detail?.previewDigest !== expected) {
+            console.error(`PREVIEW_STALE the preview changed (now ${current.detail?.previewDigest ?? "invalid"}); review it again with --dry-run. Nothing was written.`);
             return 1;
           }
         }
-        const result = await importArtifact(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, ...(egdlText !== undefined ? { sourceText: egdlText } : {}), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
+        const result = await importArtifact(deps, { ...input, ...reviewOptions, ...(reviewedBody ? { reviewedBody } : {}), ...(initialization ? { initialization } : {}), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
         console.log(`${result.job.status}  proposal=${result.proposal.id}  operations=${result.counts.operations}  newSources=${result.counts.newSources}  digest=${result.job.artifactDigest}`);
         printDiagnostics(sourceMap ? locate(result.diagnostics, sourceMap) : result.diagnostics, file);
         console.error(`nothing was accepted: review the proposal at ${result.reviewPath}`);

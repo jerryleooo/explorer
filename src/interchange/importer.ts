@@ -5,10 +5,10 @@
  */
 import { findRemovedReferences } from "../domain/removedReferences";
 import { ConflictError, UnprocessableError, type NewPatchProposal } from "../domain/repository";
-import type { GraphDiff, Proposal } from "../domain/types";
+import type { GraphDiff, GraphRevision, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
-import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
-import { canonicalize, digestOf } from "./canonical";
+import { STAND_IN_BASELINE_ID, type SqlGraphRepository } from "../storage/sqlGraphRepository";
+import { canonicalize, contentHashOf, digestOf } from "./canonical";
 import { compilePatch, compileSnapshot, type CompiledImport, type CompileContext, type ImportableSnapshot } from "./compile";
 import { candidateDigestOf, opPreviews, previewDigestOf, type OpPreview } from "./preview";
 import { archiveHeadSnapshot } from "./archive/head";
@@ -44,6 +44,14 @@ export interface ImportRequest {
   explainRemovedReferences?: boolean;
   /** Text imports: the submitted text, kept as the proposal's interchange source when it fits `MAX_SOURCE_CHARS` (spec-graph-dsl §9). */
   sourceText?: string;
+  /**
+   * The artifact the author reviewed (what a read-only preview compiled): its digest is the import's identity (`artifactDigest`
+   * of the job and of the idempotency request), so what was previewed and what was created are one thing even though the created
+   * artifact carries the namespace and baseline the first import mints.
+   */
+  reviewedBody?: string | Uint8Array;
+  /** The initialization a text compile already planned (`planInitialization`); the import writes exactly that, in its own batch. */
+  initialization?: InitPlan;
   /** Preview only: also build the #6 pending preview of the would-be proposal, per-op state and digests (spec-graph-dsl §5.5). */
   detail?: boolean;
 }
@@ -239,20 +247,23 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   const a = prepared.artifact;
   const counts: Record<string, number> = a.kind === "snapshot" ? { nodes: a.nodes.length, edges: a.edges.length, anchors: a.anchors.length, sources: a.sources.length } : { operations: a.operations.length, sources: a.sources.length };
   const base = { valid: true, kind: prepared.label, formatVersion: prepared.formatVersion, counts, diagnostics: [] as Diagnostic[], lossReport: prepared.loss };
-  const history = await deps.repo.peekHistory();
-  if (!history.baselined) return { ...base, previewNote: "this workspace has no revision history yet; the import preview needs one to compare with" };
+  const standIn = !(await deps.repo.peekHistory()).baselined;
+  // #16 contract: a JSON preview of a workspace without history only says so. A detailed (text) preview is previewed against what
+  // the first import would create, so it can be confirmed: a stand-in head over the live graph and a fixed placeholder namespace
+  // (stable between two previews), writing nothing.
+  if (standIn && !request.detail) return { ...base, previewNote: "this workspace has no revision history yet; the import preview needs one to compare with" };
   const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
-  const namespace = stored?.namespace ?? crypto.randomUUID();
-  const head = await deps.repo.getHead();
+  const namespace = stored?.namespace ?? UNMINTED_NAMESPACE;
+  const head = standIn ? { seq: 0, revision: { id: STAND_IN_BASELINE_ID } } : await deps.repo.getHead();
   const layout = request.layout ?? "keep";
   const rebase = request.rebaseToCurrentHead === true;
   const artifact = { ...a, namespace: a.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
-  const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId: "dry-run", digest: prepared.digest, layout, rebase });
+  const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId: "dry-run", digest: prepared.digest, layout, rebase, standIn });
   if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
   let valid = !compiled.diagnostics.some((d) => d.severity === "error");
   let detail: PreviewDetail | undefined;
   if (request.detail) {
-    const built = await previewDetail(deps, prepared, compiled, head, { layout, rebase }, valid);
+    const built = await previewDetail(deps, prepared, compiled, head, { layout, rebase, ...(request.sourceText !== undefined ? { sourceText: request.sourceText } : {}) }, valid);
     detail = built.detail;
     compiled.diagnostics.push(...built.diagnostics);
     if (built.diagnostics.some((d) => d.severity === "error")) valid = false;
@@ -275,53 +286,21 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
 export const UNMINTED_NAMESPACE = "00000000-0000-4000-8000-000000000000";
 
 /**
- * Everything that would reject an import into a workspace that still has something to initialize (no revision history, or no
- * namespace yet), found without writing anything. With history the check reads the real head; without it, a stand-in over the live
- * graph. #6's own proposal admission runs as well. Empty when the import would be created.
+ * What a first import has to create besides its proposal: the workspace namespace and the baseline revision. Planned without
+ * writing anything and written in the proposal's own batch, so an import that fails (a refusal, a lost race, a storage error)
+ * leaves the workspace exactly as it was.
  */
-async function checkUninitializedImport(deps: ImportDeps, prepared: Prepared, o: { layout: "keep" | "ignore"; rebase: boolean; explainRemovedReferences: boolean; baselined: boolean }): Promise<Diagnostic[]> {
-  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
-  const namespace = stored?.namespace ?? UNMINTED_NAMESPACE;
-  const headSeq = o.baselined ? (await deps.repo.getHead()).seq : 0;
-  const probe = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
-  const dry = await compileArtifact(deps, probe, { namespace, headSeq, jobId: "dry-run", digest: prepared.digest, layout: o.layout, rebase: o.rebase, standIn: !o.baselined });
-  if (o.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, headSeq)));
-  if (dry.diagnostics.some((d) => d.severity === "error")) return dry.diagnostics;
-  try {
-    await deps.repo.checkPatchAdmission({ inputKind: "interchange", extractor: { capabilityId: "interchange-import", capabilityVersion: "1" }, operations: dry.operations }, dry.newSources.map((s) => s.id));
-  } catch (error) {
-    if (error instanceof UnprocessableError) {
-      const mapped = patchErrors(error, dry.artifactOpIds);
-      if (mapped) return [...dry.diagnostics, ...mapped];
-    }
-    throw error;
-  }
-  return dry.diagnostics;
+export interface InitPlan {
+  namespace: string;
+  /** Creates the namespace; null when the workspace has one. */
+  namespaceInsert: SqlStatement | null;
+  /** The head the import builds on; `statements` is empty when the baseline exists. */
+  baseline: { revision: GraphRevision; statements: SqlStatement[] };
 }
 
-/** Does this workspace still have a baseline or a namespace to mint? A rejected import must mint neither. */
-async function needsInitialization(deps: ImportDeps): Promise<{ needed: boolean; baselined: boolean }> {
-  const baselined = (await deps.repo.peekHistory()).baselined;
-  if (!baselined) return { needed: true, baselined };
-  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
-  return { needed: !stored?.namespace, baselined };
-}
-
-/**
- * For a text import that could initialize the workspace: would the import be refused? Writes nothing. Lets the caller refuse
- * before it mints the namespace or baseline a readable document is compiled against.
- */
-export async function checkImportable(deps: ImportDeps, request: ImportRequest): Promise<Diagnostic[]> {
-  let prepared: Prepared;
-  try {
-    prepared = await prepare(deps, request);
-  } catch (error) {
-    if (error instanceof ImportRejectedError) return error.diagnostics;
-    throw error;
-  }
-  const init = await needsInitialization(deps);
-  if (!init.needed) return [];
-  return checkUninitializedImport(deps, prepared, { layout: request.layout ?? "keep", rebase: request.rebaseToCurrentHead === true, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
+export async function planInitialization(deps: ImportDeps): Promise<InitPlan> {
+  const [ns, baseline] = await Promise.all([deps.namespaces.planNamespace(), deps.repo.planBaseline()]);
+  return { namespace: ns.namespace, namespaceInsert: ns.insert, baseline };
 }
 
 /**
@@ -333,11 +312,11 @@ async function previewDetail(
   prepared: Prepared,
   compiled: CompiledImport,
   head: { seq: number; revision: { id: string } },
-  options: { layout: "keep" | "ignore"; rebase: boolean },
+  options: { layout: "keep" | "ignore"; rebase: boolean; sourceText?: string },
   compiledOk: boolean,
 ): Promise<{ detail: PreviewDetail; diagnostics: Diagnostic[] }> {
   const compiledSeq = compiled.base ?? head.seq;
-  const compiledAgainst = { seq: compiledSeq, revisionId: (await deps.repo.revisionIdAt(compiledSeq)) ?? "" };
+  const compiledAgainst = { seq: compiledSeq, revisionId: compiledSeq === head.seq ? head.revision.id : ((await deps.repo.revisionIdAt(compiledSeq)) ?? "") };
   const headRef = { seq: head.seq, revisionId: head.revision.id };
   const invalidOps = (): OpPreview[] => {
     const artifactOps = prepared.artifact.kind === "patch" ? new Map(prepared.artifact.operations.map((o) => [o.opId, o.op.kind])) : new Map<string, string>();
@@ -352,7 +331,7 @@ async function previewDetail(
       { extraSourceIds: compiled.newSources.map((s) => s.id) },
     );
     const candidateDigest = await candidateDigestOf(compiled.operations, compiled.base ?? null, compiled.newSources.map((s) => s.id));
-    const previewDigest = await previewDigestOf({ artifactDigest: prepared.digest, options: { layout: options.layout, rebaseToCurrentHead: options.rebase }, compiledAgainst, head: headRef, candidateDigest });
+    const previewDigest = await previewDigestOf({ artifactDigest: prepared.digest, options: { layout: options.layout, rebaseToCurrentHead: options.rebase }, compiledAgainst, head: headRef, candidateDigest, sourceText: options.sourceText !== undefined ? await contentHashOf(options.sourceText) : null });
     return {
       detail: { ...base, diff: would.preview.summary, ops: opPreviews(would.operations, would.preview, compiled.artifactOpIds, compiled.diagnostics), candidateDigest, previewDigest },
       diagnostics: [],
@@ -360,7 +339,13 @@ async function previewDetail(
   } catch (error) {
     if (error instanceof UnprocessableError) {
       const mapped = patchErrors(error, compiled.artifactOpIds);
-      if (mapped) return { detail: { ...base, status: "invalid" }, diagnostics: mapped };
+      if (mapped) {
+        // each op #6 refused is reported as an op, in the artifact's own terms, with the diagnostic that names it (§5.5)
+        const kindOf = new Map(compiled.operations.map((o) => [compiled.artifactOpIds[o.opId ?? ""] ?? o.opId ?? "", o.kind]));
+        const ids = [...new Set(mapped.filter((d) => d.opId).map((d) => d.opId!))];
+        const ops = ids.map((id): OpPreview => ({ opId: id, kind: kindOf.get(id) ?? "unknown", state: "invalid", diagnostics: mapped.filter((d) => d.opId === id) }));
+        return { detail: { ...base, status: "invalid", ops }, diagnostics: mapped };
+      }
     }
     throw error;
   }
@@ -368,29 +353,32 @@ async function previewDetail(
 
 export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
   const prepared = await prepare(deps, request);
-  const digest = prepared.digest;
+  // the identity of what was reviewed: the preview's artifact when the caller has one, else the artifact as sent
+  const digest = request.reviewedBody !== undefined ? (await prepare(deps, { body: request.reviewedBody })).digest : prepared.digest;
   const layout = request.layout ?? "keep";
   const rebase = request.rebaseToCurrentHead === true;
   // §7.3: the request hash covers what the file is and how it is read, never the IDs this attempt happens to mint.
-  const identity = { endpoint: "POST /api/interchange/imports", artifactIdentity: digest, kind: prepared.label, options: { layout, rebaseToCurrentHead: rebase } };
+  const identity = {
+    endpoint: "POST /api/interchange/imports",
+    artifactIdentity: digest,
+    kind: prepared.label,
+    // the submitted text is part of what a reviewer will read, so a text that differs is a different request
+    options: { layout, rebaseToCurrentHead: rebase, ...(request.sourceText !== undefined ? { sourceText: await contentHashOf(request.sourceText) } : {}) },
+  };
   const requestHash = await digestOf(identity);
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
 
-  // A workspace with no revision history or no namespace is initialized by its first successful import, never by a rejected one:
-  // check read-only first and refuse before the baseline, the namespace or any job exists.
-  const init = await needsInitialization(deps);
-  if (init.needed) {
-    const problems = await checkUninitializedImport(deps, prepared, { layout, rebase, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
-    if (problems.some((d) => d.severity === "error")) throw new ImportRejectedError(problems);
-  }
-
   return repo.withCreationKey(request.idempotencyKey, identity, async (receipt) => {
-    const namespace = await deps.namespaces.getOrCreateNamespace();
+    // A workspace with no namespace or baseline gets them in this import's own batch, never before it: a refused or failed
+    // import leaves nothing behind. Everything below only reads.
+    const init = request.initialization ?? (await planInitialization(deps));
+    const namespace = init.namespace;
+    const creates = { namespace: init.namespaceInsert !== null, baseline: init.baseline.statements.length > 0 };
     const artifact = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
-    const head = await repo.getHead();
+    const head = { seq: init.baseline.revision.seq };
     const jobId = crypto.randomUUID();
-    const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId, digest, layout, rebase });
+    const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId, digest, layout, rebase, standIn: creates.baseline });
     if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
     if (compiled.diagnostics.some((d) => d.severity === "error")) throw new ImportRejectedError(compiled.diagnostics);
 
@@ -429,6 +417,15 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
     });
     try {
       const created = await repo.createPatchProposalCore(input, receipt, {
+        ...(creates.namespace || creates.baseline
+          ? {
+              initialization: {
+                statements: [...(init.namespaceInsert ? [init.namespaceInsert] : []), ...init.baseline.statements],
+                creates,
+                ...(creates.baseline ? { baseline: init.baseline.revision } : {}),
+              },
+            }
+          : {}),
         source: { id: summary.id, name: `Interchange import ${prepared.label}`, origin: "unknown", insert: summary.insert, lineStmts: summary.lineStmts },
         extraSources: extraSources.map((s) => ({ id: s.id, insert: s.insert, lineStmts: s.lineStmts })),
         receiptBody: (created) => body(created),

@@ -22,6 +22,8 @@ export interface PreviewIdentity {
   compiledAgainst: { seq: number; revisionId: string };
   head: { seq: number; revisionId: string };
   candidateDigest: string;
+  /** Content hash of the submitted text, which the proposal stores for review: another text is another preview, even when it compiles to the same ops. */
+  sourceText: string | null;
 }
 
 export const previewDigestOf = (identity: PreviewIdentity): Promise<string> => digestOf(identity);

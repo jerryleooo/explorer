@@ -107,3 +107,106 @@ describe("zero writes on every rejection, in every workspace state (#17 ยง5.3, ย
     });
   }
 });
+
+describe("review of #122: one first-import identity, one write boundary", () => {
+  const readableGraph = (title = "Fine") => `egdl 1.0 graph profile=readable\nnamespace ${NS}\n\nnode n question "${title}"\n`;
+
+  for (const state of ["no history", "history, no namespace"] as State[]) {
+    it(`${state}: a first import can be previewed and confirmed, and what was previewed is what was created`, async () => {
+      const w = await workspace(state);
+      const before = w.writes();
+      const one = await w.text("/interchange/validate?preview=1", readableGraph());
+      const two = await w.text("/interchange/validate?preview=1", readableGraph());
+      expect(one.status, JSON.stringify(one.body).slice(0, 400)).toBe(200);
+      expect(w.writes()).toBe(before);
+      expect(one.body.status).toBe("valid");
+      expect(one.body.previewDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(two.body.previewDigest).toBe(one.body.previewDigest);
+      expect(one.body.ops.map((o: any) => [o.kind, o.state])).toEqual([["add_node", "pending"]]);
+      const created = await w.text(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(one.body.previewDigest)}`, readableGraph());
+      expect(created.status, JSON.stringify(created.body).slice(0, 400)).toBe(201);
+      // identity: the job records the artifact the author reviewed, although the stored one carries the minted namespace
+      expect(created.body.job.artifactDigest).toBe(one.body.artifactDigest);
+      expect(w.rows("workspaces")).toBe(1);
+      expect(w.rows("graph_revisions")).toBeGreaterThan(0);
+    });
+  }
+
+  it("no history: a patch the import would refuse (unknown base) is also invalid in its preview", async () => {
+    const w = await workspace("no history");
+    const text = `egdl 1.0 patch profile=readable\nnamespace ${NS}\nbase 5 unknown\n\nop a: update node ghost set confidence 0.5\n`;
+    const preview = await w.text("/interchange/validate?preview=1", text);
+    expect(preview.body.status, JSON.stringify(preview.body).slice(0, 400)).toBe("invalid");
+    const created = await w.text("/interchange/imports", text);
+    expect(created.status).toBe(422);
+  });
+
+  it("a first creation batch that fails leaves no namespace, baseline or cursor behind", async () => {
+    for (const state of ["no history", "history, no namespace"] as State[]) {
+      const w = await workspace(state);
+      const before = w.writes();
+      w.shim.beforeBatch = () => {
+        w.shim.beforeBatch = undefined;
+        throw new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT");
+      };
+      const res = await w.text("/interchange/imports", readableGraph());
+      expect(res.status, state).toBe(500);
+      expect(w.writes(), state).toBe(before);
+      // and the same request succeeds afterwards
+      const again = await w.text("/interchange/imports", readableGraph());
+      expect(again.status, state + JSON.stringify(again.body).slice(0, 300)).toBe(201);
+    }
+  });
+
+  it("an op #6 refuses is listed in `ops` as invalid with its located diagnostic", async () => {
+    const w = await workspace("initialized");
+    const snap = JSON.parse(await (await w.call("/interchange/snapshot?deterministic=1")).text());
+    const text = `egdl 1.0 patch profile=full\nformat-version 1.0\nnamespace ${snap.namespace}\ngenerator explorer "0.1.0" schema-level "0007"\nbase ${snap.revision.seq} ${snap.revision.revisionId}\nfeatures\nrequires\n\nop blank: add node $x question "   "\n`;
+    const res = await w.text("/interchange/validate?preview=1", text);
+    expect(res.body.status, JSON.stringify(res.body).slice(0, 400)).toBe("invalid");
+    expect(res.body.ops).toHaveLength(1);
+    expect(res.body.ops[0]).toMatchObject({ opId: "blank", kind: "add_node", state: "invalid" });
+    expect(res.body.ops[0].diagnostics[0]).toMatchObject({ code: "INVALID_PATCH", opId: "blank" });
+    expect(res.body.ops[0].diagnostics[0].location?.line).toBeGreaterThan(0);
+  });
+
+  it("the digest binds the submitted text: a comment-only change is PREVIEW_STALE, and the confirmed text is the one stored", async () => {
+    for (const state of ["initialized", "no history"] as State[]) {
+      const w = await workspace(state);
+      const a = `${readableGraph()}# first reading\n`;
+      const b = `${readableGraph()}# second reading\n`;
+      const pa = await w.text("/interchange/validate?preview=1", a);
+      const pb = await w.text("/interchange/validate?preview=1", b);
+      expect(pa.body.previewDigest, state).toBeDefined();
+      expect(pb.body.previewDigest, state).not.toBe(pa.body.previewDigest);
+      expect(pa.body.candidateDigest, state).toBe(pb.body.candidateDigest);
+      const before = w.writes();
+      const stale = await w.text(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(pa.body.previewDigest)}`, b);
+      expect(stale.status, state).toBe(409);
+      expect(stale.body.code).toBe("PREVIEW_STALE");
+      expect(w.writes(), state).toBe(before);
+      const ok = await w.text(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(pa.body.previewDigest)}`, a);
+      expect(ok.status, state).toBe(201);
+      const stored = (w.shim.sqlite.prepare(`SELECT content FROM sources WHERE kind = 'interchange'`).all() as Array<{ content: string }>).map((r) => r.content);
+      expect(stored.some((c) => c.includes("first reading")), state).toBe(true);
+      expect(stored.some((c) => c.includes("second reading")), state).toBe(false);
+    }
+  });
+
+  it("another request initializing the workspace first is a retryable 409, not an id clash, and the import writes nothing", async () => {
+    const w = await workspace("no history");
+    const other = new SqlGraphRepository(new D1SqlDatabase(w.shim.asD1Database()));
+    w.shim.beforeBatch = async () => {
+      w.shim.beforeBatch = undefined;
+      await other.getHead(); // the winner writes the baseline
+      await new SqlNamespaceStore(new D1SqlDatabase(w.shim.asD1Database())).getOrCreateNamespace();
+    };
+    const lost = await w.text("/interchange/imports", readableGraph());
+    expect(lost.status, JSON.stringify(lost.body).slice(0, 300)).toBe(409);
+    expect(w.rows("proposals")).toBe(0);
+    expect(w.rows("interchange_jobs")).toBe(0);
+    const retried = await w.text("/interchange/imports", readableGraph());
+    expect(retried.status, JSON.stringify(retried.body).slice(0, 300)).toBe(201);
+  });
+});
+

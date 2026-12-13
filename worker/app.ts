@@ -1,6 +1,6 @@
 import { agentaabEndUserId, GrantStore } from "../src/agentTools/grantStore";
 import { LimitExceededError } from "../src/interchange/errors";
-import { ImportRejectedError, checkImportable, importArtifact, previewImport } from "../src/interchange/importer";
+import { ImportRejectedError, importArtifact, previewImport, type InitPlan } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
@@ -8,7 +8,7 @@ import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
 import { canonicalize } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
-import { readableContextFor, readableProbeFor } from "../src/interchange/dsl/workspace";
+import { readablePlanFor, readableProbeFor } from "../src/interchange/dsl/workspace";
 import { compileEgdlForImport, DSL_API_LIMITS, locate, printEgdl, PrintError, validateEgdl, GRAMMAR_VERSION } from "../src/interchange/dsl";
 import { API_LIMITS } from "../src/interchange/limits";
 import { SUPPORTED_FEATURES, EGF_FORMAT, EGF_VERSION } from "../src/interchange/schema";
@@ -369,6 +369,7 @@ async function egdlPreview(c: Context<AppEnv>, text: string, options: { layout?:
   const previewed = await previewImport(deps, {
     explainRemovedReferences: true,
     detail: true,
+    sourceText: text,
     body: new TextEncoder().encode(canonicalize(validated.lowered)),
     layout: options.layout,
     rebaseToCurrentHead: options.rebase,
@@ -482,8 +483,6 @@ app.post("/interchange/imports", async (c) => {
     const rebase = c.req.query("rebaseToCurrentHead");
     if (rebase !== undefined && rebase !== "0" && rebase !== "1") throw new ValidationError("rebaseToCurrentHead must be 0 or 1");
     const importDeps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
-    const precheck = (artifact: Record<string, unknown>) =>
-      checkImportable(importDeps, { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(artifact)), layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" });
     const options = { layout: layout as "keep" | "ignore" | undefined, rebase: rebase === "1" };
     // The digest comparison runs first (§5.5): what the user confirmed must be what would be created, or nothing is written.
     const expected = c.req.query("expectedPreviewDigest");
@@ -493,11 +492,11 @@ app.post("/interchange/imports", async (c) => {
         return c.json({ error: "the preview is out of date; review the new preview and confirm again", code: "PREVIEW_STALE", preview: current.body }, 409);
       }
     }
-    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, precheck, readable: (phase) => (phase === "commit" ? readableContextFor(importDeps, { create: true, rebaseToCurrentHead: rebase === "1" }) : readableProbeFor(importDeps, { rebaseToCurrentHead: rebase === "1" })) });
+    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, readable: (phase) => (phase === "commit" ? readablePlanFor(importDeps, { rebaseToCurrentHead: rebase === "1" }) : readableProbeFor(importDeps, { rebaseToCurrentHead: rebase === "1" })) });
     if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
       throw new ImportRejectedError(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
     }
-    const request = { explainRemovedReferences: true, sourceText: text, body: new TextEncoder().encode(canonicalize(compiled.artifact)), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
+    const request = { explainRemovedReferences: true, sourceText: text, body: new TextEncoder().encode(canonicalize(compiled.artifact)), ...(compiled.reviewedArtifact ? { reviewedBody: new TextEncoder().encode(canonicalize(compiled.reviewedArtifact)) } : {}), ...(compiled.initialization ? { initialization: compiled.initialization as InitPlan } : {}), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
     const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
     try {
       const created = await importArtifact(deps, request);

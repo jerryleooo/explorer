@@ -34,6 +34,8 @@ export interface ReadableContext {
   options: { rebaseToCurrentHead?: boolean };
   /** A stand-in for a workspace that has no baseline or namespace yet: good for checking a document, never for creating from. */
   provisional?: boolean;
+  /** What an import of this document will create besides its proposal (namespace, baseline); opaque to the compiler. */
+  initialization?: unknown;
 }
 
 export interface ReadableResult {
