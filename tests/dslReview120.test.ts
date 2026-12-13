@@ -88,6 +88,9 @@ describe("review of #120 — regression tests", () => {
     const lines = [`egdl 1.0 patch profile=full`, `namespace ${snap.namespace}`, `generator explorer "0.1.0" schema-level "0007"`, `base ${snap.revision.seq} ${snap.revision.revisionId}`, ""];
     for (let i = n - 1; i >= 0; i--) lines.push(i === 0 ? `op o0: add node $n0 question "n0" domain d` : `op o${i}: add node $n${i} question "n${i}" domain d after o${i - 1}`);
     const text = `${lines.join("\n")}\n`;
+    const plain = await post("/interchange/validate", text);
+    expect(plain.status, JSON.stringify(plain.body).slice(0, 300)).toBe(200);
+    expect(plain.body.valid).toBe(true);
     const preview = await post("/interchange/validate?preview=1", text);
     expect(preview.status, JSON.stringify(preview.body).slice(0, 300)).toBe(200);
     const created = await post("/interchange/imports", text);
