@@ -359,7 +359,7 @@ app.post("/interchange/validate", async (c) => {
   if (contentType === EGDL_TYPE) {
     const text = await readEgdlText(c);
     const importDeps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
-    const validated = await validateEgdl(text, { limits: API_LIMITS, readable: () => readableContextFor(importDeps, { create: false, rebaseToCurrentHead: c.req.query("rebaseToCurrentHead") === "1" }) });
+    const validated = await validateEgdl(text, { limits: API_LIMITS, readable: () => readableProbeFor(importDeps, { rebaseToCurrentHead: c.req.query("rebaseToCurrentHead") === "1" }) });
     if (c.req.query("preview") === "1" && validated.valid && validated.lowered) {
       const layout = c.req.query("layout");
       if (layout !== undefined && layout !== "keep" && layout !== "ignore") throw new ValidationError("layout must be keep or ignore");

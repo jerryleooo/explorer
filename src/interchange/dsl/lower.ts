@@ -4,7 +4,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { CanonicalError, artifactDigest, contentHashOf } from "../canonical";
-import { diag, type Diagnostic } from "../diagnostics";
+import { diag, type Diagnostic, type LossEntry } from "../diagnostics";
 import { EGF_FORMAT } from "../schema";
 import { GENERATOR } from "../snapshot";
 import { Fail, TEMP_WORD, type Rec } from "./cursor";
@@ -52,6 +52,8 @@ export interface LowerResult {
   view?: Record<string, any>;
   sourceMap: SourceMap;
   diagnostics: Diagnostic[];
+  /** What the lowering decided on the author's behalf (readable patches: attribution downgrades). */
+  lossReport?: LossEntry[];
   /** The document's `digest` line equals the recomputed digest (an unedited export). Undefined without a digest line. */
   unedited?: boolean;
 }
@@ -256,15 +258,21 @@ async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<Lower
   const ops = stmts("op");
   // the artifact carries what the compiler decided (attribution); `view` stays what the author wrote, for `fmt`
   const written = ops.map((s) => s.rec.value);
+  let downgraded = 0;
   art.operations = ops.map((s, i) => {
     place(spans, s.rec, `/operations/${i}`);
     const value = structuredClone(s.rec.value) as Record<string, any>;
     const op = value.op as Record<string, any> | undefined;
+    const guard = (claim: any) => {
+      const guarded = submitterClaim(submitter?.kind, claim);
+      if (guarded !== claim) downgraded++;
+      return guarded;
+    };
     if (op?.kind === "add_node" && op.node) {
       op.node.generationType = generationType;
-      if (op.node.claimAttribution) op.node.claimAttribution = submitterClaim(submitter?.kind, op.node.claimAttribution);
+      if (op.node.claimAttribution) op.node.claimAttribution = guard(op.node.claimAttribution);
     }
-    if (op?.kind === "attach_source" && op.claimAttribution) op.claimAttribution = submitterClaim(submitter?.kind, op.claimAttribution);
+    if (op?.kind === "attach_source" && op.claimAttribution) op.claimAttribution = guard(op.claimAttribution);
     if (op?.kind === "add_edge") op.generationType = generationType;
     return value;
   });
@@ -272,7 +280,8 @@ async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<Lower
   try {
     art.contentDigest = await artifactDigest(art);
     spans.set("/contentDigest", ast.openingSpan);
-    return { artifact: art, view: { ...art, operations: written }, sourceMap: new SourceMap(spans, new Map(art.operations.flatMap((o: { opId?: unknown }, i: number) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics };
+    const lossReport: LossEntry[] = downgraded > 0 ? [{ code: "claim_not_personal", message: "a `claim personal` written by a submitter who is not a declared human was recorded as `unknown`", count: downgraded }] : [];
+    return { artifact: art, view: { ...art, operations: written }, lossReport, sourceMap: new SourceMap(spans, new Map(art.operations.flatMap((o: { opId?: unknown }, i: number) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics };
   } catch (error) {
     if (error instanceof CanonicalError) {
       diagnostics.push(at("INVALID_UTF8", ast.openingSpan, `the document cannot be made canonical: ${error.message}`));

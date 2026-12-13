@@ -127,7 +127,7 @@ export async function main(args: string[]): Promise<number> {
         try {
           const workspaceId = flag("workspace") ?? "default";
           const readable = readableDb
-            ? () => readableContextFor({ db: readableDb, workspaceId, repo: new SqlGraphRepository(readableDb, { workspaceId }), namespaces: new SqlNamespaceStore(readableDb, workspaceId), limits: CLI_LIMITS }, { create: false, rebaseToCurrentHead: flags.has("rebase-to-current-head") })
+            ? () => readableProbeFor({ db: readableDb, workspaceId, repo: new SqlGraphRepository(readableDb, { workspaceId }), namespaces: new SqlNamespaceStore(readableDb, workspaceId), limits: CLI_LIMITS }, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })
             : null;
           result = await validateEgdl(read.text, { limits: CLI_LIMITS, readable });
         } finally {
@@ -251,7 +251,7 @@ export async function main(args: string[]): Promise<number> {
         const deps = { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS };
         const dryRun = flags.has("dry-run");
         if (egdlText !== undefined) {
-          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, readable: (phase) => (dryRun ? readableContextFor(deps, { create: false, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : phase === "commit" ? readableContextFor(deps, { create: true, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })) });
+          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, readable: (phase) => (dryRun ? readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : phase === "commit" ? readableContextFor(deps, { create: true, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })) });
           if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
             printDiagnostics(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, file);
             console.error("rejected; nothing was written");

@@ -26,12 +26,14 @@ export async function readableProbeFor(deps: ImportDeps, options: { rebaseToCurr
     const real = (await readableContextFor(deps, { create: false, rebaseToCurrentHead: options.rebaseToCurrentHead }))!;
     return stored ? real : { ...real, provisional: true };
   }
+  // No revision history yet: nothing can be edited from a revision, but the accepted graph is real, so live IDs are still known.
+  const live = await deps.repo.getGraph();
   return {
     namespace: stored ?? UNMINTED_NAMESPACE,
-    head: { seq: 0, revisionId: "", createdAt: "1970-01-01T00:00:00.000Z" },
+    head: { seq: 0, revisionId: "unmaterialized-baseline", createdAt: "1970-01-01T00:00:00.000Z" },
     revisionIdAt: async () => null,
     graphAt: async () => ({ graph: { nodes: [], edges: [] }, anchors: [] }),
-    headGraph: { nodes: [], edges: [] },
+    headGraph: { nodes: live.nodes, edges: live.edges },
     localSources: await deps.repo.listSources(),
     changesSince: async () => [],
     options: { rebaseToCurrentHead: options.rebaseToCurrentHead === true },

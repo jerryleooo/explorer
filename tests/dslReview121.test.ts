@@ -210,4 +210,80 @@ describe("review of #121", () => {
     const fields = (await import("node:fs")).readFileSync("docs/egdl/fields.md", "utf8");
     expect(fields).toMatch(/revision int id/);
   });
+
+  it("round 2: a fresh workspace stays untouched by every kind of rejected readable import (version, node type, patch with a source)", async () => {
+    const h = await harness(false);
+    const none = h.writes();
+    const ns = "00000000-0000-4000-8000-000000000001";
+    const attempts: Array<[string, string]> = [
+      ["unsupported format version", `egdl 1.0 graph profile=readable\nformat-version 9.0\nnamespace ${ns}\n\nnode a question "x"\n`],
+      ["invalid node type", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode a banana "x"\n`],
+      ["patch with a source that edits an unknown node on an unknown base", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 5 nope\n\nsource s1 text external "n.txt"\n  text "hello"\n\nop a: update node ghost set confidence 0.5\n`],
+      ["duplicate ids", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode a question "x"\nnode a question "y"\n`],
+    ];
+    for (const [name, text] of attempts) {
+      const res = await h.post("/interchange/imports", text);
+      expect(res.status, name + " " + JSON.stringify(res.body).slice(0, 300)).toBeGreaterThanOrEqual(400);
+      expect(h.writes(), name).toBe(none);
+    }
+  });
+
+  it("round 2: a workspace with accepted nodes but no revision history still knows its live IDs; a preview of an unknown revision is invalid", async () => {
+    const h = await harness();
+    // simulate a migrated workspace: nodes exist, the revision history does not
+    h.shim.sqlite.exec("PRAGMA foreign_keys = OFF");
+    for (const t of ["graph_revision_changes", "graph_cursors", "graph_revisions"]) h.shim.sqlite.prepare(`DELETE FROM ${t}`).run();
+    h.shim.sqlite.exec("PRAGMA foreign_keys = ON");
+    const live = (await h.repo.getGraph()).nodes[0]!;
+    const ns = "00000000-0000-4000-8000-000000000001";
+    const before = h.writes();
+    const reuse = await h.post("/interchange/imports", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode ${live.id} question "reused"\n`);
+    expect(reuse.status).toBe(422);
+    expect(codes(reuse.body)).toContain("READABLE_BASE_REQUIRED");
+    expect(h.writes()).toBe(before);
+    const fresh = await harness(false);
+    for (const path of ["/interchange/validate", "/interchange/validate?preview=1"]) {
+      const unknown = await fresh.post(path, `egdl 1.0 graph profile=readable\nnamespace ${ns}\nrevision 100 missing\n\nnode a question "x"\n`);
+      expect(unknown.body.valid, path).toBe(false);
+      expect(codes(unknown.body), path).toContain("BASE_REVISION_UNKNOWN");
+    }
+  });
+
+  it("round 2: a removal between the importer's preflight and the proposal's admission is 409 with located diagnostics and the refreshed preview", async () => {
+    const h = await harness();
+    const snap = JSON.parse(await (await h.call("/interchange/snapshot?deterministic=1")).text());
+    const [a, b] = snap.nodes.map((n: any) => n.id as string);
+    const patch = `egdl 1.0 patch profile=readable\nnamespace ${snap.namespace}\nbase ${snap.revision.seq} ${snap.revision.revisionId}\n\nop link: add edge $x ${a} contradicts ${b}\n`;
+    const second = new SqlGraphRepository(new D1SqlDatabase(h.shim.asD1Database()));
+    // the app builds its repository per request: remove the node after the importer's own check, right before #6 admits the proposal
+    const original = SqlGraphRepository.prototype.createPatchProposalCore;
+    SqlGraphRepository.prototype.createPatchProposalCore = async function (this: SqlGraphRepository, ...args: Parameters<typeof original>) {
+      SqlGraphRepository.prototype.createPatchProposalCore = original;
+      await second.deleteNode(b);
+      return original.apply(this, args);
+    };
+    try {
+      const before = h.writes();
+      const res = await h.post("/interchange/imports", patch);
+      expect(res.status, JSON.stringify(res.body).slice(0, 400)).toBe(409);
+      expect(res.body.code).toBe("REFERENCE_REMOVED_SINCE_BASE");
+      expect(res.body.preview).toBeDefined();
+      expect(errors(res.body).find((d: any) => d.code === "REFERENCE_REMOVED_SINCE_BASE")?.location?.line).toBeGreaterThan(1);
+      expect(res.body.preview.valid).toBe(false);
+      void before;
+    } finally {
+      SqlGraphRepository.prototype.createPatchProposalCore = original;
+    }
+  });
+
+  it("round 2 (P2): an undeclared readable patch reports the personal-claim downgrade in its loss report", async () => {
+    const h = await harness();
+    const snap = JSON.parse(await (await h.call("/interchange/snapshot?deterministic=1")).text());
+    const patch = `egdl 1.0 patch profile=readable\nnamespace ${snap.namespace}\nbase ${snap.revision.seq} ${snap.revision.revisionId}\n\nop a: add node $x question "Patch mine"\n  claim personal\n`;
+    const preview = await h.post("/interchange/validate?preview=1", patch);
+    expect(preview.body.lossReport.map((l: any) => l.code)).toContain("claim_not_personal");
+    const created = await h.post("/interchange/imports", patch);
+    expect(created.status).toBe(201);
+    expect(created.body.lossReport.map((l: any) => l.code)).toContain("claim_not_personal");
+  });
 });

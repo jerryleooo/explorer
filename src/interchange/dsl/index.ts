@@ -6,7 +6,7 @@
  *   printEgdl(json)  → deterministic text
  */
 import { canonicalize, prettyCanonical } from "../canonical";
-import { boundDiagnostics, diag, type Diagnostic } from "../diagnostics";
+import { boundDiagnostics, diag, type Diagnostic, type LossEntry } from "../diagnostics";
 import { API_LIMITS, type InterchangeLimits } from "../limits";
 import { validateArtifact, type ValidationResult } from "../validate";
 import { lowerEgdl, type SourceMap } from "./lower";
@@ -28,6 +28,7 @@ export interface CompileResult {
   view?: Record<string, unknown>;
   sourceMap?: SourceMap;
   diagnostics: Diagnostic[];
+  lossReport?: LossEntry[];
   unedited?: boolean;
   ast?: EgdlAst;
 }
@@ -48,6 +49,7 @@ export async function compileEgdl(text: string, options: CompileOptions = {}): P
     ...(lowered.artifact ? { artifact: lowered.artifact } : {}),
     ...(lowered.view ? { view: lowered.view } : {}),
     sourceMap: lowered.sourceMap,
+    ...(lowered.lossReport?.length ? { lossReport: lowered.lossReport } : {}),
     diagnostics: [...parsed.diagnostics, ...lowered.diagnostics],
     ...(lowered.unedited === undefined ? {} : { unedited: lowered.unedited }),
     ast: parsed.ast,
@@ -108,7 +110,7 @@ export async function validateEgdl(text: string, options: { limits?: Interchange
   const theirs = result.diagnostics.filter((d) => !dslPaths.some((p) => p !== "" && (p === d.path || p.startsWith(`${d.path}/`)) && (d.code === "DUPLICATE_ID" || d.code === "UNKNOWN_REFERENCE")));
   const diagnostics = locate([...compiled.diagnostics, ...theirs], map);
   const valid = !diagnostics.some((d) => d.severity === "error");
-  return { ...result, valid, diagnostics, lowered: compiled.artifact, sourceMap: map, ...(compiled.unedited === undefined ? {} : { unedited: compiled.unedited }) };
+  return { ...result, valid, diagnostics, lossReport: [...(compiled.lossReport ?? []), ...result.lossReport], lowered: compiled.artifact, sourceMap: map, ...(compiled.unedited === undefined ? {} : { unedited: compiled.unedited }) };
 }
 
 export interface ImportCompile {
@@ -128,6 +130,12 @@ export async function compileEgdlForImport(text: string, options: { limits?: Int
     const { provisional: _p, ...rest } = first;
     return rest;
   }
+  // #16 validation of the provisional artifact: whatever it rejects must be rejected before the workspace is initialized
+  const checked = await validateArtifact(new TextEncoder().encode(canonicalize(first.artifact)), { limits: options.limits ?? API_LIMITS });
+  if (checked.diagnostics.some((d) => d.severity === "error")) {
+    const { provisional: _p, ...rest } = first;
+    return { ...rest, diagnostics: [...rest.diagnostics, ...(rest.sourceMap ? locate(checked.diagnostics, rest.sourceMap) : checked.diagnostics)] };
+  }
   const { provisional: _q, ...second } = await compileForImport(text, options, "commit");
   return second;
 }
@@ -140,7 +148,8 @@ async function compileForImport(text: string, options: { limits?: InterchangeLim
     if (ctx?.provisional) provisional = true;
     return ctx;
   };
-  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits), stamp: async () => (await resolve())?.head.createdAt });
+  // a patch's source timestamp is the head's, or the epoch before there is one: it never needs the workspace to be created
+  const compiled = await compileEgdl(text, { limits, dslLimits: dslLimitsFor(limits), stamp: async () => (await resolveProvider(options.readable, "check"))?.head.createdAt });
   const failed = compiled.diagnostics.some((d) => d.severity === "error");
   if (compiled.ast?.profile === "readable" && compiled.ast.kind === "graph" && !failed) {
     const ctx = await resolve();
@@ -151,7 +160,7 @@ async function compileForImport(text: string, options: { limits?: InterchangeLim
     const r = await compileReadable(compiled.ast, ctx);
     return { ...(r.patch ? { artifact: r.patch } : {}), sourceMap: r.sourceMap, diagnostics: [...compiled.diagnostics, ...r.diagnostics], lossReport: r.lossReport, compiledAgainst: r.compiledAgainst, provisional };
   }
-  return { ...(compiled.artifact ? { artifact: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}), diagnostics: compiled.diagnostics, lossReport: [], provisional };
+  return { ...(compiled.artifact ? { artifact: compiled.artifact } : {}), ...(compiled.sourceMap ? { sourceMap: compiled.sourceMap } : {}), diagnostics: compiled.diagnostics, lossReport: compiled.lossReport ?? [], provisional };
 }
 
 /** `egf fmt`: parse → lower → print in the document's own profile; comments stay with their statements (spec §4.7). */

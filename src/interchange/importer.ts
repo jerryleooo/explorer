@@ -4,7 +4,7 @@
  * single creation batch. Nothing here accepts, rejects or decides; no accepted row, revision or cursor is written (F1).
  */
 import { findRemovedReferences } from "../domain/removedReferences";
-import { UnprocessableError, type NewPatchProposal } from "../domain/repository";
+import { ConflictError, UnprocessableError, type NewPatchProposal } from "../domain/repository";
 import type { GraphDiff, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
@@ -141,16 +141,18 @@ async function prepare(deps: ImportDeps, request: ImportRequest): Promise<Prepar
 async function compileArtifact(
   deps: ImportDeps,
   artifact: ImportableSnapshot | PatchArtifact,
-  o: { namespace: string; headSeq: number; jobId: string; digest: string; layout: "keep" | "ignore"; rebase: boolean },
+  o: { namespace: string; headSeq: number; jobId: string; digest: string; layout: "keep" | "ignore"; rebase: boolean; standIn?: boolean },
 ): Promise<CompiledImport> {
   const repo = deps.repo;
-  const [atHead, sources, drafts] = await Promise.all([repo.getGraphAt(o.headSeq), repo.listSources(), repo.listOpenDrafts()]);
+  // `standIn`: the workspace has no revision history yet and a check must not create one; its live graph is read as it is
+  const [atHead, sources, drafts] = await Promise.all([o.standIn ? repo.getLiveSnapshot() : repo.getGraphAt(o.headSeq), repo.listSources(), repo.listOpenDrafts()]);
   const used = new Set<string>([...atHead.nodes.map((n) => n.id), ...atHead.edges.map((e) => e.id), ...drafts.map((d) => d.id)]);
   const ctx: CompileContext = {
     namespace: o.namespace,
     headSeq: o.headSeq,
-    revisionIdAt: (seq) => repo.revisionIdAt(seq),
+    revisionIdAt: (seq) => (o.standIn ? Promise.resolve(null) : repo.revisionIdAt(seq)),
     graphAt: async (seq) => {
+      if (o.standIn) return { graph: { nodes: [], edges: [] }, anchors: [] };
       const at = await repo.getGraphAt(seq);
       return { graph: { nodes: at.nodes, edges: at.edges }, anchors: at.anchors };
     },
@@ -249,6 +251,17 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
 
+  // A workspace with no revision history is initialized by its first successful import, never by a rejected one: check against a
+  // stand-in first (nothing is written), and refuse before the baseline, the namespace or any job exists.
+  if (!(await repo.peekHistory()).baselined) {
+    const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
+    const namespace = stored?.namespace ?? "00000000-0000-4000-8000-000000000000";
+    const probe = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
+    const dry = await compileArtifact(deps, probe, { namespace, headSeq: 0, jobId: "dry-run", digest, layout, rebase, standIn: true });
+    if (request.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, 0)));
+    if (dry.diagnostics.some((d) => d.severity === "error")) throw new ImportRejectedError(dry.diagnostics);
+  }
+
   return repo.withCreationKey(request.idempotencyKey, identity, async (receipt) => {
     const namespace = await deps.namespaces.getOrCreateNamespace();
     const artifact = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
@@ -323,8 +336,9 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
       return body(created);
     } catch (error) {
       if (request.explainRemovedReferences && error instanceof UnprocessableError && error.code === "REFERENCE_REMOVED_SINCE_BASE") {
-        // lost the race against a removal between the check above and the creation batch: still zero writes
-        throw new ImportRejectedError([...compiled.diagnostics, ...(await removedReferenceDiagnostics(deps, compiled, (await repo.getHead()).seq))]);
+        // lost the race against a removal between the check above and the creation: zero writes, and a 409 so the caller
+        // re-previews (the same answer as when the foreign-key batch loses it, spec-graph-dsl §5.3)
+        throw new ConflictError(error.message, "REFERENCE_REMOVED_SINCE_BASE", error.details);
       }
       if (error instanceof UnprocessableError) {
         const mapped = patchErrors(error, compiled.artifactOpIds);
