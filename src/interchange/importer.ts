@@ -10,6 +10,7 @@ import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { canonicalize, digestOf } from "./canonical";
 import { compilePatch, compileSnapshot, type CompiledImport, type CompileContext, type ImportableSnapshot } from "./compile";
+import { candidateDigestOf, opPreviews, previewDigestOf, type OpPreview } from "./preview";
 import { archiveHeadSnapshot } from "./archive/head";
 import { validateArchiveFiles } from "./archive/validate";
 import type { ArchiveFiles } from "./archive/zip";
@@ -41,7 +42,14 @@ export interface ImportRequest {
    * statement (spec-graph-dsl §5.3). JSON requests keep #6's own `422 REFERENCE_REMOVED_SINCE_BASE` body.
    */
   explainRemovedReferences?: boolean;
+  /** Text imports: the submitted text, kept as the proposal's interchange source when it fits `MAX_SOURCE_CHARS` (spec-graph-dsl §9). */
+  sourceText?: string;
+  /** Preview only: also build the #6 pending preview of the would-be proposal, per-op state and digests (spec-graph-dsl §5.5). */
+  detail?: boolean;
 }
+
+/** Longest text kept as an import's source; a longer document keeps the manifest summary only (#16 §7.1). */
+export const MAX_IMPORT_SOURCE_CHARS = 400_000;
 
 export class ImportRejectedError extends Error {
   constructor(
@@ -199,6 +207,20 @@ export interface ImportPreview {
   previewNote?: string;
   /** What the import would propose; absent when the artifact is invalid or `previewNote` is set. */
   preview?: { level: "compiled"; operations: Record<string, number>; newSources: number; rebasedFromUnknownBase: boolean; base: number | null };
+  /** Only with `detail`: the would-be proposal's own preview (spec-graph-dsl §5.5). */
+  detail?: PreviewDetail;
+}
+
+export interface PreviewDetail {
+  status: "valid" | "invalid";
+  /** The #6 summary of what the proposal would change, as its review page shows it. */
+  diff?: GraphDiff["summary"];
+  ops: OpPreview[];
+  compiledAgainst: { seq: number; revisionId: string };
+  head: { seq: number; revisionId: string };
+  artifactDigest: string;
+  candidateDigest?: string;
+  previewDigest?: string;
 }
 
 /**
@@ -227,16 +249,25 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   const artifact = { ...a, namespace: a.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
   const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId: "dry-run", digest: prepared.digest, layout, rebase });
   if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
+  let valid = !compiled.diagnostics.some((d) => d.severity === "error");
+  let detail: PreviewDetail | undefined;
+  if (request.detail) {
+    const built = await previewDetail(deps, prepared, compiled, head, { layout, rebase }, valid);
+    detail = built.detail;
+    compiled.diagnostics.push(...built.diagnostics);
+    if (built.diagnostics.some((d) => d.severity === "error")) valid = false;
+    if (!valid) detail = { ...detail, status: "invalid" };
+  }
   const bounded = boundDiagnostics(compiled.diagnostics, deps.limits.diagnostics);
   const byKind: Record<string, number> = {};
   for (const op of compiled.operations) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
-  const valid = !compiled.diagnostics.some((d) => d.severity === "error");
   return {
     ...base,
     valid,
     diagnostics: bounded.diagnostics,
     lossReport: [...prepared.loss, ...compiled.lossReport],
     ...(valid ? { preview: { level: "compiled" as const, operations: byKind, newSources: compiled.newSources.length, rebasedFromUnknownBase: compiled.rebasedFromUnknownBase, base: compiled.base ?? null } } : {}),
+    ...(detail ? { detail } : {}),
   };
 }
 
@@ -293,6 +324,48 @@ export async function checkImportable(deps: ImportDeps, request: ImportRequest):
   return checkUninitializedImport(deps, prepared, { layout: request.layout ?? "keep", rebase: request.rebaseToCurrentHead === true, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
 }
 
+/**
+ * The #6 pending preview of the proposal the compile would create, and the digests of what the user is shown. Runs the same
+ * validation `createPatchProposalCore` runs, so a patch #6 would refuse is `invalid` here as well, with the same diagnostics.
+ */
+async function previewDetail(
+  deps: ImportDeps,
+  prepared: Prepared,
+  compiled: CompiledImport,
+  head: { seq: number; revision: { id: string } },
+  options: { layout: "keep" | "ignore"; rebase: boolean },
+  compiledOk: boolean,
+): Promise<{ detail: PreviewDetail; diagnostics: Diagnostic[] }> {
+  const compiledSeq = compiled.base ?? head.seq;
+  const compiledAgainst = { seq: compiledSeq, revisionId: (await deps.repo.revisionIdAt(compiledSeq)) ?? "" };
+  const headRef = { seq: head.seq, revisionId: head.revision.id };
+  const invalidOps = (): OpPreview[] => {
+    const artifactOps = prepared.artifact.kind === "patch" ? new Map(prepared.artifact.operations.map((o) => [o.opId, o.op.kind])) : new Map<string, string>();
+    const ids = [...new Set(compiled.diagnostics.filter((d) => d.severity === "error" && d.opId).map((d) => d.opId!))];
+    return ids.map((id) => ({ opId: id, kind: artifactOps.get(id) ?? "unknown", state: "invalid" as const, diagnostics: compiled.diagnostics.filter((d) => d.opId === id) }));
+  };
+  const base: PreviewDetail = { status: compiledOk ? "valid" : "invalid", ops: compiledOk ? [] : invalidOps(), compiledAgainst, head: headRef, artifactDigest: prepared.digest };
+  if (!compiledOk) return { detail: base, diagnostics: [] };
+  try {
+    const would = await deps.repo.previewPatchProposal(
+      { inputKind: "interchange", extractor: { capabilityId: "interchange-import", capabilityVersion: "1" }, operations: compiled.operations, ...(compiled.base !== undefined ? { base: compiled.base } : {}) },
+      { extraSourceIds: compiled.newSources.map((s) => s.id) },
+    );
+    const candidateDigest = await candidateDigestOf(compiled.operations, compiled.base ?? null, compiled.newSources.map((s) => s.id));
+    const previewDigest = await previewDigestOf({ artifactDigest: prepared.digest, options: { layout: options.layout, rebaseToCurrentHead: options.rebase }, compiledAgainst, head: headRef, candidateDigest });
+    return {
+      detail: { ...base, diff: would.preview.summary, ops: opPreviews(would.operations, would.preview, compiled.artifactOpIds, compiled.diagnostics), candidateDigest, previewDigest },
+      diagnostics: [],
+    };
+  } catch (error) {
+    if (error instanceof UnprocessableError) {
+      const mapped = patchErrors(error, compiled.artifactOpIds);
+      if (mapped) return { detail: { ...base, status: "invalid" }, diagnostics: mapped };
+    }
+    throw error;
+  }
+}
+
 export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
   const prepared = await prepare(deps, request);
   const digest = prepared.digest;
@@ -323,7 +396,13 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
 
     const ts = now().toISOString();
     const summary = await repo.newSourceRow(
-      { kind: "interchange", origin: "unknown", name: `Interchange import ${prepared.label} ${digest.slice(7, 19)}`, content: envelopeSummary(prepared, digest) },
+      {
+        kind: "interchange",
+        origin: "unknown",
+        name: `Interchange import ${prepared.label} ${digest.slice(7, 19)}`,
+        // the text the author submitted, so a reviewer sees it; a document over the bound keeps the manifest summary only
+        content: request.sourceText !== undefined && request.sourceText.length > 0 && request.sourceText.length <= MAX_IMPORT_SOURCE_CHARS ? request.sourceText : envelopeSummary(prepared, digest),
+      },
       ts,
     );
     const extraSources = await Promise.all(compiled.newSources.map((s) => repo.newSourceRow(s, ts)));

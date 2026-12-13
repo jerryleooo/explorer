@@ -2105,29 +2105,7 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
       }
       const head = await this.ensureBaseline();
       const ts = this.timestamp();
-      const headGraph = await this.getGraph();
-      let graph = headGraph;
-      let baseSeq = head.seq;
-      let explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> = {};
-      if (input.base !== undefined) {
-        if (!Number.isInteger(input.base) || input.base < 0 || input.base > head.seq) {
-          throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${head.seq})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: head.seq });
-        }
-        if (input.base < head.seq) {
-          const at = await this.snapshotAt(input.base);
-          const changes = await this.loadChangesInRange(input.base, head.seq);
-          // Creating ops that point at a node removed since the base cannot be stored as draft rows: refuse before any write.
-          const removed = findRemovedReferences(input.operations, at.graph, headGraph, changes);
-          if (removed.length > 0) throw removedReferences(removed, input.base, head.seq);
-          baseSeq = input.base;
-          explicit = {
-            baseSeq: input.base,
-            anchors: at.anchors,
-            previewContext: { graph: headGraph, anchors: await this.loadAcceptedAnchors(), changes },
-          };
-          graph = at.graph;
-        }
-      }
+      const { graph, baseSeq, explicit } = await this.planPatchBase(input, head);
       const baseGraph = graph;
 
       let source: ProposalSource;
@@ -2171,6 +2149,64 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
         throw err;
       }
     }
+  }
+
+  /** The graph a patch is validated against and the preview context of an explicit base (shared by creation and preview). */
+  private async planPatchBase(input: NewPatchProposal, head: GraphRevision): Promise<{ graph: Graph; baseSeq: number; explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> }> {
+    const headGraph = await this.getGraph();
+    let graph = headGraph;
+    let baseSeq = head.seq;
+    let explicit: Pick<ProposalDraft, "baseSeq" | "previewContext" | "anchors"> = {};
+    if (input.base !== undefined) {
+      if (!Number.isInteger(input.base) || input.base < 0 || input.base > head.seq) {
+        throw new UnprocessableError(`base ${input.base} is not a revision of this workspace (head is ${head.seq})`, "BASE_REVISION_UNKNOWN", { base: input.base, headSeq: head.seq });
+      }
+      if (input.base < head.seq) {
+        const at = await this.snapshotAt(input.base);
+        const changes = await this.loadChangesInRange(input.base, head.seq);
+        // Creating ops that point at a node removed since the base cannot be stored as draft rows: refuse before any write.
+        const removed = findRemovedReferences(input.operations, at.graph, headGraph, changes);
+        if (removed.length > 0) throw removedReferences(removed, input.base, head.seq);
+        baseSeq = input.base;
+        explicit = {
+          baseSeq: input.base,
+          anchors: at.anchors,
+          previewContext: { graph: headGraph, anchors: await this.loadAcceptedAnchors(), changes },
+        };
+        graph = at.graph;
+      }
+    }
+    return { graph, baseSeq, explicit };
+  }
+
+  /**
+   * What `createPatchProposalCore` would create, WITHOUT writing anything (#17 §5.5): the operations with the proposal's own
+   * pending preview (`conflict` / `blocked` per op from the change rows in `(base, head]`). The workspace must already have a
+   * baseline (a preview never creates one). `extraSources` are the IDs the artifact's new sources would get.
+   */
+  async previewPatchProposal(input: NewPatchProposal, extras: { extraSourceIds?: string[] } = {}): Promise<{ operations: PatchOperation[]; preview: GraphDiff; head: GraphRevision; baseSeq: number }> {
+    const head = (await this.peekHistory()).baselined ? await this.getHead().then((h) => h.revision) : null;
+    if (!head) throw new UnprocessableError("this workspace has no revision history yet", "BASE_REVISION_UNKNOWN", { base: input.base ?? null });
+    const ts = this.timestamp();
+    const { graph, baseSeq, explicit } = await this.planPatchBase(input, head);
+    const sourceId = this.newId();
+    const prepared = await this.prepareProposal({
+      head,
+      graph,
+      ...explicit,
+      ts,
+      source: { id: sourceId, name: "preview", origin: "unknown", insert: null },
+      domain: input.domain ?? "",
+      extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
+      inputKind: input.inputKind ?? "patch",
+      operations: input.operations,
+      mergeCandidates: input.mergeCandidates ?? [],
+      producingClaimOrigin: input.producingClaimOrigin,
+      producingSpeaker: input.producingSpeaker,
+      extraSources: (extras.extraSourceIds ?? []).map((id) => ({ id, insert: { sql: "", params: [] }, lineStmts: [] })),
+      receiptBody: (result) => result,
+    });
+    return { operations: prepared.operations, preview: prepared.preview, head, baseSeq };
   }
 
   /**

@@ -72,7 +72,7 @@ const USAGE = `usage:
   egf export archive --db <sqlite file> [--workspace <id>] [--deterministic] [--features <a,b>] -o <archive.egf.zip | new directory>
   egf restore <archive.egf.zip | archive directory> --db <sqlite file> [--workspace <id>] --confirm restore-into-empty-workspace
               [--idempotency-key <key>]
-  egf import <snapshot|patch|legacy v1 file | archive .egf.zip or dir> --db <sqlite file> [--workspace <id>] [--ignore-layout] [--rebase-to-current-head] [--dry-run]
+  egf import <snapshot|patch|legacy v1 file | archive .egf.zip or dir> --db <sqlite file> [--workspace <id>] [--ignore-layout] [--rebase-to-current-head] [--dry-run] [--expected-preview-digest <digest>]
              [--idempotency-key <key>]   (creates ONE draft proposal for review; accepts nothing)
   egf cleanup --db <sqlite file>
   egf schemas
@@ -262,12 +262,26 @@ export async function main(args: string[]): Promise<number> {
         }
         const explainRemovedReferences = egdlText !== undefined;
         if (dryRun) {
-          const preview = await previewImport(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences });
-          if (sourceMap) (preview as { diagnostics: Diagnostic[] }).diagnostics = locate(preview.diagnostics, sourceMap);
+          const preview = await previewImport(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, detail: egdlText !== undefined });
+          if (sourceMap) {
+            (preview as { diagnostics: Diagnostic[] }).diagnostics = locate(preview.diagnostics, sourceMap);
+            if (preview.detail) preview.detail.ops = preview.detail.ops.map((o) => ({ ...o, diagnostics: locate(o.diagnostics, sourceMap!) }));
+          }
           console.log(JSON.stringify(preview, null, 2));
           return preview.valid ? 0 : 1;
         }
-        const result = await importArtifact(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
+        const expected = flag("expected-preview-digest");
+        if (expected !== undefined && egdlText !== undefined) {
+          // what the user confirmed must be what is created (spec-graph-dsl §5.5): the same dry run, compared before anything is written
+          const dry = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, readable: () => readableContextFor(deps, { create: false, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) });
+          const body = dry.artifact && !dry.diagnostics.some((d) => d.severity === "error") ? new TextEncoder().encode(canonicalize(dry.artifact)) : null;
+          const current = body ? await previewImport(deps, { body, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, detail: true }) : null;
+          if (current?.detail?.previewDigest !== expected) {
+            console.error(`PREVIEW_STALE the preview changed (now ${current?.detail?.previewDigest ?? "invalid"}); review it again with --dry-run. Nothing was written.`);
+            return 1;
+          }
+        }
+        const result = await importArtifact(deps, { ...input, layout, rebaseToCurrentHead: flags.has("rebase-to-current-head"), explainRemovedReferences, ...(egdlText !== undefined ? { sourceText: egdlText } : {}), idempotencyKey: flag("idempotency-key") ?? `cli-${crypto.randomUUID()}` });
         console.log(`${result.job.status}  proposal=${result.proposal.id}  operations=${result.counts.operations}  newSources=${result.counts.newSources}  digest=${result.job.artifactDigest}`);
         printDiagnostics(sourceMap ? locate(result.diagnostics, sourceMap) : result.diagnostics, file);
         console.error(`nothing was accepted: review the proposal at ${result.reviewPath}`);
