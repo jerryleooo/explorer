@@ -411,7 +411,7 @@ function parseClause(c: Cursor, r: Rec, kw: Tok, clause: Clause, name: string): 
 const KIND_KEY: Record<string, string> = Object.fromEntries(Object.entries(SPECS).map(([k, v]) => [v.kind, k]));
 
 /** `{ head, fields }` of one operation: `head` goes on the first line, each `fields` entry on a continuation line. */
-export function printOp(operation: Rec_, ctx: PrintCtx): { head: string[]; fields: string[][] } | null {
+export function printOp(operation: Rec_, ctx: PrintCtx, readable = false): { head: string[]; fields: string[][] } | null {
   const op = operation.op;
   if (!op || typeof op !== "object") return null;
   const key = KIND_KEY[op.kind as string];
@@ -450,6 +450,8 @@ export function printOp(operation: Rec_, ctx: PrintCtx): { head: string[]; field
     fields.push(["after", ...commaList(operation.dependsOn.map((d: string) => textTok(d, ctx.width)))]);
   }
   for (const def of spec.fields) {
+    // the readable profile drops attribution and layout from `add` ops (spec §5.3)
+    if (readable && (def.kw === "generation" || def.kw === "x" || def.kw === "y")) continue;
     // `add node` head owns type/title; fields are everything else.
     const t = def.print(operation, ctx);
     if (t) fields.push(t);

@@ -6,6 +6,7 @@
 import { CanonicalError, artifactDigest, contentHashOf } from "../canonical";
 import { diag, type Diagnostic } from "../diagnostics";
 import { EGF_FORMAT } from "../schema";
+import { GENERATOR } from "../snapshot";
 import { Fail, TEMP_WORD, type Rec } from "./cursor";
 import { DEFAULT_FORMAT_VERSION } from "./keywords";
 import type { Span } from "./lexer";
@@ -47,6 +48,8 @@ export class SourceMap {
 export interface LowerResult {
   /** The EGF Snapshot or Patch object (with a recomputed `contentDigest`). Absent when lowering itself failed. */
   artifact?: Record<string, any>;
+  /** A readable GRAPH document has no artifact (it is compiled against a baseline): this is its print-shaped record view. */
+  view?: Record<string, any>;
   sourceMap: SourceMap;
   diagnostics: Diagnostic[];
   /** The document's `digest` line equals the recomputed digest (an unedited export). Undefined without a digest line. */
@@ -74,10 +77,16 @@ const at = (code: Diagnostic["code"], span: Span, message: string, severity: Dia
   location: here(span),
 });
 
-export async function lowerEgdl(ast: EgdlAst): Promise<LowerResult> {
+export interface LowerOptions {
+  /** Timestamp for sources of readable documents, which carry none (`createdAt` is filled at compile time). */
+  now?: () => Date;
+}
+
+export async function lowerEgdl(ast: EgdlAst, options: LowerOptions = {}): Promise<LowerResult> {
   const spans = new Map<string, Span>();
   const diagnostics: Diagnostic[] = [];
   const h = ast.header.value as Record<string, any>;
+  if (ast.profile === "readable") return lowerReadable(ast, options);
   spans.set("", ast.openingSpan);
   for (const [pointer, span] of ast.header.spans) spans.set(pointer, span);
 
@@ -163,6 +172,88 @@ export async function lowerEgdl(ast: EgdlAst): Promise<LowerResult> {
       if (!unedited) diagnostics.push(at("DOCUMENT_EDITED", digestSpan, "the document differs from the export its digest line describes; the digest was recomputed", "info"));
     }
     return { artifact: art, sourceMap: new SourceMap(spans, new Map(((art.operations as Array<{ opId?: unknown }> | undefined) ?? []).flatMap((o, i) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics, ...(unedited === undefined ? {} : { unedited }) };
+  } catch (error) {
+    if (error instanceof CanonicalError) {
+      diagnostics.push(at("INVALID_UTF8", ast.openingSpan, `the document cannot be made canonical: ${error.message}`));
+      return { sourceMap: new SourceMap(spans), diagnostics };
+    }
+    throw error;
+  }
+}
+
+/**
+ * The readable profile (spec §5.3). A readable PATCH lowers to a complete #16 Patch: the profile only drops attribution
+ * from `add` ops, which the submitter header fills. A readable GRAPH is not an EGF record set: it has no artifact and is
+ * compiled against a baseline by `compileReadable`; here it only yields the print-shaped `view` that `fmt` re-prints.
+ */
+async function lowerReadable(ast: EgdlAst, options: LowerOptions): Promise<LowerResult> {
+  const spans = new Map<string, Span>();
+  const diagnostics: Diagnostic[] = [];
+  const h = ast.header.value as Record<string, any>;
+  spans.set("", ast.openingSpan);
+  for (const [pointer, span] of ast.header.spans) spans.set(pointer, span);
+  const stmts = (kind: Statement["kind"]) => ast.statements.filter((s) => s.kind === kind);
+  const stamp = (options.now ?? (() => new Date()))().toISOString();
+  const submitter = h.submitter as { kind: string } | undefined;
+  const generationType = submitter?.kind === "human" ? "human" : submitter?.kind === "ai" ? "ai_generated" : "import";
+
+  const readableSources = async (): Promise<any[]> => {
+    const sources = await sourcesOf(stmts("source"), spans);
+    for (const s of sources) s.createdAt ??= stamp;
+    return sources;
+  };
+
+  if (ast.kind === "graph") {
+    const view: Record<string, any> = {
+      kind: "snapshot",
+      namespace: h.namespace,
+      ...(h.revision !== undefined ? { revision: { namespace: h.namespace, ...h.revision } } : {}),
+      sources: await readableSources(),
+      nodes: stmts("node").map((s) => {
+        const { frontier: _frontier, ...rest } = s.rec.value;
+        return rest;
+      }),
+      frontiers: stmts("node")
+        .filter((s) => s.rec.value.frontier !== undefined && s.rec.value.frontier !== null)
+        .map((s) => ({ nodeId: s.rec.value.id, ...(s.rec.value.frontier as object) })),
+      edges: stmts("edge").map((s) => s.rec.value),
+      anchors: stmts("anchor").map((s) => s.rec.value),
+    };
+    // `frontier none` is a written value, not an absence: keep it visible to the printer through the node record
+    stmts("node").forEach((s, i) => {
+      if (s.rec.value.frontier === null) view.nodes[i].frontier = null;
+    });
+    return { view, sourceMap: new SourceMap(spans), diagnostics };
+  }
+
+  const art: Record<string, any> = {
+    format: EGF_FORMAT,
+    formatVersion: h.formatVersion ?? DEFAULT_FORMAT_VERSION,
+    kind: "patch",
+    profile: "knowledge",
+    namespace: h.namespace,
+    features: [],
+    requires: [],
+    generator: { ...GENERATOR },
+  };
+  if (h.base !== undefined) {
+    art.base = { namespace: h.namespace, ...h.base };
+    spans.set("/base/namespace", ast.header.spans.get("/namespace") ?? ast.openingSpan);
+  }
+  art.sources = await readableSources();
+  const ops = stmts("op");
+  art.operations = ops.map((s, i) => {
+    place(spans, s.rec, `/operations/${i}`);
+    const op = s.rec.value.op as Record<string, any> | undefined;
+    if (op?.kind === "add_node" && op.node) op.node.generationType = generationType;
+    if (op?.kind === "add_edge") op.generationType = generationType;
+    return s.rec.value;
+  });
+  diagnostics.push(...checkTempIds(ops));
+  try {
+    art.contentDigest = await artifactDigest(art);
+    spans.set("/contentDigest", ast.openingSpan);
+    return { artifact: art, sourceMap: new SourceMap(spans, new Map(art.operations.flatMap((o: { opId?: unknown }, i: number) => (typeof o.opId === "string" ? [[o.opId, i] as [string, number]] : [])))), diagnostics };
   } catch (error) {
     if (error instanceof CanonicalError) {
       diagnostics.push(at("INVALID_UTF8", ast.openingSpan, `the document cannot be made canonical: ${error.message}`));

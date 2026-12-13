@@ -4851,6 +4851,11 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
 
   // ==================== Private Helpers ====================
 
+  /** The graph changes of revisions `(fromSeq, toSeq]`, oldest first (read-only; used to say when something was removed). */
+  async changesBetween(fromSeq: number, toSeq: number): Promise<GraphRevisionChange[]> {
+    return this.loadChangesInRange(fromSeq, toSeq);
+  }
+
   private async loadChangesInRange(fromSeq: number, toSeq: number): Promise<GraphRevisionChange[]> {
     const rows = await this.db.all<GraphRevisionChangeRow>(
       `SELECT c.*, r.seq AS revision_seq

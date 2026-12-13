@@ -3,6 +3,7 @@
  * proposal through #6 (`input_kind = 'interchange'`) together with its own source rows and the `interchange_jobs` row, in the
  * single creation batch. Nothing here accepts, rejects or decides; no accepted row, revision or cursor is written (F1).
  */
+import { findRemovedReferences } from "../domain/removedReferences";
 import { UnprocessableError, type NewPatchProposal } from "../domain/repository";
 import type { GraphDiff, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
@@ -35,6 +36,11 @@ export interface ImportRequest {
   idempotencyKey?: string;
   layout?: "keep" | "ignore";
   rebaseToCurrentHead?: boolean;
+  /**
+   * Text (EGDL) imports: report a creating op whose reference was removed since the base as located diagnostics on the
+   * statement (spec-graph-dsl §5.3). JSON requests keep #6's own `422 REFERENCE_REMOVED_SINCE_BASE` body.
+   */
+  explainRemovedReferences?: boolean;
 }
 
 export class ImportRejectedError extends Error {
@@ -161,6 +167,25 @@ async function compileArtifact(
   return artifact.kind === "snapshot" ? compileSnapshot(artifact, ctx) : compilePatch(artifact, ctx);
 }
 
+/**
+ * Creating ops whose canonical node reference was removed (or merged away) since the patch's base cannot be stored as
+ * conflict drafts (real foreign keys): the whole request is refused with zero writes (spec-graph-dsl §5.3), in Preview and
+ * Create review alike. Ops that only modify existing entities keep #6's `conflict` behaviour.
+ */
+async function removedReferenceDiagnostics(deps: ImportDeps, compiled: CompiledImport, headSeq: number): Promise<Diagnostic[]> {
+  if (compiled.base === undefined || compiled.base >= headSeq) return [];
+  const [atBase, atHead, changes] = await Promise.all([deps.repo.getGraphAt(compiled.base), deps.repo.getGraphAt(headSeq), deps.repo.changesBetween(compiled.base, headSeq)]);
+  return findRemovedReferences(compiled.operations, atBase, atHead, changes).map((r) => ({
+    ...diag(
+      "REFERENCE_REMOVED_SINCE_BASE",
+      "",
+      `${r.id.slice(0, 60)} was ${r.mergedInto ? `merged into ${r.mergedInto.slice(0, 60)}` : "removed"} in revision ${r.changedInSeq}; re-export, or ${r.mergedInto ? "point the reference at the node it was merged into" : "drop the reference"}`,
+      { severity: "error", ...(r.opId && compiled.artifactOpIds[r.opId] ? { opId: compiled.artifactOpIds[r.opId]! } : {}) },
+    ),
+    details: { id: r.id, role: r.role, changedInSeq: r.changedInSeq, ...(r.mergedInto ? { mergedInto: r.mergedInto } : {}) },
+  }));
+}
+
 export interface ImportPreview {
   valid: boolean;
   kind: Prepared["label"] | null;
@@ -199,6 +224,7 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   const rebase = request.rebaseToCurrentHead === true;
   const artifact = { ...a, namespace: a.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
   const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId: "dry-run", digest: prepared.digest, layout, rebase });
+  if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
   const bounded = boundDiagnostics(compiled.diagnostics, deps.limits.diagnostics);
   const byKind: Record<string, number> = {};
   for (const op of compiled.operations) byKind[op.kind] = (byKind[op.kind] ?? 0) + 1;
@@ -229,6 +255,7 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
     const head = await repo.getHead();
     const jobId = crypto.randomUUID();
     const compiled = await compileArtifact(deps, artifact, { namespace, headSeq: head.seq, jobId, digest, layout, rebase });
+    if (request.explainRemovedReferences) compiled.diagnostics.push(...(await removedReferenceDiagnostics(deps, compiled, head.seq)));
     if (compiled.diagnostics.some((d) => d.severity === "error")) throw new ImportRejectedError(compiled.diagnostics);
 
     const ts = now().toISOString();
@@ -295,6 +322,10 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
       });
       return body(created);
     } catch (error) {
+      if (request.explainRemovedReferences && error instanceof UnprocessableError && error.code === "REFERENCE_REMOVED_SINCE_BASE") {
+        // lost the race against a removal between the check above and the creation batch: still zero writes
+        throw new ImportRejectedError([...compiled.diagnostics, ...(await removedReferenceDiagnostics(deps, compiled, (await repo.getHead()).seq))]);
+      }
       if (error instanceof UnprocessableError) {
         const mapped = patchErrors(error, compiled.artifactOpIds);
         if (mapped) throw new ImportRejectedError([...compiled.diagnostics, ...mapped]);

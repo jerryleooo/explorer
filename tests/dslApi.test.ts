@@ -31,7 +31,7 @@ describe("EGDL over HTTP (#17 step 4)", () => {
   it("advertises the text encoding in /interchange/capabilities", async () => {
     const { call, json } = harness();
     const { body } = await json(await call("/interchange/capabilities"));
-    expect(body.dsl).toMatchObject({ name: "egdl", contentType: "text/x-egdl", grammarVersions: ["1.0"], profiles: ["full"] });
+    expect(body.dsl).toMatchObject({ name: "egdl", contentType: "text/x-egdl", grammarVersions: ["1.0"], profiles: ["full", "readable"] });
   });
 
   it("exports a snapshot as text that validates, round-trips to the JSON export, and is deterministic (P1)", async () => {
@@ -52,11 +52,12 @@ describe("EGDL over HTTP (#17 step 4)", () => {
     expect(check.body).toMatchObject({ valid: true, kind: "snapshot", unedited: true });
   });
 
-  it("rejects unknown encodings and the not-yet-available readable profile", async () => {
+  it("rejects unknown encodings, unknown profiles and a readable profile on a JSON export", async () => {
     const { call, repo } = harness();
     await seedGraphF(repo);
     expect((await call("/interchange/snapshot?encoding=yaml")).status).toBe(400);
-    expect((await call("/interchange/snapshot?encoding=egdl&profile=readable")).status).toBe(400);
+    expect((await call("/interchange/snapshot?encoding=egdl&profile=terse")).status).toBe(400);
+    expect((await call("/interchange/snapshot?profile=readable")).status).toBe(400);
   });
 
   it("POST /interchange/validate maps diagnostics onto the text and writes nothing", async () => {

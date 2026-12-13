@@ -10,6 +10,10 @@ import { diag, excerpt, type Diagnostic } from "../diagnostics";
 import { Cursor, Fail, Rec, mergeSpan } from "./cursor";
 import {
   anchorFields,
+  anchorFieldsReadable,
+  edgeFieldsReadable,
+  nodeFieldsReadable,
+  sourceFieldsReadable,
   edgeFields,
   outsideField,
   nodeFields,
@@ -130,11 +134,6 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
     }
     throw error;
   }
-  if (profile === "readable") {
-    diagnostics.push(spanDiag("DSL_SYNTAX", openingSpan, "profile=readable documents are not supported by this build yet"));
-    return { diagnostics };
-  }
-
   const header = new Rec(openingSpan);
   const headerLines: EgdlAst["headerLines"] = [{ kw: "egdl", span: openingSpan }];
   let digest: EgdlAst["digest"] = null;
@@ -148,11 +147,13 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
     boundary: limits.edges,
     op: limits.operations,
   };
-  const nodeDefs = nodeFields(envFn);
-  const edgeDefs = edgeFields(envFn);
+  const readable = profile === "readable";
+  const nodeDefs = readable ? nodeFieldsReadable() : nodeFields(envFn);
+  const edgeDefs = readable ? edgeFieldsReadable() : edgeFields(envFn);
   const boundaryDefs: FieldDef[] = [...edgeFields(envFn, ["edge"]), outsideField];
-  const anchorDefs = anchorFields();
-  const sourceDefs = sourceFields();
+  const anchorDefs = readable ? anchorFieldsReadable() : anchorFields();
+  const sourceDefs = readable ? sourceFieldsReadable() : sourceFields();
+  let readableAnchors = 0;
   const seenHeader = new Set<string>();
 
   for (let g = 1; g < groups.length; g++) {
@@ -172,7 +173,8 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
         if (seenHeader.has(kw)) throw new Fail("DSL_AMBIGUOUS", head.span, `\`${kw}\` is written twice in the header`);
         seenHeader.add(kw);
         c.next();
-        const result = parseHeaderLine(c, header, kind, kw, head, env);
+        if (readable && !READABLE_HEADER_WORDS.has(kw)) throw new Fail("DSL_AMBIGUOUS", head.span, `\`${kw}\` is not part of the readable profile (use profile=full)`);
+        const result = parseHeaderLine(c, header, kind, kw, head, env, readable);
         if (kw === "digest") digest = result as EgdlAst["digest"];
         headerLines.push({ kw, span });
         if (!c.atEnd()) throw new Fail("DSL_SYNTAX", c.peek()!.span, `unexpected text after the \`${kw}\` line`);
@@ -184,6 +186,7 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
       }
       const skind = kw as StatementKind;
       const graphOnly = skind === "node" || skind === "edge" || skind === "anchor" || skind === "boundary";
+      if (readable && skind === "boundary") throw new Fail("DSL_AMBIGUOUS", head.span, "`boundary` is not part of the readable profile (use profile=full)");
       if (graphOnly && kind !== "graph") throw new Fail("DSL_SYNTAX", head.span, `\`${skind}\` statements belong in graph documents`);
       if (skind === "op" && kind !== "patch") throw new Fail("DSL_SYNTAX", head.span, "`op` statements belong in patch documents");
       if (++counts[skind] > caps[skind]) limit(skind === "op" ? "operations" : `${skind} statements`, caps[skind], head.span);
@@ -217,8 +220,10 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
           rec.set(["type"], type.v, type.span);
           rec.set(["title"], title.v, title.span);
           parseFields(c, rec, nodeDefs, "a `node` statement");
-          if (rec.value.sourceRefs === undefined) rec.value.sourceRefs = [];
-          finalizeAttribution(rec, ["attribution"]);
+          if (!readable) {
+            if (rec.value.sourceRefs === undefined) rec.value.sourceRefs = [];
+            finalizeAttribution(rec, ["attribution"]);
+          }
           key = `node:${id.v}`;
           break;
         }
@@ -232,20 +237,23 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
           rec.set(["type"], type.v, type.span);
           rec.set(["targetId"], target.v, target.span);
           parseFields(c, rec, edgeDefs, "an `edge` statement");
-          if (rec.value.metadata === undefined) rec.value.metadata = {};
-          finalizeAttribution(rec, ["attribution"]);
+          if (!readable) {
+            if (rec.value.metadata === undefined) rec.value.metadata = {};
+            finalizeAttribution(rec, ["attribution"]);
+          }
           key = `edge:${id.v}`;
           break;
         }
         case "anchor": {
-          const id = c.id("an anchor ID");
+          // readable anchors have no ID of their own: `anchor <node> <source> lines … quote …`
+          const id = readable ? null : c.id("an anchor ID");
           const node = c.id("the anchored node");
           const source = c.id("the source");
-          rec.set(["id"], id.v, id.span);
+          if (id) rec.set(["id"], id.v, id.span);
           rec.set(["nodeId"], node.v, node.span);
           rec.set(["sourceId"], source.v, source.span);
           parseFields(c, rec, anchorDefs, "an `anchor` statement");
-          key = `anchor:${id.v}`;
+          key = id ? `anchor:${id.v}` : `anchor:${node.v}:${source.v}:${readableAnchors++}`;
           break;
         }
         case "boundary": {
@@ -266,6 +274,13 @@ export function parseEgdl(text: string, options: ParseOptions = {}): ParseResult
         }
         case "op": {
           parseOp(c, rec, env);
+          if (readable) {
+            // the readable profile drops attribution and layout from `add` ops; the submitter header decides attribution (§5.3)
+            for (const pointer of ["/op/node/generationType", "/op/generationType", "/op/node/x", "/op/node/y"]) {
+              const span = rec.spans.get(pointer);
+              if (span) throw new Fail("DSL_AMBIGUOUS", span, "this field is not part of the readable profile: attribution and layout are filled by the compiler (use profile=full)");
+            }
+          }
           key = `op:${String(rec.value.opId ?? "")}`;
           break;
         }
@@ -312,7 +327,9 @@ function push(map: Map<string, string[]>, key: string, text: string): void {
 }
 
 /** One header line (everything after its keyword). Returns the `digest` value for `digest`. */
-function parseHeaderLine(c: Cursor, h: Rec, kind: DocKind, kw: string, head: Tok, env: ParseEnv): unknown {
+const READABLE_HEADER_WORDS: ReadonlySet<string> = new Set(["format-version", "namespace", "generator", "revision", "base"]);
+
+function parseHeaderLine(c: Cursor, h: Rec, kind: DocKind, kw: string, head: Tok, env: ParseEnv, readable = false): unknown {
   switch (kw) {
     case "format-version": {
       const v = c.enumWord("a format version");
@@ -325,6 +342,16 @@ function parseHeaderLine(c: Cursor, h: Rec, kind: DocKind, kw: string, head: Tok
       return null;
     }
     case "generator": {
+      if (readable) {
+        // `generator app|human|ai "name"`: who submits the text (spec §5.3); the EGF envelope generator is filled by the compiler
+        const kindTok = c.enumWord("`app`, `human` or `ai`");
+        if (kindTok.v !== "app" && kindTok.v !== "human" && kindTok.v !== "ai") throw new Fail("DSL_SYNTAX", kindTok.span, "expected `app`, `human` or `ai`");
+        const label = c.str("a submitter name");
+        h.set(["submitter"], { kind: kindTok.v, name: label.v }, mergeSpan(kindTok.span, label.span));
+        h.set(["submitter", "kind"], kindTok.v, kindTok.span);
+        h.set(["submitter", "name"], label.v, label.span);
+        return null;
+      }
       const name = c.text("a generator name");
       const version = c.str("a generator version");
       h.set(["generator", "name"], name.v, name.span);
@@ -351,11 +378,13 @@ function parseHeaderLine(c: Cursor, h: Rec, kind: DocKind, kw: string, head: Tok
       if (kind !== "graph") throw new Fail("DSL_SYNTAX", head.span, "`revision` belongs in graph documents (a patch has `base`)");
       const seq = c.int("a revision number");
       const id = c.id("a revision ID");
-      c.expectWord("history-complete");
-      const complete = c.bool("history-complete");
       h.set(["revision", "seq"], seq.v, seq.span);
       h.set(["revision", "revisionId"], id.v, id.span);
-      h.set(["revision", "historyComplete"], complete.v, complete.span);
+      if (!readable) {
+        c.expectWord("history-complete");
+        const complete = c.bool("history-complete");
+        h.set(["revision", "historyComplete"], complete.v, complete.span);
+      }
       return null;
     }
     case "base": {
