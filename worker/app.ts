@@ -1,6 +1,6 @@
 import { agentaabEndUserId, GrantStore } from "../src/agentTools/grantStore";
 import { LimitExceededError } from "../src/interchange/errors";
-import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
+import { ImportRejectedError, checkImportable, importArtifact, previewImport } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
@@ -454,7 +454,9 @@ app.post("/interchange/imports", async (c) => {
     const rebase = c.req.query("rebaseToCurrentHead");
     if (rebase !== undefined && rebase !== "0" && rebase !== "1") throw new ValidationError("rebaseToCurrentHead must be 0 or 1");
     const importDeps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
-    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, readable: (phase) => (phase === "commit" ? readableContextFor(importDeps, { create: true, rebaseToCurrentHead: rebase === "1" }) : readableProbeFor(importDeps, { rebaseToCurrentHead: rebase === "1" })) });
+    const precheck = (artifact: Record<string, unknown>) =>
+      checkImportable(importDeps, { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(artifact)), layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" });
+    const compiled = await compileEgdlForImport(text, { limits: API_LIMITS, precheck, readable: (phase) => (phase === "commit" ? readableContextFor(importDeps, { create: true, rebaseToCurrentHead: rebase === "1" }) : readableProbeFor(importDeps, { rebaseToCurrentHead: rebase === "1" })) });
     if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
       throw new ImportRejectedError(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
     }

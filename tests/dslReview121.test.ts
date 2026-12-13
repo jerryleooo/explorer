@@ -286,4 +286,28 @@ describe("review of #121", () => {
     expect(created.status).toBe(201);
     expect(created.body.lossReport.map((l: any) => l.code)).toContain("claim_not_personal");
   });
+
+  it("round 3: a #16-valid document that #6 admission refuses (blank title, self-edge) initializes nothing, in graph and patch form", async () => {
+    const h = await harness(false);
+    const none = h.writes();
+    const ns = "00000000-0000-4000-8000-000000000001";
+    const attempts: Array<[string, string]> = [
+      ["blank title (graph)", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode n question "   "\n`],
+      ["self edge (graph)", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode n question "New"\nedge e n supports n\n`],
+      ["blank title (patch)", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "   "\n`],
+      ["self edge (patch)", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "New"\nop b: add edge $e $x supports $x after a\n`],
+      ["blank title (full patch)", `egdl 1.0 patch profile=full\nformat-version 1.0\nnamespace ${ns}\nbase 0 unknown\nfeatures\nrequires\n\nop a: add node $x question "   "\n`],
+    ];
+    for (const [name, text] of attempts) {
+      const preview = await h.post("/interchange/validate", text);
+      expect(preview.status, name).toBeLessThan(500);
+      const res = await h.post("/interchange/imports", text);
+      expect(res.status, name + " " + JSON.stringify(res.body).slice(0, 300)).toBe(422);
+      expect(h.writes(), name).toBe(none);
+    }
+    // the same documents are accepted once they are valid, and then the workspace is initialized
+    const ok = await h.post("/interchange/imports", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode n question "New"\n`);
+    expect(ok.status, JSON.stringify(ok.body).slice(0, 300)).toBe(201);
+    expect(h.writes()).not.toBe(none);
+  });
 });

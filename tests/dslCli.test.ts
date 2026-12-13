@@ -166,4 +166,24 @@ describe("egf CLI — EGDL (#17)", () => {
     expect(await main(["dsl", "from-json", json, "--profile", "readable", "-o", join(dir, "from-json.egdl")])).toBe(0);
     expect(readFileSync(join(dir, "from-json.egdl"), "utf8")).toBe(readFileSync(text, "utf8"));
   });
+
+  it("a rejected import (#6 admission) leaves a fresh database exactly as it was", async () => {
+    const fresh = join(dir, "fresh.sqlite");
+    migrated(fresh);
+    const counts = () => {
+      const raw = new DatabaseSync(fresh);
+      const n = ["workspaces", "graph_revisions", "graph_cursors", "proposals", "interchange_jobs"].map((t) => (raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n).join(",");
+      raw.close();
+      return n;
+    };
+    const before = counts();
+    const bad = join(dir, "blank.egdl");
+    writeFileSync(bad, 'egdl 1.0 graph profile=readable\nnamespace 00000000-0000-4000-8000-000000000001\n\nnode n question "   "\n');
+    expect(await main(["import", bad, "--db", fresh])).toBe(1);
+    expect(counts()).toBe(before);
+    const good = join(dir, "good.egdl");
+    writeFileSync(good, 'egdl 1.0 graph profile=readable\nnamespace 00000000-0000-4000-8000-000000000001\n\nnode n question "Fine"\n');
+    expect(await main(["import", good, "--db", fresh])).toBe(0);
+    expect(counts()).not.toBe(before);
+  });
 });

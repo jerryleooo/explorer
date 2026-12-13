@@ -29,7 +29,7 @@ import { canonicalize } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
 import { compileEgdlForImport, dslLimitsFor, egdlToJson, formatEgdl, locate, printEgdl, PrintError, validateEgdl, type SourceMap } from "../src/interchange/dsl";
 import { readableContextFor, readableProbeFor } from "../src/interchange/dsl/workspace";
-import { ImportRejectedError, importArtifact, previewImport } from "../src/interchange/importer";
+import { ImportRejectedError, checkImportable, importArtifact, previewImport } from "../src/interchange/importer";
 import { generateJsonSchemas } from "../src/interchange/jsonSchema";
 import { CLI_LIMITS } from "../src/interchange/limits";
 import { EGF_VERSION } from "../src/interchange/schema";
@@ -251,7 +251,7 @@ export async function main(args: string[]): Promise<number> {
         const deps = { db, workspaceId, repo: new SqlGraphRepository(db, { workspaceId }), namespaces: new SqlNamespaceStore(db, workspaceId), limits: CLI_LIMITS };
         const dryRun = flags.has("dry-run");
         if (egdlText !== undefined) {
-          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, readable: (phase) => (dryRun ? readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : phase === "commit" ? readableContextFor(deps, { create: true, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })) });
+          const compiled = await compileEgdlForImport(egdlText, { limits: CLI_LIMITS, ...(dryRun ? {} : { precheck: (artifact: Record<string, unknown>) => checkImportable(deps, { explainRemovedReferences: true, body: new TextEncoder().encode(canonicalize(artifact)), layout, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) }), readable: (phase) => (dryRun ? readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : phase === "commit" ? readableContextFor(deps, { create: true, rebaseToCurrentHead: flags.has("rebase-to-current-head") }) : readableProbeFor(deps, { rebaseToCurrentHead: flags.has("rebase-to-current-head") })) });
           if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
             printDiagnostics(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, file);
             console.error("rejected; nothing was written");

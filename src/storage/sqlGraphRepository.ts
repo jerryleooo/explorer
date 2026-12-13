@@ -2052,6 +2052,34 @@ export class SqlGraphRepository implements GraphRepository, RetrievalPort {
   }
 
   /**
+   * #6's proposal admission (materialize, validate, apply) run against the accepted graph as it is, writing NOTHING, not even the
+   * lazy baseline. A caller that must not initialize a workspace for a request #6 would refuse asks this first; it throws exactly
+   * what `createPatchProposalCore` would throw. Operations are checked as based on the head (no explicit base).
+   */
+  async checkPatchAdmission(input: Pick<NewPatchProposal, "operations" | "inputKind" | "extractor" | "domain" | "producingClaimOrigin" | "producingSpeaker">, extraSourceIds: string[] = []): Promise<void> {
+    const ts = this.timestamp();
+    const baselined = (await this.peekHistory()).baselined;
+    const head = baselined
+      ? (await this.getHead()).revision
+      : ({ id: "unmaterialized-baseline", seq: 0, parentSeq: null, reviewBaseSeq: null, kind: "baseline", actorType: "system", proposalId: null, sessionId: null, historyComplete: false, summary: {}, createdAt: ts } as unknown as GraphRevision);
+    await this.prepareProposal({
+      head,
+      graph: await this.getGraph(),
+      ts,
+      source: { id: this.newId(), name: "admission check", origin: "unknown", insert: null },
+      domain: input.domain ?? "",
+      extractor: input.extractor ?? { capabilityId: "typed-patch", capabilityVersion: "1" },
+      inputKind: input.inputKind ?? "patch",
+      operations: input.operations,
+      mergeCandidates: [],
+      producingClaimOrigin: input.producingClaimOrigin,
+      producingSpeaker: input.producingSpeaker,
+      extraSources: extraSourceIds.map((id) => ({ id, insert: { sql: "", params: [] }, lineStmts: [] })),
+      receiptBody: (result) => result,
+    });
+  }
+
+  /**
    * The creation path itself, callable inside a caller's own `withCreationKey` (the reviewed import hashes its artifact and options,
    * not the ops it minted IDs for). `extras` adds what that import writes in the same batch: its own source rows, the proposal's
    * fixed source and the job row, so that all of it commits or none of it does.

@@ -240,6 +240,44 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   };
 }
 
+/**
+ * Everything that would reject an import of a workspace that has no revision history, found without writing anything: the #16
+ * compile against a stand-in (live graph, no revisions) and #6's own proposal admission. Empty when the import would be created.
+ */
+async function checkFreshWorkspaceImport(deps: ImportDeps, prepared: Prepared, o: { layout: "keep" | "ignore"; rebase: boolean; explainRemovedReferences: boolean }): Promise<Diagnostic[]> {
+  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
+  const namespace = stored?.namespace ?? "00000000-0000-4000-8000-000000000000";
+  const probe = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
+  const dry = await compileArtifact(deps, probe, { namespace, headSeq: 0, jobId: "dry-run", digest: prepared.digest, layout: o.layout, rebase: o.rebase, standIn: true });
+  if (o.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, 0)));
+  if (dry.diagnostics.some((d) => d.severity === "error")) return dry.diagnostics;
+  try {
+    await deps.repo.checkPatchAdmission({ inputKind: "interchange", extractor: { capabilityId: "interchange-import", capabilityVersion: "1" }, operations: dry.operations }, dry.newSources.map((s) => s.id));
+  } catch (error) {
+    if (error instanceof UnprocessableError) {
+      const mapped = patchErrors(error, dry.artifactOpIds);
+      if (mapped) return [...dry.diagnostics, ...mapped];
+    }
+    throw error;
+  }
+  return dry.diagnostics;
+}
+
+/**
+ * For a text import that would initialize a workspace (no history, or no namespace): would the import be refused? Writes nothing.
+ * Lets the caller refuse before it mints the namespace or baseline a readable graph is compiled against.
+ */
+export async function checkImportable(deps: ImportDeps, request: ImportRequest): Promise<Diagnostic[]> {
+  let prepared: Prepared;
+  try {
+    prepared = await prepare(deps, request);
+  } catch (error) {
+    if (error instanceof ImportRejectedError) return error.diagnostics;
+    throw error;
+  }
+  return checkFreshWorkspaceImport(deps, prepared, { layout: request.layout ?? "keep", rebase: request.rebaseToCurrentHead === true, explainRemovedReferences: request.explainRemovedReferences === true });
+}
+
 export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
   const prepared = await prepare(deps, request);
   const digest = prepared.digest;
@@ -254,12 +292,8 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
   // A workspace with no revision history is initialized by its first successful import, never by a rejected one: check against a
   // stand-in first (nothing is written), and refuse before the baseline, the namespace or any job exists.
   if (!(await repo.peekHistory()).baselined) {
-    const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
-    const namespace = stored?.namespace ?? "00000000-0000-4000-8000-000000000000";
-    const probe = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
-    const dry = await compileArtifact(deps, probe, { namespace, headSeq: 0, jobId: "dry-run", digest, layout, rebase, standIn: true });
-    if (request.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, 0)));
-    if (dry.diagnostics.some((d) => d.severity === "error")) throw new ImportRejectedError(dry.diagnostics);
+    const problems = await checkFreshWorkspaceImport(deps, prepared, { layout, rebase, explainRemovedReferences: request.explainRemovedReferences === true });
+    if (problems.some((d) => d.severity === "error")) throw new ImportRejectedError(problems);
   }
 
   return repo.withCreationKey(request.idempotencyKey, identity, async (receipt) => {

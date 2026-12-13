@@ -122,13 +122,28 @@ export interface ImportCompile {
 }
 
 /** What an import sends to #16: the artifact a document denotes (a readable graph document compiles to a Patch). */
-export async function compileEgdlForImport(text: string, options: { limits?: InterchangeLimits; readable?: ReadableProvider } = {}): Promise<ImportCompile> {
+export async function compileEgdlForImport(
+  text: string,
+  options: {
+    limits?: InterchangeLimits;
+    readable?: ReadableProvider;
+    /** What would make the import refuse the provisional artifact (#6 admission, …), asked before anything is initialized. */
+    precheck?: (artifact: Record<string, unknown>) => Promise<Diagnostic[]>;
+  } = {},
+): Promise<ImportCompile> {
   // The `check` phase never writes. Only a document it accepted, compiled against a stand-in workspace, is compiled again
   // in the `commit` phase, where the provider may initialize the workspace (baseline, namespace).
   const first = await compileForImport(text, options, "check");
   if (!first.provisional || !first.artifact || first.diagnostics.some((d) => d.severity === "error")) {
     const { provisional: _p, ...rest } = first;
     return rest;
+  }
+  if (options.precheck) {
+    const refused = await options.precheck(first.artifact);
+    if (refused.some((d) => d.severity === "error")) {
+      const { provisional: _p, ...rest } = first;
+      return { ...rest, diagnostics: [...rest.diagnostics, ...(rest.sourceMap ? locate(refused, rest.sourceMap) : refused)] };
+    }
   }
   // #16 validation of the provisional artifact: whatever it rejects must be rejected before the workspace is initialized
   const checked = await validateArtifact(new TextEncoder().encode(canonicalize(first.artifact)), { limits: options.limits ?? API_LIMITS });
