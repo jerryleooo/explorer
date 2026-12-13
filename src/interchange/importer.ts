@@ -240,16 +240,21 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
   };
 }
 
+/** A deterministic stand-in for the namespace a read-only check compiles against before one is minted. */
+export const UNMINTED_NAMESPACE = "00000000-0000-4000-8000-000000000000";
+
 /**
- * Everything that would reject an import of a workspace that has no revision history, found without writing anything: the #16
- * compile against a stand-in (live graph, no revisions) and #6's own proposal admission. Empty when the import would be created.
+ * Everything that would reject an import into a workspace that still has something to initialize (no revision history, or no
+ * namespace yet), found without writing anything. With history the check reads the real head; without it, a stand-in over the live
+ * graph. #6's own proposal admission runs as well. Empty when the import would be created.
  */
-async function checkFreshWorkspaceImport(deps: ImportDeps, prepared: Prepared, o: { layout: "keep" | "ignore"; rebase: boolean; explainRemovedReferences: boolean }): Promise<Diagnostic[]> {
+async function checkUninitializedImport(deps: ImportDeps, prepared: Prepared, o: { layout: "keep" | "ignore"; rebase: boolean; explainRemovedReferences: boolean; baselined: boolean }): Promise<Diagnostic[]> {
   const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
-  const namespace = stored?.namespace ?? "00000000-0000-4000-8000-000000000000";
+  const namespace = stored?.namespace ?? UNMINTED_NAMESPACE;
+  const headSeq = o.baselined ? (await deps.repo.getHead()).seq : 0;
   const probe = { ...prepared.artifact, namespace: prepared.artifact.namespace ?? namespace } as ImportableSnapshot | PatchArtifact;
-  const dry = await compileArtifact(deps, probe, { namespace, headSeq: 0, jobId: "dry-run", digest: prepared.digest, layout: o.layout, rebase: o.rebase, standIn: true });
-  if (o.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, 0)));
+  const dry = await compileArtifact(deps, probe, { namespace, headSeq, jobId: "dry-run", digest: prepared.digest, layout: o.layout, rebase: o.rebase, standIn: !o.baselined });
+  if (o.explainRemovedReferences) dry.diagnostics.push(...(await removedReferenceDiagnostics(deps, dry, headSeq)));
   if (dry.diagnostics.some((d) => d.severity === "error")) return dry.diagnostics;
   try {
     await deps.repo.checkPatchAdmission({ inputKind: "interchange", extractor: { capabilityId: "interchange-import", capabilityVersion: "1" }, operations: dry.operations }, dry.newSources.map((s) => s.id));
@@ -263,9 +268,17 @@ async function checkFreshWorkspaceImport(deps: ImportDeps, prepared: Prepared, o
   return dry.diagnostics;
 }
 
+/** Does this workspace still have a baseline or a namespace to mint? A rejected import must mint neither. */
+async function needsInitialization(deps: ImportDeps): Promise<{ needed: boolean; baselined: boolean }> {
+  const baselined = (await deps.repo.peekHistory()).baselined;
+  if (!baselined) return { needed: true, baselined };
+  const stored = await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]);
+  return { needed: !stored?.namespace, baselined };
+}
+
 /**
- * For a text import that would initialize a workspace (no history, or no namespace): would the import be refused? Writes nothing.
- * Lets the caller refuse before it mints the namespace or baseline a readable graph is compiled against.
+ * For a text import that could initialize the workspace: would the import be refused? Writes nothing. Lets the caller refuse
+ * before it mints the namespace or baseline a readable document is compiled against.
  */
 export async function checkImportable(deps: ImportDeps, request: ImportRequest): Promise<Diagnostic[]> {
   let prepared: Prepared;
@@ -275,7 +288,9 @@ export async function checkImportable(deps: ImportDeps, request: ImportRequest):
     if (error instanceof ImportRejectedError) return error.diagnostics;
     throw error;
   }
-  return checkFreshWorkspaceImport(deps, prepared, { layout: request.layout ?? "keep", rebase: request.rebaseToCurrentHead === true, explainRemovedReferences: request.explainRemovedReferences === true });
+  const init = await needsInitialization(deps);
+  if (!init.needed) return [];
+  return checkUninitializedImport(deps, prepared, { layout: request.layout ?? "keep", rebase: request.rebaseToCurrentHead === true, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
 }
 
 export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
@@ -289,10 +304,11 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
 
-  // A workspace with no revision history is initialized by its first successful import, never by a rejected one: check against a
-  // stand-in first (nothing is written), and refuse before the baseline, the namespace or any job exists.
-  if (!(await repo.peekHistory()).baselined) {
-    const problems = await checkFreshWorkspaceImport(deps, prepared, { layout, rebase, explainRemovedReferences: request.explainRemovedReferences === true });
+  // A workspace with no revision history or no namespace is initialized by its first successful import, never by a rejected one:
+  // check read-only first and refuse before the baseline, the namespace or any job exists.
+  const init = await needsInitialization(deps);
+  if (init.needed) {
+    const problems = await checkUninitializedImport(deps, prepared, { layout, rebase, explainRemovedReferences: request.explainRemovedReferences === true, baselined: init.baselined });
     if (problems.some((d) => d.severity === "error")) throw new ImportRejectedError(problems);
   }
 

@@ -296,7 +296,7 @@ describe("review of #121", () => {
       ["self edge (graph)", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode n question "New"\nedge e n supports n\n`],
       ["blank title (patch)", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "   "\n`],
       ["self edge (patch)", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "New"\nop b: add edge $e $x supports $x after a\n`],
-      ["blank title (full patch)", `egdl 1.0 patch profile=full\nformat-version 1.0\nnamespace ${ns}\nbase 0 unknown\nfeatures\nrequires\n\nop a: add node $x question "   "\n`],
+      ["blank title (full patch)", `egdl 1.0 patch profile=full\nformat-version 1.0\nnamespace ${ns}\ngenerator explorer "0.1.0" schema-level "0007"\nbase 0 unknown\nfeatures\nrequires\n\nop a: add node $x question "   "\n`],
     ];
     for (const [name, text] of attempts) {
       const preview = await h.post("/interchange/validate", text);
@@ -309,5 +309,35 @@ describe("review of #121", () => {
     const ok = await h.post("/interchange/imports", `egdl 1.0 graph profile=readable\nnamespace ${ns}\n\nnode n question "New"\n`);
     expect(ok.status, JSON.stringify(ok.body).slice(0, 300)).toBe(201);
     expect(h.writes()).not.toBe(none);
+  });
+
+  it("round 3b: a rejected patch never mints the namespace of a workspace that has history but no namespace", async () => {
+    const h = await harness();
+    const ns = "00000000-0000-4000-8000-000000000002";
+    const id = await h.idOf("Cycle closer");
+    const hasNamespace = () => (h.shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM workspaces`).get() as { n: number }).n;
+    expect(hasNamespace()).toBe(0);
+    const before = h.writes();
+    const attempts: Array<[string, string, string]> = [
+      ["unknown base", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 5 unknown\n\nop a: update node ${id} set confidence 0.5\n`, "BASE_REVISION_UNKNOWN"],
+      ["blank title (readable patch)", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "   "\n`, "INVALID_PATCH"],
+      ["self edge (readable patch)", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "New"\nop b: add edge $e $x supports $x after a\n`, "INVALID_PATCH"],
+      ["blank title (full patch)", `egdl 1.0 patch profile=full\nformat-version 1.0\nnamespace ${ns}\ngenerator explorer "0.1.0" schema-level "0007"\nbase 0 unknown\nfeatures\nrequires\n\nop a: add node $x question "   "\n`, "INVALID_PATCH"],
+    ];
+    for (const [name, text, code] of attempts) {
+      const res = await h.post("/interchange/imports", text);
+      expect(res.status, name + " " + JSON.stringify(res.body).slice(0, 300)).toBe(422);
+      expect(JSON.stringify(res.body), name).toContain(code);
+      expect(hasNamespace(), name).toBe(0);
+      expect(h.writes(), name).toBe(before);
+    }
+    // a JSON patch with the same problem is held to the same rule
+    const json = await h.call("/interchange/imports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "patch", formatVersion: "1.0", namespace: ns, base: { seq: 5, revisionId: "nope" }, operations: [] }) });
+    expect(json.status).toBeGreaterThanOrEqual(400);
+    expect(hasNamespace()).toBe(0);
+    // an accepted import still mints it
+    const ok = await h.post("/interchange/imports", `egdl 1.0 patch profile=readable\nnamespace ${ns}\nbase 0 unknown\n\nop a: add node $x question "Fine"\n`);
+    expect(ok.status, JSON.stringify(ok.body).slice(0, 300)).toBe(201);
+    expect(hasNamespace()).toBe(1);
   });
 });

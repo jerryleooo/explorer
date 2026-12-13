@@ -186,4 +186,18 @@ describe("egf CLI — EGDL (#17)", () => {
     expect(await main(["import", good, "--db", fresh])).toBe(0);
     expect(counts()).not.toBe(before);
   });
+
+  it("a rejected patch import does not mint the namespace of a workspace that has history but none", async () => {
+    const count = () => {
+      const raw = new DatabaseSync(dbPath);
+      const n = (raw.prepare(`SELECT COUNT(*) AS n FROM workspaces`).get() as { n: number }).n;
+      raw.close();
+      return n;
+    };
+    expect(count()).toBe(0);
+    const bad = join(dir, "bad-patch.egdl");
+    writeFileSync(bad, 'egdl 1.0 patch profile=readable\nnamespace 00000000-0000-4000-8000-000000000003\nbase 0 unknown\n\nop a: add node $x question "   "\n');
+    expect(await main(["import", bad, "--db", dbPath])).toBe(1);
+    expect(count()).toBe(0);
+  });
 });
