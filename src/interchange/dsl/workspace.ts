@@ -12,6 +12,14 @@ import type { ReadableContext } from "./readable";
  * not change between two runs of the same text, so it compiles against this fixed placeholder; a created import uses the real one.
  */
 
+/**
+ * The stamp readable text puts on what it creates (a patch's sources): the epoch while the head is the baseline, the head
+ * revision's own time after that. It never reads the baseline's creation time, so the stored artifact is the same before and after
+ * the workspace is initialized and a retry of a first import is recognized (keyed replay, unkeyed deduplication).
+ */
+const EPOCH = "1970-01-01T00:00:00.000Z";
+const stampOf = (seq: number, createdAt: string): string => (seq === 0 ? EPOCH : createdAt);
+
 const storedNamespace = async (deps: ImportDeps): Promise<string | null> =>
   (await deps.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [deps.workspaceId]))?.namespace ?? null;
 
@@ -31,7 +39,7 @@ export async function readableProbeFor(deps: ImportDeps, options: { rebaseToCurr
   const live = await deps.repo.getGraph();
   return {
     namespace: stored ?? UNMINTED_NAMESPACE,
-    head: { seq: 0, revisionId: STAND_IN_BASELINE_ID, createdAt: "1970-01-01T00:00:00.000Z" },
+    head: { seq: 0, revisionId: STAND_IN_BASELINE_ID, createdAt: EPOCH },
     revisionIdAt: async () => null,
     graphAt: async () => ({ graph: { nodes: [], edges: [] }, anchors: [] }),
     headGraph: { nodes: live.nodes, edges: live.edges },
@@ -55,7 +63,7 @@ export async function readablePlanFor(deps: ImportDeps, options: { rebaseToCurre
   const live = await deps.repo.getGraph();
   return {
     namespace: plan.namespace,
-    head: { seq: 0, revisionId: plan.baseline.revision.id, createdAt: plan.baseline.revision.createdAt },
+    head: { seq: 0, revisionId: plan.baseline.revision.id, createdAt: EPOCH },
     revisionIdAt: async () => null,
     graphAt: async () => ({ graph: { nodes: [], edges: [] }, anchors: [] }),
     headGraph: { nodes: live.nodes, edges: live.edges },
@@ -74,7 +82,7 @@ export async function readableContextFor(deps: ImportDeps, options: { create?: f
   const atHead = await repo.getGraphAt(head.seq);
   return {
     namespace,
-    head: { seq: head.seq, revisionId: head.revision.id, createdAt: head.revision.createdAt },
+    head: { seq: head.seq, revisionId: head.revision.id, createdAt: stampOf(head.seq, head.revision.createdAt) },
     revisionIdAt: (seq) => repo.revisionIdAt(seq),
     graphAt: async (seq) => {
       const at = await repo.getGraphAt(seq);

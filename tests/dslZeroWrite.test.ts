@@ -19,14 +19,15 @@ const app = createApp(async (_c, next) => next());
 const TABLES = ["proposals", "proposal_operations", "nodes", "edges", "sources", "node_source_anchors", "interchange_jobs", "workspaces", "graph_revisions", "graph_cursors"];
 const NS = "00000000-0000-4000-8000-0000000000aa";
 const WRONG_DIGEST = `sha256:${"0".repeat(64)}`;
-type State = "no history" | "history, no namespace" | "initialized";
+type State = "no history" | "baseline only, no namespace" | "history, no namespace" | "initialized";
 
 async function workspace(state: State) {
   const shim = new D1Shim();
   const env = { DB: shim.asD1Database() } as unknown as Env;
   const db = new D1SqlDatabase(shim.asD1Database());
   const repo = new SqlGraphRepository(db);
-  if (state !== "no history") await seedGraphF(repo);
+  if (state === "baseline only, no namespace") await repo.getHead(); // the baseline exists, nothing else does
+  else if (state !== "no history") await seedGraphF(repo);
   const call = (path: string, init?: RequestInit) => Promise.resolve(app.request(`http://localhost/api${path}`, init, env));
   if (state === "initialized") await call("/interchange/snapshot?deterministic=1"); // an export mints the namespace
   const rows = (table: string) => (shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
@@ -209,11 +210,16 @@ describe("review of #122: one first-import identity, one write boundary", () => 
     expect(retried.status, JSON.stringify(retried.body).slice(0, 300)).toBe(201);
   });
 
-  for (const state of ["no history", "history, no namespace"] as State[]) {
-    it(`${state}: retrying the first import replays under its key and deduplicates without one`, async () => {
+  const firstImports: Array<[string, string]> = [
+    ["readable graph", `egdl 1.0 graph profile=readable\n\nnode n question "Fine"\n`],
+    ["readable patch with a source", `egdl 1.0 patch profile=readable\nnamespace ${NS}\nbase 0 unknown\n\nsource s text external "n.txt"\n  text "hello"\n\nop a: add node $n question "Fine"\nop b: attach $n after a source s anchor none\n`],
+  ];
+  for (const [name, doc] of firstImports)
+  for (const state of ["no history", "baseline only, no namespace", "history, no namespace"] as State[]) {
+    it(`${state}, ${name}: retrying the first import replays under its key and deduplicates without one`, async () => {
       const w = await workspace(state);
       const post = (extra: Record<string, string> = {}) =>
-        w.call("/interchange/imports", { method: "POST", headers: { "content-type": "text/x-egdl; charset=utf-8", ...extra }, body: `egdl 1.0 graph profile=readable\n\nnode n question "Fine"\n` }).then(async (r) => ({ status: r.status, replayed: r.headers.get("idempotency-replayed") === "true", body: (await r.json()) as any }));
+        w.call("/interchange/imports", { method: "POST", headers: { "content-type": "text/x-egdl; charset=utf-8", ...extra }, body: doc }).then(async (r) => ({ status: r.status, replayed: r.headers.get("idempotency-replayed") === "true", body: (await r.json()) as any }));
       const first = await post({ "idempotency-key": "first-import-1" });
       expect(first.status, JSON.stringify(first.body).slice(0, 300)).toBe(201);
       const proposals = w.rows("proposals");
