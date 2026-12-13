@@ -1,3 +1,5 @@
+import type { ContextPacketV1 } from "../import/agentaabRuntime";
+import { BINDING_ID } from "../agentTools/binding";
 import { RetrievalError } from "./errors";
 import type { RetrievedEdge, RetrievedNode } from "./types";
 
@@ -47,14 +49,16 @@ export function packContext(
   const header = DATA_ENVELOPE_HEADER;
   let chars = header.length;
   let bytes = enc.encode(header).length;
+  let tokens = estimateTokens(header);
   const fits = (line: string) =>
     chars + line.length + 1 <= budget.maxChars &&
     bytes + enc.encode(line).length + 1 <= maxBytes &&
-    (budget.maxTokens === undefined || estimateTokens(header) + 0 <= budget.maxTokens);
+    (budget.maxTokens === undefined || tokens + estimateTokens(line) + 1 <= budget.maxTokens);
   const take = (line: string, force = false): boolean => {
     if (!force && !fits(line)) return false;
     chars += line.length + 1;
     bytes += enc.encode(line).length + 1;
+    tokens += estimateTokens(line) + 1;
     return true;
   };
 
@@ -135,7 +139,8 @@ export function packContext(
         rec.body = full;
         continue;
       }
-      const spare = Math.min(budget.maxChars - chars, Math.floor((maxBytes - bytes) / 4)) - 80;
+      const tokenSpare = budget.maxTokens === undefined ? Infinity : Math.max(0, budget.maxTokens - tokens);
+      const spare = Math.min(budget.maxChars - chars, Math.floor((maxBytes - bytes) / 4), tokenSpare) - 80;
       if (spare >= 40) {
         const cutBody = [...n.body].slice(0, spare).join("");
         const line = JSON.stringify({ t: "body", node: n.id, body: cutBody, truncated: { shownChars: cutBody.length, totalChars: n.bodyTruncated?.totalChars ?? n.body.length } });
@@ -176,4 +181,194 @@ export function encodeExistingGraph(rows: ReadonlyArray<{ id: string; type: stri
     text: rows.map((n) => `${n.id}\t${n.type}\t${n.domain || "-"}\t${n.title}`).join("\n") || "(empty)",
     ids: new Set(rows.map((n) => n.id)),
   };
+}
+
+export const CONTEXT_PACKET_MAX_TEXT_CHARS = 2_000;
+export const CONTEXT_PACKET_MAX_ITEMS = 120;
+export const CONTEXT_PACKET_MAX_BYTES = 256 * 1024;
+const CONTEXT_PACKET_MAX_OMITTED_CATEGORIES = 32;
+const CONTEXT_PACKET_OVERFLOW_CATEGORY = "other_kinds";
+
+export interface ContextPacketEncodeOptions {
+  packetId: string;
+  bindingId?: string;
+  revision: { seq: number; revisionId: string };
+  seedIds?: ReadonlySet<string>;
+  /** Hard-capped at 2000 (Agentaab ContextPacketV1 maxTextLength). */
+  maxTextChars?: number;
+  /** Token budget (e.g. Agentaab tool_result_max_tokens). */
+  maxTokens?: number;
+  /** Max items per packet (hard-capped at 120). */
+  maxItems?: number;
+  /** Max UTF-8 bytes of serialized packet (hard-capped at 256 KB). */
+  maxBytes?: number;
+}
+
+function truncateUtf16(text: string, maxLen: number): string {
+  if (maxLen <= 0) return "";
+  if (text.length <= maxLen) return text;
+  let end = maxLen;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return text.slice(0, end);
+}
+
+function fitTextToTokens(text: string, maxTokens: number): string {
+  if (maxTokens <= 0) return "";
+  if (estimateTokens(text) <= maxTokens) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    const candidate = truncateUtf16(text, mid);
+    if (estimateTokens(candidate) <= maxTokens) lo = candidate.length;
+    else hi = mid - 1;
+  }
+  return truncateUtf16(text, lo);
+}
+
+function formatOmitted(counts: ReadonlyMap<string, number>): Array<{ category: string; count: number }> {
+  const entries = [...counts.entries()].filter(([, c]) => c > 0).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entries.length <= CONTEXT_PACKET_MAX_OMITTED_CATEGORIES) {
+    return entries.map(([category, count]) => ({ category, count }));
+  }
+  const keepCount = CONTEXT_PACKET_MAX_OMITTED_CATEGORIES - 1;
+  const kept = entries.slice(0, keepCount);
+  const overflow = entries.slice(keepCount).reduce((sum, [, c]) => sum + c, 0);
+  const merged: Array<[string, number]> = [...kept, [CONTEXT_PACKET_OVERFLOW_CATEGORY, overflow]];
+  return merged.map(([category, count]) => ({ category, count }));
+}
+
+/**
+ * Encodes retrieved graph nodes and edges into an Agentaab `ContextPacketV1`, enforcing `text.length <= 2000`,
+ * optional token budget (`tool_result_max_tokens`), item cap (120), byte cap (256 KB), and `omitted` accounting.
+ */
+export function encodeContextPacket(
+  nodes: readonly RetrievedNode[],
+  edges: readonly RetrievedEdge[],
+  opts: ContextPacketEncodeOptions,
+): ContextPacketV1 {
+  const maxTextChars = Math.max(1, Math.min(opts.maxTextChars ?? CONTEXT_PACKET_MAX_TEXT_CHARS, CONTEXT_PACKET_MAX_TEXT_CHARS));
+  const maxItems = Math.max(0, Math.min(opts.maxItems ?? CONTEXT_PACKET_MAX_ITEMS, CONTEXT_PACKET_MAX_ITEMS));
+  const maxBytes = Math.min(opts.maxBytes ?? CONTEXT_PACKET_MAX_BYTES, CONTEXT_PACKET_MAX_BYTES);
+  const maxTokens = opts.maxTokens;
+  const seedIds = opts.seedIds ?? new Set<string>();
+
+  const ordered = [...nodes].sort((a, b) => {
+    const aSeed = seedIds.has(a.id) ? 1 : 0;
+    const bSeed = seedIds.has(b.id) ? 1 : 0;
+    if (aSeed !== bSeed) return bSeed - aSeed;
+    return b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
+
+  type PacketItem = ContextPacketV1["items"][number];
+  const items: PacketItem[] = [];
+  const includedNodeIds = new Set<string>();
+  const omittedCounts = new Map<string, number>();
+  const bump = (category: string) => omittedCounts.set(category, (omittedCounts.get(category) ?? 0) + 1);
+  let usedTokens = 0;
+
+  for (const n of ordered) {
+    if (items.length >= maxItems) {
+      bump("node");
+      continue;
+    }
+    const rawText = n.body ? `${n.title}\n\n${n.body}` : n.title;
+    let text = truncateUtf16(rawText, maxTextChars);
+    let textTruncated = text.length < rawText.length || Boolean(n.bodyTruncated);
+
+    const fields: Record<string, string | number | boolean | null> = {
+      type: n.type,
+      domain: truncateUtf16(n.domain, 512),
+      claim_origin: n.claim.origin,
+      untrusted: n.trust.untrusted,
+    };
+    const fieldsTokens = estimateTokens(JSON.stringify(fields));
+
+    if (maxTokens !== undefined) {
+      const remaining = maxTokens - usedTokens - fieldsTokens;
+      if (remaining <= 0) {
+        bump("node");
+        continue;
+      }
+      const fitted = fitTextToTokens(text, remaining);
+      if (fitted.length < text.length) {
+        text = fitted;
+        textTruncated = true;
+      }
+    }
+
+    if (text.length === 0 && rawText.length > 0 && maxTokens !== undefined && usedTokens + fieldsTokens > maxTokens) {
+      bump("node");
+      continue;
+    }
+
+    const itemTokens = (text.length > 0 ? estimateTokens(text) : 0) + fieldsTokens;
+    if (maxTokens !== undefined && usedTokens + itemTokens > maxTokens) {
+      bump("node");
+      continue;
+    }
+
+    const firstEvidence = n.evidence[0];
+    const anchor = firstEvidence
+      ? truncateUtf16(`${firstEvidence.ref.sourceId}:${firstEvidence.lineStart}-${firstEvidence.lineEnd}`, 256)
+      : undefined;
+
+    items.push({
+      id: truncateUtf16(n.id, 128),
+      kind: "node",
+      ...(anchor ? { anchor } : {}),
+      ...(text.length > 0 ? { text } : {}),
+      fields,
+    });
+    includedNodeIds.add(n.id);
+    usedTokens += itemTokens;
+    if (textTruncated) bump("truncated_text");
+  }
+
+  for (const e of edges) {
+    if (!includedNodeIds.has(e.sourceId) || !includedNodeIds.has(e.targetId)) continue;
+    if (items.length >= maxItems) {
+      bump("edge");
+      continue;
+    }
+    const fields: Record<string, string | number | boolean | null> = {
+      source: truncateUtf16(e.sourceId, 512),
+      target: truncateUtf16(e.targetId, 512),
+      type: e.type,
+      untrusted: e.trust.untrusted,
+    };
+    const itemTokens = estimateTokens(JSON.stringify(fields));
+    if (maxTokens !== undefined && usedTokens + itemTokens > maxTokens) {
+      bump("edge");
+      continue;
+    }
+    items.push({
+      id: truncateUtf16(e.id, 128),
+      kind: "edge",
+      fields,
+    });
+    usedTokens += itemTokens;
+  }
+
+  const build = (): ContextPacketV1 => {
+    const omitted = formatOmitted(omittedCounts);
+    return {
+      schema_version: "agentaab.context-packet.v1",
+      packet_id: truncateUtf16(opts.packetId, 128),
+      binding_id: truncateUtf16(opts.bindingId ?? BINDING_ID, 128),
+      revision: { seq: opts.revision.seq, revisionId: opts.revision.revisionId },
+      completeness: omitted.length > 0 ? "partial" : "complete",
+      omitted,
+      items,
+    };
+  };
+
+  let packet = build();
+  while (items.length > 0 && enc.encode(JSON.stringify(packet)).length > maxBytes) {
+    const dropped = items.pop()!;
+    bump(dropped.kind);
+    packet = build();
+  }
+  return packet;
 }
