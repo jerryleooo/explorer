@@ -14,7 +14,7 @@ export default defineConfig({
   testDir: "tests/e2e",
   testMatch: "**/*.app.spec.ts",
   // The #29 activation and #95 onboarding acceptance need a clean workspace of their own: playwright.activation.config.ts, playwright.onboarding.config.ts.
-  testIgnore: ["**/activation.app.spec.ts", "**/onboarding*.app.spec.ts"],
+  testIgnore: ["**/activation.app.spec.ts", "**/onboarding*.app.spec.ts", "**/backfill*.app.spec.ts"],
   fullyParallel: false,
   workers: 1,
   reporter: "list",

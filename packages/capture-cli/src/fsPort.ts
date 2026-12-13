@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir } from "node:fs/promises";
+import { lstat, open, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DirEntry, FileAccess } from "./fsTypes.ts";
 
@@ -31,6 +31,9 @@ export function createFileAccess(): FileAccess {
       } catch {
         return false;
       }
+    },
+    async writeText(path, content) {
+      await writeFile(path, content, { encoding: "utf8", mode: 0o600 });
     },
     async readText(path, maxBytes) {
       // O_NOFOLLOW: a link swapped in after discovery is refused by the open itself, then the checks run on the open handle.

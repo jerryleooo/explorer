@@ -20,4 +20,6 @@ export interface ListingAccess {
 export interface FileAccess extends ListingAccess {
   /** Refuses symlinks, non-regular files and files over `maxBytes`. */
   readText(path: string, maxBytes: number): Promise<string>;
+  /** The only write: the optional `--receipt` file (titles, statuses and links; never a token or memory text). */
+  writeText(path: string, content: string): Promise<void>;
 }

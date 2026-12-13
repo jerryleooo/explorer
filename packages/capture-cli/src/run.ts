@@ -1,5 +1,6 @@
 import { describeFinding, maskSecretName, screenEnvelope } from "./screen.ts";
 import type { FileAccess } from "./fsTypes.ts";
+import { DeliverAbort } from "./errors.ts";
 import type { Io } from "./io.ts";
 import { buildListing, renderListing, type Listing, type Numbered } from "./listing.ts";
 import { buildPayload, proposeKind } from "./payload.ts";
@@ -9,6 +10,8 @@ import { parseSelection } from "./selection.ts";
 import type { MemorySource } from "./sources/types.ts";
 
 export interface Outgoing {
+  /** The number shown in the preview, so `x <n>` means the same thing later. */
+  n: number;
   title: string;
   projectLabel: string;
   fileName: string;
@@ -27,7 +30,7 @@ export interface RunDeps {
   deliver?: (batch: Outgoing[]) => Promise<ReceiptRow[]>;
 }
 
-export type Outcome = "nothing-found" | "quit" | "nothing-picked" | "refused" | "all-excluded" | "cancelled" | "confirmed" | "delivered";
+export type Outcome = "nothing-found" | "quit" | "nothing-picked" | "refused" | "all-excluded" | "cancelled" | "confirmed" | "delivered" | "aborted";
 
 export interface RunResult {
   outcome: Outcome;
@@ -106,9 +109,17 @@ export async function runBackfill(deps: RunDeps): Promise<RunResult> {
     io.write("Nothing was sent.\n");
     return result("cancelled", 0, excluded);
   }
-  const outgoing: Outgoing[] = batch.map((p) => ({ title: p.memory.title, projectLabel: p.candidate.projectLabel, fileName: p.candidate.fileName, clientCaptureId: p.built.envelope.clientCaptureId, json: p.built.json }));
+  const outgoing: Outgoing[] = batch.map((p) => ({ n: p.n, title: p.memory.title, projectLabel: p.candidate.projectLabel, fileName: p.candidate.fileName, clientCaptureId: p.built.envelope.clientCaptureId, json: p.built.json }));
   if (!deps.deliver) return result("confirmed", 1, excluded, outgoing);
-  const rows = [...(await deps.deliver(outgoing)), ...excluded];
+  let delivered: ReceiptRow[];
+  try {
+    delivered = await deps.deliver(outgoing);
+  } catch (e) {
+    if (!(e instanceof DeliverAbort)) throw e;
+    io.error(`${e.message}\n`);
+    return result("aborted", e.exitCode, excluded, outgoing);
+  }
+  const rows = [...delivered, ...excluded];
   io.write(`\n${renderReceipt(rows, origin)}`);
   return result("delivered", exitCodeFor(rows), rows, outgoing);
 }

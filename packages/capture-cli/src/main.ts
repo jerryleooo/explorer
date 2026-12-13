@@ -1,12 +1,16 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { normalizeOrigin, parseCliArgs, USAGE } from "./args.ts";
+import { makeDeliver } from "./deliver.ts";
 import { createFileAccess } from "./fsPort.ts";
+import { realClock, type Clock, type FetchLike } from "./http.ts";
+import { openInBrowser } from "./open.ts";
+import { DeviceGrantTransport } from "./transport.ts";
 import type { FileAccess } from "./fsTypes.ts";
 import { createNodeIo, type Io } from "./io.ts";
 import { renderListing } from "./listing.ts";
 import { discover, runBackfill, type Outgoing, type RunResult } from "./run.ts";
-import type { ReceiptRow } from "./receipt.ts";
+import { receiptJson, type ReceiptRow } from "./receipt.ts";
 import { claudeCodeSource } from "./sources/claudeCode.ts";
 import { dirSource } from "./sources/dir.ts";
 import { VERSION } from "./version.ts";
@@ -15,8 +19,11 @@ export interface MainDeps {
   io?: Io;
   files?: FileAccess;
   homeDir?: string;
-  /** Slice B2 supplies the device-flow upload. */
+  /** Replaces the device-flow upload (tests). */
   deliver?: (batch: Outgoing[]) => Promise<ReceiptRow[]>;
+  fetch?: FetchLike;
+  clock?: Clock;
+  open?: (url: string) => void;
 }
 
 /** Returns the exit code. 0 done or cancelled by the person · 1 usage or connection error · 2 some memories excluded, failed or not sent. */
@@ -60,8 +67,32 @@ export async function main(argv: string[], env: Record<string, string | undefine
       io.write(renderListing(await discover(sources, files, homeDir)));
       return 0;
     }
-    const run: RunResult = await runBackfill({ io, files, sources, origin, homeDir, ...(deps.deliver ? { deliver: deps.deliver } : {}) });
-    if (run.outcome === "confirmed") io.error("Uploading is added in the next slice (B2). Nothing was sent.\n");
+    const transport = new DeviceGrantTransport(origin, deps.fetch ?? ((url, init) => fetch(url, init)), deps.clock ?? realClock);
+    const deliver =
+      deps.deliver ??
+      makeDeliver({
+        transport,
+        io,
+        clock: deps.clock ?? realClock,
+        ...(args.open ? { open: deps.open ?? openInBrowser } : {}),
+        onInterrupt: (handler) => {
+          // Ctrl-C ends the grant before the process goes away.
+          const onSigint = () => {
+            handler();
+            setTimeout(() => process.exit(130), 1500).unref();
+          };
+          process.once("SIGINT", onSigint);
+          return () => void process.removeListener("SIGINT", onSigint);
+        },
+      });
+    const run: RunResult = await runBackfill({ io, files, sources, origin, homeDir, deliver });
+    if (args.receipt && run.rows.length) {
+      try {
+        await files.writeText(args.receipt, receiptJson(run.rows, origin));
+      } catch {
+        io.error(`Could not write the receipt file ${args.receipt}.\n`);
+      }
+    }
     return run.exitCode;
   } finally {
     node?.close();
