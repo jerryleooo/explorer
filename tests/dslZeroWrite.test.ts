@@ -208,5 +208,28 @@ describe("review of #122: one first-import identity, one write boundary", () => 
     const retried = await w.text("/interchange/imports", readableGraph());
     expect(retried.status, JSON.stringify(retried.body).slice(0, 300)).toBe(201);
   });
-});
 
+  for (const state of ["no history", "history, no namespace"] as State[]) {
+    it(`${state}: retrying the first import replays under its key and deduplicates without one`, async () => {
+      const w = await workspace(state);
+      const post = (extra: Record<string, string> = {}) =>
+        w.call("/interchange/imports", { method: "POST", headers: { "content-type": "text/x-egdl; charset=utf-8", ...extra }, body: `egdl 1.0 graph profile=readable\n\nnode n question "Fine"\n` }).then(async (r) => ({ status: r.status, replayed: r.headers.get("idempotency-replayed") === "true", body: (await r.json()) as any }));
+      const first = await post({ "idempotency-key": "first-import-1" });
+      expect(first.status, JSON.stringify(first.body).slice(0, 300)).toBe(201);
+      const proposals = w.rows("proposals");
+      const addsAfterFirst = (w.shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM proposal_operations WHERE kind = 'add_node'`).get() as { n: number }).n;
+      const replay = await post({ "idempotency-key": "first-import-1" });
+      expect(replay.status, JSON.stringify(replay.body).slice(0, 300)).toBeLessThan(300);
+      expect(replay.replayed).toBe(true);
+      expect(replay.body.proposal.id).toBe(first.body.proposal.id);
+      expect(replay.body.job.artifactDigest).toBe(first.body.job.artifactDigest);
+      expect(w.rows("proposals")).toBe(proposals);
+      // without a key the same text must not stack a second pending add of the same node
+      const again = await post();
+      expect(again.status, JSON.stringify(again.body).slice(0, 300)).toBeLessThan(300);
+      expect(again.body.job.status).toBe("no_change");
+      expect(again.body.diagnostics.map((d: any) => d.code)).toContain("ALREADY_PENDING");
+      expect((w.shim.sqlite.prepare(`SELECT COUNT(*) AS n FROM proposal_operations WHERE kind = 'add_node'`).get() as { n: number }).n).toBe(addsAfterFirst);
+    });
+  }
+});

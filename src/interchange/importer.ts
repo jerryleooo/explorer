@@ -45,9 +45,9 @@ export interface ImportRequest {
   /** Text imports: the submitted text, kept as the proposal's interchange source when it fits `MAX_SOURCE_CHARS` (spec-graph-dsl §9). */
   sourceText?: string;
   /**
-   * The artifact the author reviewed (what a read-only preview compiled): its digest is the import's identity (`artifactDigest`
-   * of the job and of the idempotency request), so what was previewed and what was created are one thing even though the created
-   * artifact carries the namespace and baseline the first import mints.
+   * The artifact the author reviewed (what a read-only preview compiled): its digest is what the job reports as `artifactDigest`,
+   * so what was previewed and what was created are one thing for the user even though the created artifact carries the namespace
+   * and baseline the first import mints. The idempotency and pending-entity identity stay the stored artifact's digest.
    */
   reviewedBody?: string | Uint8Array;
   /** The initialization a text compile already planned (`planInitialization`); the import writes exactly that, in its own batch. */
@@ -353,8 +353,11 @@ async function previewDetail(
 
 export async function importArtifact(deps: ImportDeps, request: ImportRequest): Promise<ImportResponse & { replayed?: boolean }> {
   const prepared = await prepare(deps, request);
-  // the identity of what was reviewed: the preview's artifact when the caller has one, else the artifact as sent
-  const digest = request.reviewedBody !== undefined ? (await prepare(deps, { body: request.reviewedBody })).digest : prepared.digest;
+  // Identity (the creation receipt, the key of every pending entity) is the digest of the artifact as stored: after the first
+  // import the workspace's own namespace and baseline are in it, so a retry of that very import compiles to the same digest and
+  // replays or deduplicates. What the author reviewed (the stand-in artifact of a first import) is only what the job reports.
+  const digest = prepared.digest;
+  const reviewedDigest = request.reviewedBody !== undefined ? (await prepare(deps, { body: request.reviewedBody })).digest : digest;
   const layout = request.layout ?? "keep";
   const rebase = request.rebaseToCurrentHead === true;
   // §7.3: the request hash covers what the file is and how it is read, never the IDs this attempt happens to mint.
@@ -404,7 +407,7 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
     const lossReport = [...prepared.loss, ...compiled.lossReport];
     const declaredBase = artifact.kind === "snapshot" ? artifact.revision : artifact.base;
     const body = (created: { proposal: Proposal; operations: unknown[]; preview: GraphDiff }): ImportResponse => ({
-      job: { id: jobId, status: created.proposal.status === "no_change" ? "no_change" : "proposal_created", kind: "import", artifactKind: prepared.label, artifactDigest: digest },
+      job: { id: jobId, status: created.proposal.status === "no_change" ? "no_change" : "proposal_created", kind: "import", artifactKind: prepared.label, artifactDigest: reviewedDigest },
       proposal: created.proposal,
       preview: created.preview,
       reviewSeq: 0,
@@ -439,7 +442,7 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
               created.proposal.status === "no_change" ? "no_change" : "proposal_created",
               prepared.label,
               prepared.formatVersion,
-              digest,
+              reviewedDigest,
               prepared.namespace ?? namespace,
               JSON.stringify(declaredBase),
               request.idempotencyKey ?? null,
