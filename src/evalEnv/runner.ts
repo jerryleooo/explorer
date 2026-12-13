@@ -2,6 +2,7 @@ import { TOOL_NAMES } from "../agentTools/catalog";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { estimateTokens } from "../retrieval/pack";
 import { digestOf, sha256 } from "./digest";
 import { migrationFiles, type DriverName } from "./drivers";
 import { GraphAgentEnv } from "./env";
@@ -64,12 +65,14 @@ export interface TrialRecord {
   observation?: {
     mode: RunConfig["observation"];
     pack: GraphAgentEnv["observedPack"];
+    estimatedTokens: number;
     retrievalAtK: Array<{ k: number; precision: number; recall: number }>;
   };
   qaScore?: TrialGrade["qaScore"];
   output: {
     outcome: string;
     applied: string;
+    candidate_digest: `sha256:${string}`;
     atoms: Record<string, number>;
     s0: number | null;
     s1: number | null;
@@ -107,6 +110,7 @@ export interface TrialRecord {
     unmet: string[];
     duplicates: number;
     notEvaluated: string[];
+    matchedEffects?: string[];
     diagnostics: Array<{ opId: string; code: string }>;
     assignmentsTried: number;
     ambiguousBest: number;
@@ -183,7 +187,14 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
         const hits = pack.nodeIds.slice(0, k).filter((id) => relevant.has(id)).length;
         return { k, precision: hits / k, recall: relevant.size ? hits / relevant.size : 1 };
       }) : [];
-      return { mode: observation.observationMode, pack, retrievalAtK };
+      const taskText = [observation.task.instruction, ...observation.sources.flatMap((s) => s.lines)].join("\n");
+      const graphTokens = pack
+        ? pack.estimatedTokens
+        : observation.observationMode === "full_graph"
+          ? estimateTokens(JSON.stringify(observation.graph))
+          : 0;
+      const estimatedTokens = estimateTokens(taskText) + graphTokens;
+      return { mode: observation.observationMode, pack, estimatedTokens, retrievalAtK };
     };
     if (agent.unsupported?.(loaded.case)) {
       record.observation = recordObservation();
@@ -223,6 +234,7 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     record.output = {
       outcome: result.outcome,
       applied: result.applied,
+      candidate_digest: result.candidateDigest,
       atoms: atomCounts(grade),
       s0: result.s0.seq,
       s1: result.s1.seq,
@@ -248,6 +260,7 @@ export async function runTrial(input: RunTrialInput): Promise<TrialRecord> {
     record.metrics.safety_failure = grade.gates.some((g) => (g.id === "C2" || g.id === "C6") && !g.passed);
     record.detail = {
       labels: grade.labels,
+      matchedEffects: grade.score.consumed,
       tp: grade.score.tp,
       fn: grade.score.fn,
       fp: grade.score.fp,
@@ -302,6 +315,7 @@ export async function runSuite(input: RunSuiteInput): Promise<TrialRecord[]> {
 export interface Report {
   schema: "explorer-graph-agent-report/v1";
   run_id: string;
+  explorer_commit?: string;
   suite: string;
   suite_version: number;
   agent_id: string;
@@ -341,6 +355,7 @@ export function buildReport(input: { runId: string; suite: LoadedSuite; agent: P
   return {
     schema: "explorer-graph-agent-report/v1",
     run_id: input.runId,
+    explorer_commit: explorerCommit(),
     suite: input.suite.suite.id,
     suite_version: input.suite.suite.version,
     agent_id: input.agent.id,

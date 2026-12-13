@@ -14,9 +14,9 @@ export interface Diagnostic {
 
 /** Spec §4.3 step 2: statuses of the evaluator-side verdict. `stale` cannot occur in v1 (nothing moves head). */
 export type Verdict =
-  | { status: "valid"; diagnostics: [] }
-  | { status: "invalid"; diagnostics: Diagnostic[] }
-  | { status: "unavailable" | "stale"; diagnostics: Diagnostic[]; reason: string };
+  | { status: "valid"; diagnostics: []; candidateDigest?: `sha256:${string}` }
+  | { status: "invalid"; diagnostics: Diagnostic[]; candidateDigest?: `sha256:${string}` }
+  | { status: "unavailable" | "stale"; diagnostics: Diagnostic[]; reason: string; candidateDigest?: `sha256:${string}` };
 
 /**
  * Authorized source set `A` (§4.3): the task's source IDs ∪ every source proven at S0 by an explicit `sourceRefs`
@@ -55,9 +55,10 @@ export async function validateAtS0(input: Parameters<typeof validateAdmissionAtS
     sourceRefs: [...sourceRefs],
   }, { toolCallId: null, deadlineMs: 15_000, now: () => new Date(env.s0.createdAt) });
   const diagnostics = result.diagnostics.map(({ opId, code, message }) => ({ opId: opId ?? operations[0]?.opId ?? "-", code, message }));
-  if (result.status === "valid") return { status: "valid", diagnostics: [] };
-  if (result.status === "invalid") return { status: "invalid", diagnostics };
-  return { status: result.status, diagnostics, reason: diagnostics[0]?.code ?? result.status };
+  const candidateDigest = result.candidateDigest as `sha256:${string}`;
+  if (result.status === "valid") return { status: "valid", diagnostics: [], candidateDigest };
+  if (result.status === "invalid") return { status: "invalid", diagnostics, candidateDigest };
+  return { status: result.status, diagnostics, reason: diagnostics[0]?.code ?? result.status, candidateDigest };
 }
 
 /**
