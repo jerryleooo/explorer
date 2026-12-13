@@ -71,8 +71,12 @@ interface Clause {
   fill?: boolean;
 }
 
-interface OpSpec {
+export interface OpSpec {
   kind: string;
+  /** Verb words as written, e.g. `add node`; used by the generated grammar. */
+  headShape: string;
+  /** Wire-op JSON paths the verb head encodes (positional values). */
+  headCovers: string[];
   /** Parses the verb-specific head after the verb words; returns nothing, writes into `r`. */
   head(c: Cursor, r: Rec, kw: Tok): void;
   /** Top-level fields (besides `after`). */
@@ -174,9 +178,11 @@ const addNodeFields = (): FieldDef[] => [
 
 const expectType = (): Clause => ({ path: ["op", "expect"], defs: [enumField("type", ["op", "expect", "type"])] });
 
-const SPECS: Record<string, OpSpec> = {
+export const SPECS: Record<string, OpSpec> = {
   "add node": {
     kind: "add_node",
+    headShape: "add node temp-id node-type string",
+    headCovers: ["op/nodeId", "op/node/type", "op/node/title"],
     head(c, r) {
       createdRef(c, r, ["op", "nodeId"], "a new node's temp ID");
       const type = c.enumWord("a node type");
@@ -189,6 +195,8 @@ const SPECS: Record<string, OpSpec> = {
   },
   "add edge": {
     kind: "add_edge",
+    headShape: "add edge temp-id ref edge-type ref",
+    headCovers: ["op/edgeId", "op/sourceId", "op/type", "op/targetId"],
     head(c, r) {
       createdRef(c, r, ["op", "edgeId"], "a new edge's temp ID");
       setRef(c, r, ["op", "sourceId"], "the source node");
@@ -201,30 +209,40 @@ const SPECS: Record<string, OpSpec> = {
   },
   "update node": {
     kind: "update_node",
+    headShape: "update node ref",
+    headCovers: ["op/nodeId"],
     head: (c, r) => void setRef(c, r, ["op", "nodeId"], "the node to update"),
     fields: [],
     clauses: { set: { path: ["op", "set"], defs: knowledgeDefs(["op", "set"]) }, expect: { path: ["op", "expect"], defs: knowledgeDefs(["op", "expect"]) } },
   },
   "remove node": {
     kind: "remove_node",
+    headShape: "remove node id",
+    headCovers: ["op/nodeId"],
     head: (c, r) => void setRef(c, r, ["op", "nodeId"], "the node to remove"),
     fields: [],
     clauses: { expect: { path: ["op", "expect"], defs: knowledgeDefs(["op", "expect"]) } },
   },
   "update edge": {
     kind: "update_edge",
+    headShape: "update edge id",
+    headCovers: ["op/edgeId"],
     head: (c, r) => void setRef(c, r, ["op", "edgeId"], "the edge to update"),
     fields: [],
     clauses: { set: { path: ["op", "set"], defs: [enumField("type", ["op", "set", "type"])] }, expect: expectType() },
   },
   "remove edge": {
     kind: "remove_edge",
+    headShape: "remove edge id",
+    headCovers: ["op/edgeId"],
     head: (c, r) => void setRef(c, r, ["op", "edgeId"], "the edge to remove"),
     fields: [],
     clauses: { expect: expectType() },
   },
   merge: {
     kind: "merge_nodes",
+    headShape: "merge ref into ref",
+    headCovers: ["op/fromId", "op/intoId"],
     head(c, r) {
       setRef(c, r, ["op", "fromId"], "the node to merge");
       c.expectWord("into");
@@ -235,6 +253,8 @@ const SPECS: Record<string, OpSpec> = {
   },
   attach: {
     kind: "attach_source",
+    headShape: "attach ref",
+    headCovers: ["op/nodeId"],
     head: (c, r) => void setRef(c, r, ["op", "nodeId"], "the node to attach to"),
     fields: [
       {
@@ -273,6 +293,8 @@ const SPECS: Record<string, OpSpec> = {
   },
   "set-frontier": {
     kind: "set_frontier",
+    headShape: "set-frontier ref",
+    headCovers: ["op/nodeId"],
     head: (c, r) => void setRef(c, r, ["op", "nodeId"], "the node"),
     fields: [],
     clauses: {
@@ -282,12 +304,16 @@ const SPECS: Record<string, OpSpec> = {
   },
   "clear-frontier": {
     kind: "clear_frontier",
+    headShape: "clear-frontier ref",
+    headCovers: ["op/nodeId"],
     head: (c, r) => void setRef(c, r, ["op", "nodeId"], "the node"),
     fields: [],
     clauses: { expect: { path: ["op", "expect"], defs: frontierDefs(["op", "expect"]), fill: true } },
   },
   "set-status": {
     kind: "set_status",
+    headShape: "set-status ref status",
+    headCovers: ["op/nodeId", "op/status"],
     head(c, r) {
       setRef(c, r, ["op", "nodeId"], "the node");
       const status = c.enumWord("a status");
@@ -298,8 +324,6 @@ const SPECS: Record<string, OpSpec> = {
   },
 };
 
-/** Every (verb, field) pair, for the generated grammar and the coverage test. */
-export const OP_SPECS = SPECS;
 
 export function parseOp(c: Cursor, r: Rec, env: ParseEnv): void {
   void env;

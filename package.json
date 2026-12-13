@@ -22,6 +22,7 @@
     "schemas:generate": "node scripts/run-ts.mjs scripts/generate-egf-schemas.ts",
     "egf": "node scripts/run-ts.mjs scripts/egf.ts",
     "examples:generate": "node scripts/run-ts.mjs scripts/generate-egf-examples.ts",
+    "egdl:generate": "node scripts/run-ts.mjs scripts/generate-egdl-docs.ts",
     "gen:expectations": "vitest run --config vitest.tools.config.ts tests/tools/genExpectations.tool.ts",
     "accept:retrieval": "node scripts/run-tool.mjs accept",
     "bench:retrieval": "node scripts/run-tool.mjs bench",
