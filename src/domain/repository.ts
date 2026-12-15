@@ -337,6 +337,8 @@ export interface GraphRepository {
 
   // Versioned Graph Diff (#6)
   getHead(): Promise<{ seq: number; revision: GraphRevision }>;
+  /** The head revision seq without baselining: `seq` is null while the workspace has no history. Writes nothing. */
+  peekHead(): Promise<{ seq: number | null; empty: boolean }>;
   /**
    * What history readers may rely on without initializing anything. `baselined` is false until the first history
    * access writes revision 0; `proposalExists` is whether the named proposal belongs to this workspace; `proposalBackfilled` is false for a legacy open draft whose operations are still

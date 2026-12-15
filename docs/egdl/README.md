@@ -49,7 +49,7 @@ independent of the EGF format version.
 
 Delivered: the `full` profile (slice 1, #120), the `readable` profile (slice 2a) and the preview and create-review contract of §5.5 (slice 2b): per-op `OpPreview`, `artifactDigest` / `candidateDigest` / `previewDigest`, `expectedPreviewDigest` → `409 PREVIEW_STALE`, the original text kept as the proposal's source, and the creation-race mapping of §5.3.
 
-Not delivered: UI step 5 ("Edit as text").
+Delivered (step 5): the "Edit as text" panel in the map toolbar (`web/interchange/EditAsText.tsx`): export as `readable`/`full` text (whole graph or the selected node and its neighbours), edit in a line-numbered editor, **Preview** (`/validate?preview=1`, writes nothing; located diagnostics jump to line/column), **Create review** (`/imports?expectedPreviewDigest=…`, enabled only for the text that was previewed; a `PREVIEW_STALE` answer shows the new preview) and navigation to the Diff Workspace review. Nothing commits from the panel. Covered by `tests/e2e/editAsText.app.spec.ts` (AC4).
 
 ## Preview and create review (§5.5)
 

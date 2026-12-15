@@ -10,6 +10,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { deepEqual, frontierKnowledge } from "../../domain/diff";
+import { UNMINTED_NAMESPACE } from "../importer";
 import type { ExplorationEdge, ExplorationNode, Graph, GraphRevisionChange, NodeSourceAnchor, Source } from "../../domain/types";
 import { artifactDigest, contentHashOf, sha256Hex } from "../canonical";
 import { diag, type Diagnostic, type LossEntry } from "../diagnostics";
@@ -87,7 +88,8 @@ export async function compileReadable(ast: EgdlAst, ctx: ReadableContext): Promi
 
   const h = ast.header.value as Json;
   const headerSpan = (pointer: string) => ast.header.spans.get(pointer) ?? ast.openingSpan;
-  const namespace = typeof h.namespace === "string" ? h.namespace : ctx.namespace;
+  // The placeholder an export of a workspace that was never minted carries (a read-only export writes nothing): it means "this workspace".
+  const namespace = typeof h.namespace === "string" && h.namespace !== UNMINTED_NAMESPACE ? h.namespace : ctx.namespace;
   const sameLineage = namespace === ctx.namespace;
   const declared = h.revision as { seq: number; revisionId: string } | undefined;
 

@@ -10,6 +10,7 @@ import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { EmptyMapHint } from "../components/FirstRun";
 import { ImportPanel } from "../components/ImportPanel";
+import { EditAsText } from "../interchange/EditAsText";
 import { MapSidebar } from "../components/MapSidebar";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
 import { EdgeInspector, NodeInspector } from "../components/Inspector";
@@ -92,6 +93,7 @@ export function GraphPage() {
   const [centerTarget, setCenterTarget] = useState<{ id: string; seq: number } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showTextModal, setShowTextModal] = useState(false);
   const [exploring, setExploring] = useState(false);
 
   const [newTitle, setNewTitle] = useState("");
@@ -258,9 +260,17 @@ export function GraphPage() {
     }
   };
 
+  // While a dialog is open the map's own shortcuts (f, Delete, …) must not reach the graph behind it.
+  const modalOpen = showAddModal || showImportModal || showTextModal;
+  const closeModal = useCallback(() => {
+    if (showAddModal) setShowAddModal(false);
+    else if (showImportModal) setShowImportModal(false);
+    else if (showTextModal) setShowTextModal(false);
+  }, [showAddModal, showImportModal, showTextModal]);
+
   useGraphShortcuts(
     useMemo(
-      () => (isDiff ? {} : {
+      () => (isDiff ? {} : modalOpen ? { escape: closeModal } : {
         addChild: () => document.getElementById("quick-add-title")?.focus(),
         toggleFrontier: () => {
           if (selectedNode) void mutate(() => (selectedNode.frontier ? api.clearFrontier(selectedNode.id) : api.setFrontier(selectedNode.id, {})));
@@ -275,15 +285,11 @@ export function GraphPage() {
             });
           }
         },
-        escape: () => {
-          if (showAddModal) setShowAddModal(false);
-          else if (showImportModal) setShowImportModal(false);
-          else setSelection(null);
-        },
+        escape: () => setSelection(null),
         deeper: () => isFocusMode && setDepth((d) => Math.min(d + 1, 8)),
         shallower: () => isFocusMode && setDepth((d) => Math.max(d - 1, 1)),
       }),
-      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, showAddModal, showImportModal, withPerspective],
+      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, modalOpen, closeModal, withPerspective],
     ),
   );
 
@@ -361,6 +367,7 @@ export function GraphPage() {
     // §4.2: Review (and its menu) is the way in. Only a comparison already in the URL leaves a way back to it here.
     ...(viewState.compare ? [{ id: "changes", label: m.hudChanges, ghost: true, onClick: () => update({ view: "diff" }) } satisfies HudAction] : []),
     { id: "add-node", label: m.hudAddNode, onClick: () => setShowAddModal(true) },
+    { id: "edit-text", label: m.etButton, ghost: true, onClick: () => setShowTextModal(true) },
     ...(exploreTargetId
       ? [{ id: "explore-next", label: exploring ? m.hudExploring : m.hudExploreNext, primary: true, disabled: exploring, onClick: () => void handleExploreNext(exploreTargetId) } satisfies HudAction]
       : []),
@@ -520,6 +527,18 @@ export function GraphPage() {
                 <button className="btn primary" type="submit" disabled={!newTitle.trim()}>{m.create}</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showTextModal && (
+        <div className="modal-backdrop" onClick={() => setShowTextModal(false)}>
+          <div className="modal-card wide edit-text-card" role="dialog" aria-modal="true" aria-label={m.etTitle} onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+              <h3 style={{ margin: 0 }}>{m.etTitle}</h3>
+              <button className="btn ghost small" type="button" onClick={() => setShowTextModal(false)}>×</button>
+            </div>
+            <EditAsText selectedNodeId={selectedNode?.id} onClose={() => setShowTextModal(false)} />
           </div>
         </div>
       )}

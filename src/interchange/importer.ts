@@ -8,7 +8,7 @@ import { ConflictError, UnprocessableError, type NewPatchProposal } from "../dom
 import type { GraphDiff, GraphRevision, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import { STAND_IN_BASELINE_ID, type SqlGraphRepository } from "../storage/sqlGraphRepository";
-import { canonicalize, contentHashOf, digestOf } from "./canonical";
+import { artifactDigest, canonicalize, contentHashOf, digestOf } from "./canonical";
 import { compilePatch, compileSnapshot, type CompiledImport, type CompileContext, type ImportableSnapshot } from "./compile";
 import { candidateDigestOf, opPreviews, previewDigestOf, type OpPreview } from "./preview";
 import { archiveHeadSnapshot } from "./archive/head";
@@ -50,6 +50,11 @@ export interface ImportRequest {
    * and baseline the first import mints. The idempotency and pending-entity identity stay the stored artifact's digest.
    */
   reviewedBody?: string | Uint8Array;
+  /**
+   * Text imports: the identity of the submission itself (exact text hash and normalized options), stored with the job so a retry
+   * under the same key is recognized without recompiling against a head that may have moved (spec-graph-dsl §5.5).
+   */
+  textIdentity?: { textHash: string; options: { layout: "keep" | "ignore"; rebaseToCurrentHead: boolean } };
   /** The initialization a text compile already planned (`planInitialization`); the import writes exactly that, in its own batch. */
   initialization?: InitPlan;
   /** Preview only: also build the #6 pending preview of the would-be proposal, per-op state and digests (spec-graph-dsl §5.5). */
@@ -285,6 +290,15 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
 /** A deterministic stand-in for the namespace a read-only check compiles against before one is minted. */
 export const UNMINTED_NAMESPACE = "00000000-0000-4000-8000-000000000000";
 
+/** Binds an artifact that carries the placeholder namespace to the workspace's real one and re-seals its digest. */
+export async function rebindUnminted(artifact: Record<string, unknown>, namespace: string): Promise<Record<string, unknown>> {
+  const swap = (ref: unknown) => (typeof ref === "object" && ref !== null && (ref as { namespace?: unknown }).namespace === UNMINTED_NAMESPACE ? { ...(ref as object), namespace } : ref);
+  const body: Record<string, unknown> = { ...artifact, namespace, revision: swap(artifact.revision), base: swap(artifact.base) };
+  if (body.revision === undefined) delete body.revision;
+  if (body.base === undefined) delete body.base;
+  return { ...body, contentDigest: await artifactDigest(body) };
+}
+
 /**
  * What a first import has to create besides its proposal: the workspace namespace and the baseline revision. Planned without
  * writing anything and written in the proposal's own batch, so an import that fails (a refusal, a lost race, a storage error)
@@ -361,13 +375,17 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
   const layout = request.layout ?? "keep";
   const rebase = request.rebaseToCurrentHead === true;
   // §7.3: the request hash covers what the file is and how it is read, never the IDs this attempt happens to mint.
-  const identity = {
-    endpoint: "POST /api/interchange/imports",
-    artifactIdentity: digest,
-    kind: prepared.label,
-    // the submitted text is part of what a reviewer will read, so a text that differs is a different request
-    options: { layout, rebaseToCurrentHead: rebase, ...(request.sourceText !== undefined ? { sourceText: await contentHashOf(request.sourceText) } : {}) },
-  };
+  const identity = request.textIdentity
+    ? // a text submission is identified by what the author submitted (exact text and options), not by the artifact compiled from it:
+      // that one carries IDs and a namespace each concurrent attempt plans for itself
+      { endpoint: "POST /api/interchange/imports", egdl: request.textIdentity }
+    : {
+        endpoint: "POST /api/interchange/imports",
+        artifactIdentity: digest,
+        kind: prepared.label,
+        // the submitted text is part of what a reviewer will read, so a text that differs is a different request
+        options: { layout, rebaseToCurrentHead: rebase, ...(request.sourceText !== undefined ? { sourceText: await contentHashOf(request.sourceText) } : {}) },
+      };
   const requestHash = await digestOf(identity);
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
@@ -455,6 +473,7 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
                 sourceMapping: compiled.sourceMapping,
                 rebasedFromUnknownBase: compiled.rebasedFromUnknownBase,
                 options: { layout, rebaseToCurrentHead: rebase },
+                ...(request.textIdentity ? { egdl: request.textIdentity } : {}),
               }),
               ts,
               ts,

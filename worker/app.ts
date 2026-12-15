@@ -1,12 +1,12 @@
 import { agentaabEndUserId, GrantStore } from "../src/agentTools/grantStore";
 import { LimitExceededError } from "../src/interchange/errors";
-import { ImportRejectedError, importArtifact, previewImport, type InitPlan } from "../src/interchange/importer";
+import { ImportRejectedError, UNMINTED_NAMESPACE, importArtifact, planInitialization, previewImport, rebindUnminted, type InitPlan } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
 import { encodeZip, readZip } from "../src/interchange/archive/zip";
 import { exportSnapshotText, parseSnapshotQuery } from "../src/interchange/export";
-import { canonicalize } from "../src/interchange/canonical";
+import { canonicalize, contentHashOf } from "../src/interchange/canonical";
 import type { Diagnostic } from "../src/interchange/diagnostics";
 import { readablePlanFor, readableProbeFor } from "../src/interchange/dsl/workspace";
 import { compileEgdlForImport, DSL_API_LIMITS, locate, printEgdl, PrintError, validateEgdl, GRAMMAR_VERSION } from "../src/interchange/dsl";
@@ -289,6 +289,7 @@ app.get("/interchange/snapshot", async (c) => {
     (name) => c.req.query(name),
     (name) => c.req.queries(name) ?? [],
   );
+  if (c.req.query("readonly") === "1") params.readOnly = true;
   const encoding = c.req.query("encoding") ?? "json";
   if (encoding !== "json" && encoding !== "egdl") throw new ValidationError("encoding must be json or egdl");
   const profile = c.req.query("profile") ?? "full";
@@ -366,11 +367,18 @@ async function egdlPreview(c: Context<AppEnv>, text: string, options: { layout?:
     const body = describeValidation(validated, API_LIMITS);
     return { body: { ...body, status: "invalid", ops: [], ...(validated.unedited === undefined ? {} : { unedited: validated.unedited }) }, limit: pureLimit(validated.diagnostics) };
   }
+  // The placeholder namespace of a text exported before the workspace had one means "this workspace": once a namespace exists
+  // (another export minted it since), the preview binds it exactly as Create review will, so the two agree.
+  let lowered = validated.lowered as Record<string, unknown>;
+  if (lowered.namespace === UNMINTED_NAMESPACE) {
+    const minted = await c.var.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [c.var.access.workspaceId]);
+    if (minted) lowered = await rebindUnminted(lowered, minted.namespace);
+  }
   const previewed = await previewImport(deps, {
     explainRemovedReferences: true,
     detail: true,
     sourceText: text,
-    body: new TextEncoder().encode(canonicalize(validated.lowered)),
+    body: new TextEncoder().encode(canonicalize(lowered)),
     layout: options.layout,
     rebaseToCurrentHead: options.rebase,
   });
@@ -486,9 +494,36 @@ app.post("/interchange/imports", async (c) => {
     const options = { layout: layout as "keep" | "ignore" | undefined, rebase: rebase === "1" };
     // The digest comparison runs first (§5.5): what the user confirmed must be what would be created, or nothing is written.
     const expected = c.req.query("expectedPreviewDigest");
+    // A submission that already succeeded under this key is recovered BEFORE anything is recompiled: the first attempt was validated
+    // against its digest, and a retry (a lost response, a closed and reopened panel) must get the same receipt, not a stale-preview
+    // refusal that invites a second review. The identity is the exact text and the normalized options, stored with the job; the
+    // same key for a different submission is refused.
+    const textIdentity = { textHash: await contentHashOf(text), options: { layout: (options.layout ?? "keep") as "keep" | "ignore", rebaseToCurrentHead: options.rebase } };
+    const key = c.req.header("idempotency-key") ?? c.req.query("idempotencyKey");
+    const recover = async (): Promise<Response | null> => {
+      if (!key) return null;
+      const hit = await c.var.db.first<{ response_body: string; report: string }>(
+        `SELECT r.response_body AS response_body, j.report AS report FROM interchange_jobs j
+           JOIN proposal_creation_requests r ON r.workspace_id = j.workspace_id AND r.idempotency_key = j.idempotency_key
+          WHERE j.workspace_id = ? AND j.idempotency_key = ? AND j.kind = 'import'`,
+        [c.var.access.workspaceId, key],
+      );
+      const stored = hit ? (JSON.parse(hit.report) as { egdl?: typeof textIdentity }).egdl : undefined;
+      if (!hit || !stored) return null;
+      if (stored.textHash === textIdentity.textHash && stored.options.layout === textIdentity.options.layout && stored.options.rebaseToCurrentHead === textIdentity.options.rebaseToCurrentHead) {
+        c.header("Idempotency-Replayed", "true");
+        return c.json(JSON.parse(hit.response_body), 201);
+      }
+      return c.json({ error: "this Idempotency-Key was already used for a different submission", code: "IDEMPOTENCY_KEY_REUSED" }, 422);
+    };
+    const recovered = await recover();
+    if (recovered) return recovered;
     if (expected !== undefined) {
       const current = await egdlPreview(c, text, options);
       if (current.body.previewDigest !== expected) {
+        // an identical request may have completed while this one was being checked: it gets that receipt, not a stale refusal
+        const finished = await recover();
+        if (finished) return finished;
         return c.json({ error: "the preview is out of date; review the new preview and confirm again", code: "PREVIEW_STALE", preview: current.body }, 409);
       }
     }
@@ -496,13 +531,28 @@ app.post("/interchange/imports", async (c) => {
     if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
       throw new ImportRejectedError(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
     }
-    const request = { explainRemovedReferences: true, sourceText: text, body: new TextEncoder().encode(canonicalize(compiled.artifact)), ...(compiled.reviewedArtifact ? { reviewedBody: new TextEncoder().encode(canonicalize(compiled.reviewedArtifact)) } : {}), ...(compiled.initialization ? { initialization: compiled.initialization as InitPlan } : {}), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
+    // A text exported before the workspace had a namespace carries the placeholder: it means "this workspace", so it is bound to the
+    // namespace this import will create (the same one the preview resolved it to) before #16 sees it.
+    let artifact = compiled.artifact;
+    let initialization = compiled.initialization as InitPlan | undefined;
+    if (artifact.namespace === UNMINTED_NAMESPACE) {
+      const minted = await c.var.db.first<{ namespace: string }>(`SELECT namespace FROM workspaces WHERE workspace_id = ?`, [c.var.access.workspaceId]);
+      if (minted) artifact = await rebindUnminted(artifact, minted.namespace);
+      else {
+        initialization = initialization ?? (await planInitialization(importDeps));
+        artifact = await rebindUnminted(artifact, initialization.namespace);
+      }
+    }
+    const request = { explainRemovedReferences: true, sourceText: text, body: new TextEncoder().encode(canonicalize(artifact)), ...(compiled.reviewedArtifact ? { reviewedBody: new TextEncoder().encode(canonicalize(compiled.reviewedArtifact)) } : {}), ...(initialization ? { initialization } : {}), textIdentity, idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
     const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
     try {
       const created = await importArtifact(deps, request);
       // what the readable compiler decided on the author's behalf (baseline, submitter, written-ID mapping) stays on the review surface
       return creationResponse(c, { ...created, lossReport: [...compiled.lossReport, ...created.lossReport] });
     } catch (error) {
+      // the same request completed concurrently (its creation batch won): this one is its replay
+      const finished = await recover();
+      if (finished) return finished;
       if (error instanceof ImportRejectedError) {
         const diagnostics = compiled.sourceMap ? locate(error.diagnostics, compiled.sourceMap) : error.diagnostics;
         // A creating op whose reference was removed since the base: nothing was written; show what is previewed now (§5.3, §5.5).
