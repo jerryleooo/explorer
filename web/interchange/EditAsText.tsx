@@ -5,46 +5,9 @@ import { useMessages } from "../messages";
 import { useStore } from "../store";
 import { InterchangeError } from "./client";
 import { PreviewStaleError, createReview, exportText, previewText, type EgdlProfile, type TextDiagnostic, type TextPreview } from "./egdlClient";
+import { attemptKey } from "./attemptKey";
 
 const LINE_HEIGHT = 18;
-
-const ATTEMPTS = "explorer.egdl.attempts";
-/** The unconfirmed attempt for this exact text (persisted, so it survives a reload), or a fresh one. */
-function attemptKey(text: string): { key: string; done: () => void } {
-  let store: Record<string, string> = {};
-  try {
-    store = JSON.parse(localStorage.getItem(ATTEMPTS) ?? "{}") as Record<string, string>;
-  } catch {
-    /* an unreadable store only loses crash recovery */
-  }
-  const id = `${text.length}:${hash32(text)}`;
-  const key = store[id] ?? `edit-text-${crypto.randomUUID()}`;
-  store[id] = key;
-  const keep = Object.entries(store).slice(-20);
-  try {
-    localStorage.setItem(ATTEMPTS, JSON.stringify(Object.fromEntries(keep)));
-  } catch {
-    /* storage may be unavailable */
-  }
-  return {
-    key,
-    done: () => {
-      try {
-        const now = JSON.parse(localStorage.getItem(ATTEMPTS) ?? "{}") as Record<string, string>;
-        delete now[id];
-        localStorage.setItem(ATTEMPTS, JSON.stringify(now));
-      } catch {
-        /* nothing to clean */
-      }
-    },
-  };
-}
-
-function hash32(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(16);
-}
 
 /**
  * "Edit as text" (#17 §6.3): export the persisted graph as EGDL, edit it, preview the real diff (writes nothing) and
