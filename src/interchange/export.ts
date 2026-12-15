@@ -1,4 +1,5 @@
 /** Snapshot export over the repository port (spec §5.1). Reads only; the one write is the lazily minted lineage namespace. */
+import { UNMINTED_NAMESPACE } from "./importer";
 import type { SqlStatement } from "../storage/sql";
 import { ConflictError, UnprocessableError, ValidationError, type GraphRepository } from "../domain/repository";
 import { HYBRID_MAP } from "../domain/spatial";
@@ -31,6 +32,8 @@ export interface SnapshotExportParams {
   edgeTypes?: EdgeType[];
   layout?: boolean;
   deterministic?: boolean;
+  /** Writes nothing: the namespace is only planned, and a workspace with no baseline yet is `WORKSPACE_NOT_BASELINED` instead of being baselined by the read. */
+  readOnly?: boolean;
 }
 
 export const DEFAULT_SCOPE_DEPTH = 2;
@@ -97,12 +100,15 @@ export async function exportSnapshot(
 ): Promise<Snapshot> {
   const { repo, namespaces } = deps;
   const live = params.layout === true && params.revision === "head";
+  if (params.readOnly && (await repo.peekHead()).seq === null) {
+    throw new UnprocessableError("this workspace has no history yet; there is nothing to export", "WORKSPACE_NOT_BASELINED");
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     const head = await repo.getHead();
     const seq = params.revision === "head" ? head.seq : params.revision;
     if (seq > head.seq) throw new UnprocessableError(`unknown revision ${seq}`, "INVALID_REVISION");
     const [namespace, sources, at, row, livePlacements, sourceMetadata] = await Promise.all([
-      namespaces.getOrCreateNamespace(),
+      params.readOnly ? namespaces.planNamespace().then((plan) => (plan.insert === null ? plan.namespace : UNMINTED_NAMESPACE)) : namespaces.getOrCreateNamespace(),
       repo.listSources(),
       repo.getGraphAt(seq),
       repo.listGraphRevisions({ beforeSeq: seq + 1, limit: 1 }),

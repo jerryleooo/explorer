@@ -45,11 +45,19 @@ async function problemOf(res: Response): Promise<InterchangeError> {
   return new InterchangeError({ status: res.status, message: body?.error ?? `${res.status} ${res.statusText}`, errors: body?.errors ?? [] });
 }
 
-export async function exportText(profile: EgdlProfile, scope: ExportScope = {}): Promise<string> {
-  const q = ["revision=head", "encoding=egdl", `profile=${profile}`, ...(scope.roots ?? []).map((r) => `root=${encodeURIComponent(r)}`), ...(scope.depth === undefined ? [] : [`depth=${scope.depth}`])];
+/** What a workspace with no history yet starts from: a pure-add readable document (no `revision` line). */
+export const EMPTY_WORKSPACE_TEXT = "egdl 1.0 graph profile=readable\n\n";
+
+export async function exportText(profile: EgdlProfile, scope: ExportScope = {}): Promise<{ text: string; empty: boolean }> {
+  // `readonly=1`: opening the panel must write nothing (no namespace, no baseline); only Create review may.
+  const q = ["revision=head", "readonly=1", "encoding=egdl", `profile=${profile}`, ...(scope.roots ?? []).map((r) => `root=${encodeURIComponent(r)}`), ...(scope.depth === undefined ? [] : [`depth=${scope.depth}`])];
   const res = await fetch(`/api/interchange/snapshot?${q.join("&")}`);
+  if (res.status === 422) {
+    const body = (await res.clone().json().catch(() => null)) as { code?: string } | null;
+    if (body?.code === "WORKSPACE_NOT_BASELINED") return { text: EMPTY_WORKSPACE_TEXT, empty: true };
+  }
   if (!res.ok) throw await problemOf(res);
-  return await res.text();
+  return { text: await res.text(), empty: false };
 }
 
 const HEADERS = { "content-type": "text/x-egdl; charset=utf-8" };
@@ -57,8 +65,10 @@ const HEADERS = { "content-type": "text/x-egdl; charset=utf-8" };
 /** Dry run: writes nothing. A 4xx body that carries a preview (invalid text) is returned like any other preview. */
 export async function previewText(text: string): Promise<TextPreview> {
   const res = await fetch("/api/interchange/validate?preview=1", { method: "POST", headers: HEADERS, body: text });
-  if (res.status !== 200 && res.status !== 413) throw await problemOf(res);
-  return (await res.json()) as TextPreview;
+  const body = (await res.json().catch(() => null)) as (Partial<TextPreview> & { error?: string; errors?: ApiProblem["errors"] }) | null;
+  // A real preview always carries `ops`; anything else (a bare 413/422 error object) is an HTTP error, not a preview.
+  if (body && Array.isArray(body.ops) && Array.isArray(body.diagnostics)) return body as TextPreview;
+  throw new InterchangeError({ status: res.status, message: body?.error ?? body?.errors?.[0]?.message ?? `${res.status} ${res.statusText}`, errors: body?.errors ?? [] });
 }
 
 export class PreviewStaleError extends Error {

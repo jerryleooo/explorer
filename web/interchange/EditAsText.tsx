@@ -28,19 +28,30 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
   const gutter = useRef<HTMLDivElement>(null);
   // One key per (text, digest): retrying after a lost response replays instead of creating a second review.
   const keys = useRef(new Map<string, string>());
+  // A request token per export, and a mounted flag: a late response must never replace newer text or act for a closed panel.
+  const loadSeq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
     setPreview(null);
     try {
       const next = await exportText(profile, scope === "selection" && selectedNodeId ? { roots: [selectedNodeId], depth: 1 } : {});
-      setText(next);
-      setLoaded(next);
+      if (seq !== loadSeq.current) return;
+      setText(next.text);
+      setLoaded(next.text);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === loadSeq.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [profile, scope, selectedNodeId]);
   useEffect(() => void load(), [load]);
@@ -68,11 +79,12 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
     setBusy("preview");
     setError(null);
     try {
-      setPreview({ result: await previewText(text), text });
+      const result = await previewText(text);
+      if (mounted.current) setPreview({ result, text });
     } catch (e) {
-      setError(e instanceof InterchangeError ? e.message : String(e));
+      if (mounted.current) setError(e instanceof InterchangeError ? e.message : String(e));
     } finally {
-      setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   };
 
@@ -80,25 +92,33 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
     if (!current?.previewDigest) return;
     setBusy("create");
     setError(null);
-    const keyId = `${current.previewDigest}\n${text.length}`;
+    // One key per exact text: after a lost response a retry replays the first receipt, and a second confirmation of the same
+    // text can never create a second review (the server refuses a reused key with a different request).
+    const keyId = text;
     const key = keys.current.get(keyId) ?? crypto.randomUUID();
     keys.current.set(keyId, key);
     try {
       const result = await createReview(text, current.previewDigest, key);
       if (result.job.status === "no_change") {
         setNotice(m.etNoChange);
-        onClose();
+        if (mounted.current) onClose();
+        return;
+      }
+      if (!mounted.current) {
+        // The panel was closed while the request was in flight: it still succeeded, so say so instead of navigating.
+        setNotice(m.etCreatedWhileClosed);
         return;
       }
       onClose();
       navigate(inputPath(result.proposal.id));
     } catch (e) {
+      if (!mounted.current) return;
       if (e instanceof PreviewStaleError) {
         setPreview({ result: e.preview, text });
         setError(m.etStale);
       } else setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   };
 
@@ -109,14 +129,14 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
       <div className="row edit-text-controls">
         <label className="field">
           <span>{m.etProfile}</span>
-          <select data-testid="edit-text-profile" value={profile} onChange={(e) => setProfile(e.target.value as EgdlProfile)} disabled={busy !== null}>
+          <select data-testid="edit-text-profile" value={profile} onChange={(e) => setProfile(e.target.value as EgdlProfile)} disabled={busy !== null || loading}>
             <option value="readable">{m.etReadable}</option>
             <option value="full">{m.etFull}</option>
           </select>
         </label>
         <label className="field">
           <span>{m.etScope}</span>
-          <select data-testid="edit-text-scope" value={scope} onChange={(e) => setScope(e.target.value as "all" | "selection")} disabled={busy !== null}>
+          <select data-testid="edit-text-scope" value={scope} onChange={(e) => setScope(e.target.value as "all" | "selection")} disabled={busy !== null || loading}>
             <option value="all">{m.etScopeAll}</option>
             <option value="selection" disabled={!selectedNodeId}>{m.etScopeSelection}</option>
           </select>
@@ -136,6 +156,7 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
           aria-label={m.etTitle}
           spellCheck={false}
           wrap="off"
+          readOnly={loading || busy !== null}
           value={loading ? "" : text}
           placeholder={loading ? m.etLoading : ""}
           onChange={(e) => setText(e.target.value)}
@@ -149,15 +170,15 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
       {current && (
         <div className="edit-text-preview" data-testid="edit-text-preview">
           <p>
-            <strong>{current.valid && errors.length === 0 ? m.etValid : m.etInvalid}</strong> · {current.status}
+            <strong>{current.valid && errors.length === 0 ? m.etValid : m.etInvalid}</strong> · {m.etStatus(current.status)}
             {current.head && loadedHead !== undefined && current.head.seq !== Number(loadedHead) ? <span data-testid="edit-text-head-moved"> · {m.etHeadMoved(Number(loadedHead), current.head.seq)}</span> : null}
           </p>
-          {diffEntries.length > 0 && <p className="small" data-testid="edit-text-diff">{diffEntries.map(([k, n]) => `${k}: ${n}`).join(" · ")}</p>}
+          {diffEntries.length > 0 && <p className="small" data-testid="edit-text-diff">{diffEntries.map(([k, n]) => `${m.etDiffKey(k)}: ${n}`).join(" · ")}</p>}
           {current.ops.length > 0 && (
             <ul className="small" data-testid="edit-text-ops">
               {current.ops.map((o) => (
                 <li key={o.opId}>
-                  <code>{o.opId}</code> {o.kind} — {o.state}
+                  <code>{o.opId}</code> {o.kind} — {m.etStatus(o.state)}
                   {o.conflict ? ` (${o.conflict.entityType} ${o.conflict.entityId} @ r${o.conflict.changedInSeq})` : ""}
                 </li>
               ))}

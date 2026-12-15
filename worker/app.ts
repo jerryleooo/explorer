@@ -289,6 +289,7 @@ app.get("/interchange/snapshot", async (c) => {
     (name) => c.req.query(name),
     (name) => c.req.queries(name) ?? [],
   );
+  if (c.req.query("readonly") === "1") params.readOnly = true;
   const encoding = c.req.query("encoding") ?? "json";
   if (encoding !== "json" && encoding !== "egdl") throw new ValidationError("encoding must be json or egdl");
   const profile = c.req.query("profile") ?? "full";

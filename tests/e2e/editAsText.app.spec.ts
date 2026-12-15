@@ -50,6 +50,7 @@ test("edit as text: preview writes nothing, create review goes through #7, accep
 
   await page.getByTestId("edit-text-create").click();
   await expect(page).toHaveURL(/view=diff&compare=input:/);
+  await expect(page.getByText("Loading comparison")).toHaveCount(0);
   if (process.env.EGDL_SHOTS) await page.screenshot({ path: `${process.env.EGDL_SHOTS}/edit-as-text-review.png` });
   expect(await head(), "creating a review commits nothing").toBe(headBefore);
 
@@ -114,4 +115,52 @@ test("an external AI-produced patch document takes the same review path: attribu
   expect(decided.ok(), await decided.text()).toBe(true);
   const added = (await (await request.get("/api/graph")).json()).nodes.find((n: any) => n.title === "AI proposed evidence");
   expect(added.authorship ?? added.attribution?.authorship).toBe("ai");
+});
+
+test("while the panel is open the map's single-key shortcuts do not reach the graph behind it", async ({ page, request }) => {
+  const { node } = await (await request.post("/api/nodes", { data: { type: "question", title: "Shortcut guard", domain: "TXT" } })).json();
+  const head = async () => (await (await request.get("/api/revisions/head")).json()).seq as number;
+  await page.goto(`/map?sel=node:${node.id}`);
+  await page.getByRole("button", { name: "Edit as text" }).click();
+  await expect(page.getByTestId("edit-text-area")).not.toHaveValue("");
+  const before = await head();
+  await page.getByTestId("edit-text-preview-btn").click();
+  await expect(page.getByTestId("edit-text-preview")).toBeVisible();
+  await page.getByTestId("edit-text-preview-btn").focus();
+  await page.keyboard.press("f");
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(300);
+  expect(await head(), "no shortcut wrote to the map").toBe(before);
+  const n = (await (await request.get("/api/graph")).json()).nodes.find((x: any) => x.id === node.id);
+  expect(n.frontier).toBeNull();
+});
+
+test("a create response that arrives after the panel was closed and reopened does not close or navigate the new panel", async ({ page, request }) => {
+  const { node } = await (await request.post("/api/nodes", { data: { type: "question", title: "Late response", domain: "TXT" } })).json();
+  await page.goto("/map");
+  await page.getByRole("button", { name: "Edit as text" }).click();
+  const area = page.getByTestId("edit-text-area");
+  await expect(area).toHaveValue(new RegExp(node.id));
+  const lines = (await area.inputValue()).split("\n");
+  lines.push("", 'node late_new evidence "Late panel node"', "  domain TXT");
+  await area.fill(lines.join("\n"));
+  await page.getByTestId("edit-text-preview-btn").click();
+  await expect(page.getByTestId("edit-text-create")).toBeEnabled();
+
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/interchange/imports**", async (route) => {
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response });
+  });
+  await page.getByTestId("edit-text-create").click();
+  await page.getByTestId("edit-text-discard").click();
+  await expect(page.getByTestId("edit-text")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit as text" }).click();
+  await expect(page.getByTestId("edit-text")).toBeVisible();
+  release();
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId("edit-text"), "the new panel stays open").toBeVisible();
+  await expect(page).not.toHaveURL(/view=diff/);
 });

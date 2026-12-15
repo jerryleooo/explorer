@@ -260,9 +260,17 @@ export function GraphPage() {
     }
   };
 
+  // While a dialog is open the map's own shortcuts (f, Delete, …) must not reach the graph behind it.
+  const modalOpen = showAddModal || showImportModal || showTextModal;
+  const closeModal = useCallback(() => {
+    if (showAddModal) setShowAddModal(false);
+    else if (showImportModal) setShowImportModal(false);
+    else if (showTextModal) setShowTextModal(false);
+  }, [showAddModal, showImportModal, showTextModal]);
+
   useGraphShortcuts(
     useMemo(
-      () => (isDiff ? {} : {
+      () => (isDiff ? {} : modalOpen ? { escape: closeModal } : {
         addChild: () => document.getElementById("quick-add-title")?.focus(),
         toggleFrontier: () => {
           if (selectedNode) void mutate(() => (selectedNode.frontier ? api.clearFrontier(selectedNode.id) : api.setFrontier(selectedNode.id, {})));
@@ -277,16 +285,11 @@ export function GraphPage() {
             });
           }
         },
-        escape: () => {
-          if (showAddModal) setShowAddModal(false);
-          else if (showImportModal) setShowImportModal(false);
-          else if (showTextModal) setShowTextModal(false);
-          else setSelection(null);
-        },
+        escape: () => setSelection(null),
         deeper: () => isFocusMode && setDepth((d) => Math.min(d + 1, 8)),
         shallower: () => isFocusMode && setDepth((d) => Math.max(d - 1, 1)),
       }),
-      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, showAddModal, showImportModal, showTextModal, withPerspective],
+      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, modalOpen, closeModal, withPerspective],
     ),
   );
 

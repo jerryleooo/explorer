@@ -851,6 +851,9 @@ const EN = {
   etStale: "The graph or the text changed since the preview. Review the new preview and confirm again.",
   etNoChange: "That text changes nothing: no review was created.",
   etHeadMoved: (from: number, to: number) => `the graph moved from r${from} to r${to}; reload to start from the latest`,
+  etCreatedWhileClosed: "The review was created while the panel was closed. Open Review to see it.",
+  etStatus: (s: string) => ({ valid: "valid", invalid: "invalid", stale: "out of date", unsupported: "unsupported", pending: "pending", conflict: "conflict", blocked: "blocked" })[s] ?? s,
+  etDiffKey: (k: string) => k.replace(/([A-Z])/g, " $1").toLowerCase(),
   // @@EN-END
 };
 
@@ -1698,6 +1701,9 @@ const ZH: Messages = {
   etStale: "预览之后图或文本已变化。请查看新的预览后再确认。",
   etNoChange: "这段文本没有任何改动，因此没有创建审阅。",
   etHeadMoved: (from: number, to: number) => `图已从 r${from} 变为 r${to}；请重新载入以从最新开始`,
+  etCreatedWhileClosed: "面板关闭期间审阅已创建，请到“审阅”中查看。",
+  etStatus: (s: string) => ({ valid: "有效", invalid: "无效", stale: "已过期", unsupported: "不支持", pending: "待处理", conflict: "冲突", blocked: "被阻塞" })[s] ?? s,
+  etDiffKey: (k: string) => ({ nodesAdded: "新增节点", nodesChanged: "修改节点", nodesRemoved: "删除节点", nodesMerged: "合并节点", edgesAdded: "新增连接", edgesChanged: "修改连接", edgesRemoved: "删除连接", linksBetweenExisting: "现有节点间新连接", anchorsAdded: "新增锚点", anchorsRemoved: "删除锚点" })[k] ?? k,
   // @@ZH-END
 };
 
