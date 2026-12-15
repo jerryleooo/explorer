@@ -500,7 +500,8 @@ app.post("/interchange/imports", async (c) => {
     // same key for a different submission is refused.
     const textIdentity = { textHash: await contentHashOf(text), options: { layout: (options.layout ?? "keep") as "keep" | "ignore", rebaseToCurrentHead: options.rebase } };
     const key = c.req.header("idempotency-key") ?? c.req.query("idempotencyKey");
-    if (key) {
+    const recover = async (): Promise<Response | null> => {
+      if (!key) return null;
       const hit = await c.var.db.first<{ response_body: string; report: string }>(
         `SELECT r.response_body AS response_body, j.report AS report FROM interchange_jobs j
            JOIN proposal_creation_requests r ON r.workspace_id = j.workspace_id AND r.idempotency_key = j.idempotency_key
@@ -508,17 +509,21 @@ app.post("/interchange/imports", async (c) => {
         [c.var.access.workspaceId, key],
       );
       const stored = hit ? (JSON.parse(hit.report) as { egdl?: typeof textIdentity }).egdl : undefined;
-      if (hit && stored) {
-        if (stored.textHash === textIdentity.textHash && stored.options.layout === textIdentity.options.layout && stored.options.rebaseToCurrentHead === textIdentity.options.rebaseToCurrentHead) {
-          c.header("Idempotency-Replayed", "true");
-          return c.json(JSON.parse(hit.response_body), 201);
-        }
-        return c.json({ error: "this Idempotency-Key was already used for a different submission", code: "IDEMPOTENCY_KEY_REUSED" }, 422);
+      if (!hit || !stored) return null;
+      if (stored.textHash === textIdentity.textHash && stored.options.layout === textIdentity.options.layout && stored.options.rebaseToCurrentHead === textIdentity.options.rebaseToCurrentHead) {
+        c.header("Idempotency-Replayed", "true");
+        return c.json(JSON.parse(hit.response_body), 201);
       }
-    }
+      return c.json({ error: "this Idempotency-Key was already used for a different submission", code: "IDEMPOTENCY_KEY_REUSED" }, 422);
+    };
+    const recovered = await recover();
+    if (recovered) return recovered;
     if (expected !== undefined) {
       const current = await egdlPreview(c, text, options);
       if (current.body.previewDigest !== expected) {
+        // an identical request may have completed while this one was being checked: it gets that receipt, not a stale refusal
+        const finished = await recover();
+        if (finished) return finished;
         return c.json({ error: "the preview is out of date; review the new preview and confirm again", code: "PREVIEW_STALE", preview: current.body }, 409);
       }
     }
@@ -545,6 +550,9 @@ app.post("/interchange/imports", async (c) => {
       // what the readable compiler decided on the author's behalf (baseline, submitter, written-ID mapping) stays on the review surface
       return creationResponse(c, { ...created, lossReport: [...compiled.lossReport, ...created.lossReport] });
     } catch (error) {
+      // the same request completed concurrently (its creation batch won): this one is its replay
+      const finished = await recover();
+      if (finished) return finished;
       if (error instanceof ImportRejectedError) {
         const diagnostics = compiled.sourceMap ? locate(error.diagnostics, compiled.sourceMap) : error.diagnostics;
         // A creating op whose reference was removed since the base: nothing was written; show what is previewed now (§5.3, §5.5).

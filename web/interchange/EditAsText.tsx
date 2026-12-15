@@ -8,9 +8,42 @@ import { PreviewStaleError, createReview, exportText, previewText, type EgdlProf
 
 const LINE_HEIGHT = 18;
 
-async function sha256Hex(text: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const ATTEMPTS = "explorer.egdl.attempts";
+/** The unconfirmed attempt for this exact text (persisted, so it survives a reload), or a fresh one. */
+function attemptKey(text: string): { key: string; done: () => void } {
+  let store: Record<string, string> = {};
+  try {
+    store = JSON.parse(localStorage.getItem(ATTEMPTS) ?? "{}") as Record<string, string>;
+  } catch {
+    /* an unreadable store only loses crash recovery */
+  }
+  const id = `${text.length}:${hash32(text)}`;
+  const key = store[id] ?? `edit-text-${crypto.randomUUID()}`;
+  store[id] = key;
+  const keep = Object.entries(store).slice(-20);
+  try {
+    localStorage.setItem(ATTEMPTS, JSON.stringify(Object.fromEntries(keep)));
+  } catch {
+    /* storage may be unavailable */
+  }
+  return {
+    key,
+    done: () => {
+      try {
+        const now = JSON.parse(localStorage.getItem(ATTEMPTS) ?? "{}") as Record<string, string>;
+        delete now[id];
+        localStorage.setItem(ATTEMPTS, JSON.stringify(now));
+      } catch {
+        /* nothing to clean */
+      }
+    },
+  };
+}
+
+function hash32(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16);
 }
 
 /**
@@ -95,11 +128,12 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
     if (!current?.previewDigest) return;
     setBusy("create");
     setError(null);
-    // The key is the hash of the exact text, so it survives closing and reopening the panel: a retry after a lost response is the
-    // same submission and the server recovers its receipt instead of creating a second review.
-    const key = `edit-text-${await sha256Hex(text)}`;
+    // One key per explicit attempt, kept until the server confirms it: a refresh, a closed panel or a lost response retries the SAME
+    // submission (the server recovers its receipt), while a later, deliberate submission of the same text is a new attempt.
+    const attempt = attemptKey(text);
     try {
-      const result = await createReview(text, current.previewDigest, key);
+      const result = await createReview(text, current.previewDigest, attempt.key);
+      attempt.done();
       if (result.job.status === "no_change") {
         setNotice(m.etNoChange);
         if (mounted.current) onClose();

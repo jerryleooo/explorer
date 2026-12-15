@@ -164,3 +164,28 @@ test("a create response that arrives after the panel was closed and reopened doe
   await expect(page.getByTestId("edit-text"), "the new panel stays open").toBeVisible();
   await expect(page).not.toHaveURL(/view=diff/);
 });
+
+test("a later, deliberate submission of the same text after the first review was discarded creates a new review", async ({ page, request }) => {
+  const { node } = await (await request.post("/api/nodes", { data: { type: "question", title: "Resubmit after discard", domain: "TXT" } })).json();
+  const openAndEdit = async () => {
+    await page.goto("/map");
+    await page.getByRole("button", { name: "Edit as text" }).click();
+    const area = page.getByTestId("edit-text-area");
+    await expect(area).toHaveValue(new RegExp(node.id));
+    const lines = (await area.inputValue()).split("\n");
+    const at = lines.findIndex((l) => l.startsWith("node ") && l.includes(node.id));
+    const conf = lines.findIndex((l, i) => i > at && l.trim().startsWith("confidence "));
+    lines[conf] = "  confidence 0.8";
+    await area.fill(lines.join("\n"));
+    await page.getByTestId("edit-text-preview-btn").click();
+    await expect(page.getByTestId("edit-text-create")).toBeEnabled();
+    await page.getByTestId("edit-text-create").click();
+    await expect(page).toHaveURL(/compare=input:/);
+    return /compare=input:([^&]+)/.exec(page.url())![1]!;
+  };
+  const first = await openAndEdit();
+  const discarded = await request.post(`/api/proposals/${first}/discard`, { data: {} });
+  expect(discarded.ok(), await discarded.text()).toBe(true);
+  const second = await openAndEdit();
+  expect(second, "a new deliberate attempt is a new review, not a replay of the discarded one").not.toBe(first);
+});

@@ -176,4 +176,18 @@ describe("#17 Edit as text: Full text of a not-yet-minted workspace, and receipt
     expect(((await again.json()) as any).proposal.id).toBe(id);
     expect(count("proposals")).toBe(proposals);
   });
+
+  it("identical concurrent submissions (same key, text, digest) all return the one proposal; exactly one is created", async () => {
+    const { call, count, node } = await setup();
+    const text = (await (await call("/interchange/snapshot?revision=head&readonly=1&encoding=egdl&profile=full")).text()).replace('"Original title"', '"Edited title"');
+    const preview = (await (await call("/interchange/validate?preview=1", { method: "POST", headers: EGDL, body: text })).json()) as any;
+    expect(preview.ops.map((o: any) => o.kind)).toEqual(["update_node"]);
+    const post = () => call(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(preview.previewDigest)}`, { method: "POST", headers: { ...EGDL, "Idempotency-Key": "race-1" }, body: text });
+    const results = await Promise.all(Array.from({ length: 8 }, () => post()));
+    const bodies = await Promise.all(results.map(async (r) => ({ status: r.status, body: (await r.json()) as any })));
+    expect(bodies.map((b) => b.status), JSON.stringify(bodies.filter((b) => b.status !== 201).map((b) => b.body)).slice(0, 300)).toEqual(Array(8).fill(201));
+    expect(new Set(bodies.map((b) => b.body.proposal.id)).size).toBe(1);
+    expect(count("proposals")).toBe(1);
+    void node;
+  });
 });

@@ -375,13 +375,17 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
   const layout = request.layout ?? "keep";
   const rebase = request.rebaseToCurrentHead === true;
   // §7.3: the request hash covers what the file is and how it is read, never the IDs this attempt happens to mint.
-  const identity = {
-    endpoint: "POST /api/interchange/imports",
-    artifactIdentity: digest,
-    kind: prepared.label,
-    // the submitted text is part of what a reviewer will read, so a text that differs is a different request
-    options: { layout, rebaseToCurrentHead: rebase, ...(request.sourceText !== undefined ? { sourceText: await contentHashOf(request.sourceText) } : {}) },
-  };
+  const identity = request.textIdentity
+    ? // a text submission is identified by what the author submitted (exact text and options), not by the artifact compiled from it:
+      // that one carries IDs and a namespace each concurrent attempt plans for itself
+      { endpoint: "POST /api/interchange/imports", egdl: request.textIdentity }
+    : {
+        endpoint: "POST /api/interchange/imports",
+        artifactIdentity: digest,
+        kind: prepared.label,
+        // the submitted text is part of what a reviewer will read, so a text that differs is a different request
+        options: { layout, rebaseToCurrentHead: rebase, ...(request.sourceText !== undefined ? { sourceText: await contentHashOf(request.sourceText) } : {}) },
+      };
   const requestHash = await digestOf(identity);
   const repo = deps.repo;
   const now = deps.now ?? (() => new Date());
