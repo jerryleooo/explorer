@@ -50,6 +50,11 @@ export interface ImportRequest {
    * and baseline the first import mints. The idempotency and pending-entity identity stay the stored artifact's digest.
    */
   reviewedBody?: string | Uint8Array;
+  /**
+   * Text imports: the identity of the submission itself (exact text hash and normalized options), stored with the job so a retry
+   * under the same key is recognized without recompiling against a head that may have moved (spec-graph-dsl §5.5).
+   */
+  textIdentity?: { textHash: string; options: { layout: "keep" | "ignore"; rebaseToCurrentHead: boolean } };
   /** The initialization a text compile already planned (`planInitialization`); the import writes exactly that, in its own batch. */
   initialization?: InitPlan;
   /** Preview only: also build the #6 pending preview of the would-be proposal, per-op state and digests (spec-graph-dsl §5.5). */
@@ -464,6 +469,7 @@ export async function importArtifact(deps: ImportDeps, request: ImportRequest): 
                 sourceMapping: compiled.sourceMapping,
                 rebasedFromUnknownBase: compiled.rebasedFromUnknownBase,
                 options: { layout, rebaseToCurrentHead: rebase },
+                ...(request.textIdentity ? { egdl: request.textIdentity } : {}),
               }),
               ts,
               ts,

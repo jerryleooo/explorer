@@ -89,6 +89,8 @@ describe("#17 Edit as text: Full text of a not-yet-minted workspace, and receipt
     const { proposal } = (await created.json()) as any;
     const ops = shim.sqlite.prepare(`SELECT kind FROM proposal_operations WHERE proposal_id = ?`).all(proposal.id) as Array<{ kind: string }>;
     expect(ops.map((o) => o.kind)).toEqual(["update_node"]);
+    const target = shim.sqlite.prepare(`SELECT payload FROM proposal_operations WHERE proposal_id = ?`).get(proposal.id) as { payload: string };
+    expect(JSON.parse(target.payload).nodeId, "the original ID is kept").toBe(node.id);
     expect(count("nodes")).toBe(1);
     const ns = shim.sqlite.prepare(`SELECT namespace FROM workspaces`).get() as { namespace: string };
     expect(ns.namespace).not.toBe("00000000-0000-4000-8000-000000000000");
@@ -118,6 +120,60 @@ describe("#17 Edit as text: Full text of a not-yet-minted workspace, and receipt
     const p2 = await previewOf(other);
     const refused = await create(other, p2.previewDigest ?? "x", "recover-1");
     expect(refused.status).not.toBe(201);
+    expect(count("proposals")).toBe(proposals);
+  });
+
+  it("Full: another export minting the namespace between Preview and Create does not change what is created", async () => {
+    const { call, node, shim } = await setup();
+    const text = (await (await call("/interchange/snapshot?revision=head&readonly=1&encoding=egdl&profile=full")).text()).replace('"Original title"', '"Edited title"');
+    const first = (await (await call("/interchange/validate?preview=1", { method: "POST", headers: EGDL, body: text })).json()) as any;
+    expect(first.ops.map((o: any) => o.kind)).toEqual(["update_node"]);
+    await call("/interchange/snapshot?revision=head"); // an ordinary export mints the namespace
+    const refreshed = (await (await call("/interchange/validate?preview=1", { method: "POST", headers: EGDL, body: text })).json()) as any;
+    expect(refreshed.ops.map((o: any) => o.kind), "preview binds the placeholder like Create does").toEqual(["update_node"]);
+    const created = await call(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(refreshed.previewDigest)}`, { method: "POST", headers: { ...EGDL, "Idempotency-Key": "mint-1" }, body: text });
+    expect(created.status, await created.clone().text()).toBe(201);
+    const { proposal } = (await created.json()) as any;
+    const rows = shim.sqlite.prepare(`SELECT kind, payload FROM proposal_operations WHERE proposal_id = ?`).all(proposal.id) as Array<{ kind: string; payload: string }>;
+    expect(rows.map((r) => r.kind)).toEqual(["update_node"]);
+    expect(JSON.parse(rows[0]!.payload).nodeId).toBe(node.id);
+  });
+
+  it("the key's identity includes the options: same key with other options is IDEMPOTENCY_KEY_REUSED, not a replay", async () => {
+    const { call, count } = await setup();
+    const exported = await (await call("/interchange/snapshot?revision=head&readonly=1&encoding=egdl&profile=readable")).text();
+    const text = `${exported}\nnode opt_one evidence "Opt"\n  domain TXT\n`;
+    const preview = (await (await call("/interchange/validate?preview=1", { method: "POST", headers: EGDL, body: text })).json()) as any;
+    const post = (query: string, digest: string) => call(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(digest)}${query}`, { method: "POST", headers: { ...EGDL, "Idempotency-Key": "opt-1" }, body: text });
+    expect((await post("", preview.previewDigest)).status).toBe(201);
+    const proposals = count("proposals");
+    for (const query of ["&layout=ignore", "&rebaseToCurrentHead=1"]) {
+      const res = await post(query, preview.previewDigest);
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as any).code).toBe("IDEMPOTENCY_KEY_REUSED");
+    }
+    expect(count("proposals")).toBe(proposals);
+  });
+
+  it("a text beyond the source-keeping bound is still recovered by key after the head moved", async () => {
+    const { call, count, node } = await setup();
+    const exported = await (await call("/interchange/snapshot?revision=head&readonly=1&encoding=egdl&profile=readable")).text();
+    let text = exported;
+    for (let i = 0; i < 5; i++) text += `\nnode big_${i} evidence "Big ${i}"\n  domain TXT\n  body """\n${Array.from({ length: 90 }, () => `    ${"x".repeat(1000)}`).join("\n")}\n    """\n`;
+    expect(text.length).toBeGreaterThan(400_000);
+    const preview = (await (await call("/interchange/validate?preview=1", { method: "POST", headers: EGDL, body: text })).json()) as any;
+    expect(preview.status, JSON.stringify(preview.diagnostics).slice(0, 300)).toBe("valid");
+    const post = (digest: string) => call(`/interchange/imports?expectedPreviewDigest=${encodeURIComponent(digest)}`, { method: "POST", headers: { ...EGDL, "Idempotency-Key": "long-1" }, body: text });
+    const first = await post(preview.previewDigest);
+    expect(first.status, (await first.clone().text()).slice(0, 300)).toBe(201);
+    const id = ((await first.json()) as any).proposal.id;
+    // the head moves (an unrelated accepted edit), so the original digest is stale for a first request
+    await call(`/nodes/${node.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Moved on" }) });
+    const proposals = count("proposals");
+    const again = await post(preview.previewDigest);
+    expect(again.status).toBe(201);
+    expect(again.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(((await again.json()) as any).proposal.id).toBe(id);
     expect(count("proposals")).toBe(proposals);
   });
 });
