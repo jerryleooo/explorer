@@ -8,6 +8,11 @@ import { PreviewStaleError, createReview, exportText, previewText, type EgdlProf
 
 const LINE_HEIGHT = 18;
 
+async function sha256Hex(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * "Edit as text" (#17 §6.3): export the persisted graph as EGDL, edit it, preview the real diff (writes nothing) and
  * explicitly create a review. Nothing is committed from here: the review lives in the Diff Workspace (#7).
@@ -26,8 +31,6 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
   const [preview, setPreview] = useState<{ result: TextPreview; text: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
-  // One key per (text, digest): retrying after a lost response replays instead of creating a second review.
-  const keys = useRef(new Map<string, string>());
   // A request token per export, and a mounted flag: a late response must never replace newer text or act for a closed panel.
   const loadSeq = useRef(0);
   const mounted = useRef(true);
@@ -92,11 +95,9 @@ export function EditAsText({ selectedNodeId, onClose }: { selectedNodeId?: strin
     if (!current?.previewDigest) return;
     setBusy("create");
     setError(null);
-    // One key per exact text: after a lost response a retry replays the first receipt, and a second confirmation of the same
-    // text can never create a second review (the server refuses a reused key with a different request).
-    const keyId = text;
-    const key = keys.current.get(keyId) ?? crypto.randomUUID();
-    keys.current.set(keyId, key);
+    // The key is the hash of the exact text, so it survives closing and reopening the panel: a retry after a lost response is the
+    // same submission and the server recovers its receipt instead of creating a second review.
+    const key = `edit-text-${await sha256Hex(text)}`;
     try {
       const result = await createReview(text, current.previewDigest, key);
       if (result.job.status === "no_change") {

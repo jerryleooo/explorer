@@ -8,7 +8,7 @@ import { ConflictError, UnprocessableError, type NewPatchProposal } from "../dom
 import type { GraphDiff, GraphRevision, Proposal } from "../domain/types";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import { STAND_IN_BASELINE_ID, type SqlGraphRepository } from "../storage/sqlGraphRepository";
-import { canonicalize, contentHashOf, digestOf } from "./canonical";
+import { artifactDigest, canonicalize, contentHashOf, digestOf } from "./canonical";
 import { compilePatch, compileSnapshot, type CompiledImport, type CompileContext, type ImportableSnapshot } from "./compile";
 import { candidateDigestOf, opPreviews, previewDigestOf, type OpPreview } from "./preview";
 import { archiveHeadSnapshot } from "./archive/head";
@@ -284,6 +284,15 @@ export async function previewImport(deps: ImportDeps, request: ImportRequest): P
 
 /** A deterministic stand-in for the namespace a read-only check compiles against before one is minted. */
 export const UNMINTED_NAMESPACE = "00000000-0000-4000-8000-000000000000";
+
+/** Binds an artifact that carries the placeholder namespace to the workspace's real one and re-seals its digest. */
+export async function rebindUnminted(artifact: Record<string, unknown>, namespace: string): Promise<Record<string, unknown>> {
+  const swap = (ref: unknown) => (typeof ref === "object" && ref !== null && (ref as { namespace?: unknown }).namespace === UNMINTED_NAMESPACE ? { ...(ref as object), namespace } : ref);
+  const body: Record<string, unknown> = { ...artifact, namespace, revision: swap(artifact.revision), base: swap(artifact.base) };
+  if (body.revision === undefined) delete body.revision;
+  if (body.base === undefined) delete body.base;
+  return { ...body, contentDigest: await artifactDigest(body) };
+}
 
 /**
  * What a first import has to create besides its proposal: the workspace namespace and the baseline revision. Planned without

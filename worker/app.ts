@@ -1,6 +1,6 @@
 import { agentaabEndUserId, GrantStore } from "../src/agentTools/grantStore";
 import { LimitExceededError } from "../src/interchange/errors";
-import { ImportRejectedError, importArtifact, previewImport, type InitPlan } from "../src/interchange/importer";
+import { ImportRejectedError, MAX_IMPORT_SOURCE_CHARS, UNMINTED_NAMESPACE, importArtifact, planInitialization, previewImport, rebindUnminted, type InitPlan } from "../src/interchange/importer";
 import { exportArchiveFiles } from "../src/interchange/archive/build";
 import { RESTORE_CONFIRMATION, restoreArchive } from "../src/interchange/archive/restore";
 import { validateArchiveFiles } from "../src/interchange/archive/validate";
@@ -487,6 +487,23 @@ app.post("/interchange/imports", async (c) => {
     const options = { layout: layout as "keep" | "ignore" | undefined, rebase: rebase === "1" };
     // The digest comparison runs first (§5.5): what the user confirmed must be what would be created, or nothing is written.
     const expected = c.req.query("expectedPreviewDigest");
+    // A submission that already succeeded under this key with exactly this text is recovered before anything is recompiled: the
+    // first attempt was validated against its digest, and a retry (a lost response, a closed and reopened panel) must get the same
+    // receipt, not a stale-preview refusal that invites a second review.
+    const key = c.req.header("idempotency-key") ?? c.req.query("idempotencyKey");
+    if (key && text.length > 0 && text.length <= MAX_IMPORT_SOURCE_CHARS) {
+      const hit = await c.var.db.first<{ response_body: string; content: string }>(
+        `SELECT r.response_body AS response_body, s.content AS content FROM proposal_creation_requests r
+           JOIN proposals p ON p.id = json_extract(r.response_body, '$.proposal.id') AND p.workspace_id = r.workspace_id
+           JOIN sources s ON s.id = p.source_id
+          WHERE r.workspace_id = ? AND r.idempotency_key = ?`,
+        [c.var.access.workspaceId, key],
+      );
+      if (hit && hit.content === text) {
+        c.header("Idempotency-Replayed", "true");
+        return c.json(JSON.parse(hit.response_body), 201);
+      }
+    }
     if (expected !== undefined) {
       const current = await egdlPreview(c, text, options);
       if (current.body.previewDigest !== expected) {
@@ -497,7 +514,15 @@ app.post("/interchange/imports", async (c) => {
     if (!compiled.artifact || compiled.diagnostics.some((d) => d.severity === "error")) {
       throw new ImportRejectedError(compiled.sourceMap ? locate(compiled.diagnostics, compiled.sourceMap) : compiled.diagnostics, pureLimit(compiled.diagnostics) ? 413 : 422, "the document was rejected; nothing was written");
     }
-    const request = { explainRemovedReferences: true, sourceText: text, body: new TextEncoder().encode(canonicalize(compiled.artifact)), ...(compiled.reviewedArtifact ? { reviewedBody: new TextEncoder().encode(canonicalize(compiled.reviewedArtifact)) } : {}), ...(compiled.initialization ? { initialization: compiled.initialization as InitPlan } : {}), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
+    // A text exported before the workspace had a namespace carries the placeholder: it means "this workspace", so it is bound to the
+    // namespace this import will create (the same one the preview resolved it to) before #16 sees it.
+    let artifact = compiled.artifact;
+    let initialization = compiled.initialization as InitPlan | undefined;
+    if (artifact.namespace === UNMINTED_NAMESPACE) {
+      initialization = initialization ?? (await planInitialization(importDeps));
+      artifact = await rebindUnminted(artifact, initialization.namespace);
+    }
+    const request = { explainRemovedReferences: true, sourceText: text, body: new TextEncoder().encode(canonicalize(artifact)), ...(compiled.reviewedArtifact ? { reviewedBody: new TextEncoder().encode(canonicalize(compiled.reviewedArtifact)) } : {}), ...(initialization ? { initialization } : {}), idempotencyKey: c.req.header("idempotency-key") ?? c.req.query("idempotencyKey") ?? undefined, layout: layout as "keep" | "ignore" | undefined, rebaseToCurrentHead: rebase === "1" };
     const deps = { db: c.var.db, workspaceId: c.var.access.workspaceId, repo: c.var.repo, namespaces: c.var.namespaces, limits: API_LIMITS };
     try {
       const created = await importArtifact(deps, request);
