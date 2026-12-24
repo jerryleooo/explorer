@@ -742,3 +742,7 @@ Slice A changes text only. There is no API, schema, D1, Worker, credential or UI
 ### 17.2 Slice B: local memory backfill CLI
 
 Design: [spec-capture-backfill-cli.md](./spec-capture-backfill-cli.md). It is a zero-dependency `packages/capture-cli` run with `npx` from the local checkout (#110 J4). It lists Claude Code memory by project and file name only, reads only ticked files, screens them with `src/capture/secrets.ts`, previews, and uploads after one `yes` through the §5 device flow. Each upload is one memory as a typed 1.0 envelope with one item, provenance in `items[].references`. At most 20 go per approval (#110 J6). There is **no API, schema or D1 change**: `CAPTURE_GRANT.maxCallsHard` is already 20, and the payload uses only existing 1.0 fields. A front-end landing rule makes the receipt's `reviewUrl` open that capture's Graph Diff.
+
+### 17.3 Slice C: persistent MCP connection
+
+Design: [spec-capture-persistent-connection.md](./spec-capture-persistent-connection.md). The person approves a tool once; it then has one MCP tool, `capture_upload`, over a connection that is upload-only, 30-day rolling, rate limited and revocable (#110 J2). Uploads still need a yes to the exact payload and still land as pending proposals. The §5 device flow is unchanged. **Design only; decisions CJ1–CJ5 are open.**
