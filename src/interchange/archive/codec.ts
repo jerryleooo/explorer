@@ -216,6 +216,9 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   captures: "agent captures (#42): the raw envelope may hold material the user never accepted; not yet archived. #42 §8.3 intends coverage (with the sensitive-data warning), which needs its own record types and a format decision, so it is a follow-up",
   capture_receipts: "agent capture receipts (#42): provenance of a capture; excluded together with captures",
   capture_device_requests: "pending device-flow approvals (#42): operational, short-lived, never exported",
+  capture_oauth_codes: "authorization code hashes of persistent capture connections (#110): secret-adjacent and short-lived, never exported",
+  capture_connections: "persistent capture connections (#110): operational state of this database, never exported; a restored workspace has none",
+  capture_connection_tokens: "refresh token hashes of persistent capture connections (#110): secret-adjacent, never exported",
   workspaces: "workspace registry; its namespace is the manifest namespace, the rest is bookkeeping of this database",
 };
 

@@ -4,6 +4,7 @@ import { guessSourceKind } from "../domain/guessSourceKind";
 import type { SqlDatabase, SqlStatement } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { isUniqueConstraintError } from "../storage/sqlHelpers";
+import { purgeConnectData } from "./connect/purge";
 import { CaptureError } from "./errors";
 import type { AdmitResult, CaptureStatus, CaptureView } from "./types";
 import { CAPTURE_RETENTION_DAYS } from "./limits";
@@ -339,6 +340,7 @@ export class CaptureService {
 
   /** Lazy purge (bounded): raw envelopes past retention that never had an accepted operation; device requests older than a day. */
   async purgeExpired(): Promise<{ envelopes: number; deviceRequests: number }> {
+    await purgeConnectData(this.db, this.now());
     const ts = this.ts();
     const due = await this.db.all<{ id: string; turn_id: string | null }>(
       `SELECT id, turn_id FROM captures WHERE workspace_id = ? AND raw_envelope IS NOT NULL AND purge_after IS NOT NULL AND purge_after < ? LIMIT 200`,

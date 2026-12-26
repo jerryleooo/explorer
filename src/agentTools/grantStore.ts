@@ -7,6 +7,7 @@ import {
   BIND_WINDOW_S,
   CAPTURE_AUDIENCE,
   CAPTURE_GRANT,
+  CAPTURE_MCP_AUDIENCE,
   CAPTURE_TOOL,
   isReadTool,
   GRANT_TTL_DEFAULT_S,
@@ -49,6 +50,7 @@ export interface GrantRow {
   created_at: string;
   expires_at: string;
   revoked_at: string | null;
+  connection_id: string | null;
 }
 
 export function grantFromRow(r: GrantRow): ToolGrant {
@@ -75,6 +77,7 @@ export function grantFromRow(r: GrantRow): ToolGrant {
     createdAt: r.created_at,
     expiresAt: r.expires_at,
     revokedAt: r.revoked_at,
+    connectionId: r.connection_id,
   };
 }
 
@@ -107,6 +110,8 @@ export interface MintInput {
   ttlSeconds?: number;
   producingClaimOrigin?: ClaimOrigin;
   turnSourceIds?: readonly string[];
+  /** #110 slice C: a capture grant issued to a persistent connection; it gets the MCP audience. */
+  connectionId?: string;
 }
 
 /** Statements that run in the mint's batch, and the condition (on rows they write) under which the grant row is inserted. */
@@ -175,6 +180,7 @@ export class GrantStore {
     // #42: a capture grant holds exactly `capture_upload`; a read grant never holds it (K4, no widening in either direction).
     const catalog: readonly string[] = capture ? [CAPTURE_TOOL] : TOOL_NAMES;
     if (tools.length === 0 || tools.some((t) => !catalog.includes(t))) throw new ToolError("INVALID_ARGS", "tools must be a non-empty subset of the catalog");
+    if (input.connectionId && !capture) throw new ToolError("INVALID_ARGS", "only a capture grant has a connection");
     const ttlMax = capture ? CAPTURE_GRANT.ttlMaxS : GRANT_TTL_MAX_S;
     const ttl = input.ttlSeconds ?? (capture ? CAPTURE_GRANT.ttlDefaultS : GRANT_TTL_DEFAULT_S);
     if (!Number.isInteger(ttl) || ttl <= 0 || ttl > ttlMax) throw new ToolError("LIMIT_EXCEEDED", `ttlSeconds must be 1..${ttlMax}`);
@@ -231,7 +237,7 @@ export class GrantStore {
       proofHash,
       deadline,
       runId ? now : null,
-      capture ? CAPTURE_AUDIENCE : AUDIENCE,
+      input.connectionId ? CAPTURE_MCP_AUDIENCE : capture ? CAPTURE_AUDIENCE : AUDIENCE,
       issuer === "local" || capture ? "ai" : (input.producingClaimOrigin ?? "ai"),
       JSON.stringify(turnSourceIds),
       limits.maxCalls,
@@ -240,6 +246,7 @@ export class GrantStore {
       limits.maxParallelCalls,
       now,
       new Date(nowDate.getTime() + ttl * 1000).toISOString(),
+      input.connectionId ?? null,
     ];
     const guard = atomic?.guard(id);
     const cutoff = new Date(nowDate.getTime() - AUDIT_RETENTION_DAYS * 86_400_000).toISOString();
@@ -250,7 +257,7 @@ export class GrantStore {
       {
         sql: `INSERT INTO agent_tool_grants (id, token_hash, workspace_id, principal_id, tools, revision_seq, revision_id, run_issuer, run_id, app_slug,
                 agentaab_user_hash, client_run_id, bind_proof_hash, bind_deadline_at, bound_at, audience, producing_claim_origin, turn_source_ids,
-                max_calls, max_response_bytes, max_call_ms, max_parallel_calls, created_at, expires_at)
+                max_calls, max_response_bytes, max_call_ms, max_parallel_calls, created_at, expires_at, connection_id)
               ${guard ? `SELECT ${row.map(() => "?").join(", ")} WHERE ${guard.sql}` : `VALUES (${row.map(() => "?").join(", ")})`}`,
         params: guard ? [...row, ...guard.params] : row,
       },

@@ -42,6 +42,7 @@ import type { VerifiedCaller } from "../src/agentTools/types";
 import { ToolError } from "../src/agentTools/errors";
 import { registerMcpRoute } from "./mcp";
 import { DISABLED_CAPTURE, registerCaptureApi, registerCaptureHumanRoutes, type CaptureApiOptions } from "./captureApi";
+import { registerCaptureConnectHumanRoutes, registerCaptureConnectRoutes } from "./captureConnect";
 import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
 import {
   parseAcceptProposal,
@@ -86,6 +87,8 @@ export type Bindings = Env & AccessBindings & {
   AGENT_API_ENABLED?: string;
   /** #42: the capture route class (`/capture-api/v1`) is off unless "1"/"true". */
   CAPTURE_API_ENABLED?: string;
+  /** #110 slice C: persistent capture connections are off unless "1"/"true" (and need CAPTURE_API_ENABLED too). */
+  CAPTURE_CONNECT_ENABLED?: string;
   /** Dev entry only (#95 §16.7), set by Vite in `serve` mode; never read by the deployed entry. */
   EXPLORER_DEV_DEVICE_TTL_S?: string;
   EXPLORER_DEV_CAPTURE_API?: string;
@@ -941,6 +944,9 @@ app.post("/graph/evidence", async (c) => c.json(await graphService(c).getEvidenc
 registerToolRoutes(app, tools);
 registerMcpRoute(root, tools);
 registerCaptureHumanRoutes(app, captureApi);
+registerCaptureConnectHumanRoutes(app, captureApi);
+// Before the capture class, whose catch-all answers 404 for everything else under /capture-api/v1.
+registerCaptureConnectRoutes(root, captureApi);
 registerCaptureApi(root, captureApi);
 
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));
