@@ -368,6 +368,12 @@ export class GrantStore {
     const now = nowDate.toISOString();
     const lease = new Date(nowDate.getTime() + grant.limits.maxCallMs + SLOT_LEASE_GRACE_MS).toISOString();
     const g = grant.id;
+    // A connection holds one running slot across all of its grants, so whatever is checked while holding it (the upload
+    // limits, #110 §6.4) cannot be passed twice at once. Part of the claiming UPDATE, so two grants cannot both take it.
+    const connectionFree = grant.connectionId
+      ? ` AND NOT EXISTS (SELECT 1 FROM agent_tool_audit a JOIN agent_tool_grants s ON s.id = a.grant_id
+                          WHERE s.connection_id = ? AND a.status = 'running' AND a.lease_until > ?)`
+      : "";
     await this.db.batch([
       {
         sql: `UPDATE agent_tool_audit SET status = 'CALL_TIMEOUT', response_bytes = 0, returned_refs = '{}', finished_at = ?
@@ -377,8 +383,8 @@ export class GrantStore {
       {
         sql: `UPDATE agent_tool_grants SET calls_used = calls_used + 1, last_admit_id = ?
                WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND calls_used < max_calls AND response_bytes_used < max_response_bytes
-                 AND (SELECT count(*) FROM agent_tool_audit a WHERE a.grant_id = ? AND a.status = 'running') < max_parallel_calls`,
-        params: [call.callId, g, now, g],
+                 AND (SELECT count(*) FROM agent_tool_audit a WHERE a.grant_id = ? AND a.status = 'running') < max_parallel_calls${connectionFree}`,
+        params: [call.callId, g, now, g, ...(grant.connectionId ? [grant.connectionId, now] : [])],
       },
       {
         sql: `INSERT INTO agent_tool_audit (id, grant_id, workspace_id, run_id, tool_call_id, caller_kind, caller_id, transport, tool, args_digest,
@@ -436,7 +442,7 @@ export class GrantStore {
   }
 
   /** A tool error, schema error or timeout finalizes the slot with its code, bytes uncharged (§7.2 "Other finalization"). */
-  async finalizeError(call: CallIdentity, code: ToolErrorCode | "INTERNAL_ERROR", latencyMs: number): Promise<void> {
+  async finalizeError(call: CallIdentity, code: ToolErrorCode | "INTERNAL_ERROR" | "RATE_LIMITED", latencyMs: number): Promise<void> {
     await this.db.batch([
       {
         sql: `UPDATE agent_tool_audit SET status = ?, response_bytes = 0, returned_refs = '{}', latency_ms = ?, finished_at = ? WHERE id = ? AND status = 'running'`,

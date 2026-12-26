@@ -31,6 +31,8 @@ export interface AdmitInput {
    * the grant's budget here, so a rejection or a replay never costs an upload. Throwing aborts the admission.
    */
   beforeWrite?: () => Promise<void>;
+  /** Runs after `beforeWrite`, only for a key that still has no receipt. Throwing stops the write. */
+  checkQuota?: () => Promise<void>;
 }
 
 interface CaptureRow {
@@ -134,6 +136,12 @@ export class CaptureService {
     if (prior) return this.replayOf(prior, validated);
 
     await input.beforeWrite?.();
+    if (input.checkQuota) {
+      // Another request may have stored this key before beforeWrite let us in: that is a free replay, not a new upload.
+      const late = await this.receiptByKey(input.grantKey, clientCaptureId);
+      if (late) return this.replayOf(late, validated);
+      await input.checkQuota();
+    }
     const existing = await this.liveCaptureByDigest(validated.digest);
     if (existing) return this.addReceipt(existing.id, input.grantKey, validated, true);
 

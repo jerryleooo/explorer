@@ -321,6 +321,80 @@ describe("AC-C8 replay, rejections and limits", () => {
     expect((await h.upload(await h.sdk(c.access), memory(1000))).isError).toBe(false);
   });
 
+  /** Holds the first batch that matches until released, so a second request runs inside the first one's window. */
+  function gate(h: Awaited<ReturnType<typeof harness>>, sql: RegExp) {
+    let release!: () => void;
+    let entered!: () => void;
+    const open = new Promise<void>((r) => (release = r));
+    const reached = new Promise<void>((r) => (entered = r));
+    let held = false;
+    h.shim.beforeBatch = async (statements) => {
+      if (held || !statements.some((s) => sql.test(s.sql))) return;
+      held = true;
+      entered();
+      await open;
+    };
+    return { reached, release };
+  }
+
+  /** A connection with `used` receipts and two access tokens that are both still valid. */
+  async function twoTokens(used: number) {
+    const h = await harness();
+    const c = await h.connect();
+    let client = await h.sdk(c.access);
+    for (let n = 1; n <= used; n++) {
+      if (n > 1 && (n - 1) % 10 === 0) {
+        h.advance(2 * HOUR);
+        await c.refresh();
+        client = await h.sdk(c.access);
+      }
+      expect((await h.upload(client, memory(n))).isError, `upload ${n}`).toBe(false);
+    }
+    if (used >= 39) {
+      h.advance(2 * HOUR);
+      await c.refresh();
+    }
+    const first = await h.sdk(c.access);
+    await c.refresh();
+    const second = await h.sdk(c.access);
+    return { h, first, second };
+  }
+
+  const receipts = "SELECT count(*) n FROM capture_receipts";
+  const running = "SELECT count(*) n FROM agent_tool_audit WHERE status = 'running'";
+  const debited = "SELECT sum(calls_used) n FROM agent_tool_grants";
+
+  it.each([
+    ["hourly", 9, 10],
+    ["daily", 39, 40],
+  ])("the %s limit holds when two grants of one connection upload at once", async (_name, used, max) => {
+    const { h, first, second } = await twoTokens(used);
+    const held = gate(h, /INSERT INTO capture_receipts/);
+    const winner = h.upload(first, memory(100));
+    await held.reached;
+    expect(await h.upload(second, memory(101))).toMatchObject({ isError: true, body: { code: "PARALLEL_LIMIT", retryAfterSeconds: 1 } });
+    held.release();
+    expect((await winner).isError).toBe(false);
+    expect(await h.upload(second, memory(101))).toMatchObject({ isError: true, body: { code: "RATE_LIMITED" } });
+    expect(h.count(receipts)).toBe(max);
+    expect(h.count(debited)).toBe(max);
+    expect(h.count(running)).toBe(0);
+    expect(h.count("SELECT count(*) n FROM agent_tool_audit WHERE status = 'INTERNAL_ERROR'")).toBe(0);
+  });
+
+  it("a retry whose original lands first is still a free replay at the limit", async () => {
+    const { h, first, second } = await twoTokens(9);
+    const held = gate(h, /calls_used = calls_used \+ 1/);
+    const retry = h.upload(second, memory(100));
+    await held.reached;
+    expect((await h.upload(first, memory(100))).isError).toBe(false);
+    held.release();
+    expect(await retry).toMatchObject({ isError: false, body: { replayed: true } });
+    expect(h.count(receipts)).toBe(10);
+    expect(h.count(debited)).toBe(10);
+    expect(h.count(running)).toBe(0);
+  });
+
   it("the 20-per-minute rejected cap counts across the connection's hourly grants", async () => {
     const h = await harness();
     const c = await h.connect();

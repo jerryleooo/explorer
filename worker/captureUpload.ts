@@ -29,8 +29,8 @@ export async function recentCount(db: SqlDatabase, now: () => Date, grant: ToolG
 }
 
 /**
- * New receipts per connection in a rolling hour and day (§6.4). Checked just before the debit, not inside it: two tokens of
- * one connection used at the same moment can overshoot by one each, which is accepted.
+ * New receipts per connection in a rolling hour and day (§6.4). Only meaningful while holding the connection's one upload
+ * slot (`GrantStore.admit`), which is kept until the receipt is stored.
  */
 async function assertConnectionRate(db: SqlDatabase, now: () => Date, workspaceId: string, connectionId: string): Promise<void> {
   const at = now().getTime();
@@ -82,10 +82,10 @@ export async function uploadCapture(ctx: UploadContext): Promise<{ payload: stri
       grantKey: connectionId ?? grant.id,
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
       beforeWrite: async () => {
-        if (connectionId) await assertConnectionRate(db, now, grant.workspaceId, connectionId);
         await store.admit(grant, id);
         admitted = true;
       },
+      ...(connectionId ? { checkQuota: () => assertConnectionRate(db, now, grant.workspaceId, connectionId) } : {}),
     });
     if (connectionId && !result.replayed) {
       await db.batch([{ sql: `UPDATE capture_connections SET last_upload_at = ? WHERE id = ?`, params: [now().toISOString(), connectionId] }]);
@@ -111,8 +111,12 @@ export async function uploadCapture(ctx: UploadContext): Promise<{ payload: stri
     }
     return { payload, body, replayed: result.replayed };
   } catch (err) {
-    if (admitted) await store.finalizeError(identity, "INTERNAL_ERROR", now().getTime() - started).catch(() => undefined);
-    else if (err instanceof CaptureError) await store.audit(grant, identity, err.code).catch(() => undefined);
+    if (admitted) {
+      // Over the limit: the slot was taken to check it, but nothing was stored, so the call is given back.
+      const limited = err instanceof CaptureError && err.code === "RATE_LIMITED";
+      await store.finalizeError(identity, limited ? "RATE_LIMITED" : "INTERNAL_ERROR", now().getTime() - started).catch(() => undefined);
+      if (limited) await store.refund(grant.id).catch(() => undefined);
+    } else if (err instanceof CaptureError) await store.audit(grant, identity, err.code).catch(() => undefined);
     throw err;
   }
 }

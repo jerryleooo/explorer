@@ -196,10 +196,10 @@ The REST handler's body moves into one function used by both transports, so vali
 | --- | --- | --- |
 | New receipts per connection | 10 per rolling hour, 40 per rolling 24 h | `capture_receipts` by `grant_key`; the existing unique index covers the prefix |
 | Rejected uploads | 20 per minute per connection | audit rows, as today |
-| Parallel uploads | 1 per access token | #21 admission |
+| Parallel uploads | 1 per connection, across its access grants | #21 admission |
 | Live connections | 10 per workspace | checked at approval and again at exchange |
 
-Over the limit is `RATE_LIMITED` with `retryAfterSeconds`. Replays are free, and a duplicate counts, as today. The check runs just before the debit, not inside it, so two tokens of one connection used at the same moment can overshoot by one each. That is accepted: the limit bounds noise, not money. `max_calls` on each hourly grant stays at the existing hard 20 as a backstop.
+Over the limit is `RATE_LIMITED` with `retryAfterSeconds`. Replays are free, and a duplicate counts, as today. The rate check runs while the request holds the connection's one upload slot, which is claimed atomically and kept until the receipt is stored, so two tokens used at the same moment cannot both pass it: the second gets `PARALLEL_LIMIT` and retries. A call refused by the rate check is not debited. One gap remains: a request still running after its slot lease expired no longer blocks the next one. `max_calls` on each hourly grant stays at the existing hard 20 as a backstop.
 
 ## 7. Data and migration
 
