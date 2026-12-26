@@ -382,6 +382,47 @@ describe("AC-C8 replay, rejections and limits", () => {
     expect(h.count("SELECT count(*) n FROM agent_tool_audit WHERE status = 'INTERNAL_ERROR'")).toBe(0);
   });
 
+  const LEASE = 16_000;
+  const stored = ["captures", "capture_receipts", "sources", "conversation_turns"].map((table) => `SELECT count(*) n FROM ${table}`);
+  /** `memory(1)`'s content under a new key: stored as one more receipt on the existing capture, the other write path. */
+  const duplicate = () => ({ ...memory(1), clientCaptureId: memory(500).clientCaptureId });
+
+  it.each([
+    ["hourly", "new", 9, 10],
+    ["hourly", "duplicate", 9, 10],
+    ["daily", "new", 39, 40],
+    ["daily", "duplicate", 39, 40],
+  ])("the %s limit holds when a %s write commits after its lease was taken over", async (_window, path, used, max) => {
+    const { h, first, second } = await twoTokens(used);
+    // Held inside the write itself: the slot and the limits were already checked.
+    const held = gate(h, /INSERT INTO capture_receipts/);
+    const stale = h.upload(first, path === "new" ? memory(100) : duplicate());
+    await held.reached;
+    h.advance(LEASE);
+    expect((await h.upload(second, memory(101))).isError).toBe(false);
+    const after = stored.map((sql) => h.count(sql));
+    held.release();
+    expect(await stale).toMatchObject({ isError: true, body: { code: "RATE_LIMITED" } });
+    expect(stored.map((sql) => h.count(sql))).toEqual(after);
+    expect(h.count(receipts)).toBe(max);
+    expect(h.count(debited)).toBe(max);
+    expect(h.count(running)).toBe(0);
+  });
+
+  it.each(["new", "duplicate"])("a request that outlived its lease stores no %s receipt, even under the limit", async (path) => {
+    const { h, first } = await twoTokens(1);
+    const before = stored.map((sql) => h.count(sql));
+    const held = gate(h, /calls_used = calls_used \+ 1/);
+    const stale = h.upload(first, path === "new" ? memory(100) : duplicate());
+    await held.reached;
+    h.advance(LEASE);
+    held.release();
+    expect(await stale).toMatchObject({ isError: true, body: { code: "CALL_TIMEOUT" } });
+    expect(stored.map((sql) => h.count(sql))).toEqual(before);
+    expect(h.count(debited)).toBe(1);
+    expect(h.count(running)).toBe(0);
+  });
+
   it("a retry whose original lands first is still a free replay at the limit", async () => {
     const { h, first, second } = await twoTokens(9);
     const held = gate(h, /calls_used = calls_used \+ 1/);

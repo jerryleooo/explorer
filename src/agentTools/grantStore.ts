@@ -406,6 +406,16 @@ export class GrantStore {
     throw new ToolError(code, undefined, code === "PARALLEL_LIMIT" ? { retryAfterSeconds: 1 } : {});
   }
 
+  /** True while the call's slot is still its own: admitted, not finalized and inside its lease. */
+  slotHeld(callId: string): { sql: string; params: SqlValue[] } {
+    return { sql: `EXISTS (SELECT 1 FROM agent_tool_audit WHERE id = ? AND status = 'running' AND lease_until > ?)`, params: [callId, this.iso()] };
+  }
+
+  async holdsSlot(callId: string): Promise<boolean> {
+    const held = this.slotHeld(callId);
+    return (await this.db.first(`SELECT 1 AS x WHERE ${held.sql}`, held.params)) !== null;
+  }
+
   /**
    * Settles a delivered response: charges `bytes` and finalizes the slot as `ok` in one batch. Returns `null` when
    * the response may be sent, else the code that replaces it (nothing of the response is disclosed).

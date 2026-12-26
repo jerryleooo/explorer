@@ -3,7 +3,7 @@ import { sha256Hex } from "../src/agentTools/canonical";
 import { CAPTURE_TOOL } from "../src/agentTools/catalog";
 import type { CallIdentity, GrantStore } from "../src/agentTools/grantStore";
 import type { ToolGrant } from "../src/agentTools/types";
-import { CaptureService } from "../src/capture/captureService";
+import { CaptureService, type WriteLimit } from "../src/capture/captureService";
 import { CONNECT_UPLOADS } from "../src/capture/connect/types";
 import { CaptureError } from "../src/capture/errors";
 import type { AdmitResult } from "../src/capture/types";
@@ -28,10 +28,7 @@ export async function recentCount(db: SqlDatabase, now: () => Date, grant: ToolG
   return row?.n ?? 0;
 }
 
-/**
- * New receipts per connection in a rolling hour and day (§6.4). Only meaningful while holding the connection's one upload
- * slot (`GrantStore.admit`), which is kept until the receipt is stored.
- */
+/** New receipts per connection in a rolling hour and day (§6.4), with the wait to report when one is full. */
 async function assertConnectionRate(db: SqlDatabase, now: () => Date, workspaceId: string, connectionId: string): Promise<void> {
   const at = now().getTime();
   let wait = 0;
@@ -44,6 +41,37 @@ async function assertConnectionRate(db: SqlDatabase, now: () => Date, workspaceI
     if (row) wait = Math.max(wait, Math.ceil((Date.parse(row.received_at) + windowMs - at) / 1000), 1);
   }
   if (wait) throw new CaptureError("This connection has reached its upload limit. Try again later.", 429, "RATE_LIMITED", undefined, true, wait);
+}
+
+/**
+ * A connection stores a new receipt only while its request still holds the upload slot and both windows have room. The
+ * counts are read by the insert itself, so a write that lands late, after another request took over, cannot exceed them.
+ */
+function connectionLimit(ctx: UploadContext, connectionId: string, callId: string, refused: (code: "RATE_LIMITED" | "CALL_TIMEOUT") => void): WriteLimit {
+  const { db, store, grant, now } = ctx;
+  return {
+    async check() {
+      try {
+        await assertConnectionRate(db, now, grant.workspaceId, connectionId);
+      } catch (err) {
+        refused("RATE_LIMITED");
+        throw err;
+      }
+      if (!(await store.holdsSlot(callId))) {
+        refused("CALL_TIMEOUT");
+        throw new ToolError("CALL_TIMEOUT", "The upload took too long and nothing was stored. Try again.", { retryAfterSeconds: 1 });
+      }
+    },
+    condition() {
+      const held = store.slotHeld(callId);
+      const at = now().getTime();
+      const room = CONNECT_UPLOADS.map(() => `(SELECT COUNT(*) FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > ?) < ?`);
+      return {
+        sql: [held.sql, ...room].join(" AND "),
+        params: [...held.params, ...CONNECT_UPLOADS.flatMap(({ windowMs, max }) => [grant.workspaceId, connectionId, new Date(at - windowMs).toISOString(), max])],
+      };
+    },
+  };
 }
 
 export interface UploadContext {
@@ -66,6 +94,8 @@ export async function uploadCapture(ctx: UploadContext): Promise<{ payload: stri
   const connectionId = grant.connectionId;
   let identity = ctx.identity;
   let admitted = false;
+  /** Set when the connection's limit stopped the write, so nothing was stored. */
+  let refused: "RATE_LIMITED" | "CALL_TIMEOUT" | undefined;
   const started = now().getTime();
   try {
     // Reject flood cap (20/min) runs before any body is read.
@@ -85,7 +115,7 @@ export async function uploadCapture(ctx: UploadContext): Promise<{ payload: stri
         await store.admit(grant, id);
         admitted = true;
       },
-      ...(connectionId ? { checkQuota: () => assertConnectionRate(db, now, grant.workspaceId, connectionId) } : {}),
+      ...(connectionId ? { writeLimit: connectionLimit(ctx, connectionId, identity.callId, (code) => (refused = code)) } : {}),
     });
     if (connectionId && !result.replayed) {
       await db.batch([{ sql: `UPDATE capture_connections SET last_upload_at = ? WHERE id = ?`, params: [now().toISOString(), connectionId] }]);
@@ -112,10 +142,9 @@ export async function uploadCapture(ctx: UploadContext): Promise<{ payload: stri
     return { payload, body, replayed: result.replayed };
   } catch (err) {
     if (admitted) {
-      // Over the limit: the slot was taken to check it, but nothing was stored, so the call is given back.
-      const limited = err instanceof CaptureError && err.code === "RATE_LIMITED";
-      await store.finalizeError(identity, limited ? "RATE_LIMITED" : "INTERNAL_ERROR", now().getTime() - started).catch(() => undefined);
-      if (limited) await store.refund(grant.id).catch(() => undefined);
+      await store.finalizeError(identity, refused ?? "INTERNAL_ERROR", now().getTime() - started).catch(() => undefined);
+      // The slot was taken but the limit stopped the write, so the call is given back.
+      if (refused) await store.refund(grant.id).catch(() => undefined);
     } else if (err instanceof CaptureError) await store.audit(grant, identity, err.code).catch(() => undefined);
     throw err;
   }

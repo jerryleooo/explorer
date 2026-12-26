@@ -199,7 +199,7 @@ The REST handler's body moves into one function used by both transports, so vali
 | Parallel uploads | 1 per connection, across its access grants | #21 admission |
 | Live connections | 10 per workspace | checked at approval and again at exchange |
 
-Over the limit is `RATE_LIMITED` with `retryAfterSeconds`. Replays are free, and a duplicate counts, as today. The rate check runs while the request holds the connection's one upload slot, which is claimed atomically and kept until the receipt is stored, so two tokens used at the same moment cannot both pass it: the second gets `PARALLEL_LIMIT` and retries. A call refused by the rate check is not debited. One gap remains: a request still running after its slot lease expired no longer blocks the next one. `max_calls` on each hourly grant stays at the existing hard 20 as a backstop.
+Over the limit is `RATE_LIMITED` with `retryAfterSeconds`. Replays are free, and a duplicate counts, as today. The rate check runs while the request holds the connection's one upload slot, which is claimed atomically and kept until the receipt is stored, so two tokens used at the same moment cannot both pass it: the second gets `PARALLEL_LIMIT` and retries. The slot is a lease, so a stalled request does not block the connection for good. The statement that inserts a receipt therefore re-checks, in the same transaction, that the request still holds the slot and that both windows have room; otherwise the whole write rolls back and the call answers `RATE_LIMITED` or `CALL_TIMEOUT`. The window counts are read at commit, so a write delayed past its lease cannot exceed them. A refused call is not debited. `max_calls` on each hourly grant stays at the existing hard 20 as a backstop.
 
 ## 7. Data and migration
 

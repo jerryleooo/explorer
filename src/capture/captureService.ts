@@ -1,7 +1,7 @@
 import { TurnService } from "../conversation/turnService";
 import type { AdmissionPlan, ConversationTurn, ValidationNote } from "../conversation/types";
 import { guessSourceKind } from "../domain/guessSourceKind";
-import type { SqlDatabase, SqlStatement } from "../storage/sql";
+import type { SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { isUniqueConstraintError } from "../storage/sqlHelpers";
 import { purgeConnectData } from "./connect/purge";
@@ -31,8 +31,15 @@ export interface AdmitInput {
    * the grant's budget here, so a rejection or a replay never costs an upload. Throwing aborts the admission.
    */
   beforeWrite?: () => Promise<void>;
-  /** Runs after `beforeWrite`, only for a key that still has no receipt. Throwing stops the write. */
-  checkQuota?: () => Promise<void>;
+  /** What must still be true when a new receipt commits. Applies only to a key that has no receipt yet. */
+  writeLimit?: WriteLimit;
+}
+
+export interface WriteLimit {
+  /** Throws if the receipt may not be stored. Runs before writing, and again to name the reason when a write was refused. */
+  check(): Promise<void>;
+  /** The same rule as SQL, evaluated by the statement that inserts the receipt: false aborts that whole write. */
+  condition(): { sql: string; params: SqlValue[] };
 }
 
 interface CaptureRow {
@@ -136,23 +143,25 @@ export class CaptureService {
     if (prior) return this.replayOf(prior, validated);
 
     await input.beforeWrite?.();
-    if (input.checkQuota) {
+    const limit = input.writeLimit;
+    if (limit) {
       // Another request may have stored this key before beforeWrite let us in: that is a free replay, not a new upload.
       const late = await this.receiptByKey(input.grantKey, clientCaptureId);
       if (late) return this.replayOf(late, validated);
-      await input.checkQuota();
+      await limit.check();
     }
     const existing = await this.liveCaptureByDigest(validated.digest);
-    if (existing) return this.addReceipt(existing.id, input.grantKey, validated, true);
+    if (existing) return this.addReceipt(existing.id, input.grantKey, validated, true, limit);
 
     try {
-      return await this.admitNew(input.grantKey, validated);
+      return await this.admitNew(input.grantKey, validated, limit);
     } catch (err) {
       // A concurrent identical upload won the digest, or the same key was claimed: either way, read again and take the receipt path.
       const raced = await this.receiptByKey(input.grantKey, clientCaptureId);
       if (raced) return this.replayOf(raced, validated);
       const winner = await this.liveCaptureByDigest(validated.digest);
-      if (winner) return this.addReceipt(winner.id, input.grantKey, validated, true);
+      if (winner) return this.addReceipt(winner.id, input.grantKey, validated, true, limit);
+      await limit?.check();
       throw err;
     }
   }
@@ -176,29 +185,32 @@ export class CaptureService {
     return { receiptId, captureId, status: "received", inMap: false, duplicate, replayed, reviewUrl: `/?intent=capture&capture=${captureId}`, needsProcessing };
   }
 
-  private receiptStmt(captureId: string, grantKey: string, validated: ValidatedCapture, receiptId: string, ts: string): SqlStatement {
+  private receiptStmt(captureId: string, grantKey: string, validated: ValidatedCapture, receiptId: string, ts: string, limit?: WriteLimit): SqlStatement {
     const s = validated.submitted;
+    // `received_at` is NOT NULL, so a limit that no longer holds fails the statement and rolls back its batch.
+    const guard = limit?.condition();
     return {
       sql: `INSERT INTO capture_receipts (id, capture_id, workspace_id, grant_key, client_capture_id, request_hash, client, transfer, limitations, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      params: [receiptId, captureId, this.ws, grantKey, s.clientCaptureId, validated.requestHash, JSON.stringify(s.client ?? {}), JSON.stringify(s.transfer ?? {}), JSON.stringify(s.limitations ?? []), ts],
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${guard ? `CASE WHEN ${guard.sql} THEN ? ELSE NULL END` : "?"})`,
+      params: [receiptId, captureId, this.ws, grantKey, s.clientCaptureId, validated.requestHash, JSON.stringify(s.client ?? {}), JSON.stringify(s.transfer ?? {}), JSON.stringify(s.limitations ?? []), ...(guard?.params ?? []), ts],
     };
   }
 
   /** A second client (or a retry with a new key) sent content that is already a live capture: one more receipt, nothing else. */
-  private async addReceipt(captureId: string, grantKey: string, validated: ValidatedCapture, duplicate: boolean): Promise<AdmitResult> {
+  private async addReceipt(captureId: string, grantKey: string, validated: ValidatedCapture, duplicate: boolean, limit?: WriteLimit): Promise<AdmitResult> {
     const receiptId = this.newId();
     try {
-      await this.db.batch([this.receiptStmt(captureId, grantKey, validated, receiptId, this.ts())]);
+      await this.db.batch([this.receiptStmt(captureId, grantKey, validated, receiptId, this.ts(), limit)]);
     } catch (err) {
       const raced = await this.receiptByKey(grantKey, validated.submitted.clientCaptureId);
-      if (raced && isUniqueConstraintError(err)) return this.replayOf(raced, validated);
+      if (raced && (limit || isUniqueConstraintError(err))) return this.replayOf(raced, validated);
+      await limit?.check();
       throw err;
     }
     return this.result(receiptId, captureId, duplicate, false);
   }
 
-  private async admitNew(grantKey: string, validated: ValidatedCapture): Promise<AdmitResult> {
+  private async admitNew(grantKey: string, validated: ValidatedCapture, limit?: WriteLimit): Promise<AdmitResult> {
     const captureId = this.newId();
     const receiptId = this.newId();
     const ts = this.ts();
@@ -220,7 +232,7 @@ export class CaptureService {
                   VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             params: [captureId, this.ws, validated.digest, validated.digest, validated.format, validated.submitted.title.slice(0, 160), sourceId, turnId, validated.itemCount, validated.byteSize, JSON.stringify(validated.submitted), JSON.stringify(validated.notes), purgeAfter, ts, ts],
           },
-          this.receiptStmt(captureId, grantKey, validated, receiptId, ts),
+          this.receiptStmt(captureId, grantKey, validated, receiptId, ts, limit),
         ],
       },
     };
