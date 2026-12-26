@@ -2,12 +2,14 @@ import { useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
 import type { CaptureStatus } from "../../src/capture/types";
 import { api } from "../api";
+import { KeepConnected } from "../capture/InstructionCopy";
 import { SecretWarning } from "../capture/SecretWarning";
 import { useCaptureUpload } from "../capture/useCaptureUpload";
 import { relativeTime } from "../labels";
 import { getMessages, useMessages } from "../messages";
 import { useStore } from "../store";
 import { AgentConnect } from "./AgentConnect";
+import { ConnectedTools } from "./ConnectedTools";
 
 /** K7: nothing here says "saved" or "added". Receiving is not knowing; only a decision in review puts anything in the map. */
 const statusText = (status: CaptureStatus): string => {
@@ -57,6 +59,8 @@ export function CapturePanel() {
         {m.captureExplainer}
       </p>
       <AgentConnect enabled={agentApi} />
+      <KeepConnected />
+      <ConnectedTools />
 
       {pending && (
         <SecretWarning pending={pending} busy={busy} onCancel={() => setPending(null)} onSendAnyway={() => void send(pending.text, pending.type, pending.findings.map((f) => `${f.path}|${f.kind}`))} />
@@ -68,7 +72,12 @@ export function CapturePanel() {
             <li key={c.id} ref={c.id === highlight ? highlighted : undefined} className={`row wrap${c.id === highlight ? " capture-highlight" : ""}`} data-capture-status={c.status} data-highlight={c.id === highlight ? "true" : undefined} aria-current={c.id === highlight ? "true" : undefined}>
               <span className="grow truncate" title={c.title}>{c.title}</span>
               <span className="muted small">
-                {c.receipts[0]?.client.name ?? m.manualUpload} <span title={m.unverifiedTitle}>{m.unverified}</span> · {m.itemsCount(c.itemCount)} · {relativeTime(c.createdAt)}
+                {/* #110 §8.2: a persistent connection is named by the label its owner gave it, not by what the tool says about itself. */}
+                {c.receipts[0]?.connectionLabel ?? (
+                  <>
+                    {c.receipts[0]?.client.name ?? m.manualUpload} <span title={m.unverifiedTitle}>{m.unverified}</span>
+                  </>
+                )} · {m.itemsCount(c.itemCount)} · {relativeTime(c.createdAt)}
               </span>
               <span className="small">{statusLabel(c)}</span>
               {c.statusDetail && <span className="muted small">{c.statusDetail}</span>}

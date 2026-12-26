@@ -43,7 +43,7 @@ import { ToolError } from "../src/agentTools/errors";
 import { registerMcpRoute } from "./mcp";
 import { registerCaptureMcpRoute } from "./captureMcp";
 import { DISABLED_CAPTURE, registerCaptureApi, registerCaptureHumanRoutes, type CaptureApiOptions } from "./captureApi";
-import { registerCaptureConnectHumanRoutes, registerCaptureConnectRoutes } from "./captureConnect";
+import { connectEnabled, registerCaptureConnectHumanRoutes, registerCaptureConnectRoutes } from "./captureConnect";
 import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
 import {
   parseAcceptProposal,
@@ -271,7 +271,7 @@ async function extractorFor(c: Context<AppEnv>, requested: "ai" | "structural" |
 app.get("/capabilities", (c) => {
   const aiPatch = aiProducerFor(c) !== undefined;
   const aiAnswer = options.answerer !== undefined || configIsUsable(conversationConfigFrom(c.env, "answer"));
-  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, captureApi: captureApi.enabled(c.env), workspaceId: c.var.access.workspaceId });
+  return c.json({ aiExtraction: agentaabConfigFrom(c.env) !== null, aiPatch, aiAnswer, aiConversation: aiPatch, demo: options.demo === true, captureApi: captureApi.enabled(c.env), ...(connectEnabled(c.env, captureApi) ? { captureConnect: true } : {}), workspaceId: c.var.access.workspaceId });
 });
 
 app.get("/interchange/capabilities", (c) =>

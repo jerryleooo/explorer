@@ -5,6 +5,8 @@ import { ApiError, api } from "./api";
 import { parseViewState } from "../src/domain/viewState";
 import { useLang } from "./conversation/i18n";
 import { useMessages } from "./messages";
+import { AuthorizePage } from "./connect/AuthorizePage";
+import { isAuthorizePath } from "./connect/authorize";
 import { DemoBanner } from "./components/FirstRun";
 import { GraphPage } from "./pages/GraphPage";
 import { ListPage } from "./list/ListPage";
@@ -28,6 +30,8 @@ export function App() {
 }
 
 function AppRoot() {
+  // #110 §8.1: the approval page stands alone, without the store, the top bar or the map shell, and nothing redirects away from it.
+  if (isAuthorizePath(window.location.pathname)) return <AuthorizePage />;
   return (
     <StoreProvider>
       <BrowserRouter>

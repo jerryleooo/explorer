@@ -2662,3 +2662,36 @@ ol.plain {
 .edit-text-preview { margin-top: 8px; max-height: 24vh; overflow: auto; }
 .edit-text-diags { list-style: none; padding: 0; margin: 4px 0; font-size: 12px; }
 .edit-text-diags li.error code { color: var(--danger, #c0392b); }
+
+/* #110 slice C: the approval page (no shell) and Connected tools */
+.authorize .brand { max-width: 560px; margin: 0 auto 12px; }
+.authorize-card { max-width: 560px; margin: 0 auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; gap: 12px; overflow-wrap: anywhere; }
+.authorize-card h1 { font-size: 22px; font-weight: 650; margin: 0; }
+.authorize-card h1:focus { outline: none; }
+.authorize-card p { margin: 0; }
+.authorize-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.authorize-facts dt { color: var(--muted); }
+.authorize-facts dd { margin: 0; }
+.authorize-facts dd .muted { display: block; }
+.authorize-facts code { font: 12px var(--mono); }
+.authorize-label { gap: 4px; }
+.authorize .btn, .authorize input { min-height: 40px; }
+.authorize-actions .btn { min-width: 120px; justify-content: center; }
+@media (max-width: 600px) {
+  .page.authorize { padding: 16px 12px 32px; }
+  .authorize-card { padding: 16px; }
+  .authorize-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .authorize-facts dd { margin-bottom: 8px; }
+  .authorize .btn, .authorize input { min-height: 44px; }
+  .authorize-actions .btn { flex: 1 1 0; }
+}
+.connected-tools h3 { margin: 12px 0 8px; }
+.connected-tools ul { margin-bottom: 12px; }
+.connected-tools p { margin: 0; }
+.connected-tool { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--surface); overflow-wrap: anywhere; }
+.connected-tool-label { font-size: 13px; }
+.connected-tool-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 12px; margin: 4px 0 0; }
+.connected-tool-facts dd { margin: 0; }
+/* On a phone the panel reaches under the 56px bottom bar; let the end of this tab, now longer, scroll clear of it. */
+.shell-panel.mobile #capture-tabpanel-agent { padding-bottom: 64px; }
+.keep-connected textarea { width: 100%; }

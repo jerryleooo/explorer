@@ -9,6 +9,8 @@ interface Store {
   aiExtraction: boolean;
   /** Whether the server accepts direct agent connections (`/capture-api`); null until capabilities load. */
   captureApi: boolean | null;
+  /** Whether the server offers persistent connections (both capture switches, #110 slice C). */
+  captureConnect: boolean;
   /** Why the graph could not be loaded (#95 E2), cleared by a successful load or Retry; null otherwise. */
   graphError: string | null;
   retryLoad: () => void;
@@ -38,6 +40,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [aiExtraction, setAiExtraction] = useState(false);
   const [captureApi, setCaptureApi] = useState<boolean | null>(null);
+  const [captureConnect, setCaptureConnect] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [demo, setDemo] = useState(false);
@@ -57,7 +60,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadCapabilities = useCallback(() => {
-    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setCaptureApi(c.captureApi === true); setWorkspaceId(c.workspaceId); setDemo(c.demo === true); }, () => setCaptureApi(false));
+    api.capabilities().then((c) => { setAiExtraction(c.aiExtraction); setCaptureApi(c.captureApi === true); setCaptureConnect(c.captureConnect === true); setWorkspaceId(c.workspaceId); setDemo(c.demo === true); }, () => setCaptureApi(false));
   }, []);
 
   /** Retry reloads both the graph and the capabilities, so a failed capabilities request is not stuck reading as "capture off". */
@@ -89,8 +92,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ graph, proposals, sources, aiExtraction, captureApi, graphError, retryLoad, demo, workspaceId, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
-    [graph, proposals, sources, aiExtraction, captureApi, graphError, retryLoad, demo, workspaceId, refresh, session, sessionChanges, notice, arrival, mutate],
+    () => ({ graph, proposals, sources, aiExtraction, captureApi, captureConnect, graphError, retryLoad, demo, workspaceId, refresh, session, sessionChanges, notice, setNotice, arrival, setArrival, mutate }),
+    [graph, proposals, sources, aiExtraction, captureApi, captureConnect, graphError, retryLoad, demo, workspaceId, refresh, session, sessionChanges, notice, arrival, mutate],
   );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

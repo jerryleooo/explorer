@@ -24,6 +24,8 @@ export default defineConfig(({ command }) => ({
       ...(command === "serve" ? { configPath: devConfig } : {}),
       ...(command === "serve" && Object.keys(devVars).length > 0 ? { config: (c) => ({ vars: { ...c.vars, ...devVars } }) } : {}),
       ...(persist ? { persistState: { path: persist }, inspectorPort: false } : {}),
+      // `vite dev` ignores public/_headers without this; the built app applies it regardless (#110 §4.3: no framing).
+      experimental: { headersAndRedirectsDevModeSupport: true },
     }),
   ],
 }));

@@ -539,6 +539,18 @@ describe("AC-C4 rolling expiry and rotation", () => {
   });
 });
 
+describe("what the web app is told (§8.3: offer the connect instruction only when both switches are on)", () => {
+  it.each<[boolean, boolean, boolean]>([
+    [true, true, true],
+    [true, false, false],
+    [false, true, false],
+    [false, false, false],
+  ])("capture %s, connect %s: captureConnect %s", async (enabled, connect, offered) => {
+    const { body } = await harness({ enabled, connect }).call("GET", "/api/capabilities");
+    expect(body.captureConnect === true).toBe(offered);
+  });
+});
+
 describe("AC-C5 revoke", () => {
   it.each(["owner", "refresh token", "access token"])("by %s ends one connection at once and leaves the others", async (how) => {
     const h = harness();

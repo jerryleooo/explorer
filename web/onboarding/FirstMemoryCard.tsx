@@ -4,10 +4,11 @@ import type { GrantSummary } from "../../src/capture/deviceTypes";
 import type { Harness } from "../../src/capture/prompt";
 import { api } from "../api";
 import { SecretWarning } from "../capture/SecretWarning";
-import { InstructionCopy } from "../capture/InstructionCopy";
+import { InstructionCopy, KeepConnected } from "../capture/InstructionCopy";
 import { useCaptureUpload } from "../capture/useCaptureUpload";
 import { AgentConnect } from "../components/AgentConnect";
 import { statusLabel } from "../components/CapturePanel";
+import { ConnectedTools } from "../components/ConnectedTools";
 import { useMessages } from "../messages";
 import { inputPath } from "../diff/arrival";
 import { useStore } from "../store";
@@ -160,6 +161,10 @@ export function FirstMemoryCard() {
         <span className="muted small">{m.orDropFile}</span>
       </div>
       <p className="muted small" data-testid="first-memory-help">{m.firstMemoryHelp}</p>
+      {/* #110 §8.3: below the first screen on a phone, so it never competes with the ways in above it (#95 AC-O3). */}
+      <KeepConnected harness={harness} />
+      {/* #110 §8.2: with an empty map this card is where Capture from an agent lives, so a connected tool can be revoked here too. */}
+      <ConnectedTools />
     </section>
   );
 }
