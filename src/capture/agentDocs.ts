@@ -1,4 +1,13 @@
 import { z } from "zod";
+import {
+  AUTHORIZATION_SERVER_METADATA_PATH,
+  AUTHORIZE_PATH,
+  CONNECT,
+  CONNECT_UPLOADS,
+  ISSUER_PATH,
+  PROTECTED_RESOURCE_METADATA_PATH,
+  RESOURCE_PATH,
+} from "./connect/types";
 import { CAPTURE_FORMAT, CAPTURE_FORMAT_VERSION, CAPTURE_LIMITS, CAPTURE_MD_FORMAT, SUPPORTED_CAPTURE_VERSIONS } from "./limits";
 import { captureEnvelopeSchema } from "./schema";
 
@@ -23,7 +32,7 @@ export const ERROR_TABLE: ReadonlyArray<readonly [code: string, status: number |
   ["TOOL_NOT_GRANTED", 403, "This grant cannot upload."],
   ["GRANT_BUDGET_EXHAUSTED", 429, "You used the uploads the person allowed. Not retryable."],
   ["PARALLEL_LIMIT", 503, "Another upload is running. Wait a second and retry; upload sequentially."],
-  ["RATE_LIMITED", 429, "Too many requests or rejected uploads. Wait `retryAfterSeconds`."],
+  ["RATE_LIMITED", 429, "Too many requests, too many rejected uploads, or a persistent connection's upload limit (section 8). Wait `retryAfterSeconds`."],
   ["SCHEMA_INVALID / UNSUPPORTED_VERSION / NOTHING_READABLE", 422, "Fix the payload using `details` (paths and reasons) and resubmit. Nothing was stored."],
   ["POSSIBLE_SECRET", 422, "A field looks like a credential. `details` give locations only. Redact and resubmit."],
   ["INPUT_TOO_LARGE", 413, "Over a size limit. Send less; nothing was stored."],
@@ -42,6 +51,10 @@ export function renderGuide(source: string): string {
     bodyKiB: CAPTURE_LIMITS.bodyBytes / 1024,
     formatVersion: CAPTURE_FORMAT_VERSION,
     errorRows: errorRows(),
+    connectPerHour: CONNECT_UPLOADS[0].max,
+    connectPerDay: CONNECT_UPLOADS[1].max,
+    connectIdleDays: CONNECT.idleDays,
+    connectLiveMax: CONNECT.liveMax,
   };
   const out = source.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => {
     if (!(key in values)) throw new Error(`guide placeholder {{${key}}} has no value`);
@@ -100,6 +113,13 @@ export function openApi(): Record<string, unknown> {
   };
   const errs = (...codes: string[]) => Object.fromEntries(codes.map((c) => [c, { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } }]));
   const bearer = [{ capture: [] }];
+  const json = (schema: Record<string, unknown>) => ({ "application/json": { schema } });
+  const form = (required: string[], properties: Record<string, unknown>) => ({ required: true, content: { "application/x-www-form-urlencoded": { schema: { type: "object", required, properties } } } });
+  const oauthErrs = (...codes: string[]) => Object.fromEntries(codes.map((c) => [c, { description: c === "503" ? "Switched off: error temporarily_unavailable, code CAPTURE_DISABLED" : "OAuth error", content: json({ $ref: "#/components/schemas/OAuthError" }) }]));
+  const metadata = (operationId: string, description: string, required: string[]) => ({
+    get: { operationId, description, responses: { "200": { description: "Static public metadata", content: json({ type: "object", required }) }, "403": { description: "Not HTTPS" }, "404": { description: "Persistent connections are switched off" } } },
+  });
+  const str = { type: "string" };
   return {
     openapi: "3.1.0",
     info: { title: "Explorer agent capture API", version: "1.0.0", description: "Upload-only. A capture is received, never saved: it becomes a draft the user reviews. The server is the origin this document was fetched from." },
@@ -141,12 +161,64 @@ export function openApi(): Record<string, unknown> {
           responses: { "200": { description: "Status of an upload of this grant; inMap is always false", content: { "application/json": { schema: { type: "object", required: ["captureId", "receipts", "status", "inMap"], properties: { captureId: { type: "string" }, receipts: { type: "array", items: { type: "object" } }, status: { enum: ["received", "processing", "ready", "no_change", "failed", "discarded"] }, statusDetail: { type: ["string", "null"] }, inMap: { const: false } } } } } }, ...errs("401", "403", "404", "429", "503") },
         },
       },
+      // ---- persistent connection (#110 slice C): OAuth for one MCP endpoint, off unless the server switches it on ------------
+      [PROTECTED_RESOURCE_METADATA_PATH]: metadata("protectedResourceMetadata", "RFC 9728 metadata of the MCP endpoint.", ["resource", "authorization_servers", "scopes_supported", "bearer_methods_supported"]),
+      [AUTHORIZATION_SERVER_METADATA_PATH]: metadata("authorizationServerMetadata", "RFC 8414 metadata. The authorization_endpoint is a page the signed-in person opens; an agent cannot approve it.", ["issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint", "code_challenge_methods_supported"]),
+      [`${ISSUER_PATH}/register`]: {
+        post: {
+          operationId: "registerClient",
+          description: "Dynamic client registration for public clients with loopback redirects. Stores nothing.",
+          requestBody: { required: true, content: json({ type: "object", required: ["client_name", "redirect_uris"], properties: { client_name: { type: "string", minLength: 1, maxLength: CONNECT.labelMax }, redirect_uris: { type: "array", minItems: 1, maxItems: CONNECT.redirectUrisMax, items: str, description: "http on localhost, 127.0.0.1 or [::1] only" } } }) },
+          responses: { "201": { description: "A public client id", content: json({ type: "object", required: ["client_id", "client_name", "redirect_uris", "token_endpoint_auth_method", "grant_types", "response_types", "scope"] }) }, ...oauthErrs("400", "403", "413", "503") },
+        },
+      },
+      [`${ISSUER_PATH}/token`]: {
+        post: {
+          operationId: "connectionToken",
+          description: "grant_type=authorization_code needs code, redirect_uri and code_verifier (PKCE S256). grant_type=refresh_token needs refresh_token; refresh tokens rotate. Both need client_id and resource.",
+          requestBody: form(["grant_type", "client_id", "resource"], { grant_type: { enum: ["authorization_code", "refresh_token"] }, client_id: str, resource: str, code: str, redirect_uri: str, code_verifier: str, refresh_token: str }),
+          responses: { "200": { description: "Upload-only tokens; no-store", content: json({ type: "object", required: ["access_token", "token_type", "expires_in", "refresh_token", "scope"], properties: { access_token: str, token_type: { const: "Bearer" }, expires_in: { type: "integer" }, refresh_token: str, scope: { const: CONNECT.scope } } }) }, ...oauthErrs("400", "403", "413", "503") },
+        },
+      },
+      [`${ISSUER_PATH}/revoke`]: {
+        post: {
+          operationId: "revokeConnectionToken",
+          description: "RFC 7009. Either token ends the whole connection. An unknown token also answers 200.",
+          requestBody: form(["token"], { token: str }),
+          responses: { "200": { description: "Done; empty body" }, ...oauthErrs("400", "403", "413", "503") },
+        },
+      },
+      [RESOURCE_PATH]: {
+        post: {
+          operationId: "captureMcp",
+          security: [{ connection: [CONNECT.scope] }],
+          description: `Stateless MCP over Streamable HTTP with JSON answers. One tool, capture_upload, with the single argument { "memory": <explorer-capture envelope with clientCaptureId> }. At most ${CONNECT_UPLOADS[0].max} new uploads per hour and ${CONNECT_UPLOADS[1].max} per 24 hours per connection; replays are free. A request with an Origin header is refused. Other methods answer 405. Upload failures are tool results with isError and { code, error, retryAfterSeconds?, details? }.`,
+          requestBody: { required: true, content: json({ type: "object", required: ["jsonrpc", "method"], properties: { jsonrpc: { const: "2.0" }, id: { type: ["string", "integer"] }, method: str, params: { type: "object" } } }) },
+          responses: {
+            "200": { description: "JSON-RPC response", content: json({ type: "object" }) },
+            "202": { description: "Notification accepted" },
+            "401": { description: "Missing, expired or revoked token; WWW-Authenticate names the resource metadata", content: json({ $ref: "#/components/schemas/McpError" }) },
+            "403": { description: "Origin header present, or not HTTPS", content: json({ $ref: "#/components/schemas/McpError" }) },
+            "413": { description: "Body too large", content: json({ $ref: "#/components/schemas/McpError" }) },
+            "503": { description: "Switched off: code CAPTURE_DISABLED", content: json({ $ref: "#/components/schemas/McpError" }) },
+          },
+        },
+      },
       "/capture-api/v1/grant": { delete: { operationId: "endGrant", security: bearer, responses: { "200": { description: "Revoked", content: { "application/json": { schema: { type: "object", required: ["revoked"], properties: { revoked: { const: true } } } } } }, ...errs("401", "403", "503") } } },
     },
     components: {
-      securitySchemes: { capture: { type: "http", scheme: "bearer", description: "An egt_ grant a person approved through the device flow. Header only." } },
+      securitySchemes: {
+        capture: { type: "http", scheme: "bearer", description: "An egt_ grant a person approved through the device flow. Header only." },
+        connection: {
+          type: "oauth2",
+          description: "The access token of a persistent connection, approved by the person in Explorer. It opens the MCP endpoint only.",
+          flows: { authorizationCode: { authorizationUrl: AUTHORIZE_PATH, tokenUrl: `${ISSUER_PATH}/token`, refreshUrl: `${ISSUER_PATH}/token`, scopes: { [CONNECT.scope]: "Upload memories for review" } } },
+        },
+      },
       schemas: {
         Error: error,
+        OAuthError: { type: "object", required: ["error"], properties: { error: str, error_description: str, code: str } },
+        McpError: { type: "object", required: ["code", "error"], properties: { code: str, error: str } },
         Receipt: { type: "object", required: ["receiptId", "captureId", "status", "inMap", "duplicate", "reviewUrl"], properties: { receiptId: { type: "string" }, captureId: { type: "string" }, status: { const: "received" }, inMap: { const: false }, duplicate: { type: "boolean" }, replayed: { type: "boolean" }, reviewUrl: { type: "string" } } },
       },
     },

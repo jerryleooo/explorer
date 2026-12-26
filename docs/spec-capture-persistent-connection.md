@@ -1,6 +1,6 @@
 # Spec/TD: persistent capture connection over MCP (#110 slice C)
 
-**Status:** design for issue [#110](https://github.com/jerryleooo/explorer/issues/110) slice C, referenced from [`spec-agent-capture.md` §17.3](./spec-agent-capture.md#173-slice-c-persistent-mcp-connection). Owner decisions **#110 J1–J6** are taken as given. The decisions this document opened, **CJ1–CJ5**, were **decided by Jerry on 2026-12-26: option (a) of each** (§14). Checked against `main` @ `f4d2650a` (2026-12-24). The C0 probe ran against Claude Code 2.1.330 on 2026-12-24 (§3.1) and its results are built in; **Codex is still unprobed**. Docs only: nothing here is implemented, deployed, migrated or published.
+**Status:** design for issue [#110](https://github.com/jerryleooo/explorer/issues/110) slice C, referenced from [`spec-agent-capture.md` §17.3](./spec-agent-capture.md#173-slice-c-persistent-mcp-connection). Owner decisions **#110 J1–J6** are taken as given. The decisions this document opened, **CJ1–CJ5**, were **decided by Jerry on 2026-12-26: option (a) of each** (§14). Checked against `main` @ `f4d2650a` (2026-12-24). The C0 probe ran against Claude Code 2.1.330 on 2026-12-24 (§3.1) and its results are built in; **Codex is still unprobed**. **Implementation (2026-12-26): slices C1–C4 are implemented locally. Nothing is deployed, no remote database is migrated, and the edge is unchanged. The C5 live check against real clients has not been run. The feature is off by default (`CAPTURE_CONNECT_ENABLED`).** Text below that was refined during implementation says what the code does.
 
 **One sentence.** The person adds one MCP server to Claude Code or Codex and approves it once in their signed-in Explorer. From then on the tool has a single MCP tool, `capture_upload`, that puts a memory into the review queue. The connection lasts 30 days from its last use, can only upload, is rate limited, and can be revoked in Explorer at any time.
 
@@ -116,7 +116,7 @@ Everything below lives in `src/capture/connect/` (logic) and `worker/captureConn
 | `POST /api/capture/connect/preview`, `…/approve`, `…/cancel` | human, Access | Validate the request; mint the code; return an `access_denied` redirect |
 | `GET /api/capture/connections`, `POST /api/capture/connections/:id/revoke` | human, Access | List and revoke. **Available even when the switches are off**, like today's grant routes |
 
-- **Switches.** The public routes need `CAPTURE_API_ENABLED` **and** a new `CAPTURE_CONNECT_ENABLED` (default off). When off, metadata answers `404` and the rest `503 CAPTURE_DISABLED`. `scripts/check-bundle.mjs` gains the same check it has for the first switch.
+- **Switches.** The public routes need `CAPTURE_API_ENABLED` **and** a new `CAPTURE_CONNECT_ENABLED` (default off). When off, metadata answers `404`; `register`, `token` and `revoke` answer `503` `{ error: "temporarily_unavailable", code: "CAPTURE_DISABLED" }` (plus `error_description`); the MCP route and the approval routes answer `503` with code `CAPTURE_DISABLED`. `scripts/check-bundle.mjs` gains the same check it has for the first switch.
 - **HTTPS only**, except on `localhost`, `127.0.0.1` and `[::1]`, as today (`secureTransport`).
 - **Validation order at the approval page.** `client_id` and `redirect_uri` are checked first; if either is wrong the page shows an error and **never redirects**. Later errors (missing PKCE, a method other than `S256`, wrong `resource`) redirect with the OAuth error, `state` and `iss`.
 - **`resource` is required** and must equal the resource above on authorize and token requests, else `invalid_target`. The issued scope is always exactly `capture:upload`, whatever was asked, and the token response says so.
@@ -132,7 +132,7 @@ Everything below lives in `src/capture/connect/` (logic) and `worker/captureConn
 
 The code is `ecd_` + 256 random bits, stored as SHA-256, single use, valid 5 minutes (long enough for the `--no-browser` paste). It carries the client, redirect URI, PKCE challenge, workspace, principal and label. Workspace and principal come only from the Access context at approval (#42 K3).
 
-One D1 batch, using the `GrantStore.mintIf` pattern: a guarded `UPDATE` claims the code; the connection, first refresh token and first access grant are inserted only if that claim won. Two concurrent exchanges yield one connection. **Reuse of a spent code revokes the connection it created.**
+One D1 batch, using the `GrantStore.mintIf` pattern: a guarded `UPDATE` claims the code; the connection, first refresh token and first access grant are inserted only if that claim won. The claim also re-checks the limit of live connections (§6.4). Two concurrent exchanges yield one connection; the one that loses the claim gets `invalid_grant` and revokes nothing. **A later reuse of the spent code revokes the connection it created.**
 
 ### 5.4 Tokens and rolling expiry
 
@@ -145,9 +145,10 @@ One D1 batch, using the `GrantStore.mintIf` pattern: a guarded `UPDATE` claims t
 - **Rotation.** Every refresh issues a new refresh token and marks the old one used.
 - **When a used refresh token is accepted again.** A used token normally signals theft, but C0 showed an honest client doing it: if the answer to a refresh is lost, Claude Code retries the old token at its next start, which could be days later. A used token is therefore accepted if **either** holds:
   1. it was first used less than 60 s ago (parallel clients that do not coordinate as Claude Code does), or
-  2. **none of its successors was ever presented**, neither the new refresh token nor its access token. The unseen successors are then revoked and a fresh pair is issued.
+  2. **none of its successors was ever presented**, neither the new refresh token nor its access token. The unseen successors **older than 60 s** are then revoked and a fresh pair is issued. Younger ones stay, so concurrent late retries do not kill each other's pair.
 
-  Otherwise the connection is revoked as a suspected theft, and the client gets `invalid_grant`, which it shows as "sign in again". Rule 2 does not help a thief: once anyone uses a successor, the next use of the old token ends the connection.
+  Otherwise the connection is revoked as a suspected theft (`token_reuse`), and the client gets `invalid_grant`, which it shows as "sign in again". Once anyone has presented a successor, the next use of the old token after the 60 s ends the connection.
+- **A replaced refresh token also ends the connection.** Presenting a successor that rule 2 revoked is `token_reuse`: nobody honest holds a token whose answer was lost, so there are two holders. This closes the case where a thief replays the old token first and the honest client still holds the replaced one. The cost: a client that received a successor, left it unused for more than 60 s while another process retried the parent, and then presents it, must sign in again.
 - **Refresh re-checks access.** The principal must still pass `WorkspaceAuthorizer.canRead`; otherwise the connection is revoked. Uploads through a connection make the same check. Today's capture routes do **not** (`authenticate` in `worker/captureApi.ts` never calls the authorizer), which is tolerable for a one-hour grant but not for this one.
 - **Revocation is immediate.** One batch sets `revoked_at` on the connection and on every live grant of it. An upload already past admission may finish; its result is still only a draft.
 
@@ -196,7 +197,7 @@ The REST handler's body moves into one function used by both transports, so vali
 | New receipts per connection | 10 per rolling hour, 40 per rolling 24 h | `capture_receipts` by `grant_key`; the existing unique index covers the prefix |
 | Rejected uploads | 20 per minute per connection | audit rows, as today |
 | Parallel uploads | 1 per access token | #21 admission |
-| Live connections | 10 per workspace | checked at approval |
+| Live connections | 10 per workspace | checked at approval and again at exchange |
 
 Over the limit is `RATE_LIMITED` with `retryAfterSeconds`. Replays are free, and a duplicate counts, as today. The check runs just before the debit, not inside it, so two tokens of one connection used at the same moment can overshoot by one each. That is accepted: the limit bounds noise, not money. `max_calls` on each hourly grant stays at the existing hard 20 as a backstop.
 
@@ -260,7 +261,7 @@ A list in Capture → *From an agent*, below today's one-shot connections. #110 
 
 ### 8.3 Instruction
 
-`captureInstruction` gains the variant `connect`, available only for `claude-code` and `codex`: show the command, wait for a yes, run it, tell the person how to sign in and that the tool appears in a new session, and never ask for or handle a token. If the host is unreachable it uses the existing #110 J5 text. The existing variants, including the byte-identical output with `harness` omitted, do not change.
+`captureInstruction` gains the variant `connect`. It is available only for `claude-code`; Codex is added after its probe passes (CJ5). It says: show the command, wait for a yes, run it, tell the person how to sign in and that the tool appears in a new session, and never ask for or handle a token. If the host is unreachable it uses the existing #110 J5 text. The existing variants, including the byte-identical output with `harness` omitted, do not change.
 
 ## 9. Disconnecting
 
@@ -270,7 +271,7 @@ A list in Capture → *From an agent*, below today's one-shot connections. #110 
 | `claude mcp logout explorer-capture`, then `claude mcp remove explorer-capture` | Logout calls `/oauth/revoke` and ends the connection. `remove` alone never contacts Explorer, so the connection lives until it expires or is revoked (both observed). The guide says so |
 | Codex | No logout command was found in the documentation, so the guide says to revoke in Explorer |
 | 30 days without a refresh | Expires |
-| `CAPTURE_CONNECT_ENABLED` off | All connection routes stop at once. Connections survive and can still be revoked |
+| `CAPTURE_CONNECT_ENABLED` off | The public routes and the approval stop at once. Connections survive, and the owner can still list and revoke them. `mcp logout` cannot end one while off |
 
 ## 10. Edge change (owner action, not authorized here)
 
@@ -279,7 +280,7 @@ The MCP and OAuth endpoints sit under `/capture-api/v1/*`, which the proposed By
 - `/.well-known/oauth-protected-resource/capture-api/v1/mcp`
 - `/.well-known/oauth-authorization-server/capture-api/v1/oauth`
 
-They return static public metadata. `/connect/authorize` and `/api/capture/*` must **stay behind Access**: a Bypass there would remove the human from the approval. `wrangler.jsonc` `run_worker_first` gains the two paths. The rollout order in the edge doc gains: migrate, deploy with the switch off, extend the Bypass, switch on, live check. **#79 must be closed before the switch goes on anywhere remote (CJ4).** Each step needs the owner's separate go-ahead.
+They return static public metadata. `/connect/authorize` and `/api/capture/*` must **stay behind Access**: a Bypass there would remove the human from the approval. `wrangler.jsonc` `run_worker_first` includes the two paths. The rollout order in the edge doc gains: migrate, deploy with the switch off, extend the Bypass, switch on, live check. **#79 must be closed before the switch goes on anywhere remote (CJ4).** Each step needs the owner's separate go-ahead; none is done.
 
 ## 11. Slices
 
@@ -292,7 +293,9 @@ They return static public metadata. `/connect/authorize` and `/api/capture/*` mu
 | **C4 Docs and instruction** | `connect` variant (Claude Code; Codex only once its probe passes), guide section and version bump, regenerated `public/agents.md`, OpenAPI, edge doc, status row, getting-started | C2, C3 | drift and no-secret tests |
 | **C5 Live check** | Real Claude Code and Codex against the local dev entry with synthetic content | C4 | AC-C12, owner-run |
 
-C2 and C3 touch different files and can run in parallel. No slice changes `.github/`, #21's read tools or the capture CLI.
+C2 and C3 touch different files and can run in parallel. **Status (2026-12-26):** C1–C4 implemented locally, not deployed. C4 has Claude Code instructions only. C5 outstanding; Codex, Linux, Windows and a real Access edge are unverified.
+
+No slice changes `.github/`, #21's read tools or the capture CLI.
 
 ## 12. Acceptance
 
@@ -303,8 +306,8 @@ All runs are local: the dev entry, a fresh local D1, synthetic content, no model
 | **AC-C1** | Connect with a scripted public client: discovery from the `401`, DCR, approve, exchange | One connection and one working token. Metadata, issuer and `iss` agree. Nothing exists before the exchange |
 | **AC-C2** | Bad requests, table-driven: malformed, oversized or hand-made non-loopback `client_id`; non-loopback, `https` or altered-path redirect; different port; no PKCE; `plain`; wrong verifier; wrong or missing `resource`; expired code; approve without each same-origin check | Only the different port succeeds. Client and redirect errors never redirect. No rows are created |
 | **AC-C3** | Code used twice, concurrently and later | One connection. Later reuse revokes it |
-| **AC-C4** | Refresh at day 29; no refresh for 30 days; two refreshes within 60 s; **a lost answer, with the old token retried days later**; reuse after a successor was used; principal loses access | Extended; expired; both work; **works, and the unseen pair is dead**; connection revoked with reason; connection revoked |
-| **AC-C5** | **Revoke**, from Explorer and through `/oauth/revoke`, including with the switch off | The next MCP call **and** the next refresh fail. Other connections are unaffected |
+| **AC-C4** | Refresh at day 29; no refresh for 30 days; two refreshes within 60 s; **a lost answer, with the old token retried days later**; reuse after a successor was used; principal loses access | Extended; expired; both work; **works, and the unseen pair (older than 60 s) is dead**; connection revoked with reason; connection revoked |
+| **AC-C5** | **Revoke**, from Explorer and through `/oauth/revoke`; from Explorer also with the switch off (the public `/oauth/revoke` answers `503` then) | The next MCP call **and** the next refresh fail. Other connections are unaffected |
 | **AC-C6** | Upload through the real MCP SDK client | Receipt; one pending proposal; accepted graph and head unchanged until an explicit accept (#42 §11.3 oracle) |
 | **AC-C7** | Route matrix: connection token on REST capture, `/mcp`, `/api/*` and grant routes; device grant and read grant on the capture MCP route; any `Origin` header | All refused, nothing written. `tools/list` shows exactly one tool |
 | **AC-C8** | Retry of the same memory after a token refresh; same id with a different body; planted secret; oversize; the 11th upload in an hour and 41st in a day | Replay with no debit; `IDEMPOTENCY_KEY_REUSED`; `POSSIBLE_SECRET` with paths only; `INPUT_TOO_LARGE`; `RATE_LIMITED` with a correct wait |
@@ -340,4 +343,4 @@ Gates per PR: `pnpm typecheck && pnpm test && pnpm build && pnpm check:bundle`, 
 
 ## 15. Authorization limits
 
-These decisions settle the design. They do not start the implementation, which needs its own go-ahead. Merging this document authorizes no deploy, remote migration, Cloudflare change, npm publish, paid call, or use of real memories. Tests and probes use synthetic content and isolated configuration directories.
+These decisions settle the design. The local implementation had its own go-ahead. Neither this document nor merging the code authorizes a deploy, remote migration, Cloudflare change, npm publish, paid call, or use of real memories. Tests and probes use synthetic content and isolated configuration directories.

@@ -70,6 +70,17 @@ npx ./packages/capture-cli --origin http://localhost:5173
 
 You tick up to 20 memories, see the exact text of each, and type `yes`. Explorer then shows a code to approve ("Up to N uploads"). Each memory arrives as a **draft**; your map changes only when you accept it. Details: [packages/capture-cli](../packages/capture-cli/README.md).
 
+### Keep Claude Code connected (experimental)
+
+Instead of typing a code each time, you can connect Claude Code once. It gets one tool that only puts memories into your review list, and each upload still needs your yes. With `pnpm dev` running and the database migrated:
+
+```sh
+claude mcp add --transport http --scope user explorer-capture http://localhost:5173/capture-api/v1/mcp
+claude mcp login explorer-capture
+```
+
+Then start a new session. End it with **Revoke** under Capture → From an agent → Connected tools. This has not yet been checked with a real Claude Code against Explorer itself, and Codex is not verified. A deployed Explorer has it switched off by default. Details: [the guide](./agent-capture-guide.md), section 8.
+
 The first-run checklist on Home is stored in your browser only and disappears after the second source.
 
 ## 3. Optional: AI

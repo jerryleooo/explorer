@@ -789,6 +789,456 @@
         }
       }
     },
+    "/.well-known/oauth-protected-resource/capture-api/v1/mcp": {
+      "get": {
+        "operationId": "protectedResourceMetadata",
+        "description": "RFC 9728 metadata of the MCP endpoint.",
+        "responses": {
+          "200": {
+            "description": "Static public metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "resource",
+                    "authorization_servers",
+                    "scopes_supported",
+                    "bearer_methods_supported"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not HTTPS"
+          },
+          "404": {
+            "description": "Persistent connections are switched off"
+          }
+        }
+      }
+    },
+    "/.well-known/oauth-authorization-server/capture-api/v1/oauth": {
+      "get": {
+        "operationId": "authorizationServerMetadata",
+        "description": "RFC 8414 metadata. The authorization_endpoint is a page the signed-in person opens; an agent cannot approve it.",
+        "responses": {
+          "200": {
+            "description": "Static public metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "issuer",
+                    "authorization_endpoint",
+                    "token_endpoint",
+                    "registration_endpoint",
+                    "revocation_endpoint",
+                    "code_challenge_methods_supported"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not HTTPS"
+          },
+          "404": {
+            "description": "Persistent connections are switched off"
+          }
+        }
+      }
+    },
+    "/capture-api/v1/oauth/register": {
+      "post": {
+        "operationId": "registerClient",
+        "description": "Dynamic client registration for public clients with loopback redirects. Stores nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_name",
+                  "redirect_uris"
+                ],
+                "properties": {
+                  "client_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "redirect_uris": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "http on localhost, 127.0.0.1 or [::1] only"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A public client id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "client_id",
+                    "client_name",
+                    "redirect_uris",
+                    "token_endpoint_auth_method",
+                    "grant_types",
+                    "response_types",
+                    "scope"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Switched off: error temporarily_unavailable, code CAPTURE_DISABLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/capture-api/v1/oauth/token": {
+      "post": {
+        "operationId": "connectionToken",
+        "description": "grant_type=authorization_code needs code, redirect_uri and code_verifier (PKCE S256). grant_type=refresh_token needs refresh_token; refresh tokens rotate. Both need client_id and resource.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant_type",
+                  "client_id",
+                  "resource"
+                ],
+                "properties": {
+                  "grant_type": {
+                    "enum": [
+                      "authorization_code",
+                      "refresh_token"
+                    ]
+                  },
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "resource": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "redirect_uri": {
+                    "type": "string"
+                  },
+                  "code_verifier": {
+                    "type": "string"
+                  },
+                  "refresh_token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upload-only tokens; no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "expires_in",
+                    "refresh_token",
+                    "scope"
+                  ],
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "const": "Bearer"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "const": "capture:upload"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Switched off: error temporarily_unavailable, code CAPTURE_DISABLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/capture-api/v1/oauth/revoke": {
+      "post": {
+        "operationId": "revokeConnectionToken",
+        "description": "RFC 7009. Either token ends the whole connection. An unknown token also answers 200.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done; empty body"
+          },
+          "400": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "OAuth error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Switched off: error temporarily_unavailable, code CAPTURE_DISABLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/capture-api/v1/mcp": {
+      "post": {
+        "operationId": "captureMcp",
+        "security": [
+          {
+            "connection": [
+              "capture:upload"
+            ]
+          }
+        ],
+        "description": "Stateless MCP over Streamable HTTP with JSON answers. One tool, capture_upload, with the single argument { \"memory\": <explorer-capture envelope with clientCaptureId> }. At most 10 new uploads per hour and 40 per 24 hours per connection; replays are free. A request with an Origin header is refused. Other methods answer 405. Upload failures are tool results with isError and { code, error, retryAfterSeconds?, details? }.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "const": "2.0"
+                  },
+                  "id": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Notification accepted"
+          },
+          "401": {
+            "description": "Missing, expired or revoked token; WWW-Authenticate names the resource metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin header present, or not HTTPS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Switched off: code CAPTURE_DISABLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/capture-api/v1/grant": {
       "delete": {
         "operationId": "endGrant",
@@ -856,6 +1306,20 @@
         "type": "http",
         "scheme": "bearer",
         "description": "An egt_ grant a person approved through the device flow. Header only."
+      },
+      "connection": {
+        "type": "oauth2",
+        "description": "The access token of a persistent connection, approved by the person in Explorer. It opens the MCP endpoint only.",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "/connect/authorize",
+            "tokenUrl": "/capture-api/v1/oauth/token",
+            "refreshUrl": "/capture-api/v1/oauth/token",
+            "scopes": {
+              "capture:upload": "Upload memories for review"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -895,6 +1359,38 @@
                 }
               }
             }
+          }
+        }
+      },
+      "OAuthError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "error_description": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "McpError": {
+        "type": "object",
+        "required": [
+          "code",
+          "error"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
           }
         }
       },

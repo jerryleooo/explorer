@@ -2,7 +2,9 @@
  * The instruction a person copies into their agent (#42 §8.1). It carries the real guide URL of this origin and no secret: no
  * token, no workspace id, no code (the code appears only after the agent starts the device flow).
  */
-export interface InstructionOptions {
+export type InstructionOptions = OneShotInstructionOptions | ConnectInstructionOptions;
+
+export interface OneShotInstructionOptions {
   origin: string;
   /** The person's own words about what to capture; optional and plain text. */
   scope?: string;
@@ -14,7 +16,45 @@ export interface InstructionOptions {
   harness?: Harness;
 }
 
+/** The instruction that keeps a tool connected (#110 slice C §8.3). It has no `scope`: connecting sends nothing. */
+export interface ConnectInstructionOptions {
+  origin: string;
+  variant: "connect";
+  harness: ConnectHarness;
+  scope?: never;
+}
+
 export type Harness = "claude-code" | "codex" | "other";
+
+/**
+ * The tools a persistent connection has been probed with, and their commands. Codex has not been probed, so it has no entry
+ * and no Codex connect text can be produced (#110 slice C, CJ5). Adding one line here enables a tool.
+ */
+const CONNECT_CLIENTS = {
+  "claude-code": { name: "Claude Code", add: "claude mcp add --transport http --scope user explorer-capture", login: "claude mcp login explorer-capture" },
+} as const satisfies Partial<Record<Harness, { name: string; add: string; login: string }>>;
+
+export type ConnectHarness = keyof typeof CONNECT_CLIENTS;
+
+/** Whether the `connect` variant exists for the tool the person picked. */
+export const canConnect = (harness: Harness | undefined): harness is ConnectHarness => harness !== undefined && Object.hasOwn(CONNECT_CLIENTS, harness);
+
+function connectInstruction(base: string, harness: ConnectHarness): string {
+  if (!canConnect(harness)) throw new Error("no persistent connection instruction for this tool");
+  const client = CONNECT_CLIENTS[harness];
+  return [
+    `Please connect ${client.name} to my Explorer, so that later sessions can send memories to my review list.`,
+    `Read ${base}/agents.md first, section "Keep this tool connected".`,
+    `Then check that this server offers it: ${base}/.well-known/oauth-protected-resource/capture-api/v1/mcp must answer with JSON. If it answers with anything else (404, a login page), tell me it is not available here, add nothing, and use the one-time code flow in the guide when I want to send something.`,
+    `Show me this exact command and wait for my yes before you run it:`,
+    `${client.add} ${base}/capture-api/v1/mcp`,
+    `After running it, tell me to sign in from a terminal with: ${client.login}`,
+    `The upload tool, capture_upload, appears only in a NEW session, not in this one.`,
+    `Never ask me for a token, password or code, or for the address the sign-in returns to, and never read, copy or store a token; ${client.name} handles the sign-in itself.`,
+    `Connecting is not permission to send: every upload still needs my yes to the exact payload.`,
+    unreachable(base),
+  ].join("\n");
+}
 
 /** `named` is the per-tool rule for a project the person names. Codex's exact location is unverified (#110 B research), so no path is named. */
 const HARNESS: Record<Exclude<Harness, "other">, { name: string; named: string }> = {
@@ -61,8 +101,10 @@ function unreachable(base: string): string {
 
 const clean = (s: string) => s.replace(/[\r\n]+/g, " ").trim().slice(0, 300);
 
-export function captureInstruction({ origin, scope, variant, harness }: InstructionOptions): string {
-  const base = origin.replace(/\/+$/, "");
+export function captureInstruction(options: InstructionOptions): string {
+  const base = options.origin.replace(/\/+$/, "");
+  if (options.variant === "connect") return connectInstruction(base, options.harness);
+  const { scope, variant, harness } = options;
   const focus = scope?.trim() ? `Focus on: ${clean(scope)}\n` : "";
   const selection = harness ? selectionLines(harness) : [];
   const hint = harness ? clientHint(harness, variant) : null;
