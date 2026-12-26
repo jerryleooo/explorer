@@ -41,6 +41,7 @@ import { accessSeam, type AccessContext } from "./access";
 import type { VerifiedCaller } from "../src/agentTools/types";
 import { ToolError } from "../src/agentTools/errors";
 import { registerMcpRoute } from "./mcp";
+import { registerCaptureMcpRoute } from "./captureMcp";
 import { DISABLED_CAPTURE, registerCaptureApi, registerCaptureHumanRoutes, type CaptureApiOptions } from "./captureApi";
 import { registerCaptureConnectHumanRoutes, registerCaptureConnectRoutes } from "./captureConnect";
 import { DISABLED_TOOLS, errorResponse, isToolRoute, registerToolRoutes, type ToolsOptions } from "./tools";
@@ -947,6 +948,7 @@ registerCaptureHumanRoutes(app, captureApi);
 registerCaptureConnectHumanRoutes(app, captureApi);
 // Before the capture class, whose catch-all answers 404 for everything else under /capture-api/v1.
 registerCaptureConnectRoutes(root, captureApi);
+registerCaptureMcpRoute(root, captureApi);
 registerCaptureApi(root, captureApi);
 
 app.get("/sources", async (c) => c.json(await c.var.repo.listSources()));

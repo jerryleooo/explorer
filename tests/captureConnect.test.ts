@@ -446,8 +446,9 @@ describe("AC-C4 rolling expiry and rotation", () => {
       expect(await h.alive(p.body.access_token)).toBe(true);
     }
     for (const p of pairs) expect((await h.refresh(c.client, p.body.refresh_token)).status).toBe(200);
-    expect((await h.refresh(c.client, lost.body.refresh_token)).body.error).toBe("invalid_grant");
     expect(h.reason()).toBeNull();
+    expect((await h.refresh(c.client, lost.body.refresh_token)).body.error).toBe("invalid_grant");
+    expect(h.reason()).toBe("token_reuse");
   });
 
   it("a lost answer: the old token works days later, the unseen pair is dead, the new pair works; twice over", async () => {
@@ -462,11 +463,41 @@ describe("AC-C4 rolling expiry and rotation", () => {
     expect(next.status).toBe(200);
     expect(h.count("SELECT count(*) n FROM capture_connection_tokens WHERE revoked_at IS NOT NULL")).toBe(2);
     expect(h.count("SELECT count(*) n FROM agent_tool_grants WHERE revoked_at IS NOT NULL")).toBe(2);
-    expect((await h.refresh(c.client, lostAgain.body.refresh_token)).body.error).toBe("invalid_grant");
     expect(h.reason()).toBeNull();
     expect(await h.alive(next.body.access_token)).toBe(true);
     expect((await h.refresh(c.client, next.body.refresh_token)).status).toBe(200);
     expect(lost.status).toBe(200);
+  });
+
+  it("a thief replays a used token before the honest client presented its successor; the honest successor then ends it", async () => {
+    const h = harness();
+    const c = await h.connect(); // holds A
+    const honest = await h.refresh(c.client, c.refresh); // honest B
+    h.advance(10 * 60_000);
+    const thief = await h.refresh(c.client, c.refresh); // thief replays A and gets C
+    expect(thief.status).toBe(200);
+    const res = await h.refresh(c.client, honest.body.refresh_token);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("invalid_grant");
+    expect(h.reason()).toBe("token_reuse");
+    expect(await h.alive(thief.body.access_token)).toBe(false);
+    expect((await h.refresh(c.client, thief.body.refresh_token)).body.error).toBe("invalid_grant");
+    expect(h.count("SELECT count(*) n FROM agent_tool_grants WHERE revoked_at IS NULL")).toBe(0);
+  });
+
+  it("a successor replaced while its own request was on the way still ends the connection", async () => {
+    const h = harness();
+    const c = await h.connect();
+    const honest = await h.refresh(c.client, c.refresh);
+    h.advance(10 * 60_000);
+    // Honest B has been read as unrevoked when the replay of A replaces it, just before B's batch runs.
+    h.shim.beforeBatch = async () => {
+      h.shim.beforeBatch = undefined;
+      expect((await h.refresh(c.client, c.refresh)).status).toBe(200);
+    };
+    expect((await h.refresh(c.client, honest.body.refresh_token)).body.error).toBe("invalid_grant");
+    expect(h.reason()).toBe("token_reuse");
+    expect(h.count("SELECT count(*) n FROM agent_tool_grants WHERE revoked_at IS NULL")).toBe(0);
   });
 
   it.each(["refresh token", "access token"])("reuse after a successor's %s was presented revokes the connection", async (how) => {

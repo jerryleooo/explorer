@@ -15,6 +15,12 @@ export const CONNECT = {
   endedVisibleDays: 30,
 } as const;
 
+/** New receipts per connection in a rolling window (§6.4, CJ3). */
+export const CONNECT_UPLOADS = [
+  { windowMs: 60 * 60_000, max: 10 },
+  { windowMs: 24 * 60 * 60_000, max: 40 },
+] as const;
+
 export const ISSUER_PATH = "/capture-api/v1/oauth";
 export const RESOURCE_PATH = "/capture-api/v1/mcp";
 export const AUTHORIZE_PATH = "/connect/authorize";

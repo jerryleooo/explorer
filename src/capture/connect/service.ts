@@ -273,7 +273,8 @@ export class ConnectionService {
   /**
    * Rotation with rolling expiry (§5.4). Every decision is made inside one atomic batch, so concurrent refreshes of one
    * token see each other: a used token is accepted within 60 s of its first use, or while none of its successors was ever
-   * presented; otherwise the connection is revoked as suspected theft.
+   * presented; otherwise the connection is revoked as suspected theft. So is it when a replaced successor (a revoked row)
+   * is presented: nobody honest holds a token whose answer was lost, so there are two holders.
    */
   async refresh(input: { refreshToken?: unknown; clientId?: unknown; resource?: unknown }, origin: string): Promise<TokenResponse> {
     const client = this.requireClient(input.clientId, input.resource, origin);
@@ -309,10 +310,11 @@ export class ConnectionService {
         before: (grantId): SqlStatement[] => [
           { sql: `UPDATE capture_connection_tokens SET seen_at = ? WHERE token_hash = ? AND seen_at IS NULL`, params: [now, oldHash] },
           { sql: `UPDATE capture_connection_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND ${live}`, params: [now, oldHash, ...liveParams] },
-          // Suspected theft: an old used token after one of its successors was presented.
+          // Suspected theft: a replaced successor, or an old used token after one of its successors was presented.
           {
-            sql: `UPDATE capture_connections SET revoked_at = ?, revoke_reason = 'token_reuse' WHERE id = ? AND ${LIVE} AND ${oldIsStale} AND ${seenSuccessor}`,
-            params: [now, conn.id, now, oldHash, cutoff, oldHash],
+            sql: `UPDATE capture_connections SET revoked_at = ?, revoke_reason = 'token_reuse' WHERE id = ? AND ${LIVE}
+                    AND (EXISTS (SELECT 1 FROM capture_connection_tokens WHERE token_hash = ? AND revoked_at IS NOT NULL) OR (${oldIsStale} AND ${seenSuccessor}))`,
+            params: [now, conn.id, now, oldHash, oldHash, cutoff, oldHash],
           },
           {
             sql: `UPDATE agent_tool_grants SET revoked_at = ? WHERE connection_id = ? AND revoked_at IS NULL

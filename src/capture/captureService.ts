@@ -21,7 +21,7 @@ export const captureClientTurnId = (captureId: string) => `capture:${captureId}`
 export interface AdmitInput {
   body: string;
   contentType?: string;
-  /** `manual` for an Access-session upload, otherwise the minting grant id. */
+  /** `manual` for an Access-session upload, a persistent connection's id, otherwise the minting grant id. */
   grantKey: string;
   allowSecretPaths?: ReadonlySet<string> | "all";
   /** The `Idempotency-Key` header of a network upload. It must agree with the body's `clientCaptureId` when both are given. */
@@ -273,7 +273,12 @@ export class CaptureService {
   }
 
   private async view(row: CaptureRow): Promise<CaptureView> {
-    const receipts = await this.db.all<ReceiptRow>(`SELECT * FROM capture_receipts WHERE capture_id = ? ORDER BY received_at, id`, [row.id]);
+    const receipts = await this.db.all<ReceiptRow & { connection_label: string | null }>(
+      `SELECT r.*, c.label AS connection_label FROM capture_receipts r
+         LEFT JOIN capture_connections c ON c.id = r.grant_key AND c.workspace_id = r.workspace_id
+        WHERE r.capture_id = ? ORDER BY r.received_at, r.id`,
+      [row.id],
+    );
     let turn: ConversationTurn | null = null;
     if (row.turn_id) turn = await this.conversationFor(row.id).getTurn(row.turn_id).catch(() => null);
     const proposal = turn?.proposal ?? null;
@@ -306,6 +311,7 @@ export class CaptureService {
       receipts: receipts.map((r) => ({
         id: r.id,
         grant: r.grant_key === MANUAL_GRANT_KEY ? "manual" : "agent",
+        ...(r.connection_label !== null ? { connectionLabel: r.connection_label } : {}),
         client: parse(r.client, {}),
         transfer: parse(r.transfer, {}),
         limitations: parse(r.limitations, []),
