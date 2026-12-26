@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Production-bundle check (#42 §11.1): run after `pnpm build`. The deployed Worker bundle must not contain the
- * local-development entry (fixed identity, stand-in AI), the capture class must stay behind CAPTURE_API_ENABLED, and the
- * built Wrangler config must not switch it on. Reads files only.
+ * local-development entry (fixed identity, stand-in AI), the capture class must stay behind CAPTURE_API_ENABLED (persistent
+ * connections also behind CAPTURE_CONNECT_ENABLED), and the built Wrangler config must not switch either on. Reads files only.
  */
 import { readFileSync } from "node:fs";
 
@@ -16,6 +16,8 @@ const checks = [
   ["no dev-only capture switch (#95 §16.7)", !bundle.includes("EXPLORER_DEV_CAPTURE_API")],
   ["the capture class is gated on CAPTURE_API_ENABLED", bundle.includes("CAPTURE_API_ENABLED")],
   ["the built config does not enable the capture class", !/"CAPTURE_API_ENABLED"\s*:\s*"(1|true)"/i.test(config)],
+  ["persistent connections are gated on CAPTURE_CONNECT_ENABLED (#110)", bundle.includes("CAPTURE_CONNECT_ENABLED")],
+  ["the built config does not enable persistent connections", !/"CAPTURE_CONNECT_ENABLED"\s*:\s*"(1|true)"/i.test(config)],
 ];
 let failed = 0;
 for (const [name, ok] of checks) {

@@ -5,7 +5,13 @@
   "compatibility_date": "2026-10-20",
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/mcp", "/capture-api/*"]
+    "run_worker_first": [
+      "/api/*",
+      "/mcp",
+      "/capture-api/*",
+      "/.well-known/oauth-protected-resource/capture-api/v1/mcp",
+      "/.well-known/oauth-authorization-server/capture-api/v1/oauth"
+    ]
   },
   "d1_databases": [
     {

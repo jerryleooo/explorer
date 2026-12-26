@@ -7,6 +7,8 @@ export type CaptureStatus = "received" | "processing" | "ready" | "no_change" | 
 export interface ReceiptView {
   id: string;
   grant: "manual" | "agent";
+  /** Only for an upload through a persistent connection (#110 slice C): the label the person gave it. */
+  connectionLabel?: string;
   client: { name?: string; kind?: string; version?: string; sessionRef?: string };
   /** Agent-asserted and unverified; always shown that way. */
   transfer: Record<string, unknown>;

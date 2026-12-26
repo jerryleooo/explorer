@@ -47,6 +47,8 @@ export interface ToolGrant {
   createdAt: string;
   expiresAt: string;
   revokedAt: string | null;
+  /** Set only on the hourly grants of a persistent capture connection (#110 slice C). */
+  connectionId: string | null;
 }
 
 export interface GrantReceipt {

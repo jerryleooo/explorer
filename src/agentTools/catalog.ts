@@ -44,6 +44,8 @@ export type { ToolError };
  */
 export const CAPTURE_TOOL = "capture_upload" as const;
 export const CAPTURE_AUDIENCE = "explorer-capture/v1" as const;
+/** #110 slice C: the access grant of a persistent connection, accepted by the capture MCP endpoint only. */
+export const CAPTURE_MCP_AUDIENCE = "explorer-capture-mcp/v1" as const;
 export type GrantToolName = ToolName | typeof CAPTURE_TOOL;
 export const isReadTool = (name: string): name is ToolName => (TOOL_NAMES as readonly string[]).includes(name);
 export const CAPTURE_GRANT = {

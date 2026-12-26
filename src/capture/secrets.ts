@@ -17,7 +17,7 @@ const SHAPES: Array<[kind: string, re: RegExp]> = [
   ["api-key", /\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{20,}\b/],
   ["slack-token", /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/],
   ["google-key", /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ["explorer-token", /\b(?:egt|edc)_[A-Za-z0-9_-]{20,}\b/],
+  ["explorer-token", /\b(?:egt|edc|ecr|ecd)_[A-Za-z0-9_-]{20,}\b/],
   ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/],
   ["authorization-header", /\bauthorization\s*[:=]\s*(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/i],
   ["bearer-token", /\bbearer\s+[A-Za-z0-9._~+/=-]{24,}/i],

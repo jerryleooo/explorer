@@ -1,9 +1,10 @@
 import { TurnService } from "../conversation/turnService";
 import type { AdmissionPlan, ConversationTurn, ValidationNote } from "../conversation/types";
 import { guessSourceKind } from "../domain/guessSourceKind";
-import type { SqlDatabase, SqlStatement } from "../storage/sql";
+import { SQL_NOW, type SqlDatabase, type SqlStatement, type SqlValue } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { isUniqueConstraintError } from "../storage/sqlHelpers";
+import { purgeConnectData } from "./connect/purge";
 import { CaptureError } from "./errors";
 import type { AdmitResult, CaptureStatus, CaptureView } from "./types";
 import { CAPTURE_RETENTION_DAYS } from "./limits";
@@ -20,7 +21,7 @@ export const captureClientTurnId = (captureId: string) => `capture:${captureId}`
 export interface AdmitInput {
   body: string;
   contentType?: string;
-  /** `manual` for an Access-session upload, otherwise the minting grant id. */
+  /** `manual` for an Access-session upload, a persistent connection's id, otherwise the minting grant id. */
   grantKey: string;
   allowSecretPaths?: ReadonlySet<string> | "all";
   /** The `Idempotency-Key` header of a network upload. It must agree with the body's `clientCaptureId` when both are given. */
@@ -30,6 +31,18 @@ export interface AdmitInput {
    * the grant's budget here, so a rejection or a replay never costs an upload. Throwing aborts the admission.
    */
   beforeWrite?: () => Promise<void>;
+  /** What must still be true when a new receipt commits. Applies only to a key that has no receipt yet. */
+  writeLimit?: WriteLimit;
+}
+
+export interface WriteLimit {
+  /** Throws if the receipt may not be stored. Runs before writing, and again to name the reason when a write was refused. */
+  check(): Promise<void>;
+  /**
+   * The same rule as SQL, evaluated by the statement that inserts the receipt: false aborts that whole write. A guarded
+   * receipt is stamped `received_at` by the database in that statement, so the rule and the stamp share one instant.
+   */
+  condition(): { sql: string; params: SqlValue[] };
 }
 
 interface CaptureRow {
@@ -133,17 +146,25 @@ export class CaptureService {
     if (prior) return this.replayOf(prior, validated);
 
     await input.beforeWrite?.();
+    const limit = input.writeLimit;
+    if (limit) {
+      // Another request may have stored this key before beforeWrite let us in: that is a free replay, not a new upload.
+      const late = await this.receiptByKey(input.grantKey, clientCaptureId);
+      if (late) return this.replayOf(late, validated);
+      await limit.check();
+    }
     const existing = await this.liveCaptureByDigest(validated.digest);
-    if (existing) return this.addReceipt(existing.id, input.grantKey, validated, true);
+    if (existing) return this.addReceipt(existing.id, input.grantKey, validated, true, limit);
 
     try {
-      return await this.admitNew(input.grantKey, validated);
+      return await this.admitNew(input.grantKey, validated, limit);
     } catch (err) {
       // A concurrent identical upload won the digest, or the same key was claimed: either way, read again and take the receipt path.
       const raced = await this.receiptByKey(input.grantKey, clientCaptureId);
       if (raced) return this.replayOf(raced, validated);
       const winner = await this.liveCaptureByDigest(validated.digest);
-      if (winner) return this.addReceipt(winner.id, input.grantKey, validated, true);
+      if (winner) return this.addReceipt(winner.id, input.grantKey, validated, true, limit);
+      await limit?.check();
       throw err;
     }
   }
@@ -167,29 +188,32 @@ export class CaptureService {
     return { receiptId, captureId, status: "received", inMap: false, duplicate, replayed, reviewUrl: `/?intent=capture&capture=${captureId}`, needsProcessing };
   }
 
-  private receiptStmt(captureId: string, grantKey: string, validated: ValidatedCapture, receiptId: string, ts: string): SqlStatement {
+  private receiptStmt(captureId: string, grantKey: string, validated: ValidatedCapture, receiptId: string, ts: string, limit?: WriteLimit): SqlStatement {
     const s = validated.submitted;
+    // `received_at` is NOT NULL, so a limit that no longer holds fails the statement and rolls back its batch.
+    const guard = limit?.condition();
     return {
       sql: `INSERT INTO capture_receipts (id, capture_id, workspace_id, grant_key, client_capture_id, request_hash, client, transfer, limitations, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      params: [receiptId, captureId, this.ws, grantKey, s.clientCaptureId, validated.requestHash, JSON.stringify(s.client ?? {}), JSON.stringify(s.transfer ?? {}), JSON.stringify(s.limitations ?? []), ts],
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${guard ? `CASE WHEN ${guard.sql} THEN ${SQL_NOW} ELSE NULL END` : "?"})`,
+      params: [receiptId, captureId, this.ws, grantKey, s.clientCaptureId, validated.requestHash, JSON.stringify(s.client ?? {}), JSON.stringify(s.transfer ?? {}), JSON.stringify(s.limitations ?? []), ...(guard ? guard.params : [ts])],
     };
   }
 
   /** A second client (or a retry with a new key) sent content that is already a live capture: one more receipt, nothing else. */
-  private async addReceipt(captureId: string, grantKey: string, validated: ValidatedCapture, duplicate: boolean): Promise<AdmitResult> {
+  private async addReceipt(captureId: string, grantKey: string, validated: ValidatedCapture, duplicate: boolean, limit?: WriteLimit): Promise<AdmitResult> {
     const receiptId = this.newId();
     try {
-      await this.db.batch([this.receiptStmt(captureId, grantKey, validated, receiptId, this.ts())]);
+      await this.db.batch([this.receiptStmt(captureId, grantKey, validated, receiptId, this.ts(), limit)]);
     } catch (err) {
       const raced = await this.receiptByKey(grantKey, validated.submitted.clientCaptureId);
-      if (raced && isUniqueConstraintError(err)) return this.replayOf(raced, validated);
+      if (raced && (limit || isUniqueConstraintError(err))) return this.replayOf(raced, validated);
+      await limit?.check();
       throw err;
     }
     return this.result(receiptId, captureId, duplicate, false);
   }
 
-  private async admitNew(grantKey: string, validated: ValidatedCapture): Promise<AdmitResult> {
+  private async admitNew(grantKey: string, validated: ValidatedCapture, limit?: WriteLimit): Promise<AdmitResult> {
     const captureId = this.newId();
     const receiptId = this.newId();
     const ts = this.ts();
@@ -211,7 +235,7 @@ export class CaptureService {
                   VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             params: [captureId, this.ws, validated.digest, validated.digest, validated.format, validated.submitted.title.slice(0, 160), sourceId, turnId, validated.itemCount, validated.byteSize, JSON.stringify(validated.submitted), JSON.stringify(validated.notes), purgeAfter, ts, ts],
           },
-          this.receiptStmt(captureId, grantKey, validated, receiptId, ts),
+          this.receiptStmt(captureId, grantKey, validated, receiptId, ts, limit),
         ],
       },
     };
@@ -272,7 +296,12 @@ export class CaptureService {
   }
 
   private async view(row: CaptureRow): Promise<CaptureView> {
-    const receipts = await this.db.all<ReceiptRow>(`SELECT * FROM capture_receipts WHERE capture_id = ? ORDER BY received_at, id`, [row.id]);
+    const receipts = await this.db.all<ReceiptRow & { connection_label: string | null }>(
+      `SELECT r.*, c.label AS connection_label FROM capture_receipts r
+         LEFT JOIN capture_connections c ON c.id = r.grant_key AND c.workspace_id = r.workspace_id
+        WHERE r.capture_id = ? ORDER BY r.received_at, r.id`,
+      [row.id],
+    );
     let turn: ConversationTurn | null = null;
     if (row.turn_id) turn = await this.conversationFor(row.id).getTurn(row.turn_id).catch(() => null);
     const proposal = turn?.proposal ?? null;
@@ -305,6 +334,7 @@ export class CaptureService {
       receipts: receipts.map((r) => ({
         id: r.id,
         grant: r.grant_key === MANUAL_GRANT_KEY ? "manual" : "agent",
+        ...(r.connection_label !== null ? { connectionLabel: r.connection_label } : {}),
         client: parse(r.client, {}),
         transfer: parse(r.transfer, {}),
         limitations: parse(r.limitations, []),
@@ -339,6 +369,7 @@ export class CaptureService {
 
   /** Lazy purge (bounded): raw envelopes past retention that never had an accepted operation; device requests older than a day. */
   async purgeExpired(): Promise<{ envelopes: number; deviceRequests: number }> {
+    await purgeConnectData(this.db, this.now());
     const ts = this.ts();
     const due = await this.db.all<{ id: string; turn_id: string | null }>(
       `SELECT id, turn_id FROM captures WHERE workspace_id = ? AND raw_envelope IS NOT NULL AND purge_after IS NOT NULL AND purge_after < ? LIMIT 200`,

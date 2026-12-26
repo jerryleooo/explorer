@@ -457,7 +457,7 @@ Concurrency: two simultaneous uploads on one grant (second → `503 PARALLEL_LIM
 | Phase | Scope | Status here |
 | --- | --- | --- |
 | **P0** (this design, slices S1–S4, §13.1) | Envelope + validator, #21-grant upload authorization with device approval, capture API with receipt/status, the Capture-intent content, review through existing Changes, manual upload fallback, deterministic processing | Designed |
-| **P1** | Client Skills, separate read grants for recall (#21), typed patch artifacts, optional MCP capture tool, AI-assisted linking | **Not designed.** Constraint kept: read and upload stay separate grants/tools (no widening of an upload grant), no `graph.commit` |
+| **P1** | Client Skills, separate read grants for recall (#21), typed patch artifacts, optional MCP capture tool (since designed and built as #110 slice C, §17.3), AI-assisted linking | **Not designed.** Constraint kept: read and upload stay separate grants/tools (no widening of an upload grant), no `graph.commit` |
 | **P2** | Opt-in session-end hooks | **Not designed**; only after P0 shows repeat manual use |
 
 ### 12.2 Compatibility guarantees for later phases
@@ -745,4 +745,4 @@ Design: [spec-capture-backfill-cli.md](./spec-capture-backfill-cli.md). It is a 
 
 ### 17.3 Slice C: persistent MCP connection
 
-Design: [spec-capture-persistent-connection.md](./spec-capture-persistent-connection.md). The person approves a tool once; it then has one MCP tool, `capture_upload`, over a connection that is upload-only, 30-day rolling, rate limited and revocable (#110 J2). Uploads still need a yes to the exact payload and still land as pending proposals. The §5 device flow is unchanged. **Design only, not implemented; decisions CJ1–CJ5 were made on 2026-12-26.**
+Design: [spec-capture-persistent-connection.md](./spec-capture-persistent-connection.md). The person approves a tool once; it then has one MCP tool, `capture_upload`, over a connection that is upload-only, 30-day rolling, rate limited and revocable (#110 J2). Uploads still need a yes to the exact payload and still land as pending proposals. The §5 device flow is unchanged. **Decisions CJ1–CJ5 were made on 2026-12-26. Slices C1–C4 are implemented locally; not deployed; the C5 live check has run for Claude Code only, not Codex; off by default (`CAPTURE_CONNECT_ENABLED`).**

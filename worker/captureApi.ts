@@ -4,7 +4,7 @@ import { CAPTURE_TOOL } from "../src/agentTools/catalog";
 import { sha256Hex } from "../src/agentTools/canonical";
 import { BEARER_CHALLENGE_CODES, ToolError } from "../src/agentTools/errors";
 import { GrantStore, type CallIdentity } from "../src/agentTools/grantStore";
-import type { ToolGrant, VerifiedCaller } from "../src/agentTools/types";
+import type { ToolGrant, VerifiedCaller, WorkspaceAuthorizer } from "../src/agentTools/types";
 import { CaptureService } from "../src/capture/captureService";
 import { DeviceFlowService } from "../src/capture/deviceFlow";
 import { CaptureError } from "../src/capture/errors";
@@ -12,6 +12,8 @@ import { CAPTURE_FORMAT_VERSION, CAPTURE_LIMITS, SUPPORTED_CAPTURE_VERSIONS } fr
 import { D1SqlDatabase } from "../src/storage/d1";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 import type { AppEnv } from "./app";
+import { singleUserAuthorizer } from "./auth/deployedTools";
+import { recentCount, uploadCapture } from "./captureUpload";
 import { factsOf, newCallId, readBodyCapped } from "./tools";
 
 /**
@@ -22,6 +24,10 @@ import { factsOf, newCallId, readBodyCapped } from "./tools";
 export interface CaptureApiOptions {
   /** `CAPTURE_API_ENABLED` in the deployed entry (default off); always on in `worker/dev.ts`. */
   enabled(env: AppEnv["Bindings"]): boolean;
+  /** `CAPTURE_CONNECT_ENABLED` (#110 slice C, default off). Persistent connections need this and `enabled`. */
+  connectEnabled?(env: AppEnv["Bindings"]): boolean;
+  /** Who may still use a workspace; rechecked for every connection (§5.4). Without one, no connection is accepted. */
+  authorizer?(env: AppEnv["Bindings"]): WorkspaceAuthorizer;
   /** The dev entry may serve plain HTTP on localhost; everything else must be HTTPS. */
   now?: () => Date;
   random?: (n: number) => Uint8Array;
@@ -30,11 +36,14 @@ export interface CaptureApiOptions {
 }
 
 export const DISABLED_CAPTURE: CaptureApiOptions = { enabled: () => false };
-export const deployedCaptureOptions = (): CaptureApiOptions => ({ enabled: (env) => ["1", "true"].includes(String((env as { CAPTURE_API_ENABLED?: string }).CAPTURE_API_ENABLED ?? "").trim().toLowerCase()) });
-export const localCaptureOptions = (): CaptureApiOptions => ({ enabled: () => true });
+const switchOn = (value: string | undefined): boolean => ["1", "true"].includes((value ?? "").trim().toLowerCase());
+export const deployedCaptureOptions = (): CaptureApiOptions => ({
+  enabled: (env) => switchOn(env.CAPTURE_API_ENABLED),
+  connectEnabled: (env) => switchOn(env.CAPTURE_CONNECT_ENABLED),
+  authorizer: (env) => singleUserAuthorizer(env.ACCESS_ALLOWED_EMAIL),
+});
+export const localCaptureOptions = (): CaptureApiOptions => ({ enabled: () => true, connectEnabled: () => true });
 
-const REJECT_CODES = ["SCHEMA_INVALID", "UNSUPPORTED_VERSION", "POSSIBLE_SECRET", "NOTHING_READABLE", "INPUT_TOO_LARGE"];
-const REJECTS_PER_MINUTE = 20;
 const STATUS_PER_MINUTE = 30;
 
 function envelope(code: string, message: string, retryable: boolean, retryAfterSeconds: number | null, details?: unknown[]) {
@@ -58,7 +67,7 @@ function fail(c: Context, err: unknown): Response {
   return c.json(envelope("INTERNAL_ERROR", "internal error", true, 5), 500, { ...headers, "Retry-After": "5" });
 }
 
-function secureTransport(c: Context): void {
+export function secureTransport(c: Context): void {
   const url = new URL(c.req.url);
   if (url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
   throw new CaptureError("Capture routes require HTTPS.", 403, "INSECURE_TRANSPORT");
@@ -96,23 +105,14 @@ export function registerCaptureApi(root: Hono<AppEnv>, options: CaptureApiOption
     const token = extractBearer(facts);
     const grant = await store.getByToken(token);
     // A read grant, an unknown token and a capture grant of another class all look the same.
-    if (!grant || grant.runIssuer !== "capture") throw new ToolError("TOKEN_INVALID");
+    // A persistent connection's grant belongs to the MCP endpoint only (#110 slice C §5.5).
+    if (!grant || grant.runIssuer !== "capture" || grant.connectionId) throw new ToolError("TOKEN_INVALID");
     assertUsable(grant, now());
     if (!grant.tools.includes(CAPTURE_TOOL)) throw new ToolError("TOOL_NOT_GRANTED");
     return grant;
   }
 
   const call = (grant: ToolGrant, tool: string, argsDigest: string, id = newCallId()): CallIdentity => ({ callId: id, toolCallId: null, caller: callerOf(grant), transport: "rest", tool, argsDigest, runId: null });
-
-  /** Counted from audit rows, so the limits survive restarts and need no extra column. */
-  async function recentCount(db: D1SqlDatabase, grant: ToolGrant, tool: string, statuses?: string[]): Promise<number> {
-    const since = new Date(now().getTime() - 60_000).toISOString();
-    const row = await db.first<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM agent_tool_audit WHERE grant_id = ? AND tool = ? AND created_at > ?${statuses ? ` AND status IN (${statuses.map(() => "?").join(", ")})` : ""}`,
-      [grant.id, tool, since, ...(statuses ?? [])],
-    );
-    return row?.n ?? 0;
-  }
 
   const V1 = "/capture-api/v1";
 
@@ -153,69 +153,38 @@ export function registerCaptureApi(root: Hono<AppEnv>, options: CaptureApiOption
   // ---- grant required -------------------------------------------------------------------------------------------------
   root.post(`${V1}/captures`, async (c) => {
     const { db, store } = ctx(c.env);
-    let grant: ToolGrant | null = null;
-    let identity: CallIdentity | null = null;
-    let admitted = false;
-    const started = now().getTime();
     try {
       gate(c, options);
-      grant = await authenticate(c, store);
-      identity = call(grant, CAPTURE_TOOL, await sha256Hex(""));
-      // Reject flood cap (20/min per grant) runs before any body is read.
-      if ((await recentCount(db, grant, CAPTURE_TOOL, REJECT_CODES)) >= REJECTS_PER_MINUTE) throw new CaptureError("Too many rejected uploads. Slow down.", 429, "RATE_LIMITED", undefined, true, 30);
-      const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-      if (contentType !== "application/json" && contentType !== "text/markdown") throw new CaptureError("Send the capture as application/json or text/markdown.", 422, "SCHEMA_INVALID", [{ path: "(body)", reason: "unsupported_content_type" }]);
-      let text: string;
-      try {
-        text = await readBodyCapped(c.req.raw, CAPTURE_LIMITS.bodyBytes);
-      } catch (err) {
-        if (err instanceof ToolError && err.code === "INPUT_TOO_LARGE") throw new CaptureError("This capture is over the size limit. Nothing was stored.", 413, "INPUT_TOO_LARGE", [{ path: "(body)", reason: "too_large", limit: CAPTURE_LIMITS.bodyBytes }]);
-        throw err;
-      }
-      identity = { ...identity, argsDigest: await sha256Hex(text) };
-      const key = c.req.header("idempotency-key")?.trim();
-      const repo = new SqlGraphRepository(db, { workspaceId: grant.workspaceId });
-      const service = new CaptureService(db, repo, { workspaceId: grant.workspaceId, now });
-      const g = grant;
-      const id = identity;
-      const result = await service.admit({
-        body: text,
-        contentType,
-        grantKey: g.id,
-        ...(key ? { idempotencyKey: key } : {}),
-        beforeWrite: async () => {
-          await store.admit(g, id);
-          admitted = true;
+      const grant = await authenticate(c, store);
+      const { payload, replayed } = await uploadCapture({
+        db,
+        store,
+        grant,
+        identity: call(grant, CAPTURE_TOOL, await sha256Hex("")),
+        now,
+        read: async () => {
+          const contentType = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+          if (contentType !== "application/json" && contentType !== "text/markdown") throw new CaptureError("Send the capture as application/json or text/markdown.", 422, "SCHEMA_INVALID", [{ path: "(body)", reason: "unsupported_content_type" }]);
+          let body: string;
+          try {
+            body = await readBodyCapped(c.req.raw, CAPTURE_LIMITS.bodyBytes);
+          } catch (err) {
+            if (err instanceof ToolError && err.code === "INPUT_TOO_LARGE") throw new CaptureError("This capture is over the size limit. Nothing was stored.", 413, "INPUT_TOO_LARGE", [{ path: "(body)", reason: "too_large", limit: CAPTURE_LIMITS.bodyBytes }]);
+            throw err;
+          }
+          const idempotencyKey = c.req.header("idempotency-key")?.trim();
+          return { body, contentType, ...(idempotencyKey ? { idempotencyKey } : {}) };
+        },
+        defer: async (run) => {
+          try {
+            c.executionCtx.waitUntil(run);
+          } catch {
+            await run;
+          }
         },
       });
-      if (result.needsProcessing) {
-        const run = service.process(result.captureId).then(
-          () => undefined,
-          (err) => console.error("capture processing failed", err instanceof Error ? err.message : err),
-        );
-        try {
-          c.executionCtx.waitUntil(run);
-        } catch {
-          await run;
-        }
-      }
-      const body = { receiptId: result.receiptId, captureId: result.captureId, status: result.status, inMap: false, duplicate: result.duplicate, ...(result.replayed ? { replayed: true } : {}), reviewUrl: result.reviewUrl };
-      const payload = JSON.stringify(body);
-      if (admitted) {
-        const code = await store.settle(g, id, { bytes: new TextEncoder().encode(payload).byteLength, refs: {}, resultCount: 1, latencyMs: now().getTime() - started });
-        if (code) throw new ToolError(code);
-        // Another request may have stored this receipt between the check and the debit: a replay never costs an upload.
-        if (result.replayed) await store.refund(g.id);
-      } else {
-        // A replay: settled as a replay, no slot and no debit (§5.1.1).
-        await store.audit(g, id, "ok");
-      }
-      return c.body(payload, result.replayed ? 200 : 202, { "content-type": "application/json; charset=UTF-8", "cache-control": "no-store" });
+      return c.body(payload, replayed ? 200 : 202, { "content-type": "application/json; charset=UTF-8", "cache-control": "no-store" });
     } catch (err) {
-      if (grant && identity) {
-        if (admitted) await store.finalizeError(identity, "INTERNAL_ERROR", now().getTime() - started).catch(() => undefined);
-        else if (err instanceof CaptureError) await store.audit(grant, identity, err.code).catch(() => undefined);
-      }
       return fail(c, err);
     }
   });
@@ -225,7 +194,7 @@ export function registerCaptureApi(root: Hono<AppEnv>, options: CaptureApiOption
     try {
       gate(c, options);
       const grant = await authenticate(c, store);
-      if ((await recentCount(db, grant, "capture_status")) >= STATUS_PER_MINUTE) throw new CaptureError("Polling too fast.", 429, "RATE_LIMITED", undefined, true, 5);
+      if ((await recentCount(db, now, grant, "capture_status")) >= STATUS_PER_MINUTE) throw new CaptureError("Polling too fast.", 429, "RATE_LIMITED", undefined, true, 5);
       const id = c.req.param("id");
       const identity = call(grant, "capture_status", await sha256Hex(id));
       const service = new CaptureService(db, new SqlGraphRepository(db, { workspaceId: grant.workspaceId }), { workspaceId: grant.workspaceId, now });
@@ -259,6 +228,22 @@ export function registerCaptureApi(root: Hono<AppEnv>, options: CaptureApiOption
   root.all(`${V1}/*`, (c) => c.json(envelope("NOT_FOUND", "not found", false, null), 404, { "cache-control": "no-store" }));
 }
 
+/** The verified Access identity of a human request. */
+export function humanPrincipal(c: Context<AppEnv>): string {
+  const identity = (c.var as { identity?: { email: string } }).identity;
+  return identity ? identity.email.trim().toLowerCase() : c.var.access.actor;
+}
+
+/** A decision that creates or ends authority needs more than a session cookie: same origin, JSON, a custom header (§5.3). */
+export function requireSameOriginIntent(c: Context<AppEnv>, intent: string): void {
+  const refuse = () => new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
+  const origin = c.req.header("origin");
+  if (!origin || origin !== new URL(c.req.url).origin) throw refuse();
+  // Browsers always send it on a same-origin fetch; a missing value is not accepted.
+  if (c.req.header("sec-fetch-site") !== "same-origin") throw refuse();
+  if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json") || c.req.header("x-explorer-intent") !== intent) throw refuse();
+}
+
 /**
  * Human side of the device flow and of grant management (#42 §5.3). These are ordinary `/api/*` routes behind Access; the
  * workspace and principal come from the trusted context, never from the request.
@@ -269,21 +254,7 @@ export function registerCaptureHumanRoutes(app: Hono<AppEnv>, options: CaptureAp
     if (!options.enabled(c.env)) throw new CaptureError("Agent capture is switched off.", 503, "CAPTURE_DISABLED");
     return new DeviceFlowService(c.var.db, { now, random: options.random, ttlS: options.deviceTtlS?.(c.env) });
   };
-  const principal = (c: Context<AppEnv>) => {
-    const identity = (c.var as { identity?: { email: string } }).identity;
-    return identity ? identity.email.trim().toLowerCase() : c.var.access.actor;
-  };
-  /** A decision that creates authority needs more than a session cookie: same origin, JSON, a custom header (§5.3). */
-  const sameOriginIntent = (c: Context<AppEnv>) => {
-    const origin = c.req.header("origin");
-    if (!origin || origin !== new URL(c.req.url).origin) throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
-    const site = c.req.header("sec-fetch-site");
-    // Browsers always send it on a same-origin fetch; a missing value is not accepted for a decision that creates authority.
-    if (site !== "same-origin") throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
-    if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json") || c.req.header("x-explorer-intent") !== "capture-device") {
-      throw new CaptureError("This request must come from the app itself.", 403, "CSRF_REJECTED");
-    }
-  };
+  const sameOriginIntent = (c: Context<AppEnv>) => requireSameOriginIntent(c, "capture-device");
 
   app.post("/capture/device/lookup", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { userCode?: string };
@@ -292,7 +263,7 @@ export function registerCaptureHumanRoutes(app: Hono<AppEnv>, options: CaptureAp
   app.post("/capture/device/:id/approve", async (c) => {
     sameOriginIntent(c);
     const body = (await c.req.json().catch(() => ({}))) as { userCode?: string; ttlSeconds?: number; maxUploads?: number };
-    const request = await flow(c).approve(c.req.param("id"), { userCode: body.userCode ?? "", ...(body.ttlSeconds !== undefined ? { ttlSeconds: body.ttlSeconds } : {}), ...(body.maxUploads !== undefined ? { maxUploads: body.maxUploads } : {}) }, { workspaceId: c.var.access.workspaceId, principalId: principal(c) });
+    const request = await flow(c).approve(c.req.param("id"), { userCode: body.userCode ?? "", ...(body.ttlSeconds !== undefined ? { ttlSeconds: body.ttlSeconds } : {}), ...(body.maxUploads !== undefined ? { maxUploads: body.maxUploads } : {}) }, { workspaceId: c.var.access.workspaceId, principalId: humanPrincipal(c) });
     return c.json({ request });
   });
   app.post("/capture/device/:id/deny", async (c) => {

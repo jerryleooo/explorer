@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CLIENT_KINDS } from "../src/capture/schema";
-import { captureInstruction, type Harness } from "../src/capture/prompt";
+import { canConnect, captureInstruction, type ConnectHarness, type Harness } from "../src/capture/prompt";
 
 const origin = "https://explorer.example";
 const SELECTION = [
@@ -69,5 +69,38 @@ describe("captureInstruction harness variants (#95 §16.5)", () => {
       const hint = JSON.parse(/"client" to (\{.*\})\./.exec(text)![1]!);
       expect(CLIENT_KINDS).toContain(hint.kind);
     }
+  });
+});
+
+describe("captureInstruction connect variant (#110 slice C §8.3)", () => {
+  const text = captureInstruction({ origin: `${origin}/`, variant: "connect", harness: "claude-code" });
+  const lines = text.split("\n");
+
+  it("shows the exact command, waits for a yes, and names the terminal sign-in and the new session", () => {
+    expect(lines).toContain(`claude mcp add --transport http --scope user explorer-capture ${origin}/capture-api/v1/mcp`);
+    expect(text).toContain("Show me this exact command and wait for my yes before you run it:");
+    expect(text).toContain("sign in from a terminal with: claude mcp login explorer-capture");
+    expect(text).toContain("capture_upload, appears only in a NEW session");
+    expect(text).toContain("every upload still needs my yes to the exact payload");
+    expect(text).toContain(`${origin}/agents.md`);
+    expect(text).toContain(`${origin}/.well-known/oauth-protected-resource/capture-api/v1/mcp`);
+    expect(text).toContain("use the one-time code flow");
+  });
+
+  it("never asks for or carries a token, and keeps the unreachable-host line of the url variant", () => {
+    expect(text).toContain("Never ask me for a token, password or code");
+    expect(text).not.toMatch(/egt_|ecr_|ecd_|ecl_|edc_|Bearer|--header|Authorization|workspace|[A-Z0-9]{4}-[0-9]{4}/i);
+    expect(text).not.toMatch(/codex/i);
+    expect(lines.at(-1)).toBe(captureInstruction({ origin, variant: "url", harness: "claude-code" }).split("\n").at(-1));
+  });
+
+  it("exists for Claude Code only: Codex and others cannot get it, by type or at run time (CJ5)", () => {
+    expect(canConnect("claude-code")).toBe(true);
+    for (const harness of ["codex", "other", undefined] as Array<Harness | undefined>) {
+      expect(canConnect(harness)).toBe(false);
+      expect(() => captureInstruction({ origin, variant: "connect", harness: harness as ConnectHarness })).toThrow();
+    }
+    // @ts-expect-error Codex is not probed, so the type refuses it.
+    expect(() => captureInstruction({ origin, variant: "connect", harness: "codex" })).toThrow();
   });
 });

@@ -27,6 +27,7 @@ import type {
 import type { ConversationThreadView, ConversationTurn } from "../src/conversation/types";
 import type { AdmitResult, CaptureView } from "../src/capture/types";
 import type { DeviceRequestView, GrantSummary } from "../src/capture/deviceTypes";
+import type { AuthorizeErrorResult, AuthorizeParams, ConnectionSummary, ConnectPreview } from "../src/capture/connect/types";
 import type { ComparisonView } from "../src/domain/comparisonView";
 import type { ProjectionResponse } from "../src/projection/contract";
 import type {
@@ -124,7 +125,7 @@ export const api = {
   keptSeparate: (id: string) => request<KeptSeparatePair[]>("GET", `/nodes/${id}/kept-separate`),
   exploreNext: (id: string, useAi = false) => request<Proposal>("POST", `/nodes/${id}/explore`, { useAi }),
   revisions: (id: string) => request<NodeRevision[]>("GET", `/nodes/${id}/revisions`),
-  capabilities: () => request<{ captureApi?: boolean; aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean; workspaceId: string }>("GET", "/capabilities"),
+  capabilities: () => request<{ captureApi?: boolean; captureConnect?: boolean; aiExtraction: boolean; aiConversation?: boolean; aiPatch?: boolean; aiAnswer?: boolean; demo?: boolean; workspaceId: string }>("GET", "/capabilities"),
   conversation: () => request<ConversationThreadView>("GET", "/conversation?limit=100"),
   turnByClientId: (clientTurnId: string) =>
     request<{ turn: ConversationTurn }>("GET", `/conversation/turns?clientTurnId=${encodeURIComponent(clientTurnId)}`),
@@ -149,6 +150,12 @@ export const api = {
   denyDevice: (id: string) => request<{ request: DeviceRequestView }>("POST", `/capture/device/${id}/deny`, {}, { "x-explorer-intent": "capture-device" }),
   captureGrants: () => request<{ grants: GrantSummary[] }>("GET", "/capture/grants"),
   revokeCaptureGrant: (id: string) => request<{ grant: GrantSummary }>("POST", `/capture/grants/${id}/revoke`, {}, { "x-explorer-intent": "capture-device" }),
+  /** #110 slice C: the approval page and the Connected tools list. */
+  connectPreview: (params: AuthorizeParams) => request<ConnectPreview | AuthorizeErrorResult>("POST", "/capture/connect/preview", params),
+  connectApprove: (params: AuthorizeParams, label: string) => request<{ status: "approved"; redirectTo: string } | AuthorizeErrorResult>("POST", "/capture/connect/approve", { ...params, label }, { "x-explorer-intent": "capture-connect" }),
+  connectCancel: (params: AuthorizeParams) => request<{ status: "cancelled"; redirectTo: string } | AuthorizeErrorResult>("POST", "/capture/connect/cancel", params, { "x-explorer-intent": "capture-connect" }),
+  connections: () => request<{ connections: ConnectionSummary[] }>("GET", "/capture/connections"),
+  revokeConnection: (id: string) => request<{ connection: ConnectionSummary }>("POST", `/capture/connections/${encodeURIComponent(id)}/revoke`, {}, { "x-explorer-intent": "capture-connect" }),
   captures: () => request<{ captures: CaptureView[] }>("GET", "/capture/captures"),
   capture: (id: string) => request<{ capture: CaptureView }>("GET", `/capture/captures/${encodeURIComponent(id)}`),
   processCapture: (id: string) => request<{ capture: CaptureView }>("POST", `/capture/captures/${id}/process`),

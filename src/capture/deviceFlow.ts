@@ -43,7 +43,7 @@ interface DeviceRow {
   expires_at: string;
 }
 
-const printable = /^[\x20-\x7E -￿]*$/u;
+export const printable = /^[\x20-\x7E -￿]*$/u;
 const KINDS = new Set(["cli", "ide", "chat", "service", "other"]);
 
 export class DeviceFlowService {
@@ -218,7 +218,7 @@ export class DeviceFlowService {
   async listGrants(workspaceId: string): Promise<GrantSummary[]> {
     const now = this.iso();
     const rows = await this.db.all<{ id: string; created_at: string; expires_at: string; revoked_at: string | null; calls_used: number; max_calls: number }>(
-      `SELECT id, created_at, expires_at, revoked_at, calls_used, max_calls FROM agent_tool_grants WHERE workspace_id = ? AND run_issuer = 'capture' ORDER BY created_at DESC LIMIT 20`,
+      `SELECT id, created_at, expires_at, revoked_at, calls_used, max_calls FROM agent_tool_grants WHERE workspace_id = ? AND run_issuer = 'capture' AND connection_id IS NULL ORDER BY created_at DESC LIMIT 20`,
       [workspaceId],
     );
     return rows.map((r) => ({
@@ -235,7 +235,7 @@ export class DeviceFlowService {
   /** Owner-side revoke of a capture grant of this workspace. Idempotent; a foreign or read grant is "not found". */
   async revokeGrant(workspaceId: string, grantId: string): Promise<GrantSummary> {
     const grant = await this.store.getById(grantId);
-    if (!grant || grant.workspaceId !== workspaceId || grant.runIssuer !== "capture") throw new CaptureError("not found", 404, "NOT_FOUND");
+    if (!grant || grant.workspaceId !== workspaceId || grant.runIssuer !== "capture" || grant.connectionId) throw new CaptureError("not found", 404, "NOT_FOUND");
     await this.store.revoke(grantId);
     return (await this.listGrants(workspaceId)).find((g) => g.id === grantId)!;
   }

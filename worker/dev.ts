@@ -1,6 +1,6 @@
 import { createApp } from "./app";
 import { localIdentity } from "./auth/localIdentity";
-import { localToolsOptions } from "./auth/localTools";
+import { LOCAL_USER, localToolsOptions, membershipAuthorizer } from "./auth/localTools";
 import { localCaptureOptions, type CaptureApiOptions } from "./captureApi";
 import { alwaysFailingAi } from "./devAi";
 
@@ -10,6 +10,7 @@ import { alwaysFailingAi } from "./devAi";
  */
 export const devCaptureOptions = (): CaptureApiOptions => ({
   ...localCaptureOptions(),
+  authorizer: () => membershipAuthorizer({ [LOCAL_USER.principalId]: ["default"] }),
   enabled: (env) => (env as { EXPLORER_DEV_CAPTURE_API?: string }).EXPLORER_DEV_CAPTURE_API !== "off",
   deviceTtlS: (env) => Number((env as { EXPLORER_DEV_DEVICE_TTL_S?: string }).EXPLORER_DEV_DEVICE_TTL_S) || undefined,
 });

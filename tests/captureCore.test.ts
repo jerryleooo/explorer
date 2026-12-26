@@ -131,6 +131,8 @@ describe("capture validator (#42 §4.1)", () => {
     expect(scanText("AKIA" + "IOSFODNN7EXAMPLE")).toContain("aws-access-key");
     expect(scanText("sk​-" + "abcdefghijklmnopqrstuvwx")).toContain("api-key");
     expect(scanText("API_TOKEN = 'k9Zq2Xv8Lm4Pw7Rt1Ys6'")).toContain("secret-assignment");
+    // Every credential this server issues, the persistent connection ones included (#110 slice C).
+    for (const prefix of ["egt_", "edc_", "ecr_", "ecd_"]) expect(scanText(prefix + "a".repeat(43)), prefix).toContain("explorer-token");
     expect(scanText("password: changeme-please-ok")).toEqual([]);
     expect(scanText("The token bucket algorithm limits request rate.")).toEqual([]);
   });

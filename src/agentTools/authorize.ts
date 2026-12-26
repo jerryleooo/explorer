@@ -1,4 +1,4 @@
-import { AUDIENCE, CAPTURE_AUDIENCE, resolveToolName, type ToolName } from "./catalog";
+import { AUDIENCE, CAPTURE_AUDIENCE, CAPTURE_MCP_AUDIENCE, resolveToolName, type ToolName } from "./catalog";
 import { ToolError } from "./errors";
 import type { GrantStore } from "./grantStore";
 import type { ToolGrant, VerifiedCaller, WorkspaceAuthorizer } from "./types";
@@ -108,7 +108,8 @@ export async function authenticateGrant(
 export function assertUsable(grant: ToolGrant, now: Date): void {
   if (grant.revokedAt) throw new ToolError("GRANT_REVOKED");
   if (grant.expiresAt <= now.toISOString()) throw new ToolError("GRANT_EXPIRED");
-  if (grant.audience !== (grant.runIssuer === "capture" ? CAPTURE_AUDIENCE : AUDIENCE)) throw new ToolError("TOKEN_INVALID");
+  const audience = grant.connectionId ? CAPTURE_MCP_AUDIENCE : grant.runIssuer === "capture" ? CAPTURE_AUDIENCE : AUDIENCE;
+  if (grant.audience !== audience) throw new ToolError("TOKEN_INVALID");
 }
 
 export function assertRunBinding(grant: ToolGrant, facts: RequestFacts, kind: RouteKind): void {

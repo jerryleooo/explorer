@@ -1,4 +1,4 @@
-import type { SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
+import { SQL_NOW, type SqlDatabase, type SqlStatement, type SqlValue } from "../storage/sql";
 import type { ClaimOrigin } from "../domain/types";
 import {
   AUDIENCE,
@@ -7,6 +7,7 @@ import {
   BIND_WINDOW_S,
   CAPTURE_AUDIENCE,
   CAPTURE_GRANT,
+  CAPTURE_MCP_AUDIENCE,
   CAPTURE_TOOL,
   isReadTool,
   GRANT_TTL_DEFAULT_S,
@@ -49,6 +50,7 @@ export interface GrantRow {
   created_at: string;
   expires_at: string;
   revoked_at: string | null;
+  connection_id: string | null;
 }
 
 export function grantFromRow(r: GrantRow): ToolGrant {
@@ -75,6 +77,7 @@ export function grantFromRow(r: GrantRow): ToolGrant {
     createdAt: r.created_at,
     expiresAt: r.expires_at,
     revokedAt: r.revoked_at,
+    connectionId: r.connection_id,
   };
 }
 
@@ -107,6 +110,8 @@ export interface MintInput {
   ttlSeconds?: number;
   producingClaimOrigin?: ClaimOrigin;
   turnSourceIds?: readonly string[];
+  /** #110 slice C: a capture grant issued to a persistent connection; it gets the MCP audience. */
+  connectionId?: string;
 }
 
 /** Statements that run in the mint's batch, and the condition (on rows they write) under which the grant row is inserted. */
@@ -175,6 +180,7 @@ export class GrantStore {
     // #42: a capture grant holds exactly `capture_upload`; a read grant never holds it (K4, no widening in either direction).
     const catalog: readonly string[] = capture ? [CAPTURE_TOOL] : TOOL_NAMES;
     if (tools.length === 0 || tools.some((t) => !catalog.includes(t))) throw new ToolError("INVALID_ARGS", "tools must be a non-empty subset of the catalog");
+    if (input.connectionId && !capture) throw new ToolError("INVALID_ARGS", "only a capture grant has a connection");
     const ttlMax = capture ? CAPTURE_GRANT.ttlMaxS : GRANT_TTL_MAX_S;
     const ttl = input.ttlSeconds ?? (capture ? CAPTURE_GRANT.ttlDefaultS : GRANT_TTL_DEFAULT_S);
     if (!Number.isInteger(ttl) || ttl <= 0 || ttl > ttlMax) throw new ToolError("LIMIT_EXCEEDED", `ttlSeconds must be 1..${ttlMax}`);
@@ -231,7 +237,7 @@ export class GrantStore {
       proofHash,
       deadline,
       runId ? now : null,
-      capture ? CAPTURE_AUDIENCE : AUDIENCE,
+      input.connectionId ? CAPTURE_MCP_AUDIENCE : capture ? CAPTURE_AUDIENCE : AUDIENCE,
       issuer === "local" || capture ? "ai" : (input.producingClaimOrigin ?? "ai"),
       JSON.stringify(turnSourceIds),
       limits.maxCalls,
@@ -240,6 +246,7 @@ export class GrantStore {
       limits.maxParallelCalls,
       now,
       new Date(nowDate.getTime() + ttl * 1000).toISOString(),
+      input.connectionId ?? null,
     ];
     const guard = atomic?.guard(id);
     const cutoff = new Date(nowDate.getTime() - AUDIT_RETENTION_DAYS * 86_400_000).toISOString();
@@ -250,7 +257,7 @@ export class GrantStore {
       {
         sql: `INSERT INTO agent_tool_grants (id, token_hash, workspace_id, principal_id, tools, revision_seq, revision_id, run_issuer, run_id, app_slug,
                 agentaab_user_hash, client_run_id, bind_proof_hash, bind_deadline_at, bound_at, audience, producing_claim_origin, turn_source_ids,
-                max_calls, max_response_bytes, max_call_ms, max_parallel_calls, created_at, expires_at)
+                max_calls, max_response_bytes, max_call_ms, max_parallel_calls, created_at, expires_at, connection_id)
               ${guard ? `SELECT ${row.map(() => "?").join(", ")} WHERE ${guard.sql}` : `VALUES (${row.map(() => "?").join(", ")})`}`,
         params: guard ? [...row, ...guard.params] : row,
       },
@@ -361,6 +368,12 @@ export class GrantStore {
     const now = nowDate.toISOString();
     const lease = new Date(nowDate.getTime() + grant.limits.maxCallMs + SLOT_LEASE_GRACE_MS).toISOString();
     const g = grant.id;
+    // A connection holds one running slot across all of its grants, so whatever is checked while holding it (the upload
+    // limits, #110 §6.4) cannot be passed twice at once. Part of the claiming UPDATE, so two grants cannot both take it.
+    const connectionFree = grant.connectionId
+      ? ` AND NOT EXISTS (SELECT 1 FROM agent_tool_audit a JOIN agent_tool_grants s ON s.id = a.grant_id
+                          WHERE s.connection_id = ? AND a.status = 'running' AND a.lease_until > ?)`
+      : "";
     await this.db.batch([
       {
         sql: `UPDATE agent_tool_audit SET status = 'CALL_TIMEOUT', response_bytes = 0, returned_refs = '{}', finished_at = ?
@@ -370,8 +383,8 @@ export class GrantStore {
       {
         sql: `UPDATE agent_tool_grants SET calls_used = calls_used + 1, last_admit_id = ?
                WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND calls_used < max_calls AND response_bytes_used < max_response_bytes
-                 AND (SELECT count(*) FROM agent_tool_audit a WHERE a.grant_id = ? AND a.status = 'running') < max_parallel_calls`,
-        params: [call.callId, g, now, g],
+                 AND (SELECT count(*) FROM agent_tool_audit a WHERE a.grant_id = ? AND a.status = 'running') < max_parallel_calls${connectionFree}`,
+        params: [call.callId, g, now, g, ...(grant.connectionId ? [grant.connectionId, now] : [])],
       },
       {
         sql: `INSERT INTO agent_tool_audit (id, grant_id, workspace_id, run_id, tool_call_id, caller_kind, caller_id, transport, tool, args_digest,
@@ -391,6 +404,16 @@ export class GrantStore {
     else code = "PARALLEL_LIMIT";
     await this.audit(grant, call, code);
     throw new ToolError(code, undefined, code === "PARALLEL_LIMIT" ? { retryAfterSeconds: 1 } : {});
+  }
+
+  /** True while the call's slot is still its own: admitted, not finalized and inside its lease when the statement runs. */
+  slotHeld(callId: string): { sql: string; params: SqlValue[] } {
+    return { sql: `EXISTS (SELECT 1 FROM agent_tool_audit WHERE id = ? AND status = 'running' AND lease_until > ${SQL_NOW})`, params: [callId] };
+  }
+
+  async holdsSlot(callId: string): Promise<boolean> {
+    const held = this.slotHeld(callId);
+    return (await this.db.first(`SELECT 1 AS x WHERE ${held.sql}`, held.params)) !== null;
   }
 
   /**
@@ -429,7 +452,7 @@ export class GrantStore {
   }
 
   /** A tool error, schema error or timeout finalizes the slot with its code, bytes uncharged (§7.2 "Other finalization"). */
-  async finalizeError(call: CallIdentity, code: ToolErrorCode | "INTERNAL_ERROR", latencyMs: number): Promise<void> {
+  async finalizeError(call: CallIdentity, code: ToolErrorCode | "INTERNAL_ERROR" | "RATE_LIMITED", latencyMs: number): Promise<void> {
     await this.db.batch([
       {
         sql: `UPDATE agent_tool_audit SET status = ?, response_bytes = 0, returned_refs = '{}', latency_ms = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
