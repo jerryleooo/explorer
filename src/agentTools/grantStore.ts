@@ -1,4 +1,4 @@
-import type { SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
+import { SQL_NOW, type SqlDatabase, type SqlStatement, type SqlValue } from "../storage/sql";
 import type { ClaimOrigin } from "../domain/types";
 import {
   AUDIENCE,
@@ -406,9 +406,9 @@ export class GrantStore {
     throw new ToolError(code, undefined, code === "PARALLEL_LIMIT" ? { retryAfterSeconds: 1 } : {});
   }
 
-  /** True while the call's slot is still its own: admitted, not finalized and inside its lease. */
+  /** True while the call's slot is still its own: admitted, not finalized and inside its lease when the statement runs. */
   slotHeld(callId: string): { sql: string; params: SqlValue[] } {
-    return { sql: `EXISTS (SELECT 1 FROM agent_tool_audit WHERE id = ? AND status = 'running' AND lease_until > ?)`, params: [callId, this.iso()] };
+    return { sql: `EXISTS (SELECT 1 FROM agent_tool_audit WHERE id = ? AND status = 'running' AND lease_until > ${SQL_NOW})`, params: [callId] };
   }
 
   async holdsSlot(callId: string): Promise<boolean> {

@@ -33,11 +33,19 @@ const memory = (n: number) => ({ ...minimal(), clientCaptureId: `00000000-0000-4
 const servers: Server[] = [];
 afterAll(() => servers.forEach((s) => s.close()));
 
-async function harness() {
+/** `databaseClock: "real"` leaves SQLite's own clock in place; by default it follows the test's, so a test can move both. */
+async function harness({ databaseClock = "test", start = Date.parse("2026-12-11T10:00:00.000Z") }: { databaseClock?: "test" | "real"; start?: number } = {}) {
   const shim = new D1Shim();
   const env = { DB: shim.asD1Database() } as unknown as Env;
-  let t = Date.parse("2026-12-11T10:00:00.000Z");
+  let t = start;
   const now = () => new Date(t);
+  if (databaseClock === "test") {
+    shim.sqlite.function("strftime", { varargs: true }, (format, time, modifier) => {
+      const offset = modifier === undefined ? 0 : /^(-?\d+) seconds$/.exec(String(modifier))?.[1];
+      if (format !== "%Y-%m-%dT%H:%M:%fZ" || time !== "now" || offset === undefined) throw new Error("unexpected strftime call");
+      return new Date(t + Number(offset) * 1000).toISOString();
+    });
+  }
   const advance = (ms: number) => void (t += ms);
   const switches = { connect: true };
   const authorizer = membershipAuthorizer({ [LOCAL_USER.principalId]: ["default"] });
@@ -421,6 +429,41 @@ describe("AC-C8 replay, rejections and limits", () => {
     expect(stored.map((sql) => h.count(sql))).toEqual(before);
     expect(h.count(debited)).toBe(1);
     expect(h.count(running)).toBe(0);
+  });
+
+  /** Under both limits, so only the lease can refuse; the time passes after the statement and its values were built. */
+  it.each(["new", "duplicate"])("a %s write that reaches the database after its lease expired stores nothing, with room to spare", async (path) => {
+    const { h, first, second } = await twoTokens(1);
+    const before = stored.map((sql) => h.count(sql));
+    const held = gate(h, /INSERT INTO capture_receipts/);
+    const value = path === "new" ? memory(100) : duplicate();
+    const stale = h.upload(first, value);
+    await held.reached;
+    h.advance(LEASE);
+    held.release();
+    expect(await stale).toMatchObject({ isError: true, body: { code: "CALL_TIMEOUT" } });
+    expect(stored.map((sql) => h.count(sql))).toEqual(before);
+    expect(h.count(debited)).toBe(1);
+    expect(h.count(running)).toBe(0);
+    expect((await h.upload(second, value)).isError).toBe(false);
+  });
+
+  it("uses the database's own clock for the lease and the receipt time", async () => {
+    const upload = async (behindMs: number) => {
+      const h = await harness({ databaseClock: "real", start: Date.now() - behindMs });
+      const c = await h.connect();
+      return { h, res: await h.upload(await h.sdk(c.access), minimal()) };
+    };
+    const before = new Date().toISOString();
+    const ok = await upload(0);
+    expect(ok.res.isError).toBe(false);
+    const { received_at } = ok.h.shim.sqlite.prepare("SELECT received_at FROM capture_receipts").get() as { received_at: string };
+    expect(received_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    expect(received_at >= before && received_at <= new Date().toISOString()).toBe(true);
+    // A Worker clock a minute behind writes a lease the database already sees as over.
+    const late = await upload(MINUTE);
+    expect(late.res).toMatchObject({ isError: true, body: { code: "CALL_TIMEOUT" } });
+    expect(late.h.count(receipts)).toBe(0);
   });
 
   it("a retry whose original lands first is still a free replay at the limit", async () => {

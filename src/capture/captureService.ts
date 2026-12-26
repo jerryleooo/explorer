@@ -1,7 +1,7 @@
 import { TurnService } from "../conversation/turnService";
 import type { AdmissionPlan, ConversationTurn, ValidationNote } from "../conversation/types";
 import { guessSourceKind } from "../domain/guessSourceKind";
-import type { SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
+import { SQL_NOW, type SqlDatabase, type SqlStatement, type SqlValue } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { isUniqueConstraintError } from "../storage/sqlHelpers";
 import { purgeConnectData } from "./connect/purge";
@@ -38,7 +38,10 @@ export interface AdmitInput {
 export interface WriteLimit {
   /** Throws if the receipt may not be stored. Runs before writing, and again to name the reason when a write was refused. */
   check(): Promise<void>;
-  /** The same rule as SQL, evaluated by the statement that inserts the receipt: false aborts that whole write. */
+  /**
+   * The same rule as SQL, evaluated by the statement that inserts the receipt: false aborts that whole write. A guarded
+   * receipt is stamped `received_at` by the database in that statement, so the rule and the stamp share one instant.
+   */
   condition(): { sql: string; params: SqlValue[] };
 }
 
@@ -191,8 +194,8 @@ export class CaptureService {
     const guard = limit?.condition();
     return {
       sql: `INSERT INTO capture_receipts (id, capture_id, workspace_id, grant_key, client_capture_id, request_hash, client, transfer, limitations, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${guard ? `CASE WHEN ${guard.sql} THEN ? ELSE NULL END` : "?"})`,
-      params: [receiptId, captureId, this.ws, grantKey, s.clientCaptureId, validated.requestHash, JSON.stringify(s.client ?? {}), JSON.stringify(s.transfer ?? {}), JSON.stringify(s.limitations ?? []), ...(guard?.params ?? []), ts],
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${guard ? `CASE WHEN ${guard.sql} THEN ${SQL_NOW} ELSE NULL END` : "?"})`,
+      params: [receiptId, captureId, this.ws, grantKey, s.clientCaptureId, validated.requestHash, JSON.stringify(s.client ?? {}), JSON.stringify(s.transfer ?? {}), JSON.stringify(s.limitations ?? []), ...(guard ? guard.params : [ts])],
     };
   }
 

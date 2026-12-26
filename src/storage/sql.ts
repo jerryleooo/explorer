@@ -30,6 +30,12 @@ export interface SqlDatabase {
   readSnapshot(statements: SqlStatement[]): Promise<Array<Array<Record<string, unknown>>>>;
 }
 
+/**
+ * The database's time when the statement runs, in the format of `toISOString()`. A bound timestamp is as old as the
+ * statement, so a rule that must hold at commit compares against this. It is one instant throughout a statement.
+ */
+export const SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
 const SCHEMA_MISMATCH_RE = /\b(?:has no column named|no such column|no such table)\b/i;
 
 /** Detects SQLite/D1 schema errors that indicate pending migrations have not been applied. */

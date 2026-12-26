@@ -49,6 +49,7 @@ async function assertConnectionRate(db: SqlDatabase, now: () => Date, workspaceI
  */
 function connectionLimit(ctx: UploadContext, connectionId: string, callId: string, refused: (code: "RATE_LIMITED" | "CALL_TIMEOUT") => void): WriteLimit {
   const { db, store, grant, now } = ctx;
+  // The condition reads the database's clock, so a write that lands late is judged by when it lands.
   return {
     async check() {
       try {
@@ -64,11 +65,12 @@ function connectionLimit(ctx: UploadContext, connectionId: string, callId: strin
     },
     condition() {
       const held = store.slotHeld(callId);
-      const at = now().getTime();
-      const room = CONNECT_UPLOADS.map(() => `(SELECT COUNT(*) FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > ?) < ?`);
+      const room = CONNECT_UPLOADS.map(
+        () => `(SELECT COUNT(*) FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)) < ?`,
+      );
       return {
         sql: [held.sql, ...room].join(" AND "),
-        params: [...held.params, ...CONNECT_UPLOADS.flatMap(({ windowMs, max }) => [grant.workspaceId, connectionId, new Date(at - windowMs).toISOString(), max])],
+        params: [...held.params, ...CONNECT_UPLOADS.flatMap(({ windowMs, max }) => [grant.workspaceId, connectionId, `-${windowMs / 1000} seconds`, max])],
       };
     },
   };
