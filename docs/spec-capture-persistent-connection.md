@@ -1,6 +1,6 @@
 # Spec/TD: persistent capture connection over MCP (#110 slice C)
 
-**Status:** design for issue [#110](https://github.com/jerryleooo/explorer/issues/110) slice C, referenced from [`spec-agent-capture.md` §17.3](./spec-agent-capture.md#173-slice-c-persistent-mcp-connection). Owner decisions **#110 J1–J6** are taken as given. Decisions this document opens are **CJ1–CJ5** (§14); it is written for the recommended option of each. Checked against `main` @ `f4d2650a` (2026-12-24). The C0 probe ran against Claude Code 2.1.330 on 2026-12-24 (§3.1) and its results are built in; **Codex is still unprobed**. Docs only: nothing here is implemented, deployed, migrated or published.
+**Status:** design for issue [#110](https://github.com/jerryleooo/explorer/issues/110) slice C, referenced from [`spec-agent-capture.md` §17.3](./spec-agent-capture.md#173-slice-c-persistent-mcp-connection). Owner decisions **#110 J1–J6** are taken as given. The decisions this document opened, **CJ1–CJ5**, were **decided by Jerry on 2026-12-26: option (a) of each** (§14). Checked against `main` @ `f4d2650a` (2026-12-24). The C0 probe ran against Claude Code 2.1.330 on 2026-12-24 (§3.1) and its results are built in; **Codex is still unprobed**. Docs only: nothing here is implemented, deployed, migrated or published.
 
 **One sentence.** The person adds one MCP server to Claude Code or Codex and approves it once in their signed-in Explorer. From then on the tool has a single MCP tool, `capture_upload`, that puts a memory into the review queue. The connection lasts 30 days from its last use, can only upload, is rate limited, and can be revoked in Explorer at any time.
 
@@ -21,11 +21,11 @@ The hard question is where a 30-day credential lives and who sees it on the way 
 
 | Option | The secret's path | Server work | Verdict |
 | --- | --- | --- | --- |
-| **A. MCP OAuth** (authorization code + PKCE). The client talks straight to Explorer over HTTP | Browser redirect → client process → the client's own credential store. The model never sees it, and no command line carries it | OAuth endpoints and metadata; two more public paths | **Recommended** |
-| **B. Local stdio MCP server** in `packages/capture-cli`; its `connect` command runs the device flow and stores the token in the OS keychain | Device flow → local process → keychain | Small: a longer-lived grant class | Good fallback. Can screen secrets locally, but needs an Explorer checkout and Node ≥ 22.18 on every device, plus one keychain integration per OS |
+| **A. MCP OAuth** (authorization code + PKCE). The client talks straight to Explorer over HTTP | Browser redirect → client process → the client's own credential store. The model never sees it, and no command line carries it | OAuth endpoints and metadata; two more public paths | **Chosen (CJ1)** |
+| **B. Local stdio MCP server** in `packages/capture-cli`; its `connect` command runs the device flow and stores the token in the OS keychain | Device flow → local process → keychain | Small: a longer-lived grant class | Not chosen; the fallback if A fails. Can screen secrets locally, but needs an Explorer checkout and Node ≥ 22.18 on every device, plus one keychain integration per OS |
 | **C. Device flow run by the agent**, then `claude mcp add --header "Authorization: Bearer …"` | Through the model's context, a shell command, the transcript and the client's configuration | Smallest | **Rejected.** Breaks "never in URLs, files or logs" (#110 §3) and guide rule 4 |
 
-**What A changes against the issue text.** #110 §2 says "complete the device-code approval once". With A the person approves on an Explorer page opened by their tool, not by typing a code. It is still one approval, inside their Access session, by the human only. The typed code protected against approving someone else's request; §4.3 replaces that protection.
+**What A changes against the issue text.** #110 §2 says "complete the device-code approval once". With A the person approves on an Explorer page opened by their tool, not by typing a code. It is still one approval, inside their Access session, by the human only. Jerry accepted this change for this route on 2026-12-26 (CJ1); the one-shot device flow keeps its typed code. The typed code protected against approving someone else's request; §4.3 replaces that protection.
 
 **What A gives up.** There is no local process, so Explorer cannot screen for secrets before the payload leaves the machine. That matches today's #42 agent route: the agent redacts, the person previews, and the server's `POSSIBLE_SECRET` check rejects. The CLI remains the route with local screening.
 
@@ -242,7 +242,7 @@ CREATE INDEX idx_grants_connection ON agent_tool_grants (connection_id) WHERE co
 - **Purge** joins the existing lazy purge: codes after 24 h, connection grants 24 h after expiry, and tokens of ended connections after 30 days. A **live** connection keeps its used token hashes, or late reuse could not be detected. That is about one small row per hour of use.
 - **Reverse** (documented, never run by tooling): drop the three tables, delete grants with a `connection_id`, then drop the index and column. This ends every connection, which is the safe direction.
 - **Archive.** All three tables go into `EXCLUDED_TABLES` with the `agent_tool_grants` reason: token hashes and operational state, never exported. A restored workspace has no connections.
-- **#79 (CJ4).** The archive still omits captures and receipts. A continuous connection makes un-reviewed memories accumulate, so that gap starts to matter more. Slice B's audit already recommended closing it first.
+- **#79 (CJ4).** The archive still omits captures and receipts. A continuous connection makes un-reviewed memories accumulate, so that gap starts to matter more. Decided: C may be built locally before #79, but #79 must close before the switch goes on anywhere remote.
 
 ## 8. Human surfaces
 
@@ -279,17 +279,17 @@ The MCP and OAuth endpoints sit under `/capture-api/v1/*`, which the proposed By
 - `/.well-known/oauth-protected-resource/capture-api/v1/mcp`
 - `/.well-known/oauth-authorization-server/capture-api/v1/oauth`
 
-They return static public metadata. `/connect/authorize` and `/api/capture/*` must **stay behind Access**: a Bypass there would remove the human from the approval. `wrangler.jsonc` `run_worker_first` gains the two paths. The rollout order in the edge doc gains: migrate, deploy with the switch off, extend the Bypass, switch on, live check. Each step needs the owner's separate go-ahead.
+They return static public metadata. `/connect/authorize` and `/api/capture/*` must **stay behind Access**: a Bypass there would remove the human from the approval. `wrangler.jsonc` `run_worker_first` gains the two paths. The rollout order in the edge doc gains: migrate, deploy with the switch off, extend the Bypass, switch on, live check. **#79 must be closed before the switch goes on anywhere remote (CJ4).** Each step needs the owner's separate go-ahead.
 
 ## 11. Slices
 
 | Slice | Scope | Depends on | Exit gate |
 | --- | --- | --- | --- |
-| **C0 Probe** | Real clients against a throwaway local server, isolated configuration | — | **Claude Code: done, no blocker (§3.1). Codex: open**; run it where Codex is installed, before C4 publishes Codex instructions |
-| **C1 Authorization core** | Migration, `src/capture/connect/`, public OAuth routes, human API, switch, archive exclusion, purge | CJ1 | AC-C1–C5, C11 |
+| **C0 Probe** | Real clients against a throwaway local server, isolated configuration | — | **Claude Code: done, no blocker (§3.1). Codex: open**; run it where Codex is installed, before C4 publishes Codex instructions (CJ5). It does not block C1–C3 |
+| **C1 Authorization core** | Migration, `src/capture/connect/`, public OAuth routes, human API, switch, archive exclusion, purge | — (CJ1 decided) | AC-C1–C5, C11 |
 | **C2 MCP upload** | `worker/mcpProtocol.ts` extraction, the MCP route, the shared upload function, rate limits, compact schema | C1 | AC-C6–C9 |
 | **C3 Web** | Approval page, `_headers`, Connected tools, capture source label | C1 | AC-C10 |
-| **C4 Docs and instruction** | `connect` variant, guide section and version bump, regenerated `public/agents.md`, OpenAPI, edge doc, status row, getting-started | C2, C3 | drift and no-secret tests |
+| **C4 Docs and instruction** | `connect` variant (Claude Code; Codex only once its probe passes), guide section and version bump, regenerated `public/agents.md`, OpenAPI, edge doc, status row, getting-started | C2, C3 | drift and no-secret tests |
 | **C5 Live check** | Real Claude Code and Codex against the local dev entry with synthetic content | C4 | AC-C12, owner-run |
 
 C2 and C3 touch different files and can run in parallel. No slice changes `.github/`, #21's read tools or the capture CLI.
@@ -328,11 +328,11 @@ Gates per PR: `pnpm typecheck && pnpm test && pnpm build && pnpm check:bundle`, 
 
 **For slice D.** Hooks keep writing local drafts (#110 J3). A confirmed batch can go through the CLI as designed in slice B, or through `capture_upload` one memory at a time. D needs no new credential, but a 20-memory batch would exceed the hourly limit here and should use the CLI's device flow.
 
-## 14. Decisions for Jerry (open; recommendations, not decisions)
+## 14. Decisions (Jerry, 2026-12-26: all as recommended)
 
-| # | Question | Options | Recommendation |
+| # | Question | Options considered | Decided |
 | --- | --- | --- | --- |
-| **CJ1** | How does the tool get its long-lived credential? | (a) MCP OAuth: approve on an Explorer page, no typed code. (b) Local stdio server, device code and OS keychain; needs a checkout on every device. | **(a)**: the token never passes through the model, and the person needs only the URL. C0 found no blocker in Claude Code. It replaces the issue's "device-code approval" for this route, so it needs an explicit yes |
+| **CJ1** | How does the tool get its long-lived credential? | (a) MCP OAuth: approve on an Explorer page, no typed code. (b) Local stdio server, device code and OS keychain; needs a checkout on every device. | **(a)**: the token never passes through the model, and the person needs only the URL. C0 found no blocker in Claude Code. It replaces the issue's "device-code approval" for this route |
 | **CJ2** | Client registration | (a) DCR now, CIMD as a follow-up. (b) CIMD now, with an SSRF-safe fetch. (c) Both now | **(a)**: keeps "no server-side fetch" true for this slice, and Claude Code uses DCR today |
 | **CJ3** | Upload rate limit (J2 asks for one, gives no number) | (a) 10 per hour, 40 per day. (b) 20 per hour, 100 per day. (c) Other | **(a)**: generous for reviewed captures. They are constants and easy to raise |
 | **CJ4** | #79 (archive coverage for captures) | (a) Build C now; #79 must close before the switch is turned on anywhere remote. (b) #79 first. (c) Unrelated | **(a)**: no data is at risk while C is local only |
@@ -340,4 +340,4 @@ Gates per PR: `pnpm typecheck && pnpm test && pnpm build && pnpm check:bundle`, 
 
 ## 15. Authorization limits
 
-Merging this document authorizes no deploy, remote migration, Cloudflare change, npm publish, paid call, or use of real memories. Tests and probes use synthetic content and isolated configuration directories.
+These decisions settle the design. They do not start the implementation, which needs its own go-ahead. Merging this document authorizes no deploy, remote migration, Cloudflare change, npm publish, paid call, or use of real memories. Tests and probes use synthetic content and isolated configuration directories.
