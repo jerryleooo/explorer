@@ -39,6 +39,27 @@ Source: [Claude Code hooks reference](https://code.claude.com/docs/en/hooks). Ro
 | `prompt` and `agent` hook types exist (the latter experimental) | Not used: both are model calls, and the result would be content the person never chose (§1) |
 | Hooks run in the terminal, IDE extensions, the desktop app and cloud sessions; "Cloud sessions don't read your local `~/.claude/settings.json`" | D is for a local Claude Code on the person's machine. In a cloud session the drafts would land in a throwaway container. The guide says hooks are local only |
 
+#### D0 results (2026-12-28)
+
+Claude Code 2.1.330 on macOS, `claude -p --input-format stream-json` (a headless session that stays open between messages), an isolated `CLAUDE_CONFIG_DIR`, a throwaway project whose `.claude/settings.local.json` holds a stub hook that records stdin, timings and env, and a local fake model API that records every request. No model or paid call. The probe's config, project and fake server were temporary and are not in the repo.
+
+| Row of §2.1 | Observed | Verdict |
+| --- | --- | --- |
+| `PreCompact` stdin | `hook_event_name`, `trigger` (`manual` for `/compact`), `custom_instructions` (key present, `null`), plus `session_id`, `prompt_id`, `transcript_path`, `cwd` | Matches. The hook reads only `hook_event_name` and `trigger` |
+| `SessionEnd` stdin | `hook_event_name`, `reason` (`other` when the headless session's input closes), plus `session_id`, `prompt_id`, `transcript_path`, `cwd`. The other common fields in §2.1 (`model`, `permission_mode`, …) were **not** present in these two events | Matches for the three fields D uses. D must treat every other field as optional |
+| **`PreCompact` stdout becomes compaction instructions** | With a stub that printed a marker on exit 0, the compaction request to the model carried it under `Additional Instructions:`; with a silent stub, nothing was added | **Confirmed.** A hook that prints would change the person's compaction, so D's zero-stdout rule (AC-D3) is required |
+| **`PreCompact` can block** | A stub that wrote to stderr and exited 2 produced **no** compaction request at all (the session made only the two chat requests) | **Confirmed.** D exits 0 on every path |
+| `SessionEnd` budget | With no `timeout`, a 5 s stub was cut off (never finished) and the process exited 1.58 s after input closed. With `"timeout": 10` the same stub ran its full 5 s and the exit waited for it | **Confirmed**: about 1.5 s default; `"timeout": 10` raises it. D keeps `"timeout": 10` and a run under 500 ms |
+| Hook stderr on exit 0 | A marker written to stderr on exit 0 appeared nowhere in the session's output or in any model request | Not shown in a headless session. An interactive terminal was **not** observed; D prints nothing either way |
+| File watcher | Hooks written into `settings.local.json` **after** the session started fired on the next `/compact` and at session end, without a restart | **Confirmed for adding.** Removal mid-session was not tested; the instruction still says "from your next session" |
+| `disableAllHooks: true` | No hook ran at compaction or at exit | **Confirmed** |
+| `CLAUDE_PROJECT_DIR` | Equal to `cwd`, and to the project folder, for a session started at the project root | Matches. D still does not use it |
+| Memory folder encoding | The session's transcript path was `<config>/projects/<path with every character outside [A-Za-z0-9-] replaced by "-">/<session>.jsonl`, the same rule as B §2 | Matches |
+
+**Not observed** (needs an interactive terminal, another client or a longer run): `SessionEnd` reasons other than `other` (`clear`, `resume`, `logout`, `prompt_input_exit`), `PreCompact` with `trigger: "auto"`, the `timeout` ceiling of 60 s, IDE, desktop and cloud sessions, whether Claude Code git-ignores `settings.local.json` it did not create, and removal of a hook mid-session. D1 handles every unknown `reason`/`trigger` value as `other` (§5.1 step 1), so none of these can widen what a hook reads. D4 (the live check) is where the interactive ones are recorded.
+
+**Blockers:** none. Every fact D1 depends on held or was not contradicted.
+
 The memory folder is slice B's verified layout (B §2): `<claudeDir>/projects/<encoded-path>/memory/*.md`, where `<encoded-path>` replaces every character outside `[A-Za-z0-9-]` with `-`. `MEMORY.md` is an index and is not a memory.
 
 ### 2.2 Codex
