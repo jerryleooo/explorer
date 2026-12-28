@@ -11,9 +11,10 @@ export class Cli {
   private child: ChildProcess;
   readonly exited: Promise<number | null>;
 
-  constructor(origin: string, extra: string[] = []) {
-    this.child = spawn(process.execPath, [resolve(root, "packages/capture-cli/bin/explorer-capture.mjs"), "--origin", origin, "--claude-dir", resolve(fixtureHome, ".claude"), ...extra], {
-      env: { PATH: process.env.PATH ?? "", HOME: fixtureHome },
+  /** `run` replaces the default command line (and `env` the default environment): the hooks e2e runs `--drafts` against its own fixture home. */
+  constructor(origin: string, extra: string[] = [], run: { args?: string[]; env?: Record<string, string> } = {}) {
+    this.child = spawn(process.execPath, [resolve(root, "packages/capture-cli/bin/explorer-capture.mjs"), ...(run.args ?? ["--origin", origin, "--claude-dir", resolve(fixtureHome, ".claude")]), ...extra], {
+      env: run.env ?? { PATH: process.env.PATH ?? "", HOME: fixtureHome },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout!.on("data", (d: Buffer) => this.out.push(d.toString()));

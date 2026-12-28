@@ -5,6 +5,7 @@ import { makeDeliver } from "./deliver.ts";
 import { createFileAccess, createStoreAccess } from "./fsPort.ts";
 import { fileURLToPath } from "node:url";
 import { hooksCommand } from "./hooks/commands.ts";
+import { runDrafts } from "./hooks/confirm.ts";
 import { pendingView, renderDraftListing } from "./hooks/draftsList.ts";
 import { explorerHome, hookPaths } from "./hooks/paths.ts";
 import { realClock, type Clock, type FetchLike } from "./http.ts";
@@ -71,15 +72,20 @@ export async function main(argv: string[], env: Record<string, string | undefine
       io.write(`${VERSION}\n`);
       return 0;
     }
-    if (args.drafts) {
-      const homeDir = deps.homeDir ?? env.HOME ?? homedir();
-      if (!args.list) {
-        io.error("--drafts can only be used with --list in this version. It will upload after you confirm; see the hooks spec.\n");
-        return 1;
-      }
-      const view = await pendingView(deps.store ?? createStoreAccess(), deps.files ?? createFileAccess(), hookPaths(explorerHome(env, homeDir)), homeDir);
-      io.write(renderDraftListing(view));
+    const homeDir = deps.homeDir ?? env.HOME ?? homedir();
+    const store = deps.store ?? createStoreAccess();
+    const draftPaths = hookPaths(explorerHome(env, homeDir));
+    if (args.drafts && args.list) {
+      io.write(renderDraftListing(await pendingView(store, deps.files ?? createFileAccess(), draftPaths, homeDir)));
       return 0;
+    }
+    if (args.drafts) {
+      // Nothing pending means no network call, and no --origin is needed to say so.
+      const view = await pendingView(store, deps.files ?? createFileAccess(), draftPaths, homeDir);
+      if (!view.listing.items.length) {
+        io.write(renderDraftListing(view));
+        return 0;
+      }
     }
     let origin = "";
     if (!args.list) {
@@ -94,7 +100,6 @@ export async function main(argv: string[], env: Record<string, string | undefine
       }
       origin = checked.origin;
     }
-    const homeDir = deps.homeDir ?? env.HOME ?? homedir();
     const claudeDir = args.claudeDir ?? env.CLAUDE_CONFIG_DIR ?? join(homeDir, ".claude");
     const files = deps.files ?? createFileAccess();
     const sources = [claudeCodeSource(claudeDir), ...args.dirs.map(dirSource)];
@@ -121,7 +126,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
           return () => void process.removeListener("SIGINT", onSigint);
         },
       });
-    const run: RunResult = await runBackfill({ io, files, sources, origin, homeDir, deliver });
+    const run: RunResult | null = args.drafts ? await runDrafts({ io, store, files, paths: draftPaths, homeDir, origin, deliver }) : await runBackfill({ io, files, sources, origin, homeDir, deliver });
+    if (!run) return 0;
     if (args.receipt && run.rows.length) {
       try {
         await files.writeText(args.receipt, receiptJson(run.rows, origin));

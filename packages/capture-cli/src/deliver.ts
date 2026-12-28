@@ -36,6 +36,8 @@ export interface DeliverDeps {
   onInterrupt?: (handler: () => void) => () => void;
 }
 
+const sourceOf = (o: Outgoing): NonNullable<ReceiptRow["source"]> => ({ clientCaptureId: o.clientCaptureId, projectLabel: o.projectLabel, fileName: o.fileName });
+
 type Sent = { kind: "row"; row: ReceiptRow } | { kind: "stop"; code: string };
 
 /** Step 9 for one memory. Dispatch is on the server's `error.code`: budget and rate limits are both 429. */
@@ -134,7 +136,7 @@ export function makeDeliver(deps: DeliverDeps): (batch: Outgoing[]) => Promise<R
         io.write(`\nYou approved ${approved.maxUploads} upload${approved.maxUploads === 1 ? "" : "s"} for ${batch.length} memories. Drop at least ${batch.length - approved.maxUploads} with "x <n>", or q to stop:\n`);
         for (const b of batch) io.write(`  ${b.n}. ${b.title}\n`);
         const answer = (await io.ask("> "))?.trim() ?? "q";
-        if (/^q(uit)?$/i.test(answer)) return initial.map((b) => ({ title: b.title, status: "not-sent" }));
+        if (/^q(uit)?$/i.test(answer)) return initial.map((b): ReceiptRow => ({ title: b.title, status: "not-sent", source: sourceOf(b) }));
         const m = /^x\s+(\d+)$/i.exec(answer);
         if (m) batch = batch.filter((b) => b.n !== Number(m[1]));
       }
@@ -145,17 +147,17 @@ export function makeDeliver(deps: DeliverDeps): (batch: Outgoing[]) => Promise<R
       let stopped = false;
       for (const item of batch) {
         if (stopped) {
-          rows.push({ title: item.title, status: "not-sent" });
+          rows.push({ title: item.title, status: "not-sent", source: sourceOf(item) });
           continue;
         }
         const out = await uploadOne(t, item, clock);
         if (out.kind === "stop") {
           stopped = true;
           io.error(`Stopped: ${out.code}. The rest were not sent.\n`);
-          rows.push({ title: item.title, status: "not-sent" });
+          rows.push({ title: item.title, status: "not-sent", source: sourceOf(item) });
           continue;
         }
-        rows.push(out.row);
+        rows.push({ ...out.row, source: sourceOf(item) });
         failures = out.failed ? failures + 1 : 0;
         if (failures >= 3) {
           stopped = true;
@@ -163,7 +165,7 @@ export function makeDeliver(deps: DeliverDeps): (batch: Outgoing[]) => Promise<R
         }
       }
       if (!stopped || rows.some((r) => r.captureId)) await follow(t, rows, clock);
-      return [...rows, ...dropped.map((b): ReceiptRow => ({ title: b.title, status: "not-sent" }))];
+      return [...rows, ...dropped.map((b): ReceiptRow => ({ title: b.title, status: "not-sent", source: sourceOf(b) }))];
     } finally {
       dispose?.();
       await t.end();
