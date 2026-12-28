@@ -331,7 +331,7 @@ Gates per PR: `pnpm typecheck && pnpm test && pnpm build && pnpm check:bundle`, 
 - **DCR is deprecated.** Clients could drop it before Explorer supports CIMD. The follow-up in §5.2 has a real deadline: the specification allows removal from mid-2027.
 - **`requiresUserInteraction` is Claude-specific.** Elsewhere rule 2 rests on the tool description, the guide and the client's own approval settings.
 
-**For slice D.** Hooks keep writing local drafts (#110 J3). A confirmed batch can go through the CLI as designed in slice B, or through `capture_upload` one memory at a time. D needs no new credential, but a 20-memory batch would exceed the hourly limit here and should use the CLI's device flow.
+**For slice D.** Hooks keep writing local drafts (#110 J3). A confirmed batch can go through the CLI as designed in slice B, or through `capture_upload` one memory at a time. D needs no new credential, but a 20-memory batch would exceed the hourly limit here and should use the CLI's device flow. Slice D's design ([`spec-capture-hooks.md`](./spec-capture-hooks.md) §8) takes the CLI route and does not use this connection.
 
 ## 14. Decisions (Jerry, 2026-12-26: all as recommended)
 

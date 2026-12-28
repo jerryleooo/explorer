@@ -201,7 +201,7 @@ Today the receipt's `reviewUrl` is `/?intent=capture&capture=<id>`. `Landing` (`
 ## 10. Room for C and D (interfaces only)
 
 - **C (MCP, #110 J2 long-lived upload-only credential):** adds a `CaptureTransport` implementation and, if wanted, an `explorer-capture connect` subcommand that installs the MCP entry with consent. Discovery, screening, preview and the receipt are reused unchanged.
-- **D (hooks, #110 J3 local drafts):** hooks write drafts as Markdown files into a local drafts folder (path decided in D). The person confirms a batch with `explorer-capture --dir <drafts>`: the same list, tick, preview and `yes`, so `/agents.md` rule 2 holds. Optionally a `--drafts` alias is added for the default drafts path.
+- **D (hooks, #110 J3 local drafts):** designed in [`spec-capture-hooks.md`](./spec-capture-hooks.md). Drafts list memory file names only (no content), and the person confirms a batch with a new `--drafts` source rather than `--dir`, because the trigger must reach the payload (D §3, §7). The list, tick, preview and `yes` are this slice's, so `/agents.md` rule 2 holds.
 - **Codex:** a `sources/codex.ts` adapter is added only after the format is documented or verified (BJ2). The `MemorySource` interface needs no change for it.
 
 ## 11. Slices and file coordination
