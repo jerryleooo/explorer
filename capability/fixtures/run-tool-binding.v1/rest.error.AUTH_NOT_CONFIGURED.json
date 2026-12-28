@@ -1,0 +1,26 @@
+{
+  "code": "AUTH_NOT_CONFIGURED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "Access verification is not configured for this Worker.",
+      "code": "AUTH_NOT_CONFIGURED"
+    }
+  }
+}

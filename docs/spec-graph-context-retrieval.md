@@ -425,6 +425,8 @@ Whatever does not fit is listed in `pack.omitted: { nodes, edges, evidence, bodi
 | `CURSOR_INVALID` | 400 | Any cursor field disagrees with the request, revision, pin or version | n/a |
 | `BUDGET_TOO_SMALL` | 422 | Indispensable identity does not fit | `CONTEXT_UNAVAILABLE` |
 
+Retryability in #9's adapter: only `SEARCH_INDEX_UNAVAILABLE` and `REVISION_HISTORY_UNINITIALIZED` are retryable. `INVALID_QUERY`, `LIMIT_EXCEEDED` and `CURSOR_INVALID` are our own bugs and map to `CONTEXT_INVALID` (not retryable); every other code, and a result served at a revision other than the pinned one, is `CONTEXT_UNAVAILABLE` and not retryable, because a retry cannot change it.
+
 Error bodies use the existing `{ error, code }` shape with IDs and numbers only, never content. `#9 mapping` lists how #9's adapter maps each code (#9 §4.2: "revision_unavailable, an out-of-scope result or an outage → CONTEXT_UNAVAILABLE").
 
 ## 10. Integration

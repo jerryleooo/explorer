@@ -1,0 +1,51 @@
+egdl 1.0 graph profile=full
+format-version 1.0
+namespace 00000000-0000-4000-8000-00000000e9f1
+generator explorer "0.1.0" schema-level "0007"
+revision 24 id-00122 history-complete true
+scope json """{"depth":1,"domains":null,"edgeTypes":null,"rootNodeIds":["id-00023"]}"""
+source-metadata json """{"cutoff":{},"history":"from-baseline","mode":"live","replayable":true}"""
+features
+requires
+digest sha256:fad6ef7be0bea028b3c3dfaa90f8ab935119df2d43f249205cb310842b3899e5
+
+node id-00003 question "HBM 供应会紧张到 2027 吗? (edited)"
+  status open
+  domain chips
+  claim personal basis human
+  body """
+    第一行
+    第二行 with "quotes" and emoji 🧠
+    \u{20} indented
+    """
+  confidence null
+  stop null
+  by human generation human approved-history true at "2026-01-01T00:00:03.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:03.000Z"
+  updated "2026-01-01T00:00:26.000Z"
+
+node id-00023 finding "Power constrains data centers"
+  status open
+  domain power
+  claim personal basis human
+  body ""
+  confidence null
+  stop null
+  by human generation human approved-history true at "2026-01-01T00:00:07.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:07.000Z"
+  updated "2026-01-01T00:00:07.000Z"
+
+edge id-00049 id-00003 similar_to id-00023
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:13.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:13.000Z"
+
+boundary id-00045 id-00003 led_to id-00018
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:12.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:12.000Z"
+  outside id-00018 evidence "Cycle closer" domain chips side target

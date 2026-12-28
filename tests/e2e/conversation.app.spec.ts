@@ -20,7 +20,8 @@ async function openMap(page: Page, lang: "en" | "zh" = "en") {
   await page.addInitScript((l) => {
     if (!localStorage.getItem("explorer.lang")) localStorage.setItem("explorer.lang", l);
   }, lang);
-  await page.goto("/map");
+  // #61: the composer lives in the Capture panel, which is closed until asked for; `?intent=capture` is its deep link.
+  await page.goto("/map?intent=capture");
   await page.getByTestId("conversation-panel").waitFor();
 }
 
@@ -46,7 +47,9 @@ test("S1: empty map with the conversation panel open and the composer in Add to 
   // The dev entry advertises its stand-in AI, so the mode switch is shown; the default is the structural import.
   await expect(page.getByTestId("mode-structural")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("mode-structural")).toContainText("no AI");
-  await expect(page.getByTestId("intent-ask")).toBeDisabled();
+  // Ask is available (#9 slice 4b); the composer starts in "Add to map".
+  await expect(page.getByTestId("intent-ask")).toBeEnabled();
+  await expect(page.getByTestId("intent-organize")).toHaveAttribute("aria-pressed", "true");
   await expect(send(page)).toBeDisabled();
   const thread = await get(request, "/conversation");
   expect(thread).toMatchObject({ persisted: false, turns: [], pendingDrafts: [] });
@@ -308,12 +311,65 @@ test("Chinese: labels, summary templates and input are shown in Chinese; user co
   await page.screenshot({ path: `${out}/S5-zh-thread.png` });
 });
 
-test("the panel collapses to a rail and the layout persists across reload", async ({ page }) => {
+test("the panel closes without losing the draft, and its width persists across reload", async ({ page }) => {
+  // #61: the old collapse-to-a-rail became close-and-reopen; the composer stays mounted, so the draft survives.
   await openMap(page);
-  await page.getByTestId("convo-collapse").click();
-  await expect(page.getByTestId("conversation-panel")).toHaveAttribute("data-collapsed", "true");
-  await page.reload();
-  await expect(page.getByTestId("conversation-panel")).toHaveAttribute("data-collapsed", "true");
-  await page.getByTestId("convo-expand").click();
+  await textbox(page).fill("Question: kept while the panel is closed");
+  await page.getByTestId("panel-close").click();
+  await expect(page.getByTestId("conversation-panel")).toBeHidden();
+  await expect(page).not.toHaveURL(/intent=/);
+  await page.getByTestId("intent-capture").click();
   await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(textbox(page)).toHaveValue("Question: kept while the panel is closed");
+  const handle = page.getByRole("separator", { name: "Resize panel" });
+  const before = Number(await handle.getAttribute("aria-valuenow"));
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(handle).toHaveAttribute("aria-valuenow", String(before + 40));
+  await page.reload();
+  await page.getByTestId("conversation-panel").waitFor();
+  await expect(page.getByRole("separator", { name: "Resize panel" })).toHaveAttribute("aria-valuenow", String(before + 40));
+});
+
+test("#61: switching Explore, Capture, List, Map and Review while a send is in flight neither drops nor repeats it (one POST per Send)", async ({ page, request }) => {
+  const before = (await get(request, "/conversation")).turns.length;
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/conversation/turns") posts.push(r.url());
+  });
+  await openMap(page);
+  let hold = true;
+  let notifyAdmitted!: () => void;
+  let release!: () => void;
+  const admitted = new Promise<void>((resolve) => { notifyAdmitted = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/conversation/turns", async (route) => {
+    if (route.request().method() !== "POST" || !hold) return route.continue();
+    hold = false;
+    const response = await route.fetch();
+    notifyAdmitted();
+    await released;
+    await route.fulfill({ response });
+  });
+  await textbox(page).fill("Question: Does a send in flight survive intent switches?");
+  await send(page).click();
+  try {
+    await admitted;
+    await page.getByTestId("intent-explore").click();
+    await page.getByTestId("intent-capture").click();
+    await page.getByRole("link", { name: "List", exact: true }).click();
+    await expect(page).toHaveURL(/\/list/);
+    await page.getByRole("link", { name: "Map", exact: true }).click();
+    await page.getByTestId("intent-review").click();
+    await page.getByRole("menuitem", { name: "Since last visit" }).click();
+    await expect(page).toHaveURL(/view=diff/);
+    await page.getByTestId("intent-explore").click();
+    await page.getByTestId("intent-capture").click();
+  } finally {
+    release();
+  }
+  await expect(cards(page)).toHaveCount(before + 1);
+  expect(posts, "exactly one request for the one Send").toHaveLength(1);
+  expect((await get(request, "/conversation")).turns).toHaveLength(before + 1);
 });

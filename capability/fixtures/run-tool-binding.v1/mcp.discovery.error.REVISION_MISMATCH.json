@@ -1,0 +1,27 @@
+{
+  "code": "REVISION_MISMATCH",
+  "place": "http",
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/list"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "REVISION_MISMATCH",
+      "code": "REVISION_MISMATCH"
+    }
+  }
+}

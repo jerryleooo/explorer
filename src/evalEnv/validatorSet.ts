@@ -55,7 +55,10 @@ const sortDiag = (d: Array<{ opId: string; code: string }>) => d.map((x) => `${x
 export async function runValidatorEntry(suite: LoadedSuite, entry: ValidatorEntry, driver: DriverName = "node"): Promise<ValidatorOutcome> {
   if (entry.pending) return { id: entry.id, status: "pending", detail: entry.pending };
   const loaded = suite.cases.find((c) => c.case.id === entry.case) ?? loadCase(suite.root, `${entry.case}.json`);
-  const env = await GraphAgentEnv.reset({ loaded, seed: 1, driver });
+  const fixture = entry.id === "closure-limit-exceeded"
+    ? { ...loaded, case: { ...loaded.case, initial: { ...loaded.case.initial, seed: { ...loaded.case.initial.seed, params: { closureProbe: true } } } } }
+    : loaded;
+  const env = await GraphAgentEnv.reset({ loaded: fixture, seed: 1, driver });
   try {
     const run = runConfigFor({ id: "scripted:validator-set", kind: "scripted" });
     const sourcesBefore = (await env.repo.listSources()).length;

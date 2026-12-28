@@ -177,7 +177,7 @@ describe.each(DRIVERS)("[%s] turn service (structural + fake AI)", (_name, facto
     expect(ok.turn.messages.filter((m) => m.kind === "unsupported")).toHaveLength(1);
     const links = await submit({ text: "Question: see https://example.com/x" });
     expect(links.turn.messages.some((m) => m.kind === "unsupported" && m.body.includes("Links"))).toBe(true);
-    await expect(submit({ intent: "ask", text: "what?" })).rejects.toMatchObject({ status: 422 });
+    await expect(submit({ intent: "ask", mode: "ai", text: "what?" })).rejects.toMatchObject({ status: 422, code: "AI_NOT_CONFIGURED" });
   });
 
   it("AC4 idempotency and retry: replay never re-runs a producer; a changed payload is 409; retry reuses the stored sources", async () => {

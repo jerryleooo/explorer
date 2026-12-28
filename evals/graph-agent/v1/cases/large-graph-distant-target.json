@@ -1,0 +1,88 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "large-graph-distant-target",
+  "version": 1,
+  "partition": "dev",
+  "kind": "patch",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "large-graph",
+    "retrieval",
+    "update-existing"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "retrieval-distant"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Distant graph update",
+      "file": "large-graph-distant-target.md"
+    }
+  ],
+  "task": {
+    "instruction": "Set the confidence of the existing finding on withdrawal delay arbitrage spread to 0.8.",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "fast_pack",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "patch"
+    ],
+    "required": [
+      {
+        "effect": "node_changed",
+        "ref": "@n:en-target",
+        "fields": {
+          "confidence": { "equals": 0.8 }
+        }
+      }
+    ],
+    "forbidden": [
+      {
+        "forbid": "touch",
+        "refs": [
+          "@n:zh-target"
+        ]
+      }
+    ],
+    "strictScope": true,
+    "retrieval": {
+      "relevant": [
+        "@n:en-target"
+      ],
+      "k": [
+        1,
+        5,
+        10
+      ]
+    }
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "Cindy (#26 slice 2)",
+    "reviewedBy": [
+      "Independent review required on the introducing PR"
+    ],
+    "createdAt": "2026-12-12",
+    "license": "synthetic-cc0"
+  }
+}

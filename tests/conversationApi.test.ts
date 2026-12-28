@@ -107,7 +107,9 @@ describe("conversation HTTP API (Hono + D1 shim)", () => {
     const ai = await turn({ mode: "ai", text: "Question: x" });
     expect(ai.status).toBe(422);
     expect(ai.body.code).toBe("AI_NOT_CONFIGURED");
-    expect((await turn({ intent: "ask", text: "what?" })).status).toBe(422);
+    const askAi = await turn({ intent: "ask", mode: "ai", text: "what?" });
+    expect(askAi.status).toBe(422);
+    expect(askAi.body.code).toBe("AI_NOT_CONFIGURED");
     expect(rows()).toBe(before);
   });
 

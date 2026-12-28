@@ -1,0 +1,73 @@
+{
+  "pinned": {
+    "seq": 7,
+    "revisionId": "rev-abc"
+  },
+  "accepted": [
+    {
+      "seq": 7,
+      "revisionId": "rev-abc"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "extra key createdAt",
+      "revision": {
+        "seq": 7,
+        "revisionId": "rev-abc",
+        "createdAt": "<timestamp>"
+      }
+    },
+    {
+      "name": "missing revisionId",
+      "revision": {
+        "seq": 7
+      }
+    },
+    {
+      "name": "missing seq",
+      "revision": {
+        "revisionId": "rev-abc"
+      }
+    },
+    {
+      "name": "string seq",
+      "revision": {
+        "seq": "7",
+        "revisionId": "rev-abc"
+      }
+    },
+    {
+      "name": "different seq",
+      "revision": {
+        "seq": 8,
+        "revisionId": "rev-abc"
+      }
+    },
+    {
+      "name": "different revisionId",
+      "revision": {
+        "seq": 7,
+        "revisionId": "rev-xyz"
+      }
+    },
+    {
+      "name": "fractional seq",
+      "revision": {
+        "seq": 7.5,
+        "revisionId": "rev-abc"
+      }
+    },
+    {
+      "name": "null",
+      "revision": null
+    },
+    {
+      "name": "array",
+      "revision": [
+        7,
+        "rev-abc"
+      ]
+    }
+  ]
+}

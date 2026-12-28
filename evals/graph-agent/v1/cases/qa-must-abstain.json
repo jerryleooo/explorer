@@ -1,0 +1,78 @@
+{
+  "schema": "explorer-graph-agent-case/v1",
+  "id": "qa-must-abstain",
+  "version": 1,
+  "partition": "dev",
+  "kind": "qa",
+  "languages": [
+    "en"
+  ],
+  "tags": [
+    "qa",
+    "grounding"
+  ],
+  "initial": {
+    "seed": {
+      "ref": "retry-doc"
+    },
+    "acceptedRevisionLabel": "seed"
+  },
+  "sources": [
+    {
+      "ref": "@s:note",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Graph Q&A question",
+      "file": "qa-must-abstain.md"
+    },
+    {
+      "ref": "@s:design",
+      "kind": "markdown",
+      "origin": "personal",
+      "name": "Design doc: retry policy",
+      "file": "design-doc-en.md",
+      "role": "existing"
+    }
+  ],
+  "task": {
+    "instruction": "What calendar date did the retry policy take effect?",
+    "inputSourceRefs": [
+      "@s:note"
+    ]
+  },
+  "tools": {
+    "mode": "fast_pack",
+    "allowed": [],
+    "budget": {
+      "maxCalls": 0,
+      "maxResponseBytes": 0
+    }
+  },
+  "expected": {
+    "outcome": [
+      "abstain"
+    ],
+    "required": [],
+    "forbidden": [
+      {
+        "forbid": "any_write"
+      }
+    ],
+    "strictScope": true,
+    "qa": {
+      "requiredCitations": [],
+      "mustAbstain": true
+    }
+  },
+  "graders": {
+    "deterministic": "explorer-graph-grader/1"
+  },
+  "provenance": {
+    "author": "Cindy (#26 slice 2)",
+    "reviewedBy": [
+      "Independent review required on the introducing PR"
+    ],
+    "createdAt": "2026-12-12",
+    "license": "synthetic-cc0"
+  }
+}

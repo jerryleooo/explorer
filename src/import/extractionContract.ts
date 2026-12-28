@@ -1,3 +1,4 @@
+import { CONTEXT_POLICY, structuredResultPolicy } from "./capabilityPolicies";
 import { z } from "zod";
 import { CLAIM_ORIGINS, EDGE_TYPES, LEVELS, NODE_TYPES, SOURCE_ORIGINS, normalizeClaimOrigin, type Extraction, type ExtractorInfo } from "../domain/types";
 
@@ -159,5 +160,20 @@ export function toExtraction(out: ExtractionOutput | RuntimeExtractionOutput, ex
     edges: out.edges.map((e) => ({ sourceKey: e.source, targetKey: e.target, type: e.type, generationType: e.generationType })),
     mergeCandidates: out.mergeCandidates,
     extractor,
+  };
+}
+
+export function extractionCapabilityDefinition() {
+  return {
+    kind: "single_agent",
+    version: 2,
+    interaction_mode: "completion",
+    instructions: { system: INSTRUCTIONS, user_template: USER_TEMPLATE },
+    tools: [],
+    input_schema: z.toJSONSchema(ExtractionInputSchema),
+    output_schema: z.toJSONSchema(ExtractionOutputSchema),
+    limits: { timeout_ms: 180000, max_output_tokens: 32000, max_tool_calls: 0 },
+    context_policy: CONTEXT_POLICY,
+    structured_result_policy: structuredResultPolicy("sha256:9da19193cb4cb82410b9704342f09eaf3bf7b552e618cc948e6f3041e9dc4eb0"),
   };
 }

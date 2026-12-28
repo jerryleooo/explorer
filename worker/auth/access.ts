@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import type { MiddlewareHandler } from "hono";
 
 /** Access settings are Worker configuration, never taken from the token itself (§13.4). */
@@ -11,6 +11,10 @@ export interface AccessBindings {
   ACCESS_ALLOWED_EMAIL?: string;
   /** Optional pin on the Access `sub` once known. */
   ACCESS_ALLOWED_SUB?: string;
+  /** #21 machine access, isolated test environment only: the tool-path application's audience tag. Unset in production. */
+  ACCESS_TOOLS_AUD?: string;
+  /** #21: comma-separated Access service-token client IDs (`common_name`) allowed as tool dispatchers. Unset in production. */
+  ACCESS_SERVICE_CLIENT_IDS?: string;
 }
 
 export interface Identity {
@@ -24,12 +28,36 @@ export interface AccessOptions {
   clockToleranceSeconds?: number;
 }
 
-const HEADER = "Cf-Access-Jwt-Assertion";
+export const ACCESS_HEADER = "Cf-Access-Jwt-Assertion";
+const HEADER = ACCESS_HEADER;
 const remoteKeys = new Map<string, JWTVerifyGetKey>();
 
 function issuerOf(teamDomain: string): string {
   const host = teamDomain.trim().replace(/\/+$/, "");
   return /^https:\/\//i.test(host) ? host : `https://${host.replace(/^http:\/\//i, "")}`;
+}
+
+/** Team issuer, team keys only, RS256, `aud`, `exp`/`nbf`. `null` = not a valid assertion for this audience. */
+export async function verifyAssertion(token: string, team: string, audience: string | null, options: AccessOptions = {}): Promise<JWTPayload | null> {
+  const issuer = issuerOf(team);
+  const certsUrl = new URL("/cdn-cgi/access/certs", issuer);
+  let keys = options.keys?.(certsUrl) ?? remoteKeys.get(issuer);
+  if (!keys) {
+    keys = createRemoteJWKSet(certsUrl, { cooldownDuration: 30_000, cacheMaxAge: 10 * 60_000 });
+    if (!options.keys) remoteKeys.set(issuer, keys);
+  }
+  try {
+    const { payload } = await jwtVerify(token, keys, { issuer, ...(audience === null ? {} : { audience }), algorithms: ["RS256"], clockTolerance: options.clockToleranceSeconds ?? 30, requiredClaims: ["exp"] });
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/** A validly signed Access service-token assertion for any audience: no user email, carries `common_name`. */
+export async function isServiceAssertion(token: string, team: string, options: AccessOptions = {}): Promise<boolean> {
+  const payload = await verifyAssertion(token, team, null, options);
+  return payload !== null && typeof payload.email !== "string" && typeof payload.common_name === "string";
 }
 
 /**
@@ -46,23 +74,10 @@ export function accessAuth(options: AccessOptions = {}): MiddlewareHandler<{ Bin
     const token = c.req.header(HEADER);
     if (!token) return c.json({ error: "Missing Access assertion.", code: "UNAUTHENTICATED" }, 401);
 
-    const issuer = issuerOf(team);
-    const certsUrl = new URL("/cdn-cgi/access/certs", issuer);
-    let keys = options.keys?.(certsUrl) ?? remoteKeys.get(issuer);
-    if (!keys) {
-      keys = createRemoteJWKSet(certsUrl, { cooldownDuration: 30_000, cacheMaxAge: 10 * 60_000 });
-      if (!options.keys) remoteKeys.set(issuer, keys);
-    }
-    let payload;
-    try {
-      ({ payload } = await jwtVerify(token, keys, {
-        issuer,
-        audience,
-        algorithms: ["RS256"],
-        clockTolerance: options.clockToleranceSeconds ?? 30,
-        requiredClaims: ["exp"],
-      }));
-    } catch {
+    const payload = await verifyAssertion(token, team, audience, options);
+    if (!payload) {
+      // A valid service assertion on a human route is a caller of the wrong class, not an unauthenticated one (#21 §3.2).
+      if (await isServiceAssertion(token, team, options)) return c.json({ error: "This caller class is not allowed on this route.", code: "FORBIDDEN" }, 403);
       return c.json({ error: "Invalid Access assertion.", code: "UNAUTHENTICATED" }, 401);
     }
     const email = typeof payload.email === "string" ? payload.email : "";

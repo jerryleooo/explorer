@@ -5,6 +5,8 @@ import { candidateSchema, type Candidate } from "./candidate";
 import { digestOf, sha256 } from "./digest";
 import { z } from "zod";
 
+const RETRIEVAL_SEED_BUILDER = resolve(import.meta.dirname, "../../tests/fixtures/retrievalFixture.ts");
+
 export const DEFAULT_SUITE_ROOT = resolve(import.meta.dirname, "..", "..", "evals", "graph-agent", "v1");
 
 export const goldenSchema = z
@@ -86,7 +88,7 @@ export function loadCase(root: string, file: string): LoadedCase {
   }
   // Golden patches are scripted-agent inputs, not part of the case contract: they are not in the case digest.
   void goldenDigest;
-  const digest = digestOf({ case: c, seed: sha256(seedRaw), sources: sources.map((s) => ({ ref: s.ref, digest: s.contentDigest })) });
+  const digest = digestOf({ case: c, seed: sha256(seedRaw), ...(c.initial.seed.ref === "retrieval-distant" ? { seedBuilder: sha256(readFileSync(RETRIEVAL_SEED_BUILDER, "utf8")) } : {}), sources: sources.map((s) => ({ ref: s.ref, digest: s.contentDigest })) });
   return { case: c, seed: seedParsed.data, sources, golden, digest, key: caseKey(c) };
 }
 

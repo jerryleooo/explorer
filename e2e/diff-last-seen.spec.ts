@@ -120,7 +120,9 @@ test("AC7 interleaved writes stay separate values and canvases stay real snapsho
 
 test("AC3 history compares two revisions and Mark as seen moves to the displayed target", async ({ page }) => {
   await page.goto(`${app.url}/map`);
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  // #61 S2: History moved from the map HUD into the Review menu.
+  await page.getByTestId("intent-review").click();
+  await page.getByRole("menuitem", { name: "History" }).click();
   const dialog = page.getByRole("dialog", { name: "Revision history" });
   await dialog.locator(`li[data-seq="${app.seed.baseSeq}"] input`).check();
   await dialog.locator(`li[data-seq="${app.seed.s1}"] input`).check();

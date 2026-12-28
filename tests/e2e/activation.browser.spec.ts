@@ -7,7 +7,7 @@
  * Order follows V3: the reader leaves (Mark as seen), the browser clock is advanced three weeks (Playwright clock), and
  * input-3 arrives and is reviewed (A3, selective) only after that cursor; the revisit then shows just that interval.
  * Server timestamps are real, so "what changed since your last visit" is driven by the cursor, which is how the product
- * defines it. A7 here is the API export only (an APIRequestContext download); restore stays pending #16 Phase B.
+ * defines it. A7 here is the API export only (an APIRequestContext download); restore is checked in project `restore`.
  * ARTIFACTS_DIR=<dir> keeps screenshots and evidence.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,7 +38,8 @@ const rows = (page: Page) => page.locator("[data-change-id][data-change-type]");
 
 /** Sends one file through the composer (structural mode, per-source origin) and waits for its draft card. */
 async function sendFile(page: Page, request: APIRequestContext, name: string, origin: "personal" | "mixed" | "external") {
-  await page.goto("/map");
+  // #61: the composer lives in the Capture panel, which is closed until asked for; `?intent=capture` is its deep link.
+  await page.goto("/map?intent=capture");
   await page.getByTestId("conversation-panel").waitFor();
   const turns = (await get(request, "/conversation")).turns.length as number;
   await page.getByTestId("file-input").setInputFiles({ name, mimeType: "text/markdown", buffer: Buffer.from(trail(name)) });
@@ -60,14 +61,16 @@ test("A0 clean workspace: friendly empty state with one next step, a hint on the
   await page.goto("/");
   const empty = page.getByTestId("home-empty-state");
   await expect(empty).toContainText("see how your understanding changes");
-  await expect(empty.getByRole("link", { name: "Paste a note or AI conversation" })).toBeVisible();
+  await expect(page.getByTestId("first-memory-card").getByRole("link", { name: "Paste a note or AI conversation" })).toBeVisible();
   await expect(page.getByTestId("sample-hint")).toContainText("pnpm demo");
   await expect(page.getByTestId("demo-banner")).toHaveCount(0);
   await expect(page.getByTestId("first-run")).toHaveCount(0);
   await page.screenshot({ path: `${out}/B-A0-home-empty.png` });
-  await empty.getByRole("link", { name: "Paste a note or AI conversation" }).click();
+  await page.getByTestId("first-memory-card").getByRole("link", { name: "Paste a note or AI conversation" }).click();
   await expect(page).toHaveURL(/\/map$/);
   await expect(page.getByTestId("empty-map-hint")).toBeVisible();
+  // #61: the composer's panel is closed until Capture is chosen.
+  await page.getByTestId("intent-capture").click();
   await expect(page.getByTestId("thread-empty")).toBeVisible();
   await expect(page.getByTestId("add-related-hint-panel")).toHaveCount(0);
   await page.screenshot({ path: `${out}/B-A0-map-empty.png` });
@@ -138,7 +141,9 @@ test("A4 manual editing in the browser (no AI): add a branch and edit its notes;
   const BRANCH = "Measure retry latency with and without fresh context";
   const NOTE = "Manual note: check this on the next 40 runs.";
   await page.goto(`/graph/${ids.h1}`);
-  await expect(page.getByLabel("Title")).toHaveValue(H1);
+  await expect(page.locator(".reader-title")).toHaveText(H1);
+  // #61 S3: "Add branch" opens its section in the reader and moves focus into it.
+  await page.getByRole("button", { name: "Add branch", exact: true }).click();
   await page.getByLabel("Relation", { exact: true }).selectOption("supports");
   await page.getByLabel("New node type").selectOption("experiment");
   await page.locator("#quick-add-title").fill(BRANCH);
@@ -148,6 +153,8 @@ test("A4 manual editing in the browser (no AI): add a branch and edit its notes;
   await expect(page.locator(".react-flow__node").filter({ hasText: BRANCH })).toBeVisible();
   await expect.poll(() => head(request)).toBeGreaterThan(before);
   // Adding a branch selects it: the inspector now shows the new node, whose notes we write.
+  await expect(page.locator(".reader-title")).toHaveText(BRANCH);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByLabel("Title")).toHaveValue(BRANCH);
   const notes = page.getByLabel("Notes", { exact: true });
   await notes.fill(NOTE);
@@ -171,6 +178,7 @@ test("A4 manual editing in the browser (no AI): add a branch and edit its notes;
 test("A5 frontier: set the next action on the unresolved question in the browser; it shows as 'Next step' on Home", async ({ page, request }) => {
   const before = await head(request);
   await page.goto(`/graph/${ids.frontier}`);
+  await page.getByRole("button", { name: "Edit frontier", exact: true }).click();
   await page.getByPlaceholder("Next action if resumed").fill("Run the 40 logged runs with tool output truncated at 2,000 characters");
   await page.getByRole("button", { name: "Save frontier" }).click();
   await expect.poll(() => head(request)).toBeGreaterThan(before);
@@ -273,7 +281,7 @@ test("A6b return: 'What's changed' shows only what input-3 changed after the cur
   record("A6b", { cursorAtLeave: cursorState.atLeave, head: latest, clock: "browser +21 days", reviewRows: reviewed });
 });
 
-test("A7 export (API download): the archive validates and is byte-stable; restore into a clean instance is pending #16 Phase B", async ({ request }) => {
+test("A7 export (API download): the archive validates and is byte-stable; restore is checked in project restore", async ({ request }) => {
   const res = await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1");
   expect(res.ok()).toBeTruthy();
   const zip = await res.body();
@@ -281,5 +289,4 @@ test("A7 export (API download): the archive validates and is byte-stable; restor
   expect(validated.valid, JSON.stringify(validated.diagnostics ?? [])).toBe(true);
   expect(Buffer.compare(zip, await (await request.get("/api/interchange/archive?acknowledgeSensitive=1&deterministic=1")).body())).toBe(0);
   record("A7-export", { bytes: zip.length, level: validated.level, counts: validated.counts });
-  evidence.push({ step: "A7-restore", status: "pending", pendingOn: "#16 Phase B (https://github.com/jerryleooo/explorer/issues/16)" });
 });

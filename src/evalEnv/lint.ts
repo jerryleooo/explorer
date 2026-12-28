@@ -54,7 +54,7 @@ export function buildManifest(suite: LoadedSuite): SuiteV1 {
         ...(isDev ? { id: c.case.id } : {}),
         partition: c.case.partition,
         digest: c.digest,
-        ...(c.case.interleave && c.case.interleave.length > 0 ? { pending: "pending_dependency" as const, pendingReason: reason ?? undefined } : {}),
+        ...(reason ? { pending: "pending_dependency" as const, pendingReason: reason } : {}),
       };
     });
   return { schema: "explorer-graph-agent-suite/v1", id: "explorer-graph-agent/v1", version: suite.suite.version, graderVersion: suite.suite.graderVersion, cases };

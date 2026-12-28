@@ -88,6 +88,15 @@ export interface Provenance {
   model?: string;
   traceId?: string;
   sessionId?: string;
+  /** Where this entity came from in another lineage (#16 §7.3); makes a re-import resolve to the same local entity. */
+  interchange?: InterchangeRef;
+}
+
+export interface InterchangeRef {
+  namespace: string;
+  externalId: string;
+  artifactDigest: string;
+  jobId: string;
 }
 
 /** Shared by nodes, edges and frontiers: authorship, approval and provenance stay separable. */
@@ -153,6 +162,8 @@ export interface Graph {
 }
 
 export const SOURCE_KINDS = ["markdown", "text", "conversation"] as const;
+/** What a stored source row may hold: the kinds above plus the synthetic source a reviewed import records for itself (#16 §7.1). Requests never carry it. */
+export const STORED_SOURCE_KINDS = [...SOURCE_KINDS, "interchange"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 export interface Source {
@@ -239,7 +250,7 @@ export interface MergeCandidate {
 }
 
 export type ProposalStatus = "open" | "accepted" | "discarded" | "no_change" | "superseded";
-export type ProposalInputKind = "import" | "explore_next" | "patch" | "conversation";
+export type ProposalInputKind = "import" | "explore_next" | "patch" | "conversation" | "interchange";
 
 export interface Proposal {
   id: string;
@@ -260,6 +271,8 @@ export interface Proposal {
   operationCount?: number;
   /** Set for proposals produced by a conversation turn (#9). */
   turnId?: string;
+  /** Set when the draft came from an agent capture (#42). `clientName` is what the agent declared about itself, unverified. */
+  capture?: { id: string; clientName: string | null };
   /** The earlier draft this one refines; that draft is `superseded`. */
   supersedesProposalId?: string;
   createdAt: string;
@@ -349,6 +362,8 @@ export type NodePatch = NodeFieldsPatch & {
   attributionReason?: string;
   /** The attribution the user saw; a mismatch returns 409 STALE_ATTRIBUTION. */
   expectedAttribution?: Pick<ClaimAttribution, "origin" | "speaker">;
+  /** The `updatedAt` of the node the editor read; a different one means it changed meanwhile: 409 STALE_ENTITY, nothing written. */
+  expectedUpdatedAt?: string;
 };
 
 export interface NewEdge {

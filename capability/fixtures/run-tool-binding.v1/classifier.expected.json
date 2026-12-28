@@ -1,0 +1,476 @@
+{
+  "source": "docs/spec-graph-tool-api-mcp.md §7.1 (the 'agentaab handling' column) and §6.2",
+  "note": "bindingFate and retry are transcribed from the agreed §7.1 table. Only CALL_TIMEOUT names #1477's internal codes there; the other internal codes are for agentaab's parser tests to fill in. Explorer's tests assert place, status and code.",
+  "discovery": "tools/list and GET /api/v1/tools failures are non-2xx { error, code } bodies (rest.discovery.error.*, mcp.discovery.error.*)",
+  "errors": [
+    {
+      "code": "AGENT_API_DISABLED",
+      "rest": {
+        "fixture": "rest.error.AGENT_API_DISABLED.json",
+        "place": "http",
+        "status": 503,
+        "bindingFate": "stop_fail_closed",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.AGENT_API_DISABLED.json",
+        "place": "http",
+        "status": 503,
+        "bindingFate": "stop_fail_closed",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "AUTH_NOT_CONFIGURED",
+      "rest": {
+        "fixture": "rest.error.AUTH_NOT_CONFIGURED.json",
+        "place": "http",
+        "status": 503,
+        "bindingFate": "stop_fail_closed",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.AUTH_NOT_CONFIGURED.json",
+        "place": "http",
+        "status": 503,
+        "bindingFate": "stop_fail_closed",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "TOKEN_MISSING",
+      "rest": {
+        "fixture": "rest.error.TOKEN_MISSING.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.TOKEN_MISSING.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "TOKEN_INVALID",
+      "rest": {
+        "fixture": "rest.error.TOKEN_INVALID.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.TOKEN_INVALID.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "TOKEN_LOCATION_INVALID",
+      "rest": {
+        "fixture": "rest.error.TOKEN_LOCATION_INVALID.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.TOKEN_LOCATION_INVALID.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_EXPIRED",
+      "rest": {
+        "fixture": "rest.error.GRANT_EXPIRED.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison_durable_may_rebind",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.GRANT_EXPIRED.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison_durable_may_rebind",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_REVOKED",
+      "rest": {
+        "fixture": "rest.error.GRANT_REVOKED.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison_durable_may_rebind",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.GRANT_REVOKED.json",
+        "place": "http",
+        "status": 401,
+        "bindingFate": "poison_durable_may_rebind",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_NOT_BOUND",
+      "rest": {
+        "fixture": "rest.error.GRANT_NOT_BOUND.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.GRANT_NOT_BOUND.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_RUN_MISMATCH",
+      "rest": {
+        "fixture": "rest.error.GRANT_RUN_MISMATCH.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.GRANT_RUN_MISMATCH.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_PRINCIPAL_MISMATCH",
+      "rest": {
+        "fixture": "rest.error.GRANT_PRINCIPAL_MISMATCH.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.GRANT_PRINCIPAL_MISMATCH.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_BINDING_PROOF_INVALID",
+      "rest": {
+        "fixture": "rest.error.GRANT_BINDING_PROOF_INVALID.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "fail_before_turn_1",
+        "retry": "none"
+      },
+      "mcp": {
+        "place": "not_applicable",
+        "reason": "grant protocol route, no MCP twin"
+      }
+    },
+    {
+      "code": "GRANT_BINDING_EXPIRED",
+      "rest": {
+        "fixture": "rest.error.GRANT_BINDING_EXPIRED.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "fail_before_turn_1",
+        "retry": "none"
+      },
+      "mcp": {
+        "place": "not_applicable",
+        "reason": "grant protocol route, no MCP twin"
+      }
+    },
+    {
+      "code": "GRANT_ALREADY_BOUND",
+      "rest": {
+        "fixture": "rest.error.GRANT_ALREADY_BOUND.json",
+        "place": "http",
+        "status": 409,
+        "bindingFate": "fail_before_turn_1",
+        "retry": "none"
+      },
+      "mcp": {
+        "place": "not_applicable",
+        "reason": "grant protocol route, no MCP twin"
+      }
+    },
+    {
+      "code": "WORKSPACE_FORBIDDEN",
+      "rest": {
+        "fixture": "rest.error.WORKSPACE_FORBIDDEN.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.WORKSPACE_FORBIDDEN.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "poison_terminal",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "TOOL_NOT_GRANTED",
+      "rest": {
+        "fixture": "rest.error.TOOL_NOT_GRANTED.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.TOOL_NOT_GRANTED.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "poison",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "REVISION_NOT_GRANTED",
+      "rest": {
+        "fixture": "rest.error.REVISION_NOT_GRANTED.json",
+        "place": "http",
+        "status": 403,
+        "bindingFate": "poison",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.REVISION_NOT_GRANTED.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "poison",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "REVISION_MISMATCH",
+      "rest": {
+        "fixture": "rest.error.REVISION_MISMATCH.json",
+        "place": "http",
+        "status": 409,
+        "bindingFate": "terminal_never_head_fallback",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.REVISION_MISMATCH.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "terminal_never_head_fallback",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "REVISION_UNAVAILABLE",
+      "rest": {
+        "fixture": "rest.error.REVISION_UNAVAILABLE.json",
+        "place": "http",
+        "status": 410,
+        "bindingFate": "terminal_never_head_fallback",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.REVISION_UNAVAILABLE.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "terminal_never_head_fallback",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "GRANT_BUDGET_EXHAUSTED",
+      "rest": {
+        "fixture": "rest.error.GRANT_BUDGET_EXHAUSTED.json",
+        "place": "http",
+        "status": 429,
+        "bindingFate": "poison_stop",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.GRANT_BUDGET_EXHAUSTED.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "poison_stop",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "INVALID_ARGS",
+      "rest": {
+        "fixture": "rest.error.INVALID_ARGS.json",
+        "place": "http",
+        "status": 400,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.INVALID_ARGS.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "CURSOR_INVALID",
+      "rest": {
+        "fixture": "rest.error.CURSOR_INVALID.json",
+        "place": "http",
+        "status": 400,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.CURSOR_INVALID.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "LIMIT_EXCEEDED",
+      "rest": {
+        "fixture": "rest.error.LIMIT_EXCEEDED.json",
+        "place": "http",
+        "status": 422,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.LIMIT_EXCEEDED.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "INPUT_TOO_LARGE",
+      "rest": {
+        "fixture": "rest.error.INPUT_TOO_LARGE.json",
+        "place": "http",
+        "status": 413,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.INPUT_TOO_LARGE.json",
+        "place": "http",
+        "status": 413,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "RESULT_TOO_LARGE",
+      "rest": {
+        "fixture": "rest.error.RESULT_TOO_LARGE.json",
+        "place": "http",
+        "status": 422,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.RESULT_TOO_LARGE.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "model_may_correct",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "TOOL_NOT_AVAILABLE",
+      "rest": {
+        "fixture": "rest.error.TOOL_NOT_AVAILABLE.json",
+        "place": "http",
+        "status": 404,
+        "bindingFate": "typed_error_to_model",
+        "retry": "none"
+      },
+      "mcp": {
+        "fixture": "mcp.error.TOOL_NOT_AVAILABLE.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "typed_error_to_model",
+        "retry": "none"
+      }
+    },
+    {
+      "code": "PARALLEL_LIMIT",
+      "rest": {
+        "fixture": "rest.error.PARALLEL_LIMIT.json",
+        "place": "http",
+        "status": 503,
+        "bindingFate": "opaque_upstream_error",
+        "retry": "one_bounded"
+      },
+      "mcp": {
+        "fixture": "mcp.error.PARALLEL_LIMIT.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "opaque_upstream_error",
+        "retry": "one_bounded"
+      }
+    },
+    {
+      "code": "SEARCH_INDEX_UNAVAILABLE",
+      "rest": {
+        "fixture": "rest.error.SEARCH_INDEX_UNAVAILABLE.json",
+        "place": "http",
+        "status": 503,
+        "bindingFate": "opaque_upstream_error",
+        "retry": "one_bounded"
+      },
+      "mcp": {
+        "fixture": "mcp.error.SEARCH_INDEX_UNAVAILABLE.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "opaque_upstream_error",
+        "retry": "one_bounded"
+      }
+    },
+    {
+      "code": "CALL_TIMEOUT",
+      "rest": {
+        "fixture": "rest.error.CALL_TIMEOUT.json",
+        "place": "http",
+        "status": 504,
+        "bindingFate": "not_poisoning",
+        "retry": "one_bounded",
+        "agentaabInternal": "run_tool_transport_failed"
+      },
+      "mcp": {
+        "fixture": "mcp.error.CALL_TIMEOUT.json",
+        "place": "tool_result",
+        "status": 200,
+        "bindingFate": "not_poisoning",
+        "retry": "none",
+        "agentaabInternal": "run_tool_upstream_error"
+      }
+    }
+  ]
+}

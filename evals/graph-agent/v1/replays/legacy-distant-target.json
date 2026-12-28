@@ -1,0 +1,9 @@
+{
+  "case": "large-graph-distant-target",
+  "output": {
+    "domain": "crypto-arb",
+    "nodes": [],
+    "edges": [],
+    "mergeCandidates": []
+  }
+}

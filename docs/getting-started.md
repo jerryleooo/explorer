@@ -56,8 +56,30 @@ pnpm dev                # http://localhost:5173
    exploring** with the reason you stopped.
 6. **Come back.** Home shows **What's changed** since your last **Mark as seen**. Review it, then mark it seen. The
    cursor only moves when you press the button; opening the app never moves it.
-7. **Export.** `GET /api/interchange/archive?acknowledgeSensitive=1` downloads a ZIP of the whole workspace
-   (**Export JSON** in the top bar gives the older single-file export).
+7. **Export and import.** **Import / Export** in the top bar's ⋯ menu (`/data`) downloads a map snapshot, a ZIP of the whole workspace
+   (also `GET /api/interchange/archive?acknowledgeSensitive=1`) or the older single-file JSON, and imports a file for review.
+
+### Bring in memories from several projects
+
+If your Claude Code keeps saved memories for several projects, you can send the ones you choose to the review queue in one go. Run this yourself in a terminal, from your Explorer checkout (Node.js 22.18 or newer):
+
+```sh
+npx ./packages/capture-cli --list                          # project and file names only, nothing is read
+npx ./packages/capture-cli --origin http://localhost:5173
+```
+
+You tick up to 20 memories, see the exact text of each, and type `yes`. Explorer then shows a code to approve ("Up to N uploads"). Each memory arrives as a **draft**; your map changes only when you accept it. Details: [packages/capture-cli](../packages/capture-cli/README.md).
+
+### Keep Claude Code connected (experimental)
+
+Instead of typing a code each time, you can connect Claude Code once. It gets one tool that only puts memories into your review list, and each upload still needs your yes. With `pnpm dev` running and the database migrated:
+
+```sh
+claude mcp add --transport http --scope user explorer-capture http://localhost:5173/capture-api/v1/mcp
+claude mcp login explorer-capture
+```
+
+Then start a new session. End it with **Revoke** under Capture → From an agent → Connected tools. This has not yet been checked with a real Claude Code against Explorer itself, and Codex is not verified. A deployed Explorer has it switched off by default. Details: [the guide](./agent-capture-guide.md), section 8.
 
 The first-run checklist on Home is stored in your browser only and disappears after the second source.
 
@@ -78,7 +100,7 @@ directory.
 
 | Works | Not yet |
 | --- | --- |
-| Draft → review → accept for notes and AI conversations, with source and authorship shown | **Restore** of an exported archive into a fresh instance (#16 Phase B). Export and validation work. |
+| Draft → review → accept for notes and AI conversations, with source and authorship shown | A **restore button** in the UI. Restore of an exported archive into a fresh instance works through the API (`POST /api/interchange/restores`) and is checked by `pnpm e2e:activation --project restore`. |
 | Second-source additions: evidence attached to existing nodes, links to them (no AI needed) | **Field updates of an existing node from an AI run** (#9): the structural importer never proposes them and the AI producer cannot emit them yet |
 | Edit, reject, or accept per change; manual editing; frontiers; since-last-visit | In-place review on the canvas (#9 slice 3b is in progress) |
 | Sample workspace, local only | A hosted version, sign-in, sharing, billing |

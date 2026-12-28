@@ -1,0 +1,9 @@
+{
+  "format": "explorer-capture",
+  "formatVersion": "1.0",
+  "clientCaptureId": "11111111-1111-4111-8111-111111111111",
+  "title": "HBM supply: first pass",
+  "items": [
+    { "id": "i1", "kind": "question", "title": "Is HBM supply the binding constraint for 2027 accelerators?", "origin": "unknown" }
+  ]
+}

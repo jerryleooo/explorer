@@ -1,5 +1,6 @@
 import { useStore as useFlowStore } from "@xyflow/react";
 import type { DiffRegion } from "../../src/domain/diffRegions";
+import { useMessages } from "../messages";
 import { offscreenIndicators, type Point, type Visibility } from "../../src/domain/diffVisibility";
 
 /** Pointers at the canvas edge towards changes that are drawn but out of view. */
@@ -10,6 +11,7 @@ export function OffscreenIndicators(props: {
   positions: Map<string, Point>;
   onJump: (region: DiffRegion) => void;
 }) {
+  const m = useMessages();
   const [tx, ty, zoom] = useFlowStore((s) => s.transform);
   const width = useFlowStore((s) => s.width);
   const height = useFlowStore((s) => s.height);
@@ -32,7 +34,7 @@ export function OffscreenIndicators(props: {
             <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${indicator.angle}rad)` }}>➤</span>{" "}
             {indicator.count}{" "}
             <span className="offscreen-name">{region.anchorTitle}</span>
-            <span className="sr-only"> — offscreen {indicator.count === 1 ? "change" : "changes"}</span>
+            <span className="sr-only">{m.offscreenChange(indicator.count)}</span>
           </button>
         );
       })}

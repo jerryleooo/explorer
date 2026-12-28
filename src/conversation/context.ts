@@ -1,5 +1,5 @@
 import { RetrievalError } from "../retrieval/errors";
-import type { RetrievalPurpose, RetrievedNode } from "../retrieval/types";
+import type { RetrievalPurpose, RetrievedEdge, RetrievedNode } from "../retrieval/types";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
 import { ProducerError } from "./errors";
 import type { ContextManifest, TurnFocus } from "./types";
@@ -17,6 +17,9 @@ export interface TurnContext {
   /** Accepted node IDs the producer was shown (C5): the only existing IDs its output may name. */
   allowedNodeIds: Set<string>;
   nodes: RetrievedNode[];
+  edges: RetrievedEdge[];
+  /** The pack text the producer was shown, so a validator can tell what was actually shown from what was merely retrieved. */
+  packText: string;
 }
 
 export interface TurnContextRequest {
@@ -52,6 +55,28 @@ export function packedRecords(text: string): { edgeIds: Set<string>; anchorIds: 
 }
 
 /**
+ * #20 §9's "#9 mapping" column. A malformed query, an over-limit request or a bad cursor is our own bug, so it is not
+ * retryable and carries its own code. A revision that cannot be served, an over-large history delta and a budget that
+ * cannot hold the indispensable identity will not change on a retry. Only an index that is still building, or a map
+ * whose history has not been initialised yet, is worth retrying. Codes only: no content reaches the message.
+ */
+const RETRYABLE: ReadonlySet<RetrievalError["code"]> = new Set(["SEARCH_INDEX_UNAVAILABLE", "REVISION_HISTORY_UNINITIALIZED"]);
+const BUG: ReadonlySet<RetrievalError["code"]> = new Set(["INVALID_QUERY", "LIMIT_EXCEEDED", "CURSOR_INVALID"]);
+
+export function contextError(err: RetrievalError): ProducerError {
+  if (BUG.has(err.code)) {
+    return new ProducerError(`The map context request was rejected (${err.code}). Nothing was changed.`, "CONTEXT_INVALID", false, false);
+  }
+  const retryable = RETRYABLE.has(err.code);
+  return new ProducerError(
+    `The map could not be read for this turn (${err.code}). Your input was kept${retryable ? "; you can retry." : "."}`,
+    "CONTEXT_UNAVAILABLE",
+    retryable,
+    false,
+  );
+}
+
+/**
  * Thin adapter over #20 (§4.2): builds the request, applies #9's constants and turns the result into the producer's
  * `graph_context` and the turn manifest. It stores IDs and trace metadata only, never content. A #20 failure (revision
  * not servable, index unavailable, ...) fails the turn with `CONTEXT_UNAVAILABLE` and the real reason: there is no
@@ -70,9 +95,7 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
       revision: req.revision,
     });
   } catch (err) {
-    if (err instanceof RetrievalError) {
-      throw new ProducerError(`The map could not be read for this turn (${err.code}). Your input was kept; you can retry.`, "CONTEXT_UNAVAILABLE", true, false);
-    }
+    if (err instanceof RetrievalError) throw contextError(err);
     throw err;
   }
   const byId = new Map(result.data.nodes.map((n) => [n.id, n]));
@@ -92,7 +115,19 @@ export async function readTurnContext(repo: SqlGraphRepository, req: TurnContext
     traceId: result.trace.queryId,
   };
   if (result.revision.seq !== req.revision) {
-    throw new ProducerError("The map could not be read at this turn's revision. Your input was kept; you can retry.", "CONTEXT_UNAVAILABLE", true, false);
+    throw new ProducerError("The map could not be read at this turn's revision. Your input was kept.", "CONTEXT_UNAVAILABLE", false, false);
   }
-  return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes };
+  return { graphContext: nodes.length === 0 ? "" : result.data.pack.text, manifest, allowedNodeIds: new Set(manifest.nodeIds), nodes, edges: result.data.edges, packText: nodes.length === 0 ? "" : result.data.pack.text };
+}
+
+/** The context of a map with nothing in it: no retrieval is run and nothing is created to run one (an Ask on a fresh workspace). */
+export function emptyTurnContext(revision: number): TurnContext {
+  return {
+    graphContext: "",
+    manifest: { retrieval: "graph_query", nodeIds: [], edgeIds: [], anchorIds: [], sourceIds: [], maxNodes: CONTEXT_MAX_NODES, maxChars: CONTEXT_MAX_CHARS, truncated: false, omittedCount: 0, revisionServed: revision },
+    allowedNodeIds: new Set(),
+    nodes: [],
+    edges: [],
+    packText: "",
+  };
 }

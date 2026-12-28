@@ -1,0 +1,20 @@
+{
+  "code": "REVISION_UNAVAILABLE",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/tools",
+    "headers": {
+      "authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 410,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "the pinned revision no longer exists",
+      "code": "REVISION_UNAVAILABLE"
+    }
+  }
+}

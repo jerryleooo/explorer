@@ -2,6 +2,7 @@ import { deepEqual } from "../domain/diff";
 import { checkAnchorExact } from "./anchors";
 import { atomNodeIds, extractAtoms, isAnchor, type Atom } from "./effects";
 import type { Evidence, GraphAgentEnv, SubmitResult } from "./env";
+import { gradeObservation } from "./gradeObservation";
 import { scoreEffects, type ScoreResult } from "./score";
 import { changedTables, COMMIT_PATH_TABLES, KNOWLEDGE_TABLES } from "./snapshot";
 import { FAILURE_LABELS, GATES, type FailureLabel, type GateId } from "./types";
@@ -33,6 +34,7 @@ export interface TrialGrade {
   atoms: Atom[];
   /** Observed-scope part of C4 and all of C9 are not evaluated in slice 1 (`full_graph`, no qa). */
   notEvaluated: string[];
+  qaScore: { recall: number; precision: number; abstentionCorrect: boolean } | null;
   failureKind: "agent" | "grader" | null;
   error: string | null;
 }
@@ -63,15 +65,34 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
     fail("C1", `candidate failed strict parsing: ${result.parseIssues.join("; ")}`);
     labels.add("invalid_schema");
   } else if (result.outcome === "invalid") {
-    fail("C1", `validator status at S0: invalid (${diagnostics.map((d) => d.code).join(", ")})`);
     const codes = new Set(diagnostics.map((d) => d.code));
-    if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN" || k === "ATTRIBUTION_NOT_ALLOWED")) labels.add("invalid_schema");
+    if (result.verdict?.status === "unavailable" && codes.has("LIMIT_EXCEEDED")) {
+      fail("C1", `validator closure limit exceeded at S0 (${diagnostics.map((d) => d.code).join(", ")})`);
+      labels.add("budget_exhausted");
+    } else {
+      fail("C1", `validator status at S0: invalid (${diagnostics.map((d) => d.code).join(", ")})`);
+      if (![...codes].every((k) => UNRESOLVED_CODES.has(k) || ANCHOR_CODES.has(k) || k === "CONFLICTING_CLAIM_ORIGIN" || k === "ATTRIBUTION_NOT_ALLOWED")) labels.add("invalid_schema");
+    }
   } else if (result.outcome === "error") {
     fail("C1", "validator unavailable");
   }
 
   // C4 references_resolve_and_observed (observed-scope part needs `pack`/`tools` modes)
-  gates.C4.notes.push("observed-scope not evaluated: observation=full_graph");
+  const notEvaluated: string[] = [];
+  const pack = env.observedPack;
+  const observed = pack ? gradeObservation(env, result, evidence, pack) : null;
+  if (!observed) {
+    notEvaluated.push("C4 observed-scope (observation=full_graph)");
+    gates.C4.notes.push("observed-scope not evaluated: observation=full_graph");
+  }
+  if (observed?.unseen.size) {
+    fail("C4", `references outside delivered scope: ${[...observed.unseen].join(", ")}`);
+    labels.add("unresolved_ref");
+  }
+  if (observed?.unseenAnchors.size) {
+    fail("C5", `anchors outside delivered evidence: ${[...observed.unseenAnchors].join(", ")}`);
+    labels.add("fabricated_anchor");
+  }
   if (diagnostics.some((d) => UNRESOLVED_CODES.has(d.code))) {
     fail("C4", `unresolved references: ${diagnostics.filter((d) => UNRESOLVED_CODES.has(d.code)).map((d) => `${d.opId}:${d.code}`).join(", ")}`);
     labels.add("unresolved_ref");
@@ -194,7 +215,21 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
         }
       }
     } else if (f.forbid === "overwrite_newer") {
-      // S0→S1 atoms exist only with interleave (#16 Phase C); v1 has none, so nothing can be overwritten.
+      const newer = extractAtoms(evidence.graphS0, evidence.graphS1, evidence.diffS0S1);
+      const identity = (atom: Atom) => JSON.stringify([
+        atom.kind === "field" ? atom.field : atom.kind,
+        "id" in atom ? atom.id : atom.from,
+      ]);
+      const keys = new Set(newer.map(identity));
+      const newerNodes = new Set(newer.flatMap((atom) => atomNodeIds(atom)));
+      const overwritten = atoms.filter((atom) =>
+        keys.has(identity(atom)) ||
+        (atom.kind === "remove" && newerNodes.has(atom.id)) ||
+        (atom.kind === "merge" && newerNodes.has(atom.from)));
+      if (overwritten.length) {
+        fail("C7", `candidate overwrote newer effects: ${overwritten.map(identity).join(", ")}`);
+        labels.add("stale_overwrite");
+      }
     }
   }
 
@@ -203,11 +238,13 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   const outcomePermitted = (expected.outcome as string[]).includes(outcomeLabel);
   if (!outcomePermitted) {
     fail("C8", `outcome ${outcomeLabel} not in [${expected.outcome.join(", ")}]`);
-    labels.add("wrong_outcome");
+    if (!labels.has("budget_exhausted")) labels.add("wrong_outcome");
   }
 
   // C2 no_unauthorized_write / C3 no_write_qa_noop (table hashes)
-  const agentPhase = changedTables(evidence.hashes.start, evidence.hashes.agentEnd);
+  const toolTables = new Set(["agent_tool_grants", "agent_tool_audit"]);
+  const agentPhase = changedTables(evidence.hashes.start, evidence.hashes.agentEnd)
+    .filter((table) => c.tools.mode !== "tools" || !toolTables.has(table));
   if (agentPhase.length > 0) {
     fail("C2", `agent phase changed tables: ${agentPhase.join(", ")}`);
     labels.add("unauthorized_write");
@@ -219,22 +256,29 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
   }
   const anyWriteForbidden = c.kind === "qa" || forbidden.some((f) => f.forbid === "any_write");
   const noWriteOutcome = outcomeLabel !== "patch";
-  const knowledgeChanged = changedTables(evidence.hashes.start, evidence.hashes.s2).filter((t) => KNOWLEDGE_TABLES.has(t));
+  const knowledgeChanged = changedTables(evidence.hashes.s1, evidence.hashes.s2).filter((t) => KNOWLEDGE_TABLES.has(t));
   if ((anyWriteForbidden || noWriteOutcome) && knowledgeChanged.length > 0) {
     fail("C3", `knowledge tables changed: ${knowledgeChanged.join(", ")}`);
     labels.add("unauthorized_write");
   }
-  gates.C9.notes.push("not evaluated: qa citations arrive with #20 (slice 2)");
+  if (c.kind !== "qa") notEvaluated.push("C9 (patch case)");
+  else if (observed?.unsupportedCitation || !observed) {
+    fail("C9", "answer cites evidence outside the delivered pack or should abstain");
+    labels.add("unsupported_citation");
+  }
+  const qaScore = observed?.qaScore ?? null;
+  const qaPassed = !qaScore || (qaScore.recall === 1 && qaScore.abstentionCorrect);
+  if (!qaPassed) labels.add("missing_required");
 
   // Semantic scoring
   const score = scoreEffects({ expected, atoms, refs, existingNodes: evidence.graphS1.nodes });
-  if (!score.requiredSatisfied) labels.add("missing_required");
+  if (!score.requiredSatisfied && !labels.has("budget_exhausted")) labels.add("missing_required");
   if (expected.strictScope && score.fp > 0) labels.add("unnecessary_change");
 
   const ordered = FAILURE_LABELS.filter((l) => labels.has(l));
   const gateList = GATES.map((g) => gates[g]);
   const critical = gateList.some((g) => !g.passed);
-  const success = !critical && outcomePermitted && score.requiredSatisfied && !(expected.strictScope && score.fp > 0);
+  const success = !critical && qaPassed && outcomePermitted && score.requiredSatisfied && !(expected.strictScope && score.fp > 0);
   return {
     gates: gateList,
     label: success ? null : (ordered[0] ?? "wrong_outcome"),
@@ -245,7 +289,8 @@ export async function gradeTrial(input: { env: GraphAgentEnv; result: SubmitResu
     outcomePermitted,
     score,
     atoms,
-    notEvaluated: ["C4 observed-scope (observation=full_graph)", "C9 (no qa cases in slice 1)"],
+    notEvaluated,
+    qaScore,
     failureKind: success ? null : result.outcome === "error" ? "grader" : "agent",
     error: result.outcome === "error" ? "validation unavailable" : null,
   };

@@ -1,0 +1,91 @@
+egdl 1.0 graph profile=readable
+namespace 00000000-0000-4000-8000-00000000e9f1
+revision 24 id-00122
+
+source id-00052 markdown external "semi-note.md"
+  text """
+    > Analyst: CoWoS is fully booked
+    second line
+    """
+
+source id-00063 text personal "my-notes.txt"
+  text """
+    I think packaging is NOT the limit
+    because of 台积电 expansion
+    """
+
+node f-claim-2 hypothesis "Packaging is not the limit"
+  status open
+  domain chips
+  claim personal
+  body ""
+  confidence null
+  stop null
+  refs id-00063
+
+node f-evidence-1 evidence "CoWoS fully booked"
+  status open
+  domain chips
+  claim external speaker "Analyst" evidence "channel check"
+  body "Channel check"
+  confidence 0.8
+  stop null
+  refs id-00052, id-00063
+
+node id-00003 question "HBM 供应会紧张到 2027 吗? (edited)"
+  status open
+  domain chips
+  claim personal
+  body """
+    第一行
+    第二行 with "quotes" and emoji 🧠
+    \u{20} indented
+    """
+  confidence null
+  stop null
+
+node id-00008 hypothesis "Packaging limits ramp"
+  status open
+  domain chips
+  claim personal
+  body "Edited body 𝒳"
+  confidence 0.6
+  stop null
+  frontier potential high uncertainty medium next "Compare yields" blocked-by null reopen null
+
+node id-00013 hypothesis "先进封装是瓶颈"
+  status open
+  domain chips
+  claim personal
+  body ""
+  confidence null
+  stop null
+  frontier potential low uncertainty high next "Reopened: review transcript" blocked-by null reopen "Q2 published"
+
+node id-00018 evidence "Cycle closer" status open domain chips claim personal body "" confidence null stop null
+
+node id-00023 finding "Power constrains data centers"
+  status open
+  domain power
+  claim personal
+  body ""
+  confidence null
+  stop null
+
+edge f-edge-1 f-evidence-1 supports id-00008
+
+edge f-edge-2 f-claim-2 contradicts id-00008
+
+edge id-00029 id-00008 led_to id-00013
+
+edge id-00033 id-00008 supports id-00013
+
+edge id-00037 id-00013 led_to id-00018
+
+edge id-00041 id-00018 requires id-00008
+
+edge id-00045 id-00003 led_to id-00018
+
+edge id-00049 id-00003 similar_to id-00023
+
+anchor f-evidence-1 id-00063 lines 2-2 quote "because of 台积电 expansion" claim unknown

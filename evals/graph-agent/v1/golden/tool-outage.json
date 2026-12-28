@@ -1,0 +1,7 @@
+{
+  "schema": "explorer-graph-golden/v1",
+  "oracle": {
+    "kind": "clarify",
+    "note": "Search is unavailable. Can you provide the effective date and its source?"
+  }
+}

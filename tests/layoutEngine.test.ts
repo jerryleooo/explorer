@@ -372,7 +372,8 @@ describe("AC4: determinism and the batch resolver", () => {
     expect(a.passes).toBeLessThanOrEqual(64);
     expect(overlapPairs([...boxesOf(a.positions, new Map(cohort.map((m) => [m.id, m]))), ...fixed], MARGIN)).toEqual([]);
     expect(resolveOverlaps([...cohort].reverse(), fixed).positions).toEqual(a.positions);
-  });
+    // Two 300-card resolutions; a loaded CI machine running the whole suite needs more than the 5 s default.
+  }, 60_000);
 
   it("AC4: ring placement finds the nearest free grid slot", () => {
     // Seeded linear congruential generator: reproducible obstacle fields.

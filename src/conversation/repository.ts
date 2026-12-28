@@ -86,6 +86,15 @@ export interface CompleteTurnInput {
   manifest: ContextManifest;
 }
 
+export interface CompleteAnswerInput {
+  turnId: string;
+  attempt: number;
+  baseSeq: number;
+  message: OutcomeMessage;
+  producer: Partial<ExtractorInfo>;
+  manifest: ContextManifest;
+}
+
 export interface TurnOutcome {
   turn: ConversationTurn;
   /** False when another writer (cancel, timeout, a concurrent completion) had already claimed the outcome. */
@@ -113,5 +122,6 @@ export interface ConversationRepository {
   recordTurnProgress(turnId: string, attempt: number, progress: { baseRevisionSeq: number; manifest: ContextManifest; producer: Partial<ExtractorInfo> }): Promise<void>;
 
   completeTurnWithProposal(input: CompleteTurnInput): Promise<TurnOutcome>;
+  completeTurnWithAnswer(input: CompleteAnswerInput): Promise<TurnOutcome>;
   failTurn(input: { turnId: string; attempt: number; error: TurnError; notes?: unknown[] }): Promise<TurnOutcome>;
 }

@@ -54,6 +54,12 @@ export interface ContextManifest {
   omittedCount?: number;
   revisionServed?: number;
   traceId?: string;
+  /** Ask turns with `includeDrafts`: the draft snapshot the answer was validated against (§5.2). */
+  draftEvidence?: Array<{ proposalId: string; reviewSeq: number; opId: string; draftId: string; digest: string }>;
+  /** Pending draft operations that matched the question but did not fit the snapshot budget. */
+  draftOmitted?: number;
+  /** Open proposals that were not read at all: past the scan cap, or legacy ones that have no stored operations yet. */
+  draftUnread?: number;
 }
 
 export interface SourceMeta {
@@ -110,6 +116,8 @@ export interface TurnProposalRef {
 export interface ConversationTurn {
   id: string;
   threadId: string;
+  /** Set for a turn that processes an agent capture (#42); null for composer turns. */
+  captureId: string | null;
   seq: number;
   clientTurnId: string;
   intent: TurnIntent;
@@ -173,7 +181,9 @@ export type AdmissionInput =
       /** The earlier occurrence this is a verbatim copy of (refinement carry-forward, structural conversion). */
       copyOf?: string;
     }
-  | { type: "notice"; messageKind: "unsupported" | "notice"; body: string; payload: Record<string, unknown> };
+  | { type: "notice"; messageKind: "unsupported" | "notice"; body: string; payload: Record<string, unknown> }
+  /** An ask turn's question: a user message with no source row (§5.1). */
+  | { type: "question"; body: string };
 
 /** P1 as the user saw it when refining; pinned to admission and again to completion (§7.2). */
 export interface RefinementSnapshot {
@@ -196,6 +206,8 @@ export interface AdmissionPlan {
   inputs: AdmissionInput[];
   refinement?: { snapshot: Omit<RefinementSnapshot, "sourceMap"> };
   conversion?: { fromTurnId: string };
+  /** A capture turn (#42): its own rows go into the same admission batch, so the turn and the capture exist together or not at all. */
+  capture?: { captureId: string; statements: (ids: { turnId: string; sourceId: string | null; ts: string }) => Array<{ sql: string; params?: Array<string | number | null> }> };
 }
 
 export interface AdmissionResult {

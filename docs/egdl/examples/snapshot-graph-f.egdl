@@ -1,0 +1,189 @@
+egdl 1.0 graph profile=full
+format-version 1.0
+namespace 00000000-0000-4000-8000-00000000e9f1
+generator explorer "0.1.0" schema-level "0007"
+revision 24 id-00122 history-complete true
+scope none
+source-metadata json """{"cutoff":{"id-00052":0,"id-00063":0},"history":"from-baseline","mode":"live","replayable":false}"""
+features layout:live
+requires
+digest sha256:8159935b8beadd249eaab164d0624b502778e8831d075863c1ee1f70c1e31de9
+
+source id-00052 markdown external "semi-note.md" sha256:2103e9fc69f384f8375c85650a40874cef7df654fb4ab975360b8069dddeb15f
+  created "2026-01-01T00:00:14.000Z"
+  author null
+  publisher null
+  original-url null
+  published-at null
+  text """
+    > Analyst: CoWoS is fully booked
+    second line
+    """
+
+source id-00063 text personal "my-notes.txt" sha256:7fef075f31488dcf34a4019ece6e0d60aabe4a688958569aa1f96399dc0e9ffc
+  created "2026-01-01T00:00:17.000Z"
+  author null
+  publisher null
+  original-url null
+  published-at null
+  text """
+    I think packaging is NOT the limit
+    because of 台积电 expansion
+    """
+
+node f-claim-2 hypothesis "Packaging is not the limit"
+  status open
+  domain chips
+  claim personal
+  body ""
+  confidence null
+  stop null
+  refs id-00063
+  anchor id-00063 lines 1-2 quote "I think packaging is NOT the limit"
+  by human generation human approved-history true at "2026-01-01T00:00:19.000Z"
+  provenance json """{"capabilityId":"typed-patch","capabilityVersion":"1","sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:17.000Z"
+  updated "2026-01-01T00:00:17.000Z"
+  at null null
+
+node f-evidence-1 evidence "CoWoS fully booked"
+  status open
+  domain chips
+  claim external speaker "Analyst" evidence "channel check"
+  body "Channel check"
+  confidence 0.8
+  stop null
+  refs id-00052, id-00063
+  anchor id-00052 lines 1-1 quote "> Analyst: CoWoS is fully booked"
+  by ai generation ai_extracted approved-history true at "2026-01-01T00:00:16.000Z"
+  provenance json """{"capabilityId":"typed-patch","capabilityVersion":"1","sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:14.000Z"
+  updated "2026-01-01T00:00:19.000Z"
+  at null null
+
+node id-00003 question "HBM 供应会紧张到 2027 吗? (edited)"
+  status open
+  domain chips
+  claim personal basis human
+  body """
+    第一行
+    第二行 with "quotes" and emoji 🧠
+    \u{20} indented
+    """
+  confidence null
+  stop null
+  by human generation human approved-history true at "2026-01-01T00:00:03.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:03.000Z"
+  updated "2026-01-01T00:00:26.000Z"
+  at 100 100 pinned
+
+node id-00008 hypothesis "Packaging limits ramp"
+  status open
+  domain chips
+  claim personal basis merge
+  body "Edited body 𝒳"
+  confidence 0.6
+  stop null
+  frontier potential high uncertainty medium next "Compare yields" blocked-by null reopen null explored "2026-01-01T00:00:20.000Z" by human generation human approved-history true
+  by human generation human approved-history true at "2026-01-01T00:00:04.000Z"
+  provenance json """{"mergedCount":1,"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:04.000Z"
+  updated "2026-01-01T00:00:28.000Z"
+  at 300 100
+
+node id-00013 hypothesis "先进封装是瓶颈"
+  status open
+  domain chips
+  claim personal basis human
+  body ""
+  confidence null
+  stop null
+  frontier potential low uncertainty high next "Reopened: review transcript" blocked-by null reopen "Q2 published" explored "2026-01-01T00:00:23.000Z" by human generation human approved-history true
+  by human generation human approved-history true at "2026-01-01T00:00:05.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:05.000Z"
+  updated "2026-01-01T00:00:23.000Z"
+  at 500 100
+
+node id-00018 evidence "Cycle closer"
+  status open
+  domain chips
+  claim personal basis human
+  body ""
+  confidence null
+  stop null
+  by human generation human approved-history true at "2026-01-01T00:00:06.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:06.000Z"
+  updated "2026-01-01T00:00:06.000Z"
+  at null null
+
+node id-00023 finding "Power constrains data centers"
+  status open
+  domain power
+  claim personal basis human
+  body ""
+  confidence null
+  stop null
+  by human generation human approved-history true at "2026-01-01T00:00:07.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:07.000Z"
+  updated "2026-01-01T00:00:07.000Z"
+  at null null
+
+edge f-edge-1 f-evidence-1 supports id-00008
+  metadata json """{}"""
+  anchor id-00052
+  by human generation import approved-history true at "2026-01-01T00:00:16.000Z"
+  provenance json """{"capabilityId":"typed-patch","capabilityVersion":"1","sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:14.000Z"
+
+edge f-edge-2 f-claim-2 contradicts id-00008
+  metadata json """{}"""
+  anchor id-00063
+  by human generation import approved-history true at "2026-01-01T00:00:19.000Z"
+  provenance json """{"capabilityId":"typed-patch","capabilityVersion":"1","sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:17.000Z"
+
+edge id-00029 id-00008 led_to id-00013
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:08.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:08.000Z"
+
+edge id-00033 id-00008 supports id-00013
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:09.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:09.000Z"
+
+edge id-00037 id-00013 led_to id-00018
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:10.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:10.000Z"
+
+edge id-00041 id-00018 requires id-00008
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:11.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:11.000Z"
+
+edge id-00045 id-00003 led_to id-00018
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:12.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:12.000Z"
+
+edge id-00049 id-00003 similar_to id-00023
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-01-01T00:00:13.000Z"
+  provenance json """{"sessionId":"id-00001"}"""
+  created "2026-01-01T00:00:13.000Z"
+
+anchor id-00065 f-evidence-1 id-00063
+  lines 2-2
+  quote "because of 台积电 expansion"
+  claim unknown
+  created "2026-01-01T00:00:19.000Z"

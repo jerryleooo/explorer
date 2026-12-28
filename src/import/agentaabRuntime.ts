@@ -1,3 +1,5 @@
+import type { buildRunToolBinding } from "../agentTools/binding";
+
 /**
  * The shared agentaab runtime client: configuration validation, runtime-config discovery, the completion-only and
  * business-scoped endpoint guards, token handling and error mapping. Model choice, provider credentials, cost
@@ -12,10 +14,12 @@ export interface AgentaabConfig {
   apiUrl: string;
   /** The Agent Business that serves the capability. */
   businessSlug: string;
-  /** App-scoped runtime token (pk_app_… or eu_rt_…), never a creator token or provider key. */
+  /** App-scoped runtime token (pk_app_…, sk_app_… or eu_rt_…), never a creator token or provider key. */
   runtimeToken: string;
   /** Required with a pk_app_ token: an app-scoped anon:… guest id. */
   guestId?: string;
+  onBehalfOf?: string;
+  requireStructuredResult?: boolean;
   /** The Capability Release this deployment is pinned to (release id / schema version); a different one fails the turn. */
   release?: string;
 }
@@ -116,6 +120,31 @@ export interface PublishedRuntime {
   schemaVersion: string | null;
 }
 
+/** Consumer-scoped #1470 context, accepted by the synchronous gateway for a matching binding. */
+export interface ContextPacketV1 {
+  schema_version: "agentaab.context-packet.v1";
+  packet_id: string;
+  binding_id: string;
+  revision: { seq: number; revisionId: string };
+  completeness: "complete" | "partial";
+  omitted: readonly { category: string; count: number }[];
+  items: readonly {
+    id: string;
+    kind: string;
+    text?: string;
+    anchor?: string;
+    fields?: Readonly<Record<string, string | number | boolean | null>>;
+  }[];
+}
+
+export interface CompletionOptions {
+  onBehalfOf?: string;
+  idempotencyKey?: string;
+  toolBindings?: readonly ReturnType<typeof buildRunToolBinding>[];
+  contextPackets?: readonly ContextPacketV1[];
+  requireStructuredResult?: boolean;
+}
+
 export interface RuntimeResult {
   payload: Record<string, unknown>;
   /** Structured outputs, or the parsed JSON answer of a completion capability; null when unparseable. */
@@ -143,8 +172,8 @@ export class AgentaabRuntimeClient {
     if (!/^[a-z0-9][a-z0-9-]{0,100}$/.test(config.businessSlug)) {
       throw new AgentaabError("The agentaab business slug (AGENTAAB_*_BUSINESS_SLUG) is invalid.", 503, "invalid_configuration");
     }
-    if (!/^(pk_app_|eu_rt_)[A-Za-z0-9_-]+$/.test(config.runtimeToken)) {
-      throw new AgentaabError("AGENTAAB_RUNTIME_TOKEN must be an app-scoped pk_app_ or eu_rt_ token.", 503, "invalid_configuration");
+    if (!/^(pk_app_|sk_app_|eu_rt_)[A-Za-z0-9_-]+$/.test(config.runtimeToken)) {
+      throw new AgentaabError("AGENTAAB_RUNTIME_TOKEN must be an app-scoped pk_app_, sk_app_ or eu_rt_ token.", 503, "invalid_configuration");
     }
     if (config.runtimeToken.startsWith("pk_app_") && !/^anon:[A-Za-z0-9_-]{1,100}$/.test(config.guestId ?? "")) {
       throw new AgentaabError("AGENTAAB_GUEST_ID (anon:…) is required with a pk_app_ token.", 503, "guest_identity_required");
@@ -188,17 +217,32 @@ export class AgentaabRuntimeClient {
   }
 
   /** One blocking completion. Single-shot: a timed-out invocation may still have run and been charged. */
-  async complete(endpoint: URL, inputs: Record<string, unknown>, signal?: AbortSignal): Promise<RuntimeResult> {
-    const payload = await this.request<Record<string, unknown>>(endpoint, {
+  async complete(endpoint: URL, inputs: Record<string, unknown>, signal?: AbortSignal, options: CompletionOptions = {}): Promise<RuntimeResult> {
+    for (const packet of options.contextPackets ?? []) {
+      const binding = options.toolBindings?.find((entry) => entry.binding_id === packet.binding_id);
+      if (!binding || binding.revision.seq !== packet.revision.seq || binding.revision.revisionId !== packet.revision.revisionId) {
+        throw new AgentaabError("A context packet must share its tool binding's pinned revision.", 422, "context_revision_mismatch");
+      }
+    }
+    const onBehalfOf = options.onBehalfOf ?? this.config.onBehalfOf;
+    if (onBehalfOf && !this.config.runtimeToken.startsWith("sk_app_")) {
+      throw new AgentaabError("Delegated identity requires an sk_app_ token.", 422, "invalid_configuration");
+    }
+    const payload = await this.request<Record<string, unknown>>(this.businessUrl(endpoint.href), {
       inputs,
       response_mode: "blocking",
       ...(this.config.runtimeToken.startsWith("pk_app_") ? { user: this.config.guestId } : {}),
-    }, signal);
+      ...(options.toolBindings ? { tool_bindings: options.toolBindings } : {}),
+      ...(options.contextPackets ? { context_packets: options.contextPackets } : {}),
+    }, signal, {
+      ...(onBehalfOf ? { "X-Promptaas-On-Behalf-Of": onBehalfOf } : {}),
+      ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+    });
     const metadata = (payload.metadata ?? {}) as { model?: unknown; release?: unknown; release_id?: unknown; schema_version?: unknown };
     const release = [metadata.release_id, metadata.release].find((x) => typeof x === "string");
     return {
       payload,
-      output: structuredOutput(payload),
+      output: structuredOutput(payload, options.requireStructuredResult ?? this.config.requireStructuredResult),
       model: typeof metadata.model === "string" ? metadata.model : null,
       traceId: typeof payload.id === "string" ? payload.id : null,
       release: typeof release === "string" ? release : null,
@@ -209,13 +253,13 @@ export class AgentaabRuntimeClient {
   /** A runtime-config response must never point credentials outside this business. */
   private businessUrl(path: string): URL {
     const url = new URL(path, this.base);
-    if (url.origin !== this.root.origin || !url.pathname.startsWith(this.root.pathname) || url.search || url.hash) {
+    if (url.origin !== this.root.origin || !url.pathname.startsWith(this.root.pathname) || url.search || url.hash || url.username || url.password) {
       throw new AgentaabError("agentaab returned an endpoint outside this business.", 502, "unsafe_runtime_endpoint");
     }
     return url;
   }
 
-  private async request<T>(url: URL, body?: unknown, signal?: AbortSignal): Promise<T> {
+  private async request<T>(url: URL, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
     let response: Response;
     const timeout = AbortSignal.timeout(this.timeoutMs);
     try {
@@ -226,6 +270,7 @@ export class AgentaabRuntimeClient {
         headers: {
           authorization: `Bearer ${this.config.runtimeToken}`,
           accept: "application/json",
+          ...headers,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -246,8 +291,22 @@ export class AgentaabRuntimeClient {
 const versionText = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
 
 /** Structured outputs, or a JSON answer (optionally fenced) from a completion capability. */
-export function structuredOutput(payload: Record<string, unknown>): unknown {
+export function structuredOutput(payload: Record<string, unknown>, required = false): unknown {
   const data = payload.data as Record<string, unknown> | undefined;
+  const legacyResult = payload.result ?? data?.result;
+  const result = Object.hasOwn(payload, "structured_result") ? payload.structured_result
+    : data && Object.hasOwn(data, "structured_result") ? data.structured_result
+    : isRecord(legacyResult) && Object.hasOwn(legacyResult, "state") ? legacyResult : undefined;
+  if (required || (isRecord(result) && Object.hasOwn(result, "state"))) {
+    if (!isRecord(result) || (result.state !== "validated" && result.state !== "no_op") || !isRecord(result.artifact)) {
+      throw new AgentaabError("agentaab did not return a validated structured artifact.", 502, "report_contract_mismatch");
+    }
+    if (result.state === "no_op" && isRecord(result.artifact.patch)
+      && Array.isArray(result.artifact.patch.operations) && result.artifact.patch.operations.length) {
+      throw new AgentaabError("agentaab returned operations in a no-op result.", 502, "report_contract_mismatch");
+    }
+    return result.artifact;
+  }
   const outputs = data?.outputs ?? payload.outputs;
   if (outputs && typeof outputs === "object" && !Array.isArray(outputs)) return outputs;
   const answer = payload.answer ?? data?.answer;
@@ -257,4 +316,8 @@ export function structuredOutput(payload: Record<string, unknown>): unknown {
   } catch {
     return null;
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
 }

@@ -1,0 +1,26 @@
+{
+  "code": "RESULT_TOO_LARGE",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "the result is over the per-call cap; lower limit, maxBodyChars or maxChars",
+      "code": "RESULT_TOO_LARGE"
+    }
+  }
+}

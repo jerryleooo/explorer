@@ -1,0 +1,26 @@
+{
+  "code": "REVISION_UNAVAILABLE",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 410,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "the pinned revision no longer exists",
+      "code": "REVISION_UNAVAILABLE"
+    }
+  }
+}

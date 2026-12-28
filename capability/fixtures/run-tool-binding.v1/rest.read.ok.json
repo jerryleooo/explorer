@@ -1,0 +1,72 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "body": {
+      "revision": {
+        "seq": 55,
+        "revisionId": "<revision_id>"
+      },
+      "retrieval": {
+        "createdAt": "<timestamp>",
+        "historyComplete": true,
+        "resolvedFrom": "pinned"
+      },
+      "data": {
+        "nodes": [
+          {
+            "id": "hub",
+            "type": "question",
+            "title": "hub question",
+            "body": "",
+            "status": "open",
+            "stopNote": null,
+            "confidence": null,
+            "domain": "fixture",
+            "claim": {
+              "origin": "unknown",
+              "speaker": null,
+              "evidence": null
+            },
+            "generation": {
+              "authorship": "human",
+              "generationType": "import",
+              "approvedByHuman": true
+            },
+            "frontier": null,
+            "evidence": [],
+            "trust": {
+              "untrusted": true,
+              "reasons": [
+                "mixed_or_unknown_claim"
+              ]
+            },
+            "reasons": [],
+            "score": 0
+          }
+        ]
+      },
+      "completeness": "complete",
+      "partialReasons": [],
+      "truncation": [],
+      "missing": [],
+      "trace": "<trace>",
+      "toolCallId": null
+    }
+  }
+}

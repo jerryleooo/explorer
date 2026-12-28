@@ -1,0 +1,20 @@
+{
+  "code": "REVISION_MISMATCH",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/tools",
+    "headers": {
+      "authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "REVISION_MISMATCH",
+      "code": "REVISION_MISMATCH"
+    }
+  }
+}

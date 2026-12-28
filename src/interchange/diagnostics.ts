@@ -16,6 +16,10 @@ export const DIAGNOSTIC_CODES = [
   "DEPENDENCY_CYCLE",
   "EXPECT_MISMATCH",
   "BASE_REVISION_UNKNOWN",
+  "REFERENCE_REMOVED_SINCE_BASE",
+  "ATTRIBUTION_NOT_ALLOWED",
+  "CONFLICTING_CLAIM_ORIGIN",
+  "INVALID_PATCH",
   "FORGED_APPROVAL",
   "DIGEST_MISMATCH",
   "HASH_MISMATCH",
@@ -34,6 +38,23 @@ export const DIAGNOSTIC_CODES = [
   "ALREADY_PENDING",
   "APPROVAL_NOT_TRANSFERRED",
   "UNRESOLVED_BOUNDARY",
+  // Textual DSL (#17, spec-graph-dsl §4, §7)
+  "DSL_SYNTAX",
+  "DSL_LIMIT",
+  "DSL_AMBIGUOUS",
+  "DSL_EXPORT_TOO_LARGE",
+  "INVALID_NULL",
+  "INVALID_CREATED_ID",
+  "DUPLICATE_TEMP_ID",
+  "UNKNOWN_TEMP_ID",
+  "DOCUMENT_EDITED",
+  // Readable profile (#17, spec-graph-dsl §5.3)
+  "READABLE_BASE_REQUIRED",
+  "READABLE_EDIT_UNSUPPORTED",
+  "READABLE_NEEDS_WORKSPACE",
+  "TARGET_REMOVED_SINCE_BASE",
+  "ID_CREATED_SINCE_BASE",
+  "OPTION_NOT_APPLICABLE",
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
@@ -48,8 +69,10 @@ export interface Diagnostic {
   entity?: { type: "node" | "edge" | "frontier" | "anchor" | "source" | "revision" | "proposal" | "operation"; id: string };
   /** Never echoes more than 120 characters of artifact content. */
   message: string;
-  /** Reserved for the textual DSL (#17). */
-  location?: { line: number; column: number };
+  /** Position in the textual DSL document (#17); 1-based, `endColumn` exclusive. Absent for JSON artifacts. */
+  location?: { line: number; column: number; endLine?: number; endColumn?: number };
+  /** Machine-readable specifics (e.g. `{ id, changedInSeq, mergedInto }` of a removed reference). */
+  details?: Record<string, unknown>;
   /** For `LIMIT_EXCEEDED`: which limit and its bound (spec §9.1 `{ limit, max }`). */
   limit?: { name: string; max: number };
 }

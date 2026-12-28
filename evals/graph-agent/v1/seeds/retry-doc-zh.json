@@ -1,0 +1,35 @@
+{
+  "schema": "explorer-graph-seed/v1",
+  "nodes": [
+    {
+      "ref": "@n:e",
+      "type": "evidence",
+      "title": "数据导入重试策略最多允许三次尝试",
+      "domain": "Platform",
+      "claimAttribution": {
+        "origin": "personal"
+      },
+      "anchors": [
+        {
+          "ref": "@a:cap",
+          "source": "@s:design",
+          "lineStart": 2,
+          "lineEnd": 2,
+          "claimAttribution": {
+            "origin": "personal"
+          }
+        }
+      ]
+    },
+    {
+      "ref": "@n:h",
+      "type": "hypothesis",
+      "title": "保持数据导入重试次数上限",
+      "domain": "Platform",
+      "claimAttribution": {
+        "origin": "ai"
+      }
+    }
+  ],
+  "edges": []
+}

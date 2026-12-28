@@ -1,0 +1,14 @@
+egdl 1.0 patch profile=readable
+namespace 00000000-0000-4000-8000-00000000e9f1
+generator ai "capability@1.2"
+base 24 id-00122
+
+op op1: add node $e2 evidence "台积电 raised CoWoS capacity"
+  body "Supply-chain report: capacity target +20%"
+  domain chips
+  confidence 0.7
+  claim external speaker "Supply Chain Report" evidence null
+
+op op2: add edge $x $e2 supports id-00008 after op1
+
+op op3: update node id-00008 set confidence 0.7 expect confidence 0.6
