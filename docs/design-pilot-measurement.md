@@ -17,9 +17,9 @@
 
 | Item | Plan |
 | --- | --- |
-| Current head of `main` | `0009_graph_search_index.sql` (checked 2026-12-10 against `origin/main` @ `9468315`) |
-| In flight | Only [#56](https://github.com/jerryleooo/explorer/pull/56) (#21) adds one: `0010_agent_tool_grants.sql`, and it also edits `EXCLUDED_TABLES` in the same file this slice edits. All other open branches carry no migration (checked by diffing every remote branch's `migrations/` against `main`) |
-| This slice's number | **The next free number on `main` at the moment this slice is rebased for merge**: `0010_pilot_measurement.sql` if #56 has not merged, `0011_pilot_measurement.sql` if it has. It is chosen at merge, not now; the file is renumbered in the PR before merge and never edited after it has been applied anywhere |
+| Current head of `main` | `0012_capture_connections.sql` (re-checked 2026-12-28 against `origin/main` @ `8601d06`; #21 `0010_agent_tool_grants.sql`, #42 `0011_agent_capture.sql` and #110 `0012_capture_connections.sql` have landed since the 2026-12-10 check) |
+| In flight | Any open branch that adds a migration or edits `EXCLUDED_TABLES` (`src/interchange/archive/codec.ts`) is re-checked when this slice is rebased for merge |
+| This slice's number | **The next free number on `main` at the moment this slice is rebased for merge**: `0013_pilot_measurement.sql` as of `8601d06`. It is chosen at merge, not now; the file is renumbered if another migration lands first |
 | Collision rule | If another migration lands first, rename, re-run `pnpm db:migrate:local` from an empty and from a current-`main` database, and resolve the `EXCLUDED_TABLES` conflict by keeping both sets of entries |
 | Where it runs | Local D1 only (`pnpm db:migrate:local`). No `--remote`, no production, no Cloudflare resource creation, nothing in `explorer-preview` |
 | Rollback | Stop writing; the tables are ignorable. `pnpm pilot:reset` empties them. They are never read remotely |
@@ -33,7 +33,7 @@
 
 **Decision flagged (D-2): where the recorder can exist.** The recorder is constructed only in the local entries (`worker/dev.ts`, and a `pnpm pilot`-style local entry if one is needed), never in `worker/index.ts`. A test in the style of `tests/access.test.ts` asserts the deployed entry's import graph contains no recorder, so "production leaves it unset" is enforced by construction and not by configuration alone. Consequence: a tester must run the local entry (self-host as in `docs/getting-started.md`), which is what §5.3 already assumes ("their own instance"). If a tester should instead run the Access-protected deployed entry, that reopens D-2 and needs Jerry.
 
-`createApp(authenticate, { ai, demo, pilot })` takes the recorder as an option with a no-op default, the same seam `demo` uses, so the app code never branches on environment variables itself.
+`createApp(authenticate, { ai, answerer, demo, tools, capture, pilot })` (the option set on `main` @ `8601d06` plus `pilot`) takes the recorder as an option with a no-op default, the same seam `tools` and `capture` use (`DISABLED_TOOLS`, `DISABLED_CAPTURE`); `worker/index.ts` and `worker/demo.ts` never pass it, so the app code never branches on environment variables itself.
 
 ## 4. Hooks: a fixed list, content-free by signature
 
@@ -41,12 +41,12 @@ The recorder interface accepts **only enums and counts**; there is no parameter 
 
 | Hook | Called from | Writes (when open window) |
 | --- | --- | --- |
-| `visit()` | request middleware on `GET /api/graph` and `GET /api/cursors/last_seen` (the first thing the app loads), **only for requests from the web app**: `web/api.ts` adds a fixed `X-Explorer-Client: web` header to every call, and the middleware ignores requests without it (D-5) | visit-state update; `activity_days(kind=visit)` on a new visit |
-| `input()` | after a conversation turn or import creates a proposal | `activity_days(kind=input)` |
+| `visit()` | request middleware on `GET /api/graph`, which `web/store.tsx` loads at app start for every shell page (the web app no longer calls `GET /api/cursors/last_seen` on `main`, so that route is not a visit trigger), **only for requests from the web app**: `web/api.ts` adds a fixed `X-Explorer-Client: web` header to every call, and the middleware ignores requests without it (D-5) | visit-state update; `activity_days(kind=visit)` on a new visit |
+| `input()` | after a proposal is created by a conversation turn, an import, or an agent capture (#42 capture upload, #110 MCP capture connection; both compile through the #9 turn in `src/capture/captureService.ts`); the hook sits at that shared proposal-creation point, so a capture counts as `input` but, carrying no `X-Explorer-Client: web` header, never as a visit (D-5) | `activity_days(kind=input)` |
 | `review()` | after accept/reject/edit decisions are committed | `activity_days(kind=review)` (count of operations decided); and, the first time in the window that a commit yields a `proposal` revision with ≥ 1 accepted node, the one `ttfv` bucket (D-4) |
 | `manualEdit()` | after a manual node/edge/layout-free edit revision | `activity_days(kind=manual_edit)` |
 | `frontierAction()` | after a frontier set/clear/touch | `activity_days(kind=frontier_action)`; resume bucket (below) |
-| `reviewOpened()` | `POST /api/pilot/review-opened` (empty body), sent by the web app when the Diff Workspace opens the since-last-visit comparison (`/map?view=diff&compare=last_seen`) — **not** when the Home *What's changed* card fetches its summary. The route exists only when the recorder is constructed (local entries, D-2) and is otherwise 404 | resume bucket (below); no `activity_days` kind |
+| `reviewOpened()` | `POST /api/pilot/review-opened` (empty body), sent by the web app when the Diff Workspace opens the since-last-visit comparison (`/map?view=diff&compare=last_seen`). On `main` that one mount is reached from the top bar's Review menu row (`shell.openReview("last_seen")`, `web/shell/TopBar.tsx`), the map's What's changed chip (`LAST_SEEN_PATH`, `web/diff/WhatsChanged.tsx`), the List's since-last-visit option (navigates to the map Diff Workspace, #61 SD7), or switching the Comparison Bar to *Since last visit* inside the Diff Workspace; all fire it once per opening. It is **not** sent when the Review menu or the chip only fetches its summary count (`api.comparisonView("compare=last_seen")`), nor when the Review menu merely opens (#61 §8). The implementing PR adds this exact route to the `watchKnowledgeWrites` allowlist in `e2e/helpers.ts` (#61 §5). The route exists only when the recorder is constructed (local entries, D-2) and is otherwise 404 | resume bucket (below); no `activity_days` kind |
 | `lastSeenAck()` | after `POST /cursors/last_seen/ack` | `activity_days(kind=last_seen_ack)` only — **never** a resume bucket |
 | `export()` | after an archive/snapshot export succeeds | `activity_days(kind=export)` |
 
