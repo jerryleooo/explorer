@@ -16,6 +16,17 @@ const REJECTED = new Set(["SCHEMA_INVALID", "INPUT_TOO_LARGE", "IDEMPOTENCY_KEY_
 const STATUS_GAP_MS = 2_400; // 25 calls a minute in total; the server allows 30 per grant.
 const FOLLOW_MS = 90_000;
 
+/** Only launch `--open` when `verificationUri` is an http(s) URL with the exact same origin as `--origin`. */
+export function isSameOriginUrl(uri: string, origin: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    const expected = new URL(origin);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === expected.origin;
+  } catch {
+    return false;
+  }
+}
+
 export interface DeliverDeps {
   transport: DeviceGrantTransport;
   io: Io;
@@ -111,7 +122,10 @@ export function makeDeliver(deps: DeliverDeps): (batch: Outgoing[]) => Promise<R
         );
       }
       const wanted = budgetFor(batch.length);
-      if (deps.open) deps.open(started.verificationUri);
+      if (deps.open) {
+        if (isSameOriginUrl(started.verificationUri, t.origin)) deps.open(started.verificationUri);
+        else io.error(`Did not open the browser: verificationUri does not match ${t.origin}.\n`);
+      }
       io.write(`\nOpen ${started.verificationUri} and enter ${started.userCode}\nIn Explorer, choose "Up to ${wanted} uploads".\nCode expires in ${started.expiresIn} s. Waiting for your approval...\n`);
       const approved = await t.awaitApproval(started);
 
