@@ -9,8 +9,9 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isSameOriginUrl } from "../packages/capture-cli/src/deliver.ts";
 import { createFileAccess } from "../packages/capture-cli/src/fsPort.ts";
-import type { Clock } from "../packages/capture-cli/src/http.ts";
+import { sanitizeErrorCode, type Clock } from "../packages/capture-cli/src/http.ts";
 import type { Io } from "../packages/capture-cli/src/io.ts";
 import { main } from "../packages/capture-cli/src/main.ts";
 
@@ -82,9 +83,9 @@ function scripted(answers: string[]) {
   return { io, text: () => out.join(""), errors: () => errs.join("") };
 }
 
-async function run(srv: Awaited<ReturnType<typeof explorer>>, answers: string[], extra: string[] = []) {
+async function run(srv: Awaited<ReturnType<typeof explorer>>, answers: string[], extra: string[] = [], extraDeps: Partial<Parameters<typeof main>[2]> = {}) {
   const s = scripted(answers);
-  const code = await main(["--origin", srv.origin, "--claude-dir", claudeDir, ...extra], {}, { io: s.io, files: createFileAccess(), homeDir: home, clock: srv.clock });
+  const code = await main(["--origin", srv.origin, "--claude-dir", claudeDir, ...extra], {}, { io: s.io, files: createFileAccess(), homeDir: home, clock: srv.clock, ...extraDeps });
   return { code, text: s.text(), errors: s.errors() };
 }
 
@@ -316,6 +317,75 @@ describe("AC-B12 — dispatch on error.code, and the status rate", () => {
       expect(calls.at(-1)! - calls[0]!).toBeLessThanOrEqual(90_000 + 20_000);
       expect(r.text.match(/received, still organizing/g)).toHaveLength(4);
       expect(r.code).toBe(0);
+    } finally {
+      srv.close();
+    }
+  });
+});
+
+describe("#119 B2 hardening — --open same-origin check & bounded error.code", () => {
+  it("isSameOriginUrl accepts only http(s) URLs with the exact same origin", () => {
+    expect(isSameOriginUrl("https://explorer.test/?intent=capture", "https://explorer.test")).toBe(true);
+    expect(isSameOriginUrl("http://127.0.0.1:5173/approve?a=1", "http://127.0.0.1:5173")).toBe(true);
+    for (const bad of [
+      "https://evil.test/?intent=capture",
+      "http://explorer.test/?intent=capture",
+      "https://explorer.test:8443/?intent=capture",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "not a url",
+    ]) {
+      expect(isSameOriginUrl(bad, "https://explorer.test"), bad).toBe(false);
+    }
+  });
+
+  it("--open launches the browser only when verificationUri is same-origin with --origin", async () => {
+    const base = wellBehaved();
+    let verificationUri = "";
+    const srv = await explorer((req) => (req.path === "/capture-api/v1/device" ? { status: 200, json: { ...(DEVICE.json as object), verificationUri } } : base(req)));
+    try {
+      const opened: string[] = [];
+      verificationUri = `${srv.origin}/?intent=capture`;
+      const ok = await run(srv, ["1", "yes"], ["--open"], { open: (u) => void opened.push(u) });
+      expect(ok.code, ok.errors).toBe(0);
+      expect(opened).toEqual([verificationUri]);
+      expect(ok.errors).toBe("");
+
+      opened.length = 0;
+      verificationUri = "https://evil.test/?intent=capture";
+      const blocked = await run(srv, ["1", "yes"], ["--open"], { open: (u) => void opened.push(u) });
+      expect(blocked.code, blocked.errors).toBe(0);
+      expect(opened).toEqual([]);
+      expect(blocked.errors).toContain("Did not open the browser");
+    } finally {
+      srv.close();
+    }
+  });
+
+  it("sanitizeErrorCode bounds length and rejects disallowed characters; receipt detail never echoes untrusted control chars", async () => {
+    expect(sanitizeErrorCode("CUSTOM_ERR-1.0")).toBe("CUSTOM_ERR-1.0");
+    expect(sanitizeErrorCode("A".repeat(120))).toBe("A".repeat(64));
+    for (const bad of ["", "HAS SPACE", "ESC\x1b[31mRED", "LINE1\nLINE2", "BAD!CODE", 123, null]) {
+      expect(sanitizeErrorCode(bad), String(bad)).toBeNull();
+    }
+
+    const base = wellBehaved();
+    let idx = 0;
+    const replies: Reply[] = [
+      err(400, "E".repeat(100)),
+      err(400, "E".repeat(100)),
+      err(400, "BAD\x1b[31m\nFAKE"),
+      err(400, "BAD\x1b[31m\nFAKE"),
+    ];
+    const srv = await explorer((req) => (req.method === "POST" && req.path.endsWith("/captures") ? (replies[idx++] ?? err(400, "FALLBACK")) : base(req)));
+    try {
+      const r = await run(srv, ["1,2", "yes"]);
+      expect(r.code).toBe(2);
+      expect(r.text).toContain(`failed: ${"E".repeat(64)}`);
+      expect(r.text).not.toContain("E".repeat(65));
+      expect(r.text).toContain("failed: HTTP_400");
+      expect(r.text).not.toContain("\x1b[31m");
+      expect(r.text).not.toContain("FAKE");
     } finally {
       srv.close();
     }

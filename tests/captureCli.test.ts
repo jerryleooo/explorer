@@ -212,6 +212,16 @@ describe("AC-B2 — symlinked folders are not followed", () => {
     await expect(createFileAccess().readText(join(dir, "swapped.md"), 1024)).rejects.toThrow();
   });
 
+  it("Windows fallback (O_NOFOLLOW undefined) uses lstat to refuse symlinks while still reading regular files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "capture-cli-win-"));
+    await writeFile(join(dir, "real.md"), "regular content\n");
+    await symlink(join(dir, "real.md"), join(dir, "link.md"));
+    const access = createFileAccess({ oNoFollow: undefined });
+    await expect(access.readText(join(dir, "link.md"), 1024)).rejects.toThrow(/not a regular file/);
+    expect(await access.readText(join(dir, "real.md"), 1024)).toBe("regular content\n");
+    await expect(access.readText(join(dir, "real.md"), 5)).rejects.toThrow(/larger/);
+  });
+
   it("a secret-shaped project folder name is masked in the list and in the citation", async () => {
     const dir = await mkdtemp(join(tmpdir(), "capture-cli-label-"));
     const folder = join(dir, `proj-${GITHUB_TOKEN}`);

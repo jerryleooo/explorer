@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import type { GrantSummary } from "../../src/capture/deviceTypes";
 import type { Harness } from "../../src/capture/prompt";
@@ -37,13 +37,25 @@ export function FirstMemoryCard() {
   const upload = useCaptureUpload();
   const location = useLocation();
   const navigate = useNavigate();
-  // The linked capture is shown once, then the link's state is dropped so a later, newer receipt is not hidden behind it.
-  const [highlight] = useState(() => (location.state as { highlightCapture?: string } | null)?.highlightCapture ?? null);
+  // The linked capture is shown once, then the link's state is dropped so a reload does not stay pinned.
+  // If a newer non-discarded receipt arrives while on this card, it wins over the linked capture (#119).
+  const [highlight, setHighlight] = useState<string | null>(() => (location.state as { highlightCapture?: string } | null)?.highlightCapture ?? null);
+  const seenAtMount = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (highlight) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const { captures, busy, pending, setPending, send, chooseFile, act, load } = upload;
+  useEffect(() => {
+    if (!captures) return;
+    if (!seenAtMount.current) {
+      seenAtMount.current = new Set(captures.map((c) => c.id));
+      return;
+    }
+    if (highlight && captures.some((c) => c.status !== "discarded" && !seenAtMount.current!.has(c.id))) {
+      setHighlight(null);
+    }
+  }, [captures, highlight]);
   const [grants, setGrants] = useState<GrantSummary[]>([]);
   /** Approved but not yet collected: the agent's grant is minted only when it exchanges its code, so Stop denies the request itself. */
   const [approved, setApproved] = useState<{ id: string; expiresAt: string } | null>(null);

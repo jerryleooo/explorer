@@ -19,6 +19,15 @@ export interface HttpResult {
   networkError: string | null;
 }
 
+const SAFE_ERROR_CODE = /^[A-Za-z0-9_.-]+$/;
+const MAX_ERROR_CODE_LEN = 64;
+
+/** Bound length and characters of an untrusted server `error.code` before dispatching or echoing it in a receipt. */
+export function sanitizeErrorCode(code: unknown): string | null {
+  if (typeof code !== "string" || !SAFE_ERROR_CODE.test(code)) return null;
+  return code.slice(0, MAX_ERROR_CODE_LEN);
+}
+
 /** One request. Never throws and never puts a header or token into an error message. */
 export async function call(fetchFn: FetchLike, url: string, method: string, opts: { bearer?: string; body?: string; contentType?: string } = {}): Promise<HttpResult> {
   const headers: Record<string, string> = { accept: "application/json" };
@@ -39,7 +48,7 @@ export async function call(fetchFn: FetchLike, url: string, method: string, opts
     return {
       status: res.status,
       json,
-      code: typeof error?.code === "string" ? error.code : null,
+      code: sanitizeErrorCode(error?.code),
       retryAfterSeconds: retry,
       details: Array.isArray(error?.details) ? (error.details as Array<{ path?: string; kind?: string }>) : [],
       networkError: null,

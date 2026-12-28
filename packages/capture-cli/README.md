@@ -10,6 +10,6 @@ node packages/capture-cli/bin/explorer-capture.mjs --origin http://localhost:517
 
 Needs Node.js 22.18 or newer (it runs the TypeScript sources with Node's built-in type stripping; there is no build step and no dependency). It is private and is not published to npm.
 
-Status: **B1 + B2.** After you type `yes` it asks Explorer for a code (the existing device flow), you approve it in Explorer ("Up to N uploads", which the CLI tells you), it sends one memory per upload, follows each draft for up to 90 s, and **always ends the access** (also on Ctrl-C). It needs a POSIX system for the link-swap guard (`O_NOFOLLOW`); on Windows that one protection does not apply. Nothing in Explorer's map changes until you accept the drafts there.
+Status: **Slice B complete (B1–B4).** After you type `yes` it asks Explorer for a code (the existing device flow), you approve it in Explorer ("Up to N uploads", which the CLI tells you), it sends one memory per upload, follows each draft for up to 90 s, and **always ends the access** (also on Ctrl-C). On POSIX it uses `O_NOFOLLOW` to refuse symlinks atomically at open; on Windows (where `O_NOFOLLOW` is undefined) it falls back to an `lstat` check before opening. Nothing in Explorer's map changes until you accept the drafts there.
 
 Design: [`docs/spec-capture-backfill-cli.md`](../../docs/spec-capture-backfill-cli.md). Source: Claude Code memory format as verified on 2026-12-12 (Claude Code 2.1.330); it is not a public contract, so `--dir <folder>` always works.
