@@ -17,6 +17,8 @@ export interface Candidate {
   path: string;
   /** Which source listed it; set by discovery. */
   sourceIndex?: number;
+  /** Set only by the drafts source (#110 D §7): why this file is offered. */
+  draft?: { change: "new" | "changed"; event: "SessionEnd" | "PreCompact"; detail: string; createdAt: string; gone: boolean; changedSinceDraft: boolean };
 }
 
 export interface Memory {
