@@ -71,6 +71,10 @@ export interface NodeReaderProps {
   onFocus?: () => void;
   onCenter?: () => void;
   onExplore?: () => void;
+  /** Focus mode only: fold this node's branch (the HUD's old Collapse). */
+  onCollapse?: () => void;
+  /** An Explore run is in flight: the button is disabled so it cannot be sent twice. */
+  exploreBusy?: boolean;
   exploreDisabledReason?: string;
   /** Draft nodes route Accept / Reject to the proposal. */
   draftActions?: ReactNode;
@@ -80,7 +84,7 @@ export interface NodeReaderProps {
 
 /** §6 reader: what the node says first; every command is one action away, or two through "More". */
 export function NodeReader(props: NodeReaderProps) {
-  const { node, source, onEdit, onAddBranch, onEditFrontier, onMarkFrontier, onClearFrontier, onFocus, onCenter, onExplore, exploreDisabledReason, draftActions, more } = props;
+  const { node, source, onEdit, onAddBranch, onEditFrontier, onMarkFrontier, onClearFrontier, onFocus, onCenter, onExplore, onCollapse, exploreBusy, exploreDisabledReason, draftActions, more } = props;
   const m = useMessages();
   const anchor = node.provenance.anchor;
   const draft = node.proposalId !== null;
@@ -129,9 +133,10 @@ export function NodeReader(props: NodeReaderProps) {
         {onCenter && (
           <button type="button" className="btn small ghost" onClick={onCenter} title={m.rdCenterTitle}>{m.rdCenter}</button>
         )}
+        {onCollapse && <button type="button" className="btn small ghost" data-action="collapse" onClick={onCollapse}>{m.rdCollapse}</button>}
         {onExplore && !draft && (
-          <button type="button" className="btn small" onClick={onExplore} disabled={Boolean(exploreDisabledReason)} title={exploreDisabledReason ?? m.rdProposeNext}>
-            {m.rdExplore}
+          <button type="button" className="btn small" data-action="explore" onClick={onExplore} disabled={Boolean(exploreDisabledReason) || exploreBusy} aria-busy={exploreBusy || undefined} title={exploreDisabledReason ?? m.rdProposeNext}>
+            {exploreBusy ? m.hudExploring : m.rdExplore}
           </button>
         )}
       </div>

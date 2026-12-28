@@ -76,12 +76,12 @@ test.describe("AC-W2 narrower windows", () => {
         return "menu";
       };
       const where: Record<string, string> = {};
-      for (const name of ["+ Node", "✦ Explore next layer"]) where[name] = await reachable(name);
+      for (const name of ["+ Node"]) where[name] = await reachable(name); // Explore is a Node reader action (SD5); the HUD keeps it only in focus mode with nothing selected
       console.log(`AC-W2 ${width}:`, JSON.stringify(where));
       if (width >= 768) for (const name of ["+ Node"]) expect(where[name], `${name} at ${width}`).toBe("visible");
       else for (const name of Object.keys(where)) expect(where[name], `${name} at ${width}`).toBe("menu");
 
-      // A selected node adds Focus / Collapse to the HUD: they move into the menu rather than push the page sideways.
+      // Selecting a node opens the reader (Focus / Collapse / Explore live there, SD5); the HUD must not push the page sideways.
       // (Below 768 the HUD row holds no inline actions, and the panel opens full-screen, so there is nothing more to push.)
       if (width >= 768) {
         await page.locator(".react-flow__node").first().click();

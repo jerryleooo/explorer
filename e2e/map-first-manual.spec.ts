@@ -192,3 +192,61 @@ test("edge reader: Edit reveals the relation type; retype and delete are checked
   await expect.poll(async () => ((await ctx.get("/graph")) as { edges: { id: string }[] }).edges.some((e) => e.id === edgeId)).toBe(false);
   await expect(reader).toHaveCount(0);
 });
+
+test("SD5: Focus, Collapse and Explore are Node reader actions; the HUD keeps Explore only for the focused node with nothing selected", async ({ page }) => {
+  const make = async (title: string, x: number, y: number) => {
+    const res = await ctx.api("POST", "/nodes", { type: "hypothesis", title: `${title} ${ctx.seed.run}`, domain: "SD5", claimAttribution: { origin: "personal" }, x, y });
+    expect(res.status).toBe(201);
+    return (res.body as { node: { id: string } }).node.id;
+  };
+  const parentId = await make("SD5 parent", 0, 0);
+  const childId = await make("SD5 child", 320, 0);
+  const edge = await ctx.api("POST", "/edges", { sourceId: parentId, targetId: childId, type: "supports" });
+  expect(edge.status).toBe(201);
+
+  const hud = page.locator("[data-shell=map-hud]");
+  const hudButton = (name: string | RegExp) => hud.getByRole("button", { name });
+
+  // Plain map, nothing selected: no Explore / Focus / Collapse in the HUD (+ Node stays).
+  await openMap(page);
+  await expect(hudButton("+ Node")).toBeVisible();
+  for (const name of [/Explore next layer/, "Focus", "Collapse"]) await expect(hudButton(name)).toHaveCount(0);
+
+  // Focus mode opens with the focused node selected: its reader has the actions and the HUD has none of them.
+  await openMap(page, `/graph/${parentId}`);
+  await expect(pane(page).getByTestId("node-reader")).toBeVisible();
+  await expect(hudButton(/Explore next layer/)).toHaveCount(0);
+  // Focus mode, nothing selected (Esc): the HUD offers Explore for the focused node, and still no Focus / Collapse.
+  await page.locator(".react-flow__pane").click({ position: { x: 5, y: 300 } });
+  await expect(pane(page).getByTestId("node-reader")).toHaveCount(0);
+  await expect(hudButton(/Explore next layer/)).toBeVisible();
+  for (const name of ["Focus", "Collapse"]) await expect(hudButton(name)).toHaveCount(0);
+
+  // Select the child: the reader carries Focus, Collapse and Explore, and the HUD's Explore steps aside.
+  await selectNode(page, childId);
+  const actions = pane(page).getByTestId("node-reader").getByRole("group", { name: "Node actions" });
+  await expect(actions.getByRole("button", { name: "Focus", exact: true })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Collapse", exact: true })).toBeVisible();
+  await expect(actions.getByRole("button", { name: /Explore/ })).toBeVisible();
+  for (const name of [/Explore next layer/, "Focus", "Collapse"]) await expect(hudButton(name)).toHaveCount(0);
+
+  // The focused node itself has no Focus (already focused) but can still collapse its branch.
+  await selectNode(page, parentId);
+  await expect(actions.getByRole("button", { name: "Focus", exact: true })).toHaveCount(0);
+  const before = await page.locator(".react-flow__node").count();
+  await actions.getByRole("button", { name: "Collapse", exact: true }).click();
+  await expect.poll(() => page.locator(".react-flow__node").count()).toBeLessThan(before);
+  await expect(page.locator(`.react-flow__node[data-id="${childId}"]`)).toHaveCount(0);
+
+  // Focus from the reader moves the map to that node.
+  await openMap(page, `/graph/${parentId}`);
+  await selectNode(page, childId);
+  await pane(page).getByTestId("node-reader").getByRole("button", { name: "Focus", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/graph/${childId}`));
+
+  // Explore from the reader proposes the next layer for that node (one request, then it opens the proposal).
+  await selectNode(page, childId);
+  const explored = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/nodes/${childId}/explore`));
+  await pane(page).getByTestId("node-reader").getByRole("button", { name: /Explore/ }).click();
+  await explored;
+});

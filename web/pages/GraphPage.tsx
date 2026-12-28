@@ -225,9 +225,6 @@ export function GraphPage() {
     });
     setCollapsed((c) => new Set(c).add(id));
   }, []);
-  const collapseSelected = () => {
-    if (selectedNode) collapseNode(selectedNode.id);
-  };
 
   const handleExploreNext = useCallback(
     async (targetId: string) => {
@@ -352,7 +349,8 @@ export function GraphPage() {
     );
   }
 
-  const exploreTargetId = selectedNode?.id ?? nodeId ?? graph.nodes.find((n) => visible.has(n.id))?.id;
+  // The HUD's Explore is only for the focused node while no node is selected; a selected node has it in the reader.
+  const hudExploreTargetId = !selectedNode && isFocusMode ? nodeId : undefined;
   const visibleNodes = graph.nodes.filter((n) => visible.has(n.id));
   const frontierCount = visibleNodes.filter((n) => n.frontier !== null).length;
   const cameraId = viewState.compare ? `map.${viewState.compare}.${location.pathname}` : null;
@@ -368,11 +366,11 @@ export function GraphPage() {
     ...(viewState.compare ? [{ id: "changes", label: m.hudChanges, ghost: true, onClick: () => update({ view: "diff" }) } satisfies HudAction] : []),
     { id: "add-node", label: m.hudAddNode, onClick: () => setShowAddModal(true) },
     { id: "edit-text", label: m.etButton, ghost: true, onClick: () => setShowTextModal(true) },
-    ...(exploreTargetId
-      ? [{ id: "explore-next", label: exploring ? m.hudExploring : m.hudExploreNext, primary: true, disabled: exploring, onClick: () => void handleExploreNext(exploreTargetId) } satisfies HudAction]
+    // SD5 / §3.1: with a node selected, Explore, Focus and Collapse are Node reader actions. The HUD keeps Explore only for
+    // the focused node when nothing is selected.
+    ...(hudExploreTargetId
+      ? [{ id: "explore-next", label: exploring ? m.hudExploring : m.hudExploreNext, primary: true, disabled: exploring, onClick: () => void handleExploreNext(hudExploreTargetId) } satisfies HudAction]
       : []),
-    ...(selectedNode && selectedNode.id !== nodeId ? [{ id: "focus", label: m.hudFocus, ghost: true, onClick: () => openNode(selectedNode.id) } satisfies HudAction] : []),
-    ...(isFocusMode && selectedNode ? [{ id: "collapse", label: m.hudCollapse, ghost: true, onClick: collapseSelected } satisfies HudAction] : []),
   ];
 
   const nodeReader =
@@ -388,6 +386,8 @@ export function GraphPage() {
               onCenterNode={centerNode}
               onExploreNext={(id) => void handleExploreNext(id)}
               onFocusNode={selectedNode.id !== nodeId ? (id) => openNode(id) : undefined}
+              onCollapseNode={isFocusMode ? collapseNode : undefined}
+              exploreBusy={exploring}
               onDeleted={() => setSelection(null)}
             />
           ) : selection?.kind === "edge" && graph.edges.find((e) => e.id === selection.id) ? (
