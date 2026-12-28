@@ -110,7 +110,9 @@ export function useReview({ proposalId, version }: ReviewTarget, ops: ReviewOp[]
           settle({ error: e.message });
         } else {
           // The request may have reached the server: retry reuses the same key and version.
-          settle({ error: getMessages().rvNetworkError, retry: () => void run(owner, action, asked) });
+          // `proceed` must travel with it. A chained accept fails here, then answers 409 ATTRIBUTION_CONFLICT;
+          // without proceed that 409 becomes a generic conflict and the next perspective confirmation never reopens (#54).
+          settle({ error: getMessages().rvNetworkError, retry: () => void run(owner, action, asked, proceed) });
         }
       }
     },

@@ -131,3 +131,64 @@ test("AC-M2: in Review a draft entity is read-only — no Edit, no Delete", asyn
   await expect(side.getByTestId("node-editor")).toHaveCount(0);
   await expect(side.getByRole("button", { name: "Delete node" })).toHaveCount(0);
 });
+
+test("AC-M2: a live node in Review has the reader; a removed ghost is historical and read-only", async ({ page }) => {
+  const before = (await ctx.get("/graph")) as { nodes: { id: string; title: string; proposalId: string | null }[] };
+  const victim = before.nodes.find((n) => !n.proposalId && n.id !== ctx.seed.nodeIds.question && n.id !== ctx.seed.nodeIds.staleTarget);
+  expect(victim, "an accepted node to remove").toBeTruthy();
+  expect((await ctx.api("DELETE", `/nodes/${victim!.id}`)).status).toBe(204);
+
+  const side = page.locator(".side");
+  await openMap(page, `/map?view=diff&compare=last_seen&mode=diff&lens=full&sel=node:${victim!.id}`);
+  await expect(side.getByRole("note")).toContainText("historical, read-only");
+  await expect(side.getByTestId("node-reader")).toHaveCount(0);
+  await expect(side.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+
+  await openMap(page, `/map?view=diff&compare=last_seen&mode=diff&lens=full&sel=node:${ctx.seed.nodeIds.question}`);
+  await expect(side.getByTestId("node-reader")).toBeVisible();
+  await expect(side.getByTestId("node-reader").getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect(side.getByRole("note").filter({ hasText: "historical, read-only" })).toHaveCount(0);
+});
+
+test("edge reader: Edit reveals the relation type; retype and delete are checked through the API", async ({ page }) => {
+  const source = await ctx.api("POST", "/nodes", {
+    type: "hypothesis",
+    title: `Edge reader source ${ctx.seed.run}`,
+    domain: "ER",
+    claimAttribution: { origin: "personal" },
+    x: 0,
+    y: 0,
+  });
+  const target = await ctx.api("POST", "/nodes", {
+    type: "evidence",
+    title: `Edge reader target ${ctx.seed.run}`,
+    domain: "ER",
+    claimAttribution: { origin: "personal" },
+    x: 320,
+    y: 0,
+  });
+  expect(source.status).toBe(201);
+  expect(target.status).toBe(201);
+  const sourceId = (source.body as { node: { id: string } }).node.id;
+  const targetId = (target.body as { node: { id: string } }).node.id;
+  const created = await ctx.api("POST", "/edges", { sourceId, targetId, type: "supports" });
+  expect(created.status).toBe(201);
+  const edgeId = (created.body as { id: string }).id;
+
+  await openMap(page, `/graph/${sourceId}`);
+  const edge = page.locator(`.react-flow__edge[data-id="${edgeId}"]`);
+  await expect(edge).toBeAttached();
+  await edge.locator(".react-flow__edge-text, .react-flow__edge-textwrapper").first().click({ force: true });
+  const reader = pane(page).getByTestId("edge-reader");
+  await expect(reader).toBeVisible();
+  await expect(reader.getByLabel("Relation type")).toHaveCount(0);
+  await reader.getByRole("button", { name: "Edit", exact: true }).click();
+  const type = reader.getByLabel("Relation type");
+  await expect(type).toBeVisible();
+  await type.selectOption("contradicts");
+  await expect.poll(async () => ((await ctx.get("/graph")) as { edges: { id: string; type: string }[] }).edges.find((e) => e.id === edgeId)?.type).toBe("contradicts");
+
+  await reader.getByRole("button", { name: "Delete relation" }).click();
+  await expect.poll(async () => ((await ctx.get("/graph")) as { edges: { id: string }[] }).edges.some((e) => e.id === edgeId)).toBe(false);
+  await expect(reader).toHaveCount(0);
+});
