@@ -23,17 +23,21 @@ async function makeNode(request: APIRequestContext, title: string, claimAttribut
 
 test("C7: make my own version beneath an external claim, leaving the original untouched", async ({ page, request }) => {
   const original = await makeNode(request, "MRG supply will be constrained through 2027", { origin: "external", speaker: ANALYST }, 0, 0);
+  const mineTitle = `MRG supply: my own take ${original.id.slice(0, 8)}`;
   await page.goto(`/map/${domain}`);
-  await page.locator(".react-flow__node").filter({ hasText: "MRG supply will be constrained" }).click();
+  await page.locator(`.react-flow__node[data-id="${original.id}"]`).click();
   const inspector = page.locator(".inspector");
+  // #61 S3: the duplicate/version commands live in one "More" section of the reader.
+  await inspector.getByText("Merge duplicate · My own version · Kept separate").click();
   await inspector.getByRole("button", { name: "Make my own version" }).click();
-  await inspector.getByLabel("My version title").fill("MRG supply: my own take, constrained only for HBM3e");
+  await inspector.getByLabel("My version title").fill(mineTitle);
   await page.screenshot({ path: `${out}/c7-make-my-own-version.png` });
   await inspector.getByRole("button", { name: "Save my version" }).click();
-  await expect(inspector).toContainText("My thinking");
-
+  // The hint already says "My thinking" before the write finishes (#86). Wait until this claim is on the map.
+  await expect(inspector.getByRole("button", { name: "Save my version" })).toHaveCount(0);
+  await expect.poll(async () => (await graph(request)).nodes.some((n) => n.title === mineTitle)).toBe(true);
   const after = await graph(request);
-  const mine = after.nodes.find((n) => n.title.startsWith("MRG supply: my own take"))!;
+  const mine = after.nodes.find((n) => n.title === mineTitle)!;
   expect(mine.claimAttribution).toMatchObject({ origin: "personal", basis: "human" });
   expect(after.edges).toContainEqual(expect.objectContaining({ sourceId: original.id, targetId: mine.id, type: "derived_from" }));
   const kept = after.nodes.find((n) => n.id === original.id)!;
@@ -48,6 +52,7 @@ test("C6: merging an external claim into mine asks first, and Mixed is the confi
   await page.goto(`/map/${domain}`);
   await page.locator(".react-flow__node").filter({ hasText: "MRG capex will digest" }).click();
   const inspector = page.locator(".inspector");
+  await inspector.getByText("Merge duplicate · My own version · Kept separate").click();
   await inspector.getByLabel("Merge into").selectOption(mine.id);
   await inspector.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(inspector).toContainText(`Different perspectives: External · ${ANALYST} vs My thinking`);
@@ -94,6 +99,7 @@ test("C6: a conflicting import candidate defaults to Keep separate, then offers 
   await page.goto(`/map/${domain}`);
   await page.locator(".react-flow__node").filter({ hasText: "MRG interposer demand may be overestimated" }).first().click();
   const inspector = page.locator(".inspector");
+  await inspector.getByText("Merge duplicate · My own version · Kept separate").click();
   await expect(inspector).toContainText("Kept separate from");
   await page.screenshot({ path: `${out}/c6-kept-separate-link-as.png` });
   await inspector.getByRole("button", { name: "contradicts" }).first().click();
@@ -136,6 +142,53 @@ test("C6: a chained selection is confirmed one step at a time and commits as a w
   await page.screenshot({ path: `${out}/c6-chain-step-2.png` });
   await dialog.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
 
+  await expect.poll(async () => (await graph(request)).nodes.some((n) => n.id === a.id)).toBe(false);
+  const after = await graph(request);
+  expect(after.nodes.some((n) => n.id === b.id)).toBe(false);
+  expect(after.nodes.find((n) => n.id === c.id)!.claimAttribution.origin).toBe("mixed");
+});
+
+test("#54: Retry after a network error reopens the next perspective confirmation", async ({ page, request }) => {
+  const a = await makeNode(request, "MRG retry A analyst view", { origin: "external", speaker: ANALYST }, 1600, 0);
+  const b = await makeNode(request, "MRG retry B my view", { origin: "personal" }, 1600, 200);
+  const c = await makeNode(request, "MRG retry C my other view", { origin: "personal" }, 1600, 400);
+  const created = (await (
+    await request.post("/api/patches", {
+      data: {
+        idempotencyKey: "mrg-retry-chain",
+        domain,
+        source: { kind: "text", name: "mrg-retry-chain", content: "retry chain" },
+        operations: [
+          { opId: "retry-a-b", kind: "merge_nodes", fromId: a.id, intoId: b.id },
+          { opId: "retry-b-c", kind: "merge_nodes", fromId: b.id, intoId: c.id, dependsOn: ["retry-a-b"] },
+        ],
+      },
+    })
+  ).json()) as { proposal: { id: string } };
+
+  // The confirming request (second POST) never returns. Retry must send it again and reopen the next confirmation.
+  let posts = 0;
+  await page.route("**/api/proposals/*/decisions", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts += 1;
+    if (posts === 2) return route.abort("failed");
+    return route.continue();
+  });
+
+  await page.goto(`/proposals/${created.proposal.id}`);
+  await page.getByRole("button", { name: "Accept all" }).click();
+  const dialog = page.getByTestId("perspective-confirmation");
+  await expect(dialog).toContainText("MRG retry A analyst view");
+  await dialog.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
+
+  await expect(page.getByRole("alert")).toContainText("Network error. Nothing is assumed applied.");
+  expect((await graph(request)).nodes.some((n) => n.id === a.id)).toBe(true);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("MRG retry B my view");
+  await expect(dialog).toContainText("An earlier step in this selection changed it.");
+  await dialog.getByRole("button", { name: "Merge anyway (result: Mixed)" }).click();
   await expect.poll(async () => (await graph(request)).nodes.some((n) => n.id === a.id)).toBe(false);
   const after = await graph(request);
   expect(after.nodes.some((n) => n.id === b.id)).toBe(false);

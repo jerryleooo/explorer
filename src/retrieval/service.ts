@@ -188,7 +188,7 @@ export class GraphQueryService {
     const maxBody = limitCheck("maxBodyChars", q.maxBodyChars, MAX.body, 600);
     validateFilters(q.filters);
     const purpose = q.purpose ?? "focus";
-    const hash = await sha256Hex(canonicalJson({ op: "search", query: q.query.normalize("NFKC"), purpose, filters: q.filters ?? null, limit }));
+    const hash = await sha256Hex(canonicalJson({ op: "search", query: q.query.normalize("NFKC"), purpose, filters: q.filters ?? null, limit, scope: ctx.cursorScope }));
     let cursor: ReturnType<typeof decodeCursor> = null;
     if (q.cursor !== undefined) {
       cursor = decodeCursor(q.cursor);

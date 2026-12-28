@@ -1,0 +1,30 @@
+{
+  "code": "REVISION_NOT_GRANTED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_get_nodes",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "ids": [
+        "hub"
+      ],
+      "evidencePerNode": 0,
+      "revision": {
+        "seq": 55,
+        "revisionId": "other"
+      }
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "REVISION_NOT_GRANTED",
+      "code": "REVISION_NOT_GRANTED"
+    }
+  }
+}

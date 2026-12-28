@@ -1,3 +1,4 @@
+import { getMessages } from "../messages";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComparisonView } from "../../src/domain/comparisonView";
 import { resolvePositions } from "../../src/domain/diffPositions";
@@ -94,7 +95,7 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
         );
         if (versions.size <= 1) return result;
       }
-      throw new Error("This input kept changing while it was read. Retry.");
+      throw new Error(getMessages().cmpKeptChanging);
     };
     readTogether().then(
       ([basis, selected, diff, whole]) => {
@@ -103,7 +104,7 @@ export function useComparison(state: DiffViewState, update: UpdateViewState): Co
         const view = selected ?? basis;
         if ("available" in basis || "available" in view) {
           setData(null);
-          setUnavailable("History not available for this input (created before revision tracking)");
+          setUnavailable(getMessages().cmpNoHistory);
           return;
         }
         setUnavailable(null);

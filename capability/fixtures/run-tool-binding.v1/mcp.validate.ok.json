@@ -1,0 +1,78 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "graph_validate_patch",
+        "arguments": {
+          "operations": [
+            {
+              "opId": "s",
+              "kind": "set_status",
+              "nodeId": "hub",
+              "status": "parked"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"invalid\",\"candidateDigest\":\"<digest>\",\"baseRevision\":{\"seq\":55,\"revisionId\":\"<revision_id>\"},\"counts\":{\"operations\":1,\"byKind\":{\"set_status\":1}},\"validator\":{\"contract\":\"explorer-patch/v1\",\"version\":\"1\"},\"notice\":\"Structural validation only. Not an approval, not a commit, not a statement that the content is true.\",\"head\":{\"seq\":55,\"drift\":[]},\"diagnostics\":[{\"code\":\"CONFLICTING_CLAIM_ORIGIN\",\"opId\":\"s\",\"path\":null,\"message\":\"cannot change status of unknown node hub from ai input\",\"repairable\":true}]}"
+          }
+        ],
+        "structuredContent": {
+          "status": "invalid",
+          "candidateDigest": "<digest>",
+          "baseRevision": {
+            "seq": 55,
+            "revisionId": "<revision_id>"
+          },
+          "counts": {
+            "operations": 1,
+            "byKind": {
+              "set_status": 1
+            }
+          },
+          "validator": {
+            "contract": "explorer-patch/v1",
+            "version": "1"
+          },
+          "notice": "Structural validation only. Not an approval, not a commit, not a statement that the content is true.",
+          "head": {
+            "seq": 55,
+            "drift": []
+          },
+          "diagnostics": [
+            {
+              "code": "CONFLICTING_CLAIM_ORIGIN",
+              "opId": "s",
+              "path": null,
+              "message": "cannot change status of unknown node hub from ai input",
+              "repairable": true
+            }
+          ]
+        }
+      }
+    }
+  }
+}

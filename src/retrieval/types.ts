@@ -18,6 +18,8 @@ export interface QueryContext {
   workspaceId: string;
   principal: { kind: "user" | "agent_grant"; id: string };
   pinnedRevision?: RevisionRef;
+  /** Binds opaque cursors to their issuer: a cursor from one scope is `CURSOR_INVALID` in another (#21 §11.3). */
+  cursorScope?: string;
 }
 
 export type RevisionRef = { namespace?: string; seq: number; revisionId: string };
@@ -85,6 +87,8 @@ export interface EvidenceItem {
   lineEnd: number;
   quote: string;
   quoteTruncated?: boolean;
+  /** Set when the excerpt is shorter than the stored span: the last line whose text is in `quote` (#21 §8 audit). */
+  deliveredLineEnd?: number;
   quoteVerified: boolean;
   extractedClaim: ClaimAttribution | null;
   nodeClaim: ClaimAttribution;

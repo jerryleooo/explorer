@@ -177,6 +177,9 @@ test.describe("C2: perspective filter", () => {
     const before = await history(request);
     await page.goto(`/map/${domain}`);
     await expect(cards(page)).toHaveCount(8);
+    // #61: the Navigator (maps, materials, perspective) is a drawer behind the rail, closed until asked for.
+    await page.getByTestId("rail-maps").click();
+    await expect(page.getByRole("group", { name: "Perspective" })).toBeVisible();
     const baseline = await positions(page);
     const unmoved = async () => {
       for (const [id, at] of Object.entries(await positions(page))) expect(at, id).toBe(baseline[id]);

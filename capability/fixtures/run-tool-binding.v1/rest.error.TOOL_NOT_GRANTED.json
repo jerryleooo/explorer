@@ -1,0 +1,23 @@
+{
+  "code": "TOOL_NOT_GRANTED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_validate_patch",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "operations": []
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "TOOL_NOT_GRANTED",
+      "code": "TOOL_NOT_GRANTED"
+    }
+  }
+}

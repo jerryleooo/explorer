@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,8 +6,8 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { D1SqlDatabase } from "../storage/d1";
 import type { ReadResult, SqlDatabase, SqlStatement, SqlValue } from "../storage/sql";
 
-export type DriverName = "node" | "node-file" | "d1shim";
-export const DRIVERS: readonly DriverName[] = ["node", "node-file", "d1shim"];
+export type DriverName = "node" | "node-file" | "d1shim" | "local-d1";
+export const DRIVERS: readonly DriverName[] = ["node", "node-file", "d1shim", "local-d1"];
 
 const MIGRATIONS_DIR = join(import.meta.dirname, "..", "..", "migrations");
 
@@ -117,7 +118,7 @@ export interface EvalDatabase {
   readonly sqlite: DatabaseSync;
   /** Throw-away copy of the current contents, using the same driver. */
   clone(): Promise<EvalDatabase>;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 function wrap(driver: DriverName, sqlite: DatabaseSync, cleanup: () => void): EvalDatabase {
@@ -148,7 +149,8 @@ function wrap(driver: DriverName, sqlite: DatabaseSync, cleanup: () => void): Ev
 }
 
 /** Creates a fresh database with every `migrations/*` applied in order (the files production uses). */
-export function createEvalDatabase(driver: DriverName, opts: { dir?: string } = {}): EvalDatabase {
+export async function createEvalDatabase(driver: DriverName, opts: { dir?: string } = {}): Promise<EvalDatabase> {
+  if (driver === "local-d1") return createLocalD1(opts.dir);
   let sqlite: DatabaseSync;
   let cleanup = () => {};
   if (driver === "node-file") {
@@ -161,4 +163,73 @@ export function createEvalDatabase(driver: DriverName, opts: { dir?: string } = 
   sqlite.exec("PRAGMA foreign_keys = ON");
   for (const { sql } of migrationFiles()) sqlite.exec(sql);
   return wrap(driver, sqlite, cleanup);
+}
+
+/** Use Wrangler's bundled Miniflare in-process. The Git checkout, production Worker and network are outside this driver. */
+async function createLocalD1(parent = tmpdir(), source?: DatabaseSync): Promise<EvalDatabase> {
+  const require = createRequire(import.meta.url);
+  const wranglerRequire = createRequire(require.resolve("wrangler/package.json"));
+  const { Miniflare, convertV4MiniflareOptions } = wranglerRequire("miniflare") as {
+    convertV4MiniflareOptions: (options: Record<string, unknown>) => Record<string, unknown>;
+    Miniflare: new (options: Record<string, unknown>) => {
+      getD1Database(binding: string): Promise<D1Database>;
+      dispose(): Promise<void>;
+    };
+  };
+  const directory = mkdtempSync(join(parent, "explorer-eval-d1-"));
+  const miniflare = new Miniflare(convertV4MiniflareOptions({
+    host: "127.0.0.1",
+    resourcePersistencePath: directory,
+    logRequests: false,
+    workers: [{
+      name: "explorer-local-eval",
+      modules: true,
+      script: "export default {fetch() { return new Response(null, {status: 404}); }}",
+      d1Databases: { DB: "eval" },
+      compatibilityDate: "2026-10-20",
+    }],
+  }));
+  let sqlite: DatabaseSync | undefined;
+  try {
+    const d1 = await miniflare.getD1Database("DB");
+    await d1.prepare("SELECT 1").first();
+    const objects = join(directory, "d1", "miniflare-D1DatabaseObject");
+    const filenames = readdirSync(objects).filter((name) => /^[a-f0-9]{64}\.sqlite$/.test(name));
+    if (filenames.length !== 1) throw new Error("expected exactly one disposable local D1 database");
+    const filename = join(objects, filenames[0]!);
+    if (source) await backup(source, filename);
+    else {
+      const writer = new DatabaseSync(filename);
+      try {
+        writer.exec("PRAGMA foreign_keys = ON");
+        for (const { sql } of migrationFiles()) writer.exec(sql);
+      } finally {
+        writer.close();
+      }
+    }
+    sqlite = new DatabaseSync(filename, { readOnly: true });
+    const snapshot = sqlite;
+    let closed = false;
+    return {
+      driver: "local-d1",
+      sql: new D1SqlDatabase(d1),
+      sqlite: snapshot,
+      clone: () => createLocalD1(parent, snapshot),
+      async close() {
+        if (closed) return;
+        closed = true;
+        try {
+          snapshot.close();
+        } finally {
+          await miniflare.dispose();
+          rmSync(directory, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    sqlite?.close();
+    await miniflare.dispose();
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
 }

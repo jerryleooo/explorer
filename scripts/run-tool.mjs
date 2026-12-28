@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 
 const [tool, ...rest] = process.argv.slice(2);
-const files = { accept: "acceptRetrieval", bench: "benchRetrieval", rebuild: "rebuildLocal" };
+const files = { accept: "acceptRetrieval", bench: "benchRetrieval", rebuild: "rebuildLocal", tools: "benchTools" };
 if (!files[tool]) {
   console.error("usage: run-tool.mjs accept|bench|rebuild [--driver node|d1shim|local-d1] [--runs N] [--db file]");
   process.exit(2);

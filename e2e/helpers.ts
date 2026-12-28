@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { httpApi, type FixtureApi } from "../scripts/seed-diff-fixture.mjs";
+import { isKnowledgeWrite } from "./knowledgeWrites";
 import { startApp, type App } from "./server";
 
 export interface Context<T> {
@@ -91,6 +92,19 @@ export const layer = (page: Page, name: "All" | "Accepted" | "Pending") =>
 export const rows = (page: Page) => page.getByRole("listbox", { name: "Changes" }).getByRole("option");
 export const rowIds = (page: Page) => rows(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-change-id")!).sort());
 export const currentChange = (page: Page) => new URL(page.url()).searchParams.get("change");
+
+/**
+ * #61: records every knowledge write (any non-GET `/api/` request that is not on the explicit presentation allowlist in
+ * `knowledgeWrites.ts`). Fail-closed: a new route counts until it is allowlisted by exact route.
+ */
+export function watchKnowledgeWrites(page: Page): string[] {
+  const writes: string[] = [];
+  page.on("request", (request: Request) => {
+    const { pathname } = new URL(request.url());
+    if (isKnowledgeWrite(request.method(), pathname)) writes.push(`${request.method()} ${pathname}`);
+  });
+  return writes;
+}
 
 /** Records every request that would decide on a proposal or acknowledge the cursor. */
 export function watchWrites(page: Page): string[] {

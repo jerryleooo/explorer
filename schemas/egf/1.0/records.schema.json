@@ -772,7 +772,8 @@
           "enum": [
             "markdown",
             "text",
-            "conversation"
+            "conversation",
+            "interchange"
           ]
         },
         "origin": {

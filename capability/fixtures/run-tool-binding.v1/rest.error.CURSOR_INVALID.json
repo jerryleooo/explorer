@@ -1,0 +1,24 @@
+{
+  "code": "CURSOR_INVALID",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_search",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "query": "x",
+      "cursor": "garbage"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "CURSOR_INVALID",
+      "code": "CURSOR_INVALID"
+    }
+  }
+}

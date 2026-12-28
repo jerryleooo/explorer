@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CanonicalError, artifactDigest, canonicalize, contentHashOf, digestOf, prettyCanonical } from "../src/interchange/canonical";
 
-describe("canonical JSON (JCS)", () => {
+describe("AC4 — canonical JSON (JCS)", () => {
   it("sorts keys by UTF-16 order, drops whitespace and undefined members", () => {
     expect(canonicalize({ b: 1, a: [true, null, "x"], c: undefined, "é": 2, Z: 3 })).toBe('{"Z":3,"a":[true,null,"x"],"b":1,"é":2}');
   });

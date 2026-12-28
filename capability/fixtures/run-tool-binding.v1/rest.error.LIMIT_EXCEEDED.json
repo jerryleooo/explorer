@@ -1,0 +1,24 @@
+{
+  "code": "LIMIT_EXCEEDED",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tools/graph_search",
+    "headers": {
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "query": "x",
+      "limit": 101
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "limit is over its maximum",
+      "code": "LIMIT_EXCEEDED"
+    }
+  }
+}

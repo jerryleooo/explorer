@@ -1,0 +1,93 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "graph_get_nodes",
+        "arguments": {
+          "ids": [
+            "hub"
+          ],
+          "evidencePerNode": 0
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"seq\":55,\"revisionId\":\"<revision_id>\"},\"retrieval\":{\"createdAt\":\"<timestamp>\",\"historyComplete\":true,\"resolvedFrom\":\"pinned\"},\"data\":{\"nodes\":[{\"id\":\"hub\",\"type\":\"question\",\"title\":\"hub question\",\"body\":\"\",\"status\":\"open\",\"stopNote\":null,\"confidence\":null,\"domain\":\"fixture\",\"claim\":{\"origin\":\"unknown\",\"speaker\":null,\"evidence\":null},\"generation\":{\"authorship\":\"human\",\"generationType\":\"import\",\"approvedByHuman\":true},\"frontier\":null,\"evidence\":[],\"trust\":{\"untrusted\":true,\"reasons\":[\"mixed_or_unknown_claim\"]},\"reasons\":[],\"score\":0}]},\"completeness\":\"complete\",\"partialReasons\":[],\"truncation\":[],\"missing\":[],\"trace\":\"<trace>\",\"toolCallId\":null}"
+          }
+        ],
+        "structuredContent": {
+          "revision": {
+            "seq": 55,
+            "revisionId": "<revision_id>"
+          },
+          "retrieval": {
+            "createdAt": "<timestamp>",
+            "historyComplete": true,
+            "resolvedFrom": "pinned"
+          },
+          "data": {
+            "nodes": [
+              {
+                "id": "hub",
+                "type": "question",
+                "title": "hub question",
+                "body": "",
+                "status": "open",
+                "stopNote": null,
+                "confidence": null,
+                "domain": "fixture",
+                "claim": {
+                  "origin": "unknown",
+                  "speaker": null,
+                  "evidence": null
+                },
+                "generation": {
+                  "authorship": "human",
+                  "generationType": "import",
+                  "approvedByHuman": true
+                },
+                "frontier": null,
+                "evidence": [],
+                "trust": {
+                  "untrusted": true,
+                  "reasons": [
+                    "mixed_or_unknown_claim"
+                  ]
+                },
+                "reasons": [],
+                "score": 0
+              }
+            ]
+          },
+          "completeness": "complete",
+          "partialReasons": [],
+          "truncation": [],
+          "missing": [],
+          "trace": "<trace>",
+          "toolCallId": null
+        }
+      }
+    }
+  }
+}

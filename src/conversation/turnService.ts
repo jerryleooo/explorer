@@ -1,7 +1,12 @@
+import { buildRunToolBinding } from "../agentTools/binding";
+import { agentaabEndUserId, runtimeUserHash, type GrantStore } from "../agentTools/grantStore";
+import type { CompletionOptions } from "../import/agentaabRuntime";
+import type { GraphRevision } from "../domain/types";
 import { guessSourceKind } from "../domain/guessSourceKind";
 import type { ExtractorInfo, SourceKind, SourceOrigin } from "../domain/types";
 import { hashSourceContent } from "../import/extractionToPatch";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
+import type { SqlConversationRepository } from "../storage/sqlConversationRepository";
 import type { AiAnswerer } from "./aiAnswerer";
 import { languageOf } from "./aiAnswerer";
 import { retrievalAnswerOutput, selectDraftSnapshot, buildEvidenceSet, draftContextText, validateAnswer, type DraftCandidate, type DraftEvidenceItem } from "./answerValidation";
@@ -70,6 +75,7 @@ export interface AiProducerRequest {
   expectedRelease?: string;
   /** Likewise the schema version it was started on. */
   expectedSchemaVersion?: string;
+  runtime?: CompletionOptions;
 }
 
 /** Port: the agentaab-backed patcher plugs in here once #20/#21 exist. Without one, `mode: "ai"` is refused. */
@@ -81,9 +87,20 @@ export interface AiProducer {
 
 export interface TurnServiceOptions {
   ai?: AiProducer;
+  runtime?: {
+    workspaceId: string;
+    principalId: string;
+    patch?: { store: GrantStore; origin: string; appSlug: string };
+    answerDelegated?: boolean;
+    patchDelegated?: boolean;
+  };
   /** The `answer-from-graph` answerer. Without one an AI ask turn is refused; a structural ask never needs it. */
   answerer?: AiAnswerer;
   timeoutMs?: number;
+  /** A conversation port bound to a dedicated thread (#42: a capture owns one), instead of the workspace's own thread. */
+  conversation?: SqlConversationRepository;
+  /** Replaces the structural producer for turns of this service (#42: typed capture items compile without a model). */
+  structural?: { produce(sources: TurnSource[], domainHint: string, existingNodeIds: ReadonlySet<string>): Promise<ProducerOutput> };
 }
 
 const URL_RE = /https?:\/\/\S+/i;
@@ -104,18 +121,27 @@ async function requestHash(body: SubmitTurnBody): Promise<string> {
 }
 
 export class TurnService {
-  private readonly structural = new StructuralPatcher();
+  private readonly structural: NonNullable<TurnServiceOptions["structural"]> = new StructuralPatcher();
+  private readonly conversationOverride?: SqlConversationRepository;
   private readonly ai?: AiProducer;
   private readonly answerer?: AiAnswerer;
   private readonly timeoutMs: number;
+  private readonly runtime: TurnServiceOptions["runtime"];
 
   constructor(
     private readonly repo: SqlGraphRepository,
     options: TurnServiceOptions = {},
   ) {
     this.ai = options.ai;
+    this.runtime = options.runtime;
+    if (options.structural) this.structural = options.structural;
+    this.conversationOverride = options.conversation;
     this.answerer = options.answerer;
     this.timeoutMs = options.timeoutMs ?? PRODUCER_TIMEOUT_MS;
+  }
+
+  private get conv(): SqlConversationRepository {
+    return this.conversationOverride ?? this.repo.conversation;
   }
 
   get aiAvailable(): boolean {
@@ -123,21 +149,21 @@ export class TurnService {
   }
 
   getThread(opts?: { beforeSeq?: number; limit?: number }): Promise<ConversationThreadView> {
-    return this.repo.conversation.getThread(opts);
+    return this.conv.getThread(opts);
   }
 
   getTurn(id: string): Promise<ConversationTurn> {
-    return this.repo.conversation.getTurn(id);
+    return this.conv.getTurn(id);
   }
 
   findTurnByClientId(clientTurnId: string): Promise<ConversationTurn | null> {
-    return this.repo.conversation.findTurnByClientId(clientTurnId);
+    return this.conv.findTurnByClientId(clientTurnId);
   }
 
   // ---------------------------------------------------------------- submit
 
   async submit(body: SubmitTurnBody): Promise<SubmitResult> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     const hash = await requestHash(body);
 
     // A replay is answered from the stored turn before anything mutable (including which AI capabilities are configured now) is read (§4.0).
@@ -175,7 +201,7 @@ export class TurnService {
 
   /** Pre-admission validation and the admission plan. Nothing is written until `admitTurn` (§4.0). */
   private async plan(body: SubmitTurnBody, requestHash: string): Promise<AdmissionPlan> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     if (body.copyFromTurnId) {
       if (body.mode !== "structural" || body.intent !== "organize") {
         throw new ConversationError("A conversion is always a structural organize turn.", 422, "UNSUPPORTED_COMBINATION");
@@ -276,19 +302,29 @@ export class TurnService {
   // ---------------------------------------------------------------- retry / cancel
 
   async retry(turnId: string, attempt: number): Promise<SubmitResult> {
-    const { turn, replayed } = await this.repo.conversation.retryTurn(turnId, attempt);
+    const { turn, replayed } = await this.conv.retryTurn(turnId, attempt);
     if (replayed) return { turn, replayed: true };
     return { turn: await this.execute(turn), replayed: false };
   }
 
-  cancel(turnId: string): Promise<ConversationTurn> {
-    return this.repo.conversation.cancelTurn(turnId);
+  async cancel(turnId: string): Promise<ConversationTurn> {
+    const turn = await this.conv.cancelTurn(turnId);
+    const runtime = this.runtime;
+    if (turn.status === "cancelled" && runtime?.patch) {
+      await runtime.patch.store.revokeClientRun(runtime.workspaceId, runtime.principalId, this.runKey(turn));
+    }
+    return turn;
   }
 
   // ---------------------------------------------------------------- run an attempt
 
+  /** Runs the producer for a turn that was already admitted elsewhere (#42 admits a capture turn in its own batch). */
+  run(turn: ConversationTurn): Promise<ConversationTurn> {
+    return this.execute(turn);
+  }
+
   private async execute(turn: ConversationTurn): Promise<ConversationTurn> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     try {
       return await this.produce(turn);
     } catch (err) {
@@ -323,7 +359,7 @@ export class TurnService {
 
   private async produce(turn: ConversationTurn): Promise<ConversationTurn> {
     if (turn.intent === "ask") return this.answerTurn(turn);
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     const sources = await conv.listTurnSources(turn.id);
     if (sources.length === 0) throw new ConversationError("This turn has no readable input.", 422, "NOTHING_READABLE");
     const unsupported = turn.messages.filter((m) => m.kind === "unsupported").length;
@@ -367,7 +403,7 @@ export class TurnService {
     let producer: Partial<ExtractorInfo> = STRUCTURAL_INFO;
     const focusDomain = turn.focus.domain?.trim() ?? "";
     if (turn.mode === "ai") {
-      const result = await this.runAi(turn, sources, base.head.seq);
+      const result = await this.runAi(turn, sources, base.head);
       output = result.output;
       manifest = result.manifest;
       producer = result.producer;
@@ -440,20 +476,57 @@ export class TurnService {
     return cap?.release ? { capabilityId: cap.id, capabilityVersion: cap.release, ...(cap.schemaVersion ? { schemaVersion: cap.schemaVersion } : {}) } : {};
   }
 
-  private runAi(turn: ConversationTurn, sources: TurnSource[], baseRevisionSeq: number): Promise<AiProduction> {
-    return this.withTimeout(
-      (signal) =>
-        this.ai!.produce({
+  private runKey(turn: ConversationTurn): string {
+    return `explorer:${turn.id}:${turn.attempt}`;
+  }
+
+  private async runAi(turn: ConversationTurn, sources: TurnSource[], base: GraphRevision): Promise<AiProduction> {
+    const runtime = this.runtime;
+    const idempotencyKey = this.runKey(turn);
+    let completion: CompletionOptions = { idempotencyKey };
+    const patch = runtime?.patch;
+    let grantId: string | undefined;
+    try {
+      if (runtime && patch) {
+        const onBehalfOf = await agentaabEndUserId(runtime.principalId);
+        const minted = await patch.store.mint({
+          workspaceId: runtime.workspaceId,
+          principalId: runtime.principalId,
+          tools: ["graph_validate_patch"],
+          revision: { seq: base.seq, revisionId: base.id },
+          runRef: { issuer: "agentaab", appSlug: patch.appSlug, agentaabUserHash: await runtimeUserHash(patch.appSlug, onBehalfOf) },
+          clientRunId: idempotencyKey,
+          turnSourceIds: sources.map((source) => source.id),
+          producingClaimOrigin: "unknown",
+        });
+        grantId = minted.grant.id;
+        const current = await this.conv.getTurn(turn.id);
+        if (current.status !== "processing" || current.attempt !== turn.attempt) {
+          throw new ProducerError("This turn is no longer processing.", "cancelled", false, false);
+        }
+        completion = {
+          idempotencyKey, onBehalfOf,
+          toolBindings: [buildRunToolBinding(minted, { origin: patch.origin, transport: "mcp_streamable_http" })],
+        };
+      } else if (runtime?.patchDelegated) {
+        completion.onBehalfOf = await agentaabEndUserId(runtime.principalId);
+      }
+      return await this.withTimeout(
+        (signal) => this.ai!.produce({
           sources,
           focus: turn.focus,
-          baseRevisionSeq,
+          baseRevisionSeq: base.seq,
           refinesProposalId: turn.refinesProposalId,
           signal,
+          runtime: completion,
           ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}),
           ...(turn.producer.schemaVersion ? { expectedSchemaVersion: turn.producer.schemaVersion } : {}),
         }),
-      "The AI service did not answer in time. Your input was kept; you can retry.",
-    );
+        "The AI service did not answer in time. Your input was kept; you can retry.",
+      );
+    } finally {
+      if (grantId && patch) await patch.store.revoke(grantId);
+    }
   }
 
   /** Runs one AI call under the turn's timeout; a late result is abandoned, never applied (§4.0). */
@@ -483,7 +556,7 @@ export class TurnService {
    * and validates the answer against what was actually served. No source, proposal or revision is written.
    */
   private async answerTurn(turn: ConversationTurn): Promise<ConversationTurn> {
-    const conv = this.repo.conversation;
+    const conv = this.conv;
     const question = turn.messages.find((m) => m.role === "user" && m.kind === "text")?.body.trim() ?? "";
     if (!question) throw new ConversationError("This turn has no question.", 422, "NOTHING_READABLE");
     const ai = turn.mode === "ai";
@@ -530,6 +603,7 @@ export class TurnService {
     // With nothing on the map that could be cited there is nothing for a model to say; skip the call (and its cost).
     const aiCalled = ai && (set.units.size > 0 || drafts.length > 0);
     if (aiCalled) {
+      const onBehalfOf = this.runtime?.answerDelegated ? await agentaabEndUserId(this.runtime.principalId) : undefined;
       const result = await this.withTimeout(
         (signal) =>
           this.answerer!.answer({
@@ -537,6 +611,7 @@ export class TurnService {
             graphContext: context.graphContext,
             draftContext: draftContextText(drafts),
             language: languageOf(question),
+            runtime: { idempotencyKey: this.runKey(turn), onBehalfOf },
             signal,
             ...(turn.producer.capabilityVersion ? { expectedRelease: turn.producer.capabilityVersion } : {}),
             ...(turn.producer.schemaVersion ? { expectedSchemaVersion: turn.producer.schemaVersion } : {}),

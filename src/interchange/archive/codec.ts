@@ -8,7 +8,7 @@
  * exactly what `JSON.stringify` of the parsed value produces, so restore can write back the identical text.
  */
 import { z } from "zod";
-import { CLAIM_BASES, CLAIM_ORIGINS, EDGE_TYPES, GENERATION_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, SOURCE_KINDS, SOURCE_ORIGINS } from "../../domain/types";
+import { CLAIM_BASES, CLAIM_ORIGINS, EDGE_TYPES, GENERATION_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES, STORED_SOURCE_KINDS, SOURCE_ORIGINS } from "../../domain/types";
 import { canonicalize } from "../canonical";
 import { ID_PATTERN } from "../schema";
 
@@ -123,7 +123,7 @@ export const RECORD_SPECS: RecordSpec[] = [
     record: "source", table: "sources", path: "sources/sources.jsonl", feature: "core", sort: ["id"], key: ["id"],
     // `content` is carried once per distinct text in sources/contents.jsonl and joined through `contentDigest`.
     columns: [
-      id("id"), text("kind", false, SOURCE_KINDS), text("name"), text("created_at"), text("origin", false, SOURCE_ORIGINS), text("content_hash", true), text("author", true),
+      id("id"), text("kind", false, STORED_SOURCE_KINDS), text("name"), text("created_at"), text("origin", false, SOURCE_ORIGINS), text("content_hash", true), text("author", true),
       text("publisher", true), text("original_url", true), text("published_at", true), int("metadata_seq"),
     ],
   },
@@ -211,12 +211,21 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   graph_search_index_state: "derived index cursor and lease (#20); an imported workspace starts uninitialized and is rebuilt",
   graph_search_index_fence: "derived index write fence (#20); not knowledge",
   graph_source_lines: "derived line-offset index of source text (#20); rebuilt from sources.content, not knowledge",
+  agent_tool_grants: "run-scoped tool grants (#21): bearer-token hashes and budgets, operational and secret-adjacent; never exported",
+  agent_tool_audit: "metadata-only tool-call audit (#21): operational data, not knowledge (#21 §8)",
+  captures: "agent captures (#42): the raw envelope may hold material the user never accepted; not yet archived. #42 §8.3 intends coverage (with the sensitive-data warning), which needs its own record types and a format decision, so it is a follow-up",
+  capture_receipts: "agent capture receipts (#42): provenance of a capture; excluded together with captures",
+  capture_device_requests: "pending device-flow approvals (#42): operational, short-lived, never exported",
+  capture_oauth_codes: "authorization code hashes of persistent capture connections (#110): secret-adjacent and short-lived, never exported",
+  capture_connections: "persistent capture connections (#110): operational state of this database, never exported; a restored workspace has none",
+  capture_connection_tokens: "refresh token hashes of persistent capture connections (#110): secret-adjacent, never exported",
   workspaces: "workspace registry; its namespace is the manifest namespace, the rest is bookkeeping of this database",
 };
 
 /** Columns that are not record fields on purpose, per table: scope, or carried by another entry. */
 export const IMPLICIT_COLUMNS: Record<string, Record<string, string>> = {
   sources: { content: "carried once per distinct text in sources/contents.jsonl (joined by contentDigest)" },
+  conversation_turns: { capture_id: "links a turn to an agent capture (#42); captures are not archived yet, so a restored turn is a plain turn in its own thread" },
 };
 const WORKSPACE_COLUMN = "workspace_id";
 

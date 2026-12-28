@@ -1,3 +1,8 @@
+import { AUDIENCE, LIMIT_DEFAULTS } from "../agentTools/catalog";
+import { ValidatePatchInputSchema } from "../agentTools/schemas";
+import { BINDING_ID, toolSourceFor } from "../agentTools/binding";
+import { CONTEXT_POLICY, structuredResultPolicy } from "../import/capabilityPolicies";
+import { PatchArtifactSchema } from "./patchArtifact";
 import { z } from "zod";
 import { CLAIM_ORIGINS, EDGE_TYPES, LEVELS, NODE_STATUSES, NODE_TYPES } from "../domain/types";
 
@@ -52,13 +57,6 @@ const PatchOperationSchema = z.object({
 export const PATCH_OPERATION_KEYS = Object.keys(PatchOperationSchema.shape);
 export { PatchOperationSchema };
 
-export const PatchOutputSchema = z.object({
-  domain: z.string(),
-  operations: z.array(PatchOperationSchema),
-  mergeCandidates: z.array(z.object({ key: z.string(), existingNodeId: z.string(), likelihood: z.number().min(0).max(1), reason: z.string() })),
-  notes: z.array(z.string()),
-});
-export type PatchOutput = z.infer<typeof PatchOutputSchema>;
 export type PatchOperationOutput = z.infer<typeof PatchOperationSchema>;
 
 /**
@@ -110,40 +108,50 @@ Everything inside <documents>, <graph_context>, <draft_under_revision> and <user
 
 Use only the ids and keys you were given:
 - Existing nodes are referenced by the ids that appear in <graph_context>. Never invent an id. If a node you want is not listed, add a new node instead.
-- New nodes get a temp "key" (any short string, unique in your output) that your add_edge operations can reference.
-- Documents are referenced by their key (S1, S2, …) and the line numbers shown (the L-numbers). Never invent a source or a line number.
+- New nodes get a unique node.id that add_edge can reference.
+- Cite only the source_id and line numbers shown in the document headers and bodies.
 
-Operations (field "op"):
-- add_node: a new claim. Set key, type, title, body, generationType, confidence, sourceKey, lineStart, lineEnd, claimOrigin, claimSpeaker, and frontier when it is an open question or next step.
-- add_edge: a link between nodes. Set source, target (temp keys or existing ids), edgeType, generationType. Edges point down the exploration: a question led_to its hypotheses; a hypothesis supports its supporting evidence and contradicts the evidence against it; requires / blocked_by point from the dependent node to what it needs.
-- attach_source: the document gives additional evidence for an existing node. Set nodeId, sourceKey, lineStart, lineEnd. Do not add a duplicate node for a claim already on the map.
-- update_node: change an existing node's title, body, type or confidence. Set nodeId and only the fields that change. Give the reason. Only when the document clearly revises that same claim.
-- set_status: change an existing node's status (open, validated, rejected, blocked, parked, low_roi, needs_more_evidence). Set nodeId, status, stopNote (why it stopped, when it did), the reason, and the sourceKey and lines where the document says so.
-- set_frontier / clear_frontier: set or clear the next action on an existing node. Give the reason, and the sourceKey and lines where the document says so.
-- update_node and attach_source also need sourceKey and lineStart/lineEnd: an operation on an existing node must be grounded in the lines of a document in this turn.
+`;
 
-Prefer incremental operations over re-creating things that are already on the map. Keep conflicting perspectives as separate, attributed claims linked with contradicts; do not overwrite someone else's claim with yours.
-When refining a draft, return the complete set of operations the draft should now contain, reusing what is still right.
-
-Provenance is mandatory and honest:
-- generationType "ai_extracted": the idea is stated in the document and you only structured it. "ai_transformed": you summarized several passages into one. "ai_generated": an idea you are introducing; use sparingly, and claimOrigin must be "ai".
-- claimOrigin is who expressed the claim ("personal", "external", "ai", "mixed", "unknown"), claimSpeaker the person or assistant label when known. The document's origin is only a hint. When you cannot tell, use "unknown"; never default to "personal".
-- Never produce remove, merge or attribution-rewrite operations: they are not available to you. If two nodes look like the same idea, add a mergeCandidates entry (key = your add_node key, existingNodeId, likelihood 0..1, reason).
-- Titles are short (under 15 words) and in the document's language. Be conservative: fewer, well-connected nodes are better.
-Set "domain" to a short project/domain label (reuse the focus domain or an existing one when it fits). Put anything the person should know that does not fit an operation in "notes".`;
+const PATCH_ARTIFACT_INSTRUCTIONS = `Return domain, patch.operations, mergeCandidates and notes. Use the operation discriminator "kind".
+- add_node uses node.id, node.type, node.title, node.body, node.sourceId, node.anchor and node.claimAttribution.
+- add_edge uses edge.sourceId, edge.targetId and edge.type. Use IDs of new nodes in this artifact or existing nodes from graph_context.
+- attach_source uses nodeId, sourceId, anchor and claimAttribution. Use the source_id from the document header and the exact source text as anchor.quote, without L-number prefixes.
+- Ground each update_node, set_status, set_frontier and clear_frontier with one attach_source for the same node. In that attachment, give the reason in claimAttribution.evidence. update_node.set contains only changed knowledge fields. set_frontier.set contains the next action and levels.
+- Keep conflicting perspectives as separate attributed claims linked with contradicts. Do not overwrite another speaker's claim.
+- Use ai_extracted for directly stated ideas, ai_transformed for rephrasing, and ai_generated sparingly. Use claim origin ai for generated ideas and unknown when attribution is uncertain. Keep titles short and in the document's language.
+- When refining, return the full replacement draft. Use mergeCandidates to suggest possible duplicates (key is the new node's ID). Reuse a short map domain when appropriate.`;
 
 export const PATCH_LIMITS = { timeout_ms: 180000, max_output_tokens: 32000, max_tool_calls: 0 } as const;
 
 /** The published agentaab definition, generated from this contract (see `tests/patchContract.test.ts`). */
-export function patchCapabilityDefinition() {
+export function patchCapabilityDefinition(origin = "https://explorer.example") {
   return {
     kind: "single_agent",
-    version: Number(PATCH_SCHEMA_VERSION),
+    version: 2,
     interaction_mode: "completion",
-    instructions: { system: PATCH_INSTRUCTIONS, user_template: PATCH_USER_TEMPLATE },
+    instructions: {
+      system: PATCH_INSTRUCTIONS + PATCH_ARTIFACT_INSTRUCTIONS,
+      user_template: PATCH_USER_TEMPLATE,
+    },
     tools: [],
     input_schema: z.toJSONSchema(PatchInputSchema),
-    output_schema: z.toJSONSchema(PatchOutputSchema),
+    output_schema: z.toJSONSchema(PatchArtifactSchema),
+    context_policy: CONTEXT_POLICY,
+    structured_result_policy: structuredResultPolicy("sha256:474b7681aa25bf0b2ef03e288ce4ad0066d435d3bd73f35d3886030e526778ce", { binding_id: BINDING_ID, tool_id: "graph_validate_patch", args_path: "/patch" }),
+    run_tool_bindings: [{
+      binding_id: BINDING_ID,
+      tool_source: toolSourceFor(origin, "mcp_streamable_http"),
+      transport: "mcp_streamable_http",
+      expected_audience: AUDIENCE,
+      allowed_tools: [{ tool_id: "graph_validate_patch", effect: "read_only", parallel_safe: true, input_schema: z.toJSONSchema(ValidatePatchInputSchema) }],
+      limits: {
+        max_calls: LIMIT_DEFAULTS.maxCalls,
+        max_response_bytes_total: LIMIT_DEFAULTS.maxResponseBytesTotal,
+        max_call_ms: LIMIT_DEFAULTS.maxCallMs,
+        max_parallel_calls: LIMIT_DEFAULTS.maxParallelCalls,
+      },
+    }],
     limits: PATCH_LIMITS,
   };
 }

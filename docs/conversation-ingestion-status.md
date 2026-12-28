@@ -150,3 +150,22 @@ validator with a fake answerer and a fake agentaab runtime.
   refinement is shown through the superseded card, the "Updated draft" summary and v2's own Diff (S6).
 - Pre-existing on `main` (6ccdfbe, not touched here): `tests/e2e/merge.app.spec.ts` C7 fails in a full app-e2e run after the
   conversation specs (it passes alone) and `e2e/diff-review-isolation.spec.ts` AC7.
+
+
+### Agentaab v2 contract (Track B1)
+
+The three capability files declare their v2 context and structured-result policies. Map those policy fields to the
+Release's `runtime_execution` configuration. For the proposal capability, also map `run_tool_bindings` there, replacing
+`https://explorer.example` with the issuer's HTTPS origin and resolving any edge credential on the Agentaab side.
+Pick a structured-output-capable model when publishing the Release.
+
+For a compatible v2 proposal Release, set `AGENTAAB_PATCH_TOOL_ORIGIN` to that same HTTPS origin and use a server
+`sk_app_` credential in `AGENTAAB_PATCH_RUNTIME_TOKEN`. Explorer derives the delegated End User from the signed-in
+principal, pins `graph_validate_patch` to the turn's revision and source IDs, and revokes the grant when the turn attempt
+returns, times out, or is cancelled. The validator receives `/patch` unchanged, with the revision injected by the Agentaab
+dispatcher. Explorer still checks citation text and applies its normal proposal checks before saving the reviewable draft.
+
+For an answer or extraction Release using structured-result validation, set `AGENTAAB_ANSWER_STRUCTURED_RESULT=1` or
+`AGENTAAB_EXTRACTION_STRUCTURED_RESULT=1` respectively. Legacy completion settings continue to use the existing result
+handling. Tool-bound proposals require the Agentaab result stage and domain validator (#1472 S2/S3) and a working #1473
+binding transport. The local tests exercise the Explorer integration without a published Release or model.

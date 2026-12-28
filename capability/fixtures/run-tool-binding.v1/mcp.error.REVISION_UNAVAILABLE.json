@@ -1,0 +1,49 @@
+{
+  "code": "REVISION_UNAVAILABLE",
+  "place": "tool_result",
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "graph_get_nodes",
+        "arguments": {
+          "ids": [
+            "hub"
+          ],
+          "evidencePerNode": 0
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"code\":\"REVISION_UNAVAILABLE\",\"error\":\"the pinned revision no longer exists\"}"
+          }
+        ],
+        "structuredContent": {
+          "code": "REVISION_UNAVAILABLE",
+          "error": "the pinned revision no longer exists"
+        },
+        "isError": true
+      }
+    }
+  }
+}

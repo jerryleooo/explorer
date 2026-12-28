@@ -33,6 +33,8 @@ test("C5: corrects a perspective, keeping the original extraction visible", asyn
   await page.locator(".react-flow__node").filter({ hasText: "CoWoS and CXL wafer starts" }).click();
   const inspector = page.locator(".inspector");
   await expect(inspector).toContainText("External · Analyst (SemiAnalysis)");
+  // #61 S3: perspective correction is in the reader's "Provenance & perspective" section.
+  await inspector.getByText("Provenance & perspective").click();
   await inspector.getByRole("button", { name: "Correct" }).click();
   const form = inspector.getByRole("form", { name: "Correct perspective" });
   await form.getByRole("combobox").selectOption("personal");
@@ -67,6 +69,7 @@ test("C5: an AI-generated node cannot be made personal", async ({ page, request 
   await page.goto(`/map/${domain}`);
   await page.locator(".react-flow__node").filter({ hasText: "AI invented follow-up" }).click();
   const inspector = page.locator(".inspector");
+  await inspector.getByText("Provenance & perspective").click();
   await inspector.getByRole("button", { name: "Correct" }).click();
   await expect(inspector.getByRole("option", { name: "My thinking" })).toBeDisabled();
   await page.screenshot({ path: `${out}/c5-ai-blocked.png` });

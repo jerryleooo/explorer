@@ -1,0 +1,27 @@
+{
+  "code": "REVISION_UNAVAILABLE",
+  "place": "http",
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "authorization": "Bearer <token>"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/list"
+    }
+  },
+  "response": {
+    "status": 410,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "the pinned revision no longer exists",
+      "code": "REVISION_UNAVAILABLE"
+    }
+  }
+}

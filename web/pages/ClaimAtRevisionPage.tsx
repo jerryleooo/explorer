@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import type { Graph } from "../../src/domain/types";
 import { api } from "../api";
 import { STRINGS, useLang } from "../conversation/i18n";
+import { getMessages } from "../messages";
 import { NODE_TYPE_LABEL } from "../labels";
 
 /**
@@ -20,7 +21,7 @@ export function ClaimAtRevisionPage() {
   useEffect(() => {
     let live = true;
     if (!Number.isInteger(revision) || revision < 0) {
-      setState({ error: "Unknown revision" });
+      setState({ error: getMessages().unknownRevision });
       return;
     }
     Promise.all([api.graphAt(revision), api.graph()]).then(

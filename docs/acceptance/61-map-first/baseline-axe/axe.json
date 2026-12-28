@@ -1,0 +1,17 @@
+{
+  "measuredAt": "2026-12-11T06:02:08.318Z",
+  "gitHead": "0549a27803f9ecc20dc5c4bf86efe296f902ff50",
+  "tool": "@axe-core/playwright (serious and critical only)",
+  "viewport": "1440x900",
+  "fixture": "small",
+  "violations": [
+    {
+      "state": "map-default",
+      "scheme": "light",
+      "rule": "color-contrast",
+      "impact": "serious",
+      "target": ".active.sidebar-nav > .sidebar-count",
+      "inShell": false
+    }
+  ]
+}

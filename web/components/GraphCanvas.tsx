@@ -18,6 +18,7 @@ import {
 import { useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { ExplorationEdge, ExplorationNode, Graph, NodeType } from "../../src/domain/types";
 import { EDGE_TYPE_LABEL, NODE_TYPE_LABEL, STATUS_LABEL, authorshipMark } from "../labels";
+import { getMessages, useMessages } from "../messages";
 
 export type Selection = { kind: "node" | "edge"; id: string } | null;
 
@@ -92,6 +93,7 @@ function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
   const { node, isFocus, hiddenBelow, collapsed, draft, existing, onToggleBranch, diff } = data;
   // Semantic zoom: far out, only the title remains, larger.
   const compact = useFlowStore((s) => s.transform[2] < 0.55);
+  const m = getMessages();
   const mark = authorshipMark(node.authorship);
   const classes = ["card", `type-${node.type}`, `status-${node.status}`];
   if (isFocus) classes.push("focus");
@@ -101,7 +103,7 @@ function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
   if (node.pinned) classes.push("pinned");
   if (compact) classes.push("compact");
   if (diff) classes.push(...diff.tone.split(" ").map((tone) => `diff-${tone}`));
-  const description = diff ? [node.title, diff.badge || "Unchanged", ...(diff.extra ?? []), diff.aggregate ? `hidden below: ${diff.aggregate}` : ""].filter(Boolean).join(", ") : undefined;
+  const description = diff ? [node.title, diff.badge || m.cardUnchanged, ...(diff.extra ?? []), diff.aggregate ? m.cardHiddenBelow(diff.aggregate) : ""].filter(Boolean).join(", ") : undefined;
 
   return (
     <div className={classes.join(" ")} aria-label={description} role={diff ? "group" : undefined}>
@@ -117,11 +119,11 @@ function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
         <div className="card-meta">
           <span className="type-dot" />
           <span>{NODE_TYPE_LABEL[node.type]}</span>
-          {mark && <span className="ai-mark" title={node.authorship === "ai" ? "AI generated" : "Human + AI"}>{mark}</span>}
-          {existing && <span className="tag">existing</span>}
+          {mark && <span className="ai-mark" title={node.authorship === "ai" ? m.cardAiGenerated : m.cardHumanAi}>{mark}</span>}
+          {existing && <span className="tag">{m.cardExisting}</span>}
           {node.status !== "open" && <span className={`status status-${node.status}`}>{STATUS_LABEL[node.status]}</span>}
-          {node.frontier && <span className="frontier-pill">◎ frontier</span>}
-          {node.pinned && <span className="pin-badge" title="Position locked">⌖</span>}
+          {node.frontier && <span className="frontier-pill">{m.cardFrontier}</span>}
+          {node.pinned && <span className="pin-badge" title={m.cardPositionLocked}>⌖</span>}
         </div>
       )}
       <div className="card-title">{node.title}</div>
@@ -133,9 +135,9 @@ function NodeCard({ data, selected }: NodeProps<Node<CardData>>) {
             e.stopPropagation();
             onToggleBranch(node.id);
           }}
-          title={collapsed ? "Expand branch" : "Show hidden nodes"}
+          title={collapsed ? m.cardExpandBranch : m.cardShowHidden}
         >
-          +{hiddenBelow} {hiddenBelow === 1 ? "node" : "nodes"}
+          {m.cardMoreNodes(hiddenBelow)}
           {diff?.aggregate && <span className="branch-changes"> · {diff.aggregate}</span>}
         </button>
       )}
@@ -255,6 +257,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
     void setCenter(rfNode.position.x + NODE_WIDTH / 2, rfNode.position.y + NODE_HEIGHT / 2, { zoom: 1, duration: 280 });
   }, [centerTarget, getNode, setCenter]);
 
+  // The edge labels bake in the active language, so a language change must rebuild them.
+  const language = useMessages();
   const edges: Edge[] = useMemo(
     () =>
       shownEdges.map((e) => {
@@ -267,13 +271,13 @@ export function GraphCanvas(props: GraphCanvasProps) {
           source: e.sourceId,
           target: e.targetId,
           label: diff?.badge ? `${diff.badge} · ${relation}` : relation,
-          ariaLabel: diff ? `Relation ${relation}, ${diff.badge || "unchanged"}` : undefined,
+          ariaLabel: diff ? getMessages().edgeAria(relation, diff.badge || getMessages().unchangedLower) : undefined,
           className: `edge-${e.type}${e.proposalId && !decorations ? " edge-draft" : ""}${tones}`,
           selected: selection?.kind === "edge" && selection.id === e.id,
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
         };
       }),
-    [shownEdges, selection, decorations],
+    [shownEdges, selection, decorations, language],
   );
 
   return (

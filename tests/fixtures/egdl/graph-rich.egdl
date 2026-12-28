@@ -1,0 +1,148 @@
+egdl 1.0 graph profile=full
+format-version 1.0
+namespace 6f1c2a9e-0000-4000-8000-000000000017
+generator explorer "0.1.0" schema-level "0007"
+generated-at "2026-12-01T09:00:30.000Z"
+revision 12 rev_9d1c history-complete false
+scope json """{"depth":2,"domains":["chips","fabs"],"edgeTypes":null,"rootNodeIds":["n_H"]}"""
+source-metadata json """{"cutoff":{"s_call":3},"history":"from-baseline","mode":"live","replayable":false}"""
+features layout:live
+requires
+extensions json """{"com.example.demo":{"n":[1,2,{"z":null}],"note":"xxxxxxxxxx"}}"""
+digest sha256:99dc917f1a0fe779471e2cedfa670aef366541f714d4282c9f9b757a64cbc674
+
+source s_call text external "Q3 call.txt" sha256:f46cb278c14c9066f9747df4af3d136b9d318fe13b2b2bb2c736312913e61a0c
+  created "2026-12-01T09:00:01.000Z"
+  author "Analyst A"
+  publisher null
+  original-url "https://example.com/q3"
+  published-at "2026-10-01"
+  text """
+    Analyst: HBM3E yields improved in Q3.
+
+    """
+
+source s_notes markdown personal "notes.md" sha256:17fa659ebfdb6165adc928fc04c4c2b8ab921a35f2ac51e9227cf2184d356e03
+  created "2026-12-01T09:00:01.000Z"
+  text """
+    # HBM 供应
+    第三行：HBM 产能紧张
+    plain English line
+
+    """
+
+node n_C evidence "Contradicting claim: capacity is fine"
+  status open
+  domain chips
+  claim external speaker "Analyst B" basis content
+  body ""
+  confidence null
+  stop null
+  refs s_call
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  provenance json """{"sessionId":"sess-1"}"""
+  created "2026-12-01T09:00:02.000Z"
+  updated "2026-12-01T09:00:03.000Z"
+
+node n_Q question "为什么 HBM 供应紧张？ Why is HBM supply tight?"
+  status open
+  domain chips
+  claim personal
+  body """
+    Why is HBM supply tight?
+    跨语言正文，保留原样。
+    \u{20} indented line
+    \ttabbed
+    quote "x" and \\ backslash
+    \"""
+    last line with trailing space\u{20}
+    """
+  confidence 0.6
+  stop null
+  refs s_call, s_notes
+  anchor s_notes lines 2-2 quote "第三行：HBM 产能紧张"
+  frontier potential null uncertainty null next null blocked-by "access to the paper" reopen null explored "2026-12-01T09:00:08.000Z" by ai generation ai_generated approved-history false
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  provenance json """{"sessionId":"sess-1"}"""
+  created "2026-12-01T09:00:02.000Z"
+  updated "2026-12-01T09:00:03.000Z"
+  at 120 -40.5 pinned
+
+node n_X finding "A finding with 'quotes', $dollars, #hash and , commas"
+  status open
+  domain chips
+  claim personal
+  body ""
+  confidence null
+  stop null
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  provenance json """{"sessionId":"sess-1"}"""
+  created "2026-12-01T09:00:02.000Z"
+  updated "2026-12-01T09:00:03.000Z"
+
+node n_H hypothesis "Capacity shifts to HBM3E"
+  status needs_more_evidence
+  domain fabs
+  claim external speaker "Analyst A" evidence "Q3 call" basis source
+  body ""
+  confidence 0.35
+  stop "waiting for the Q4 call"
+  frontier potential high uncertainty medium next "Check SK hynix capex" blocked-by null reopen "after Q4 results" explored "2026-12-01T09:00:07.000Z" by human generation human approved-history true
+  by ai generation ai_extracted approved-history false at null
+  provenance json """{"capabilityId":"capture","capabilityVersion":"2","mergedCount":2,"model":"m-1","traceId":"t-1"}"""
+  created "2026-12-01T09:00:02.000Z"
+  updated "2026-12-01T09:00:03.000Z"
+  at null null
+
+edge e_1 n_Q led_to n_H
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  created "2026-12-01T09:00:04.000Z"
+
+edge e_2 n_H supports n_Q
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  created "2026-12-01T09:00:04.000Z"
+
+edge e_3 n_Q similar_to n_H
+  metadata json """{"note":"整数 + text","tags":["a","b"],"weight":3}"""
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  created "2026-12-01T09:00:04.000Z"
+
+edge e_4 n_C contradicts n_H
+  metadata json """{}"""
+  by mixed generation ai_transformed approved-history true at "2026-12-01T09:00:05.000Z"
+  provenance json """{"interchange":{"artifactDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","externalId":"ext-1","jobId":"job-1","namespace":"ns2"}}"""
+  created "2026-12-01T09:00:04.000Z"
+
+edge e_5 n_H requires n_X
+  metadata json """{}"""
+  anchor s_call
+  by human generation import approved-history true at "2026-12-01T09:00:05.000Z"
+  created "2026-12-01T09:00:04.000Z"
+
+anchor a_1 n_H s_call
+  lines 1-1
+  quote "Analyst: HBM3E yields improved in Q3."
+  claim external speaker "Analyst A"
+  created "2026-12-01T09:00:06.000Z"
+
+anchor a_2 n_H s_notes lines 2-3 quote "第三行：HBM 产能紧张" claim personal basis human created "2026-12-01T09:00:06.000Z"
+
+anchor a_3 n_Q s_notes lines null quote null claim unknown created "2026-12-01T09:00:06.000Z"
+
+boundary e_7 n_H requires n_OUT
+  metadata json """{"k":"v"}"""
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  created "2026-12-01T09:00:04.000Z"
+  outside n_OUT question "Out-of-scope node" domain fabs side target
+
+boundary e_8 n_OUT2 derived_from n_X
+  metadata json """{}"""
+  by human generation human approved-history true at "2026-12-01T09:00:05.000Z"
+  created "2026-12-01T09:00:04.000Z"
+  outside n_OUT2 evidence """
+    Another
+    multiline outside title
+    """
+    domain power side source

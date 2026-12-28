@@ -1,0 +1,6 @@
+egdl 1.0 patch profile=full
+namespace ns
+generator explorer "0.1.0" schema-level "0007"
+base 1 rev1
+
+op a: update node n1 set title "oops

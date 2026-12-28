@@ -109,6 +109,8 @@ export interface ProposalRow {
   input_patch_hash?: string | null;
   input_kind: string | null;
   turn_id?: string | null;
+  capture_id?: string | null;
+  capture_client?: string | null;
   supersedes_proposal_id?: string | null;
   created_at: string;
   resolved_at: string | null;
@@ -294,6 +296,16 @@ export function isUniqueConstraintError(err: unknown): boolean {
   return false;
 }
 
+export function isForeignKeyError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current != null; depth++) {
+    const message = current instanceof Error ? current.message : typeof current === "string" ? current : null;
+    if (message && /FOREIGN KEY constraint failed|SQLITE_CONSTRAINT_FOREIGNKEY/i.test(message)) return true;
+    current = current instanceof Error ? current.cause : null;
+  }
+  return false;
+}
+
 /** A NOT NULL failure on the head barrier of `source_metadata_changes` (the graph head moved since the read). */
 export function isHeadBarrierError(err: unknown): boolean {
   let current: unknown = err;
@@ -402,6 +414,16 @@ export function toEdge(row: EdgeRow): ExplorationEdge {
   };
 }
 
+function captureClientName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const name = (JSON.parse(raw) as { name?: unknown }).name;
+    return typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function toProposal(row: ProposalRow): Proposal {
   return {
     id: row.id,
@@ -419,6 +441,7 @@ export function toProposal(row: ProposalRow): Proposal {
     inputPatchHash: row.input_patch_hash ?? null,
     inputKind: (row.input_kind ?? "import") as ProposalInputKind,
     ...(row.turn_id ? { turnId: row.turn_id } : {}),
+    ...(row.capture_id ? { capture: { id: row.capture_id, clientName: captureClientName(row.capture_client) } } : {}),
     ...(row.supersedes_proposal_id ? { supersedesProposalId: row.supersedes_proposal_id } : {}),
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,

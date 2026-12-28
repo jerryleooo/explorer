@@ -166,6 +166,31 @@ await step("layout and pin writes never advance GET /api/revisions/head", async 
   assert(head === head0 + 1, `head ${head} should be ${head0 + 1}: layout writes must not create revisions`);
 });
 
+await step("shared projection (#8C): bounded pages cover every entity, and reading writes nothing", async () => {
+  const head = await headSeq();
+  const cap = await req("GET", "/capabilities");
+  const ws = cap.body.workspaceId;
+  assert(typeof ws === "string" && ws, "capabilities must name the workspace");
+  const graph = await req("GET", "/graph");
+  const overview = await req("GET", `/workspaces/${ws}/projection?scope=overview`);
+  assert(overview.status === 200, `overview -> ${overview.status}`);
+  const seen = new Set();
+  for (const group of overview.body.groups) {
+    let cursor = "";
+    do {
+      const page = await req("GET", `/workspaces/${ws}/projection?scope=overview&group=${encodeURIComponent(group.key)}${cursor}`);
+      assert(page.status === 200, `group page -> ${page.status}`);
+      assert(page.body.entities.length <= 120 && page.body.edges.length <= 240, "response caps");
+      for (const e of page.body.entities) seen.add(e.id);
+      cursor = page.body.page.nextCursor ? `&cursor=${encodeURIComponent(page.body.page.nextCursor)}` : "";
+    } while (cursor);
+  }
+  assert(seen.size === graph.body.nodes.length, `pages cover ${seen.size} of ${graph.body.nodes.length} entities`);
+  const foreign = await req("GET", "/workspaces/someone-else/projection?scope=overview");
+  assert(foreign.status === 404, `foreign workspace -> ${foreign.status}`);
+  assert((await headSeq()) === head, "reads must not move the head");
+});
+
 // Leave the dev database as it was found.
 for (const id of created) await req("DELETE", `/nodes/${id}`).catch(() => undefined);
 

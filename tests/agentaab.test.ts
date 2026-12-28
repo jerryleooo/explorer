@@ -1,11 +1,12 @@
+import { z } from "zod";
+
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import { describe, expect, it } from "vitest";
 import { AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
 import { encodeExistingGraph } from "../src/retrieval/pack";
 import { sanitizeExtraction } from "../src/import/extraction";
-import { ExtractionInputSchema, ExtractionOutputSchema, INSTRUCTIONS, USER_TEMPLATE } from "../src/import/extractionContract";
+import { ExtractionInputSchema, extractionCapabilityDefinition } from "../src/import/extractionContract";
 
 const CONFIG = { apiUrl: "https://api.agentaab.com/api", businessSlug: "exploration-graph", runtimeToken: "eu_rt_abc" };
 const INPUT = {
@@ -188,16 +189,7 @@ describe("AgentaabGraphExtractor", () => {
 describe("capability definition", () => {
   // Authoring reference for the agentaab Single Agent; regenerate with UPDATE_CAPABILITY=1 pnpm test.
   it("matches the contract in src/import/extractionContract.ts", () => {
-    const definition = {
-      kind: "single_agent",
-      version: 1,
-      interaction_mode: "completion",
-      instructions: { system: INSTRUCTIONS, user_template: USER_TEMPLATE },
-      tools: [],
-      input_schema: z.toJSONSchema(ExtractionInputSchema),
-      output_schema: z.toJSONSchema(ExtractionOutputSchema),
-      limits: { timeout_ms: 180000, max_output_tokens: 32000, max_tool_calls: 0 },
-    };
+    const definition = extractionCapabilityDefinition();
     const file = join(import.meta.dirname, "..", "capability", "extract-exploration-graph.json");
     const text = JSON.stringify(definition, null, 2) + "\n";
     if (process.env.UPDATE_CAPABILITY) writeFileSync(file, text);
