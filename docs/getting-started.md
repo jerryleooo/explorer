@@ -70,6 +70,21 @@ npx ./packages/capture-cli --origin http://localhost:5173
 
 You tick up to 20 memories, see the exact text of each, and type `yes`. Explorer then shows a code to approve ("Up to N uploads"). Each memory arrives as a **draft**; your map changes only when you accept it. Details: [packages/capture-cli](../packages/capture-cli/README.md).
 
+### Optional hooks: note changes as you work (off by default)
+
+Hooks are off until you turn them on, for **one project at a time**, in your own terminal (Node.js 22.18 or newer, Mac or Linux). Nothing in Explorer or in an agent's instructions installs them.
+
+```sh
+npx ./packages/capture-cli hooks install --project /path/to/your/project   # shows the exact change, then asks you to type yes
+npx ./packages/capture-cli hooks status                                    # what is installed, paused and waiting
+npx ./packages/capture-cli --drafts --list                                 # waiting drafts: file names, sizes, dates
+npx ./packages/capture-cli --drafts --origin http://localhost:5173         # tick, preview, type yes, approve: as above
+npx ./packages/capture-cli hooks pause                                     # stop noting changes (resume to continue)
+npx ./packages/capture-cli hooks uninstall --project /path/to/your/project
+```
+
+When a Claude Code session in that project ends or compacts, the hook writes a small local note of which saved memories are new or changed: **file names, sizes and dates only**. It never opens a memory file or your conversation, never uses the network and prints nothing. The notes sit under `~/.explorer-capture` (or `$EXPLORER_CAPTURE_HOME`). Only when you run `--drafts` do you see what is waiting, tick files, read the exact text, and type `yes`; the upload is the same one-time approval as above, and each memory still arrives as a **draft** for you to accept. The proposal in Review says which trigger it came from. Details: [packages/capture-cli](../packages/capture-cli/README.md#optional-hooks).
+
 ### Keep Claude Code connected (experimental)
 
 Instead of typing a code each time, you can connect Claude Code once. It gets one tool that only puts memories into your review list, and each upload still needs your yes. With `pnpm dev` running and the database migrated:
