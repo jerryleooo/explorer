@@ -6,6 +6,8 @@ export interface ReceiptRow {
   /** The error code (failed) or the reason (excluded). */
   detail?: string;
   captureId?: string;
+  /** The memory this row is about, so a confirmed draft can leave the queue (#110 D §7.4). Not in `--receipt` output. */
+  source?: { clientCaptureId: string; projectLabel: string; fileName: string };
 }
 
 const LABEL: Record<Exclude<ReceiptKind, "failed" | "excluded">, string> = {
@@ -17,7 +19,7 @@ const LABEL: Record<Exclude<ReceiptKind, "failed" | "excluded">, string> = {
   "not-sent": "not sent",
 };
 
-export const statusLabel = (row: ReceiptRow): string => (row.status === "failed" ? `failed: ${row.detail ?? "unknown"}` : row.status === "excluded" ? `excluded: ${row.detail ?? "unknown"}` : LABEL[row.status]);
+export const statusLabel = (row: ReceiptRow): string => (row.status === "already-received" && row.detail ? row.detail : row.status === "failed" ? `failed: ${row.detail ?? "unknown"}` : row.status === "excluded" ? `excluded: ${row.detail ?? "unknown"}` : LABEL[row.status]);
 
 /** The link a person opens in Explorer (B3 resolves it to that capture's Graph Diff). */
 export const captureLink = (origin: string, captureId: string): string => `${origin.replace(/\/+$/, "")}/?intent=capture&capture=${encodeURIComponent(captureId)}`;

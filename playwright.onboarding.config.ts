@@ -13,6 +13,7 @@
  *   link         1440×900, #110 B3 capture links                  onboarding-link.app.spec.ts
  *   backfill     1440×900, #110 B2 CLI against the dev entry      backfill.app.spec.ts
  *   backfill-expiry 1440×900, device TTL 5 s, CLI code expires    backfill-expiry.app.spec.ts
+ *   hooks-drafts 1440×900, #110 D2 `--drafts` confirm run             hooks-drafts.app.spec.ts
  * The dev entry (fixed local identity, always-failing stand-in AI) is the only server. Local only: no AI, no network, synthetic
  * material. The two test switches are Worker bindings set by Vite in `serve` mode and absent from the deployed bundle.
  * Run with `pnpm e2e:onboarding` (all) or `pnpm e2e:onboarding --project narrow`.
@@ -58,6 +59,7 @@ export default defineConfig({
     { name: "link", testMatch: "onboarding-link.app.spec.ts", use: { baseURL: `http://localhost:${base + 9}`, viewport: { width: 1440, height: 900 } } },
     { name: "backfill", testMatch: "backfill.app.spec.ts", use: { baseURL: `http://localhost:${base + 10}`, viewport: { width: 1440, height: 900 } } },
     { name: "backfill-expiry", testMatch: "backfill-expiry.app.spec.ts", use: { baseURL: `http://localhost:${base + 11}`, viewport: { width: 1440, height: 900 } } },
+    { name: "hooks-drafts", testMatch: "hooks-drafts.app.spec.ts", use: { baseURL: `http://localhost:${base + 12}`, viewport: { width: 1440, height: 900 } } },
     { name: "capture-off", testMatch: "onboarding-off.app.spec.ts", use: { baseURL: `http://localhost:${base + 3}`, viewport: { width: 1440, height: 900 } } },
   ],
   webServer: only([
@@ -73,5 +75,6 @@ export default defineConfig({
     { project: "link", ...devServer("link", base + 9, "") },
     { project: "backfill", ...devServer("backfill", base + 10, "") },
     { project: "backfill-expiry", ...devServer("backfill-expiry", base + 11, "EXPLORER_DEV_DEVICE_TTL_S=5") },
+    { project: "hooks-drafts", ...devServer("hooks-drafts", base + 12, "") },
   ]),
 });

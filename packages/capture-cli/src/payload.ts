@@ -16,7 +16,7 @@ export interface Envelope {
   formatVersion: string;
   clientCaptureId: string;
   title: string;
-  client: { name: string; kind: "other"; version: string };
+  client: { name: string; kind: "other"; version: string; sessionRef?: string };
   transfer: { previewedToUser: true };
   items: Array<{ id: string; kind: Kind; title: string; body: string; origin: "unknown"; references: Array<{ label: string; citation: string }> }>;
 }
@@ -34,13 +34,17 @@ export function buildPayload(candidate: Candidate, memory: Memory, kind: Kind): 
   if (!body) return { ok: false, reason: "empty" };
   if (title.length > CAPTURE_LIMITS.title) return { ok: false, reason: `title too long (${title.length} > ${CAPTURE_LIMITS.title})` };
   if (body.length > CAPTURE_LIMITS.itemBody) return { ok: false, reason: `too long (${body.length} > ${CAPTURE_LIMITS.itemBody})` };
+  // A draft's trigger is recorded in `client` (not in the content digest), so the same memory sent by two triggers is one capture (#110 D §7.2).
+  const client: Envelope["client"] = candidate.draft
+    ? { name: `Explorer capture CLI (hook: ${candidate.draft.event === "SessionEnd" ? "session end" : "pre-compact"})`, kind: "other", version: VERSION, sessionRef: `hook:${candidate.draft.event}:${candidate.draft.detail}:${candidate.draft.createdAt}` }
+    : { name: "Explorer capture CLI", kind: "other", version: VERSION };
   const digest = createHash("sha256").update(`${candidate.sourceKind}\n${candidate.projectLabel}\n${candidate.fileName}\n${body}`).digest("hex").slice(0, 32);
   const envelope: Envelope = {
     format: CAPTURE_FORMAT,
     formatVersion: CAPTURE_FORMAT_VERSION,
     clientCaptureId: `cli-${digest}`,
     title,
-    client: { name: "Explorer capture CLI", kind: "other", version: VERSION },
+    client,
     transfer: { previewedToUser: true },
     items: [
       {

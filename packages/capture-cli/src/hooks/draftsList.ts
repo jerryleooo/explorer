@@ -9,11 +9,15 @@ import { encodeProjectPath, type HookPaths } from "./paths.ts";
 import { loadState } from "./state.ts";
 
 export interface PendingView {
+  /** The raw candidates (labels not yet trimmed or numbered); slice B's discovery numbers them. */
+  candidates: Candidate[];
   listing: Listing;
   pending: Pending[];
   overflow: number;
   skippedSecretNames: number;
   invalidDrafts: number;
+  /** Projects with hooks installed on this machine. */
+  installedProjects: number;
 }
 
 /** The pending candidates as slice B's `Candidate`s, from draft files and directory entries only: no memory file is opened. */
@@ -48,7 +52,7 @@ export async function pendingView(store: StoreAccess, listing: ListingAccess, pa
       skipped += loaded.state.counters.skippedSecretNames;
     }
   }
-  return { listing: buildListing(candidates, homeDir), pending, overflow, skippedSecretNames: skipped, invalidDrafts: scan.invalid };
+  return { candidates, listing: buildListing(candidates, homeDir), pending, overflow, skippedSecretNames: skipped, invalidDrafts: scan.invalid, installedProjects: Object.keys(installs.projects).length };
 }
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
@@ -62,7 +66,7 @@ export function triggerText(d: NonNullable<Candidate["draft"]>): string {
 /** Names, sizes, dates and triggers only. */
 export function renderDraftListing(view: PendingView): string {
   const lines: string[] = [];
-  if (!view.listing.items.length) lines.push("No drafts yet. Hooks note changed memories when a session ends or compacts; run explorer-capture hooks status to see whether they are installed.");
+  if (!view.listing.items.length) lines.push(view.installedProjects ? "No drafts yet. Hooks note changed memories when a session ends or compacts." : "No drafts. Hooks are not installed (see: explorer-capture hooks --help).");
   for (const p of view.listing.projects) {
     lines.push(`Project ${p.n}: ${p.label}  (${p.items.length} file${p.items.length === 1 ? "" : "s"})`);
     for (const it of p.items) {

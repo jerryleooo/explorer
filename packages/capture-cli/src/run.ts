@@ -28,6 +28,10 @@ export interface RunDeps {
   homeDir: string;
   /** B2 plugs the device flow in here. Without it a confirmed run stops with outcome "confirmed" and sends nothing. */
   deliver?: (batch: Outgoing[]) => Promise<ReceiptRow[]>;
+  /** Draws the listing (the drafts run adds the trigger column). Default: slice B's. */
+  render?: (listing: Listing) => string;
+  /** Ids already received from this machine (#110 D §5.3): shown, never offered, never uploaded. */
+  alreadySent?: ReadonlySet<string>;
 }
 
 export type Outcome = "nothing-found" | "quit" | "nothing-picked" | "refused" | "all-excluded" | "cancelled" | "confirmed" | "delivered" | "aborted";
@@ -53,7 +57,7 @@ const result = (outcome: Outcome, exitCode: number, rows: ReceiptRow[] = [], bat
 export async function runBackfill(deps: RunDeps): Promise<RunResult> {
   const { io, files, sources, origin } = deps;
   const listing = await discover(sources, files, deps.homeDir);
-  io.write(renderListing(listing));
+  io.write((deps.render ?? renderListing)(listing));
   if (!listing.items.length) return result("nothing-found", 0);
 
   let picked: Numbered[] = [];
@@ -71,12 +75,18 @@ export async function runBackfill(deps: RunDeps): Promise<RunResult> {
       continue;
     }
     picked = selection.numbers.map((n) => listing.items[n - 1]!);
+    const gone = picked.filter((it) => it.draft?.gone);
+    if (gone.length) {
+      io.write(`${gone.map((it) => it.n).join(", ")} ${gone.length === 1 ? "is" : "are"} gone from the memory folder and cannot be sent. Pick again without ${gone.length === 1 ? "it" : "them"}.\n`);
+      continue;
+    }
     break;
   }
 
   // Step 4–5: only now is any file read, and only the ticked ones.
   const prepared: Prepared[] = [];
   const excluded: ReceiptRow[] = [];
+  const alreadySent: ReceiptRow[] = [];
   for (const candidate of picked) {
     let memory;
     try {
@@ -91,35 +101,42 @@ export async function runBackfill(deps: RunDeps): Promise<RunResult> {
       excluded.push({ title: candidate.title, status: "excluded", detail: built.reason });
       continue;
     }
+    const source = { clientCaptureId: built.envelope.clientCaptureId, projectLabel: candidate.projectLabel, fileName: candidate.fileName };
+    if (deps.alreadySent?.has(built.envelope.clientCaptureId)) {
+      alreadySent.push({ title: candidate.title, status: "already-received", detail: "already sent from this machine", source });
+      continue;
+    }
     const findings = screenEnvelope(built.envelope);
     if (findings.length) {
-      excluded.push({ title: candidate.title, status: "excluded", detail: describeFinding(findings[0]!) + (findings.length > 1 ? ` (+${findings.length - 1} more)` : "") });
+      excluded.push({ title: candidate.title, status: "excluded", detail: describeFinding(findings[0]!) + (findings.length > 1 ? ` (+${findings.length - 1} more)` : ""), source });
       continue;
     }
     prepared.push({ n: prepared.length + 1, candidate, memory, kind, built });
   }
   for (const row of excluded) io.write(`Excluded: ${row.title} — ${row.detail}\n`);
+  for (const row of alreadySent) io.write(`Already sent from this machine: ${row.title}\n`);
   if (!prepared.length) {
     io.write("Nothing is left to upload.\n");
-    return result("all-excluded", 2, excluded);
+    const rows = [...alreadySent, ...excluded];
+    return result("all-excluded", rows.length ? exitCodeFor(rows) : 2, rows);
   }
 
   const { decision, batch } = await review(io, prepared, origin);
   if (decision !== "yes") {
     io.write("Nothing was sent.\n");
-    return result("cancelled", 0, excluded);
+    return result("cancelled", 0, [...alreadySent, ...excluded]);
   }
   const outgoing: Outgoing[] = batch.map((p) => ({ n: p.n, title: p.memory.title, projectLabel: p.candidate.projectLabel, fileName: p.candidate.fileName, clientCaptureId: p.built.envelope.clientCaptureId, json: p.built.json }));
-  if (!deps.deliver) return result("confirmed", 1, excluded, outgoing);
+  if (!deps.deliver) return result("confirmed", 1, [...alreadySent, ...excluded], outgoing);
   let delivered: ReceiptRow[];
   try {
     delivered = await deps.deliver(outgoing);
   } catch (e) {
     if (!(e instanceof DeliverAbort)) throw e;
     io.error(`${e.message}\n`);
-    return result("aborted", e.exitCode, excluded, outgoing);
+    return result("aborted", e.exitCode, [...alreadySent, ...excluded], outgoing);
   }
-  const rows = [...delivered, ...excluded];
+  const rows = [...delivered, ...alreadySent, ...excluded];
   io.write(`\n${renderReceipt(rows, origin)}`);
   return result("delivered", exitCodeFor(rows), rows, outgoing);
 }
