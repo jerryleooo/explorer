@@ -1,12 +1,16 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { normalizeOrigin, parseCliArgs, USAGE } from "./args.ts";
 import { makeDeliver } from "./deliver.ts";
-import { createFileAccess } from "./fsPort.ts";
+import { createFileAccess, createStoreAccess } from "./fsPort.ts";
+import { fileURLToPath } from "node:url";
+import { hooksCommand } from "./hooks/commands.ts";
+import { pendingView, renderDraftListing } from "./hooks/draftsList.ts";
+import { explorerHome, hookPaths } from "./hooks/paths.ts";
 import { realClock, type Clock, type FetchLike } from "./http.ts";
 import { openInBrowser } from "./open.ts";
 import { DeviceGrantTransport } from "./transport.ts";
-import type { FileAccess } from "./fsTypes.ts";
+import type { FileAccess, StoreAccess } from "./fsTypes.ts";
 import { createNodeIo, type Io } from "./io.ts";
 import { renderListing } from "./listing.ts";
 import { discover, runBackfill, type Outgoing, type RunResult } from "./run.ts";
@@ -24,13 +28,35 @@ export interface MainDeps {
   fetch?: FetchLike;
   clock?: Clock;
   open?: (url: string) => void;
+  store?: StoreAccess;
+  cwd?: string;
+  binPath?: string;
 }
 
 /** Returns the exit code. 0 done or cancelled by the person · 1 usage or connection error · 2 some memories excluded, failed or not sent. */
 export async function main(argv: string[], env: Record<string, string | undefined>, deps: MainDeps = {}): Promise<number> {
+  // `hook` is what Claude Code runs: it reads its own stdin, so no readline may be opened on it, and it prints nothing.
+  if (argv[0] === "hook") {
+    const { hookMain } = await import("./hooks/hookEntry.ts");
+    return hookMain(argv.slice(1), env);
+  }
   const node = deps.io ? null : createNodeIo(process.stdin, process.stdout, process.stderr);
   const io = deps.io ?? node!.io;
   try {
+    if (argv[0] === "hooks") {
+      const homeDir = deps.homeDir ?? env.HOME ?? homedir();
+      const store = deps.store ?? createStoreAccess();
+      return await hooksCommand(argv.slice(1), {
+        io,
+        store,
+        listing: deps.files ?? createFileAccess(),
+        env,
+        homeDir,
+        cwd: deps.cwd ?? process.cwd(),
+        execPath: process.execPath,
+        binPath: deps.binPath ?? join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "explorer-capture.mjs"),
+      });
+    }
     const parsed = parseCliArgs(argv);
     if (!parsed.ok) {
       io.error(`${parsed.message}\nRun with --help for usage.\n`);
@@ -43,6 +69,16 @@ export async function main(argv: string[], env: Record<string, string | undefine
     }
     if (args.version) {
       io.write(`${VERSION}\n`);
+      return 0;
+    }
+    if (args.drafts) {
+      const homeDir = deps.homeDir ?? env.HOME ?? homedir();
+      if (!args.list) {
+        io.error("--drafts can only be used with --list in this version. It will upload after you confirm; see the hooks spec.\n");
+        return 1;
+      }
+      const view = await pendingView(deps.store ?? createStoreAccess(), deps.files ?? createFileAccess(), hookPaths(explorerHome(env, homeDir)), homeDir);
+      io.write(renderDraftListing(view));
       return 0;
     }
     let origin = "";

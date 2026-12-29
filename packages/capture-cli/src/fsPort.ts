@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import type { DirEntry, FileAccess } from "./fsTypes.ts";
+import { chmod, lstat, mkdir, open, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
+import type { DirEntry, FileAccess, StoreAccess } from "./fsTypes.ts";
 
 /** The ONLY module that imports the file system (a unit test greps for any other). */
 export function createFileAccess(opts: { oNoFollow?: number } = {}): FileAccess {
@@ -53,5 +54,53 @@ export function createFileAccess(opts: { oNoFollow?: number } = {}): FileAccess 
         await handle.close();
       }
     },
+  };
+}
+
+/** Explorer's own folder and the settings file the hooks install edits (#110 D). Same module, so it is still the only importer of the file system. */
+export function createStoreAccess(opts: { oNoFollow?: number } = {}): StoreAccess {
+  const base = createFileAccess(opts);
+  return {
+    listDir: base.listDir,
+    exists: base.exists,
+    readText: base.readText,
+    async writeAtomic(path, content, mode = 0o600) {
+      let keep = mode;
+      try {
+        const st = await lstat(path);
+        if (st.isSymbolicLink() || !st.isFile()) throw new Error("not a regular file");
+        keep = st.mode & 0o777;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+      const tmp = join(dirname(path), `.${randomBytes(6).toString("hex")}.tmp`);
+      try {
+        await writeFile(tmp, content, { encoding: "utf8", mode: keep, flag: "wx" });
+        await chmod(tmp, keep);
+        await rename(tmp, path);
+      } catch (e) {
+        await unlink(tmp).catch(() => undefined);
+        throw e;
+      }
+    },
+    async mkdirp(path, mode = 0o700) {
+      await mkdir(path, { recursive: true, mode });
+    },
+    async remove(path) {
+      try {
+        await unlink(path);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+    },
+    async removeDir(path) {
+      try {
+        await rmdir(path);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw e;
+      }
+    },
+    realPath: (path) => realpath(path),
   };
 }
