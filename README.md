@@ -7,6 +7,9 @@ Phase 0/1 prototype for [jerryleooo/business#97](https://github.com/jerryleooo/b
 
 - **Import first.** Drop Markdown / text files or paste notes and AI conversations. An extractor turns the source into a
   *Proposed Graph* (questions, hypotheses, evidence, experiments, findings, opportunities, typed edges, frontiers).
+- **Add a document to a node.** "Add document" (node panel or right-click menu) expands a file or pasted text into nodes
+  under that node, in its domain. Like any import it is a draft until you accept it (`POST /api/imports` with `attachToNodeId`).
+  Files attached in the conversation panel while a node is its context expand under that node too; typed text does not.
 - **AI proposes, humans decide.** Proposals are drafts (dashed) until you review them: retype, edit, delete, reconnect
   (drag between nodes), add branches, merge duplicates, then **Accept graph**. Nothing touches the long-term graph before that.
 - **Whose perspective.** Each source has an origin, set per file when you import several at once. The map sidebar can

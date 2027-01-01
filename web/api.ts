@@ -167,7 +167,7 @@ export const api = {
     return request<ProjectionResponse>("GET", `/workspaces/${encodeURIComponent(workspaceId)}/projection?${params}`, undefined, undefined, signal);
   },
   importSource: (
-    input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; extractor?: "ai" | "structural" },
+    input: { kind: SourceKind; origin?: SourceOrigin; name: string; content: string; domain?: string; attachToNodeId?: string; extractor?: "ai" | "structural" },
     idempotencyKey?: string,
   ) => request<Proposal>("POST", "/imports", input, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined),
   proposals: () => request<Proposal[]>("GET", "/proposals"),

@@ -257,6 +257,7 @@ Because a failed batch rolls back completely, `seq` stays dense.
    - Rebuild every anchor quote from the actual source lines (#3 `resolveAnchor` per source).
    - Apply `sanitizeClaimAttribution`.
    - Apply #6 §4.3's cross-origin and speaker rule (a mismatched update becomes an attributed `add_node` + `contradicts`/`supports`).
+   - When one node is the turn's focus, link the top-level claims of the files attached in this turn under it (both producers; typed text and sources carried by a refinement are not moved). A structural refinement keeps the draft's links from accepted nodes.
    - Run `validatePatch`, normalize validated effects per §4.5, then revalidate any rewritten references and dependencies.
    - Dropped or rewritten ops become **validation notes** that are shown to the user. They are never silently discarded.
 5. **Persist outcome (one batch, C3, §4.6).** `completeTurnWithProposal` builds one statement list and runs it as a single `db.batch`. The list contains:

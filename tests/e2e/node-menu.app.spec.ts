@@ -108,3 +108,48 @@ test("closes on Esc, a press on the canvas and zoom; stays on screen; collapses 
   await item(page, "Edit").click();
   await expect(page.getByLabel("Title")).toHaveValue("Focus child");
 });
+
+test("Add document expands the file under the node, for review first", async ({ page, request }) => {
+  const a = await create(request, { title: "Document parent", domain: "MENU4", x: 0, y: 0 });
+  await page.goto("/map/MENU4");
+  await card(page, a.id).click();
+  await expect(page.getByTestId("node-reader").getByRole("button", { name: "Add document" })).toBeVisible();
+
+  await card(page, a.id).click({ button: "right" });
+  await item(page, "Add document").click();
+  const dialog = page.getByRole("dialog", { name: "Add a document to “Document parent”" });
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "findings.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("Q: Doc question?\n- Hypothesis: doc hypothesis\n  - Evidence: doc evidence\n"),
+  });
+  await expect(page).toHaveURL(/compare=input(:|%3A)/);
+  await expect(dialog).toHaveCount(0);
+  const proposalId = decodeURIComponent(page.url()).match(/input:([^&]+)/)![1]!;
+  const linked = async () => {
+    const graph = (await (await request.get("/api/graph")).json()) as { nodes: Array<{ id: string; title: string; proposalId: string | null }>; edges: Array<{ sourceId: string; targetId: string }> };
+    const accepted = graph.nodes.filter((n) => n.proposalId === null);
+    return graph.edges.filter((e) => e.sourceId === a.id).flatMap((e) => accepted.filter((n) => n.id === e.targetId).map((n) => n.title));
+  };
+  expect(await linked()).toEqual([]);
+  await expect(page.locator(".react-flow__node", { hasText: "doc evidence" })).toBeVisible();
+  expect((await request.post(`/api/proposals/${proposalId}/accept`, { data: {} })).ok()).toBe(true);
+  expect(await linked()).toEqual(["Doc question?"]);
+
+  await page.goto(`/graph/${a.id}`);
+  for (const title of ["Doc question?", "doc hypothesis"]) await expect(page.locator(".react-flow__node", { hasText: title })).toBeVisible();
+});
+
+test("a file attached in the conversation panel expands under the selected node", async ({ page, request }) => {
+  const a = await create(request, { title: "Panel parent", domain: "MENU5", x: 0, y: 0 });
+  await page.goto(`/map/MENU5?sel=node:${a.id}&intent=capture`);
+  await expect(page.getByTestId("focus-chip")).toContainText("Panel parent");
+  await expect(page.getByTestId("files-expand-under")).toHaveCount(0);
+  await page.getByTestId("file-input").setInputFiles({ name: "panel.md", mimeType: "text/markdown", buffer: Buffer.from("Q: Panel question?\n- Hypothesis: panel hypothesis\n") });
+  await expect(page.getByTestId("files-expand-under")).toContainText("Panel parent");
+  const sent = page.waitForResponse((r) => r.url().endsWith("/conversation/turns") && r.request().method() === "POST");
+  await page.getByTestId("send").click();
+  const { turn } = (await (await sent).json()) as { turn: { proposal: { id: string } } };
+  const { graph } = (await (await request.get(`/api/proposals/${turn.proposal.id}`)).json()) as { graph: { nodes: Array<{ id: string; title: string }>; edges: Array<{ sourceId: string; targetId: string }> } };
+  expect(graph.edges.filter((e) => e.sourceId === a.id).map((e) => graph.nodes.find((n) => n.id === e.targetId)?.title)).toEqual(["Panel question?"]);
+});

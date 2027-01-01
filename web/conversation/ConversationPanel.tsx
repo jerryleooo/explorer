@@ -466,6 +466,10 @@ export function ConversationPanel({
             </ul>
           )}
 
+          {!asking && draft.attachments.length > 0 && focusVisible && contextCandidate?.nodeIds?.length === 1 && (
+            <p className="small muted" data-testid="files-expand-under">{t.filesExpandUnder(contextCandidate.label)}</p>
+          )}
+
           <div className="row" style={{ justifyContent: "space-between" }}>
             <span className="small muted">{inFlight ? (inFlight.intent === "ask" ? t.answering : t.reading) : asking ? "" : t.dropHint}</span>
             <button className="btn primary" type="submit" disabled={!hasContent || sending || !!inFlight} data-testid="send">
