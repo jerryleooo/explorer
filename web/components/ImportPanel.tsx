@@ -21,7 +21,14 @@ function OriginOptions() {
 
 const noChangeNotice = (proposals: Proposal[]) => getMessages().noChangeNotice(proposals.map((p) => `“${p.sourceName}”`).join(", "));
 
-export function ImportPanel({ domains, showCapture = true }: { domains: string[]; showCapture?: boolean }) {
+export function ImportPanel({ domains, showCapture = true, attachTo, onImported }: {
+  domains: string[];
+  showCapture?: boolean;
+  /** Expand what is imported under this node instead of as a separate map. */
+  attachTo?: { id: string; domain: string };
+  /** Everything was imported and its draft is ready to review. */
+  onImported?: () => void;
+}) {
   const { aiExtraction, refresh, setNotice, setArrival } = useStore();
   const m = useMessages();
   const navigate = useNavigate();
@@ -32,7 +39,7 @@ export function ImportPanel({ domains, showCapture = true }: { domains: string[]
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
   const [name, setName] = useState("");
-  const [domain, setDomain] = useState("");
+  const [domain, setDomain] = useState(attachTo?.domain ?? "");
   const [origin, setOrigin] = useState<SourceOrigin>("unknown");
   const [useAi, setUseAi] = useState(true);
   const extractor = aiExtraction && useAi ? "ai" : "structural";
@@ -67,6 +74,7 @@ export function ImportPanel({ domains, showCapture = true }: { domains: string[]
         name: s.name,
         content: s.content,
         domain: domain || undefined,
+        ...(attachTo ? { attachToNodeId: attachTo.id } : {}),
         extractor,
       },
       key,
@@ -94,8 +102,11 @@ export function ImportPanel({ domains, showCapture = true }: { domains: string[]
     if (proposal.status === "no_change") setNotice(noChangeNotice([proposal]));
     // Opening the proposal would throw away files still waiting here.
     else if (stagedRef.current.length) setNotice(m.importedWaiting(source.name));
-    else if (busyElsewhere) setArrival(proposal);
-    else navigate(withPerspective(inputPath(proposal.id)));
+    else {
+      onImported?.();
+      if (busyElsewhere) setArrival(proposal);
+      else navigate(withPerspective(inputPath(proposal.id)));
+    }
   };
 
   const importBatch = async () => {
@@ -124,6 +135,7 @@ export function ImportPanel({ domains, showCapture = true }: { domains: string[]
       busyElsewhere = interrupted();
     }
     if (last && stagedRef.current.length === 0) {
+      onImported?.();
       if (busyElsewhere) setArrival(last);
       else navigate(withPerspective(inputPath(last.id)));
     }
@@ -178,7 +190,7 @@ export function ImportPanel({ domains, showCapture = true }: { domains: string[]
           <>
             <p className="dz-title">{m.dropTitle}</p>
             <p className="muted">{m.dropKinds}</p>
-            <p className="muted small">{m.dropPromise}</p>
+            <p className="muted small">{attachTo ? m.addDocumentPromise : m.dropPromise}</p>
           </>
         )}
         <input

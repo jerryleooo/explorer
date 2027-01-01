@@ -71,6 +71,8 @@ export interface NodeReaderProps {
   onFocus?: () => void;
   onCenter?: () => void;
   onExplore?: () => void;
+  /** Add a document that expands into nodes under this one. */
+  onAddDocument?: () => void;
   /** Focus mode only: fold this node's branch (the HUD's old Collapse). */
   onCollapse?: () => void;
   /** An Explore run is in flight: the button is disabled so it cannot be sent twice. */
@@ -84,7 +86,7 @@ export interface NodeReaderProps {
 
 /** §6 reader: what the node says first; every command is one action away, or two through "More". */
 export function NodeReader(props: NodeReaderProps) {
-  const { node, source, onEdit, onAddBranch, onEditFrontier, onMarkFrontier, onClearFrontier, onFocus, onCenter, onExplore, onCollapse, exploreBusy, exploreDisabledReason, draftActions, more } = props;
+  const { node, source, onEdit, onAddBranch, onEditFrontier, onMarkFrontier, onClearFrontier, onFocus, onCenter, onExplore, onAddDocument, onCollapse, exploreBusy, exploreDisabledReason, draftActions, more } = props;
   const m = useMessages();
   const anchor = node.provenance.anchor;
   const draft = node.proposalId !== null;
@@ -129,6 +131,7 @@ export function NodeReader(props: NodeReaderProps) {
       <div className="row reader-actions" role="group" aria-label={m.rdNodeActions}>
         <button type="button" className="btn primary small" data-action="edit" onClick={onEdit}>{m.edit}</button>
         <button type="button" className="btn small" onClick={onAddBranch}>{m.rdAddBranch}</button>
+        {onAddDocument && !draft && <button type="button" className="btn small" data-action="add-document" onClick={onAddDocument}>{m.addDocument}</button>}
         {onFocus && <button type="button" className="btn small ghost" onClick={onFocus}>{m.rdFocus}</button>}
         {onCenter && (
           <button type="button" className="btn small ghost" onClick={onCenter} title={m.rdCenterTitle}>{m.rdCenter}</button>

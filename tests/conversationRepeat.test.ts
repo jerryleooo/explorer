@@ -65,6 +65,51 @@ describe.each(DRIVERS)("[%s] AC4(a)/AC2 repeated content and no-op determination
     expect(withFocus.turn.contextManifest.retrieval).toBe("not_used");
   });
 
+  it("files attached with a node in focus expand under it; typed text does not; refining keeps their place", async () => {
+    const { repo, submit, accept } = setup();
+    const { node: root } = await repo.createNode({ type: "question", title: "Why do people leave?" });
+    const { node: other } = await repo.createNode({ type: "question", title: "Something else" });
+    const under = async (proposalId: string, parentId: string) => {
+      const { graph } = await repo.getProposal(proposalId);
+      return graph.edges.filter((e) => e.sourceId === parentId).map((e) => graph.nodes.find((n) => n.id === e.targetId)?.title).sort();
+    };
+    const file = { name: "doc.md", content: "Question: Is it price?\n- Hypothesis: too expensive\n" };
+    const first = await submit({ text: "Question: Typed aside?", attachments: [file], focus: { nodeIds: [root.id] } });
+    const p1 = first.turn.proposal!.id;
+    expect(await under(p1, root.id)).toEqual(["Is it price?"]);
+
+    // Another node is selected while refining: the earlier file stays, the new one goes under the new selection.
+    const refined = await submit({ refinesProposalId: p1, attachments: [{ name: "more.md", content: "Question: Is it speed?" }], focus: { nodeIds: [other.id] } });
+    const p2 = refined.turn.proposal!.id;
+    expect(await under(p2, root.id)).toEqual(["Is it price?"]);
+    expect(await under(p2, other.id)).toEqual(["Is it speed?"]);
+
+    await accept(p2);
+    const again = await submit({ attachments: [file], focus: { nodeIds: [root.id] } });
+    expect(again.turn.status).toBe("no_change");
+  });
+
+  it("a link into the map that was rejected does not come back when the draft is refined", async () => {
+    const { repo, submit } = setup();
+    const { node: root } = await repo.createNode({ type: "question", title: "Why do people leave?" });
+    const first = await submit({ attachments: [{ name: "doc.md", content: "Question: Is it price?" }], focus: { nodeIds: [root.id] } });
+    const p1 = first.turn.proposal!.id;
+    const link = (await repo.getProposal(p1)).operations.find((o) => o.op.kind === "add_edge")!;
+    await repo.decideOperations(p1, { reject: [link.id], idempotencyKey: "reject-link" });
+    const refined = await submit({ refinesProposalId: p1, text: "Question: More?" });
+    const { graph } = await repo.getProposal(refined.turn.proposal!.id);
+    expect(graph.edges.filter((e) => e.sourceId === root.id)).toEqual([]);
+  });
+
+  it("files are kept, with a note, when the focused node is gone", async () => {
+    const { repo, submit } = setup();
+    const { node } = await repo.createNode({ type: "question", title: "Soon gone" });
+    await repo.deleteNode(node.id);
+    const sent = await submit({ attachments: [{ name: "doc.md", content: "Question: Still here?" }], focus: { nodeIds: [node.id] } });
+    expect(sent.turn.status).toBe("completed");
+    expect(JSON.stringify(sent.turn.messages)).toContain("ATTACH_TARGET_UNAVAILABLE");
+  });
+
   it("an identical claim from a new occurrence of different content attaches that occurrence as evidence", async () => {
     const { repo, submit, accept } = setup();
     const first = await submit({ text: "Hypothesis: Price drives churn", textOrigin: "personal" });

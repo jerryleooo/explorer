@@ -285,6 +285,32 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
     expect(after.nodes.some((n) => n.title === "40% skip the tour")).toBe(true);
   });
 
+  it("a file attached with a node in focus lands under it; a group the AI already linked to that node is not linked twice", async () => {
+    const runtime = fakeRuntime((inputs) => {
+      const ids = idsIn(inputs.graph_context ?? "");
+      const add = (key: string, title: string, lineStart: number) => op({ op: "add_node", key, type: "evidence", title, sourceKey: "S1", lineStart, generationType: "ai_extracted", claimOrigin: "unknown", reason: "stated" });
+      return {
+        domain: "Retention",
+        operations: [
+          add("linked", "Tour takes 9 minutes", 1),
+          add("loose", "Invites are rarely sent", 2),
+          op({ op: "add_edge", source: "linked", target: ids("Onboarding is too long"), edgeType: "supports", generationType: "ai_extracted" }),
+        ],
+        mergeCandidates: [],
+        notes: [],
+      };
+    });
+    const { repo, submit } = setup(runtime);
+    await structuralA(repo);
+    const focus = (await repo.getGraph()).nodes.find((n) => n.title === "Onboarding is too long")!;
+    const { turn } = await submit("", { attachments: [{ name: "doc.md", content: "Tour takes 9 minutes\nInvites are rarely sent" }], focus: { nodeIds: [focus.id] } });
+    const { graph } = await repo.getProposal(turn.proposal!.id);
+    const title = (id: string) => graph.nodes.find((n) => n.id === id)?.title;
+    const links = graph.edges.filter((e) => e.sourceId === focus.id || e.targetId === focus.id).map((e) => `${title(e.sourceId)} ${e.type} ${title(e.targetId)}`);
+    expect(links).toEqual(expect.arrayContaining(["Tour takes 9 minutes supports Onboarding is too long", "Onboarding is too long led_to Invites are rarely sent"]));
+    expect(links.filter((l) => l.includes("Tour takes"))).toHaveLength(1);
+  });
+
   it("an update that comes from another voice never overwrites a personal claim: it becomes an attributed claim linked to it", async () => {
     const runtime = fakeRuntime((inputs) => {
       const ids = idsIn(inputs.graph_context ?? "");

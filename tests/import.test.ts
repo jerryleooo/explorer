@@ -150,6 +150,42 @@ describe("AI proposals", () => {
   });
 });
 
+describe("a document added to a node", () => {
+  const source = { kind: "markdown" as const, name: "notes.md", content: NOTES };
+
+  it("expands under the node, in its domain, as a draft until accepted", async () => {
+    const { node: root } = await repo.createNode({ type: "question", title: "Where does the spread come from?", domain: "Trading" });
+    const proposal = await importSource(repo, new HeuristicExtractor(), { ...source, attachToNodeId: root.id });
+    expect(proposal).toMatchObject({ inputKind: "import", domain: "Trading" });
+    expect((await repo.getGraph()).nodes).toHaveLength(1);
+
+    await repo.acceptProposal(proposal.id);
+    const graph = await repo.getGraph();
+    const reached = new Set([root.id]);
+    for (const id of reached) for (const e of graph.edges) if (e.sourceId === id) reached.add(e.targetId);
+    expect(reached.size).toBe(7);
+    // Nested items hang under their own parent, not directly under the node.
+    const children = graph.edges.filter((e) => e.sourceId === root.id).map((e) => graph.nodes.find((n) => n.id === e.targetId)!.title);
+    expect(children).toContain("Is the spread a real opportunity?");
+    expect(children).not.toContain("thin liquidity");
+  });
+
+  it("attaches a group whose links form a cycle", async () => {
+    const { node: root } = await repo.createNode({ type: "question", title: "Root" });
+    const edges = [["f1", "h1"], ["h1", "f1"]].map(([sourceKey, targetKey]) => ({ sourceKey: sourceKey!, targetKey: targetKey!, type: "led_to" as const, generationType: "ai_generated" as const }));
+    const proposal = await importSource(repo, new FakeAiExtractor({ edges }), { ...source, attachToNodeId: root.id });
+    await repo.acceptProposal(proposal.id);
+    expect((await repo.getGraph()).edges.filter((e) => e.sourceId === root.id)).toHaveLength(1);
+  });
+
+  it("refuses an unknown node and a pending suggestion", async () => {
+    await expect(importSource(repo, new HeuristicExtractor(), { ...source, attachToNodeId: "nope" })).rejects.toThrow(/not found/);
+    const pending = await importSource(repo, new HeuristicExtractor(), source);
+    const draft = (await repo.getProposal(pending.id)).graph.nodes[0]!;
+    await expect(importSource(repo, new HeuristicExtractor(), { ...source, attachToNodeId: draft.id })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+});
+
 describe("exploreNextLayer", () => {
   it("creates an open draft proposal attached to an existing node without moving it", async () => {
     const { node: root } = await repo.createNode({

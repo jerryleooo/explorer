@@ -315,6 +315,10 @@ export function buildNextLayerExtraction(node: ExplorationNode): Extraction {
   };
 }
 
+/** How a next-layer node hangs under its parent. */
+export const nextLayerEdgeType = (parent: ExplorationNode): EdgeType =>
+  parent.type === "evidence" || parent.type === "experiment" ? "derived_from" : "led_to";
+
 /**
  * Explores the next layer from an existing node, creating an open Proposal attached to it
  * so the user can review, edit, selectively accept, or discard the suggested nodes.
@@ -368,14 +372,13 @@ async function proposeNextLayer(
     extraction = buildNextLayerExtraction(node);
   }
 
-  const edgeType: EdgeType = node.type === "evidence" || node.type === "experiment" ? "derived_from" : "led_to";
   return repo.createProposal({
     ...(base !== undefined ? { expectedBaseSeq: base } : {}),
     source: { kind: "text", origin: "mixed", name: `Explore: ${truncate(node.title, 48)}`, content: brief },
     domain: node.domain || extraction.domain,
     extraction,
     mergeCandidates: extraction.mergeCandidates,
-    attachTo: { nodeId: node.id, edgeType },
+    attachTo: { nodeId: node.id, edgeType: nextLayerEdgeType(node) },
     inputKind: "explore_next",
     receipt,
   });

@@ -55,6 +55,7 @@ interface NodeInspectorProps {
   onCenterNode?: (id: string) => void;
   onAcceptNode?: (id: string) => void;
   onExploreNext?: (id: string) => void;
+  onAddDocument?: (id: string) => void;
   /** Focus the map on this node (the HUD's Focus). */
   onFocusNode?: (id: string) => void;
   /** Fold this node's branch in focus mode (the HUD's old Collapse). */
@@ -66,7 +67,7 @@ interface NodeInspectorProps {
 }
 
 /** §6: a node opens as a reader; Edit opens the form, Cancel or Esc returns (asking first if there are unsaved changes). */
-export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onFocusNode, onCollapseNode, exploreBusy, onDeleted, request, onRequestHandled }: NodeInspectorProps) {
+export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onAddDocument, onFocusNode, onCollapseNode, exploreBusy, onDeleted, request, onRequestHandled }: NodeInspectorProps) {
   const { sources } = useStore();
   const m = useMessages();
   const [editing, setEditing] = useState(false);
@@ -181,6 +182,7 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
         onFocus={onFocusNode ? () => onFocusNode(node.id) : undefined}
         onCenter={onCenterNode ? () => onCenterNode(node.id) : undefined}
         onExplore={onExploreNext ? () => onExploreNext(node.id) : undefined}
+        onAddDocument={onAddDocument ? () => onAddDocument(node.id) : undefined}
         onCollapse={onCollapseNode ? () => onCollapseNode(node.id) : undefined}
         exploreBusy={exploreBusy}
         draftActions={

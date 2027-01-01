@@ -94,6 +94,7 @@ export function GraphPage() {
   const [centerTarget, setCenterTarget] = useState<{ id: string; seq: number } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [documentTarget, setDocumentTarget] = useState<{ id: string; title: string; domain: string } | null>(null);
   const [showTextModal, setShowTextModal] = useState(false);
   const [exploring, setExploring] = useState(false);
   const [nodeMenu, setNodeMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
@@ -263,11 +264,12 @@ export function GraphPage() {
   };
 
   // While a dialog is open the map's own shortcuts (f, Delete, …) must not reach the graph behind it.
-  const modalOpen = showAddModal || showImportModal || showTextModal;
+  const modalOpen = showAddModal || showImportModal || showTextModal || documentTarget !== null;
   const closeModal = useCallback(() => {
     if (showAddModal) setShowAddModal(false);
     else if (showImportModal) setShowImportModal(false);
     else if (showTextModal) setShowTextModal(false);
+    else setDocumentTarget(null);
   }, [showAddModal, showImportModal, showTextModal]);
 
   const toggleFrontier = useCallback(
@@ -400,6 +402,10 @@ export function GraphPage() {
     shell.reopenNodePanel();
     setInspectorRequest({ nodeId: id, form });
   };
+  const addDocument = (id: string) => {
+    const node = graph.nodes.find((n) => n.id === id);
+    if (node) setDocumentTarget({ id, title: node.title, domain: node.domain });
+  };
   const menuNode = nodeMenu ? graph.nodes.find((n) => n.id === nodeMenu.id) : undefined;
   const menuItems = (node: ExplorationNode): NodeMenuItem[] => {
     const draft = node.proposalId !== null;
@@ -409,6 +415,8 @@ export function GraphPage() {
     return [
       { id: "edit", label: m.edit, onSelect: () => openForm(node.id, "edit") },
       { id: "branch", label: m.rdAddBranch, onSelect: () => openForm(node.id, "branch") },
+      // The import opens its draft for review, which would drop another node's unsaved edits; ask first.
+      ...(draft ? [] : [{ id: "add-document", label: m.addDocument, onSelect: () => { if (shell.confirmLeave()) addDocument(node.id); } }]),
       ...(draft ? [] : [{ id: "explore", label: exploring ? m.hudExploring : m.hudExploreNext, disabled: exploring, onSelect: () => void handleExploreNext(node.id) }]),
       ...(node.id !== nodeId ? [{ id: "focus", label: m.rdFocus, separated: true, onSelect: () => { if (shell.confirmLeave()) openNode(node.id); } }] : []),
       ...(isFocusMode && hasBranch
@@ -440,6 +448,7 @@ export function GraphPage() {
               onSelectNode={(id) => setSelection({ kind: "node", id })}
               onCenterNode={centerNode}
               onExploreNext={(id) => void handleExploreNext(id)}
+              onAddDocument={addDocument}
               onFocusNode={selectedNode.id !== nodeId ? (id) => openNode(id) : undefined}
               onCollapseNode={isFocusMode ? collapseNode : undefined}
               exploreBusy={exploring}
@@ -608,6 +617,18 @@ export function GraphPage() {
               <button className="btn ghost small" type="button" onClick={() => setShowTextModal(false)}>×</button>
             </div>
             <EditAsText selectedNodeId={selectedNode?.id} onClose={() => setShowTextModal(false)} />
+          </div>
+        </div>
+      )}
+
+      {documentTarget && (
+        <div className="modal-backdrop" onClick={() => setDocumentTarget(null)}>
+          <div className="modal-card wide" role="dialog" aria-modal="true" aria-label={m.addDocumentTo(documentTarget.title)} onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+              <h3 style={{ margin: 0 }}>{m.addDocumentTo(documentTarget.title)}</h3>
+              <button className="btn ghost small" type="button" aria-label={m.cancel} onClick={() => setDocumentTarget(null)}>×</button>
+            </div>
+            <ImportPanel domains={domains} showCapture={false} attachTo={documentTarget} onImported={() => setDocumentTarget(null)} />
           </div>
         </div>
       )}

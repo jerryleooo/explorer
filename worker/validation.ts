@@ -289,6 +289,7 @@ export function parseImport(body: unknown): ImportRequest & { extractor?: "ai" |
     name: o.name === undefined ? "Pasted text" : str(o.name, "name"),
     content,
     domain: o.domain === undefined ? undefined : str(o.domain, "domain"),
+    ...(o.attachToNodeId === undefined ? {} : { attachToNodeId: str(o.attachToNodeId, "attachToNodeId") }),
     extractor: o.extractor === undefined ? undefined : oneOf(["ai", "structural"] as const, o.extractor, "extractor"),
   };
 }
