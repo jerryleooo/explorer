@@ -41,6 +41,12 @@ import { useStore } from "../store";
 
 export type Mutate = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 
+/** A request from outside the panel (the node's right-click menu) to open one of its forms. */
+export interface InspectorRequest {
+  nodeId: string;
+  form: "edit" | "branch";
+}
+
 interface NodeInspectorProps {
   node: ExplorationNode;
   graph: Graph;
@@ -55,10 +61,12 @@ interface NodeInspectorProps {
   onCollapseNode?: (id: string) => void;
   exploreBusy?: boolean;
   onDeleted: () => void;
+  request?: InspectorRequest | null;
+  onRequestHandled?: () => void;
 }
 
 /** §6: a node opens as a reader; Edit opens the form, Cancel or Esc returns (asking first if there are unsaved changes). */
-export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onFocusNode, onCollapseNode, exploreBusy, onDeleted }: NodeInspectorProps) {
+export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode, onAcceptNode, onExploreNext, onFocusNode, onCollapseNode, exploreBusy, onDeleted, request, onRequestHandled }: NodeInspectorProps) {
   const { sources } = useStore();
   const m = useMessages();
   const [editing, setEditing] = useState(false);
@@ -111,6 +119,22 @@ export function NodeInspector({ node, graph, mutate, onSelectNode, onCenterNode,
     setForm(formOf(node));
     setEditing(false);
   };
+
+  useEffect(() => {
+    if (request?.nodeId !== node.id) return;
+    onRequestHandled?.();
+    if (request.form === "edit") {
+      setEditing(true);
+      return;
+    }
+    if (editing) {
+      if (dirty && !confirm(m.discardChanges)) return;
+      setForm(formOf(node));
+      leftEditor.current = false; // focus goes to the new branch's title, not back to Edit
+      setEditing(false);
+    }
+    setReveal((r) => ({ ...r, branch: r.branch + 1 }));
+  }, [request]); // eslint-disable-line react-hooks/exhaustive-deps -- once per request
 
   const more = (
     <>

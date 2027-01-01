@@ -2503,6 +2503,18 @@ ol.plain {
   margin: 4px 0;
   background: var(--border);
 }
+.node-menu {
+  position: fixed;
+  max-width: 280px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.node-menu-title {
+  padding: 6px 10px 4px;
+}
+.node-menu .danger-text {
+  color: var(--danger);
+}
 .menu-text {
   padding: 6px 10px;
   display: flex;

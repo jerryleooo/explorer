@@ -4,7 +4,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ancestorPath, focusView } from "../../src/domain/graph";
 import type { CameraContext } from "../../src/domain/mapCamera";
-import { NODE_TYPES, type Graph, type NodeType } from "../../src/domain/types";
+import { NODE_TYPES, type ExplorationNode, type Graph, type NodeType } from "../../src/domain/types";
 import { filterView } from "../../src/domain/viewFilter";
 import { api } from "../api";
 import { GraphCanvas, type Selection } from "../components/GraphCanvas";
@@ -13,7 +13,8 @@ import { ImportPanel } from "../components/ImportPanel";
 import { EditAsText } from "../interchange/EditAsText";
 import { MapSidebar } from "../components/MapSidebar";
 import { useGraphShortcuts } from "../components/useGraphShortcuts";
-import { EdgeInspector, NodeInspector } from "../components/Inspector";
+import { EdgeInspector, NodeInspector, type InspectorRequest } from "../components/Inspector";
+import { NodeContextMenu, type NodeMenuItem } from "../components/NodeContextMenu";
 import { MapHud, type HudAction } from "../shell/MapHud";
 import { useShell } from "../shell/ShellContext";
 import { STORAGE } from "../shell/shellState";
@@ -95,6 +96,10 @@ export function GraphPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showTextModal, setShowTextModal] = useState(false);
   const [exploring, setExploring] = useState(false);
+  const [nodeMenu, setNodeMenu] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
+  const [inspectorRequest, setInspectorRequest] = useState<InspectorRequest | null>(null);
+  const requestHandled = useCallback(() => setInspectorRequest(null), []);
+  useEffect(() => setNodeMenu(null), [location.key]);
 
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<NodeType>("question");
@@ -265,28 +270,42 @@ export function GraphPage() {
     else if (showTextModal) setShowTextModal(false);
   }, [showAddModal, showImportModal, showTextModal]);
 
+  const toggleFrontier = useCallback(
+    (node: ExplorationNode) => void mutate(() => (node.frontier ? api.clearFrontier(node.id) : api.setFrontier(node.id, {}))),
+    [mutate],
+  );
+  const removeNode = useCallback(
+    (node: ExplorationNode) => {
+      if (!confirm(m.confirmDeleteNode(node.title))) return;
+      void mutate(async () => {
+        await api.deleteNode(node.id);
+        return true;
+      }).then((deleted) => {
+        if (!deleted) return;
+        if (node.id === nodeId) navigate(withPerspective("/map"));
+        else if (selection?.kind === "node" && selection.id === node.id) setSelection(null);
+      });
+    },
+    [mutate, m, nodeId, navigate, withPerspective, selection, setSelection],
+  );
+
   useGraphShortcuts(
     useMemo(
       () => (isDiff ? {} : modalOpen ? { escape: closeModal } : {
         addChild: () => document.getElementById("quick-add-title")?.focus(),
         toggleFrontier: () => {
-          if (selectedNode) void mutate(() => (selectedNode.frontier ? api.clearFrontier(selectedNode.id) : api.setFrontier(selectedNode.id, {})));
+          if (selectedNode) toggleFrontier(selectedNode);
         },
         open: () => selectedNode && openNode(selectedNode.id),
         remove: () => {
           if (selection?.kind === "edge") void mutate(() => api.deleteEdge(selection.id)).then(() => setSelection(null));
-          else if (selectedNode && confirm(`Delete "${selectedNode.title}"?`)) {
-            void mutate(() => api.deleteNode(selectedNode.id)).then(() => {
-              if (nodeId && selectedNode.id === nodeId) navigate(withPerspective("/map"));
-              else setSelection(null);
-            });
-          }
+          else if (selectedNode) removeNode(selectedNode);
         },
         escape: () => setSelection(null),
         deeper: () => isFocusMode && setDepth((d) => Math.min(d + 1, 8)),
         shallower: () => isFocusMode && setDepth((d) => Math.max(d - 1, 1)),
       }),
-      [isDiff, selectedNode, selection, setSelection, mutate, navigate, openNode, nodeId, isFocusMode, modalOpen, closeModal, withPerspective],
+      [isDiff, selectedNode, selection, setSelection, mutate, toggleFrontier, removeNode, openNode, isFocusMode, modalOpen, closeModal],
     ),
   );
 
@@ -373,6 +392,42 @@ export function GraphPage() {
       : []),
   ];
 
+  // Opening a form in the panel selects the node, which would drop another node's unsaved edits; ask first.
+  const openForm = (id: string, form: InspectorRequest["form"]) => {
+    if (selectedNode?.id !== id && !shell.confirmLeave()) return;
+    setSelection({ kind: "node", id });
+    if (shell.intentCapture) update({ intent: undefined });
+    shell.reopenNodePanel();
+    setInspectorRequest({ nodeId: id, form });
+  };
+  const menuNode = nodeMenu ? graph.nodes.find((n) => n.id === nodeMenu.id) : undefined;
+  const menuItems = (node: ExplorationNode): NodeMenuItem[] => {
+    const draft = node.proposalId !== null;
+    const unplaced = node.x == null || node.y == null;
+    const folded = collapsed.has(node.id) || (focusResult?.hiddenBelow.get(node.id) ?? 0) > 0;
+    const hasBranch = graph.edges.some((e) => e.sourceId === node.id);
+    return [
+      { id: "edit", label: m.edit, onSelect: () => openForm(node.id, "edit") },
+      { id: "branch", label: m.rdAddBranch, onSelect: () => openForm(node.id, "branch") },
+      ...(draft ? [] : [{ id: "explore", label: exploring ? m.hudExploring : m.hudExploreNext, disabled: exploring, onSelect: () => void handleExploreNext(node.id) }]),
+      ...(node.id !== nodeId ? [{ id: "focus", label: m.rdFocus, separated: true, onSelect: () => { if (shell.confirmLeave()) openNode(node.id); } }] : []),
+      ...(isFocusMode && hasBranch
+        ? [folded
+            ? { id: "expand", label: m.cardExpandBranch, onSelect: () => toggleBranch(node.id) }
+            : { id: "collapse", label: m.rdCollapse, onSelect: () => collapseNode(node.id) }]
+        : []),
+      { id: "frontier", label: node.frontier ? m.rdClearFrontier : m.rdMarkFrontier, separated: true, onSelect: () => toggleFrontier(node) },
+      {
+        id: "lock",
+        label: node.pinned ? m.unlockPosition : m.lockPosition,
+        disabled: !node.pinned && unplaced,
+        title: !node.pinned && unplaced ? m.lockTitle : undefined,
+        onSelect: () => void mutate(() => api.updateNode(node.id, { pinned: !node.pinned })),
+      },
+      { id: "delete", label: draft ? m.rejectSuggestion : m.deleteNode, danger: true, separated: true, onSelect: () => removeNode(node) },
+    ];
+  };
+
   const nodeReader =
     shell.content === "node" && shell.nodeSlot
       ? createPortal(
@@ -389,6 +444,8 @@ export function GraphPage() {
               onCollapseNode={isFocusMode ? collapseNode : undefined}
               exploreBusy={exploring}
               onDeleted={() => setSelection(null)}
+              request={inspectorRequest}
+              onRequestHandled={requestHandled}
             />
           ) : selection?.kind === "edge" && graph.edges.find((e) => e.id === selection.id) ? (
             <EdgeInspector key={selection.id} edge={graph.edges.find((e) => e.id === selection.id)!} graph={graph} mutate={mutate} onDeleted={() => setSelection(null)} />
@@ -454,6 +511,7 @@ export function GraphPage() {
                 if (next) shell.reopenNodePanel();
               }}
               onOpen={openNode}
+              onNodeMenu={(id, at) => setNodeMenu({ id, at })}
               onConnect={(sourceId, targetId) => void mutate(() => api.createEdge({ sourceId, targetId, type: "led_to" }))}
               onNodeMove={(id, x, y) => void mutate(() => api.updateNode(id, { x, y }))}
               onToggleBranch={isFocusMode ? toggleBranch : undefined}
@@ -478,6 +536,17 @@ export function GraphPage() {
       </main>
       {navigator}
       {nodeReader}
+      {nodeMenu && menuNode && (
+        <NodeContextMenu
+          key={menuNode.id}
+          nodeId={menuNode.id}
+          at={nodeMenu.at}
+          label={m.rdNodeActions}
+          title={menuNode.title}
+          items={menuItems(menuNode)}
+          onClose={() => setNodeMenu(null)}
+        />
+      )}
 
       {showHistory && (
         <HistoryPanel

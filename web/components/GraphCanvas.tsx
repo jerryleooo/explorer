@@ -161,6 +161,8 @@ export interface GraphCanvasProps {
   centerTarget?: { id: string; seq: number } | null;
   onSelect: (selection: Selection) => void;
   onOpen?: (nodeId: string) => void;
+  /** Right-click or the keyboard's menu key on a node, in client coordinates. Without it the browser's own menu shows. */
+  onNodeMenu?: (nodeId: string, at: { x: number; y: number }) => void;
   onConnect: (sourceId: string, targetId: string) => void;
   onNodeMove?: (nodeId: string, x: number, y: number) => void;
   onToggleBranch?: (nodeId: string) => void;
@@ -177,7 +179,7 @@ export interface GraphCanvasProps {
 }
 
 export function GraphCanvas(props: GraphCanvasProps) {
-  const { graph, visible, laidOut = visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onConnect, onNodeMove, onToggleBranch } = props;
+  const { graph, visible, laidOut = visible, hiddenBelow, collapsed, focusId, selection, centerTarget, onSelect, onOpen, onNodeMenu, onConnect, onNodeMove, onToggleBranch } = props;
   const { positions: providedPositions, decorations, initialViewport, autoFit = true, camera, onReady, onCameraChange } = props;
   const { setCenter, getNode, getViewport, setViewport } = useReactFlow();
   const width = useFlowStore((s) => s.width);
@@ -288,6 +290,15 @@ export function GraphCanvas(props: GraphCanvasProps) {
       onNodesChange={onNodesChange}
       onNodeClick={(_, n) => onSelect({ kind: "node", id: n.id })}
       onNodeDoubleClick={(_, n) => onOpen?.(n.id)}
+      onNodeContextMenu={
+        onNodeMenu &&
+        ((e, n) => {
+          e.preventDefault();
+          // A keyboard-opened menu may carry no pointer position; use the card itself.
+          const box = e.currentTarget.getBoundingClientRect();
+          onNodeMenu(n.id, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 16, y: box.top + 16 });
+        })
+      }
       onNodeDragStop={(_, n) => {
         const domainNode = (n.data as CardData).node;
         if (domainNode.pinned || !onNodeMove) return;
