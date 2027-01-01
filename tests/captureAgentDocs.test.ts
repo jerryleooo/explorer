@@ -75,9 +75,9 @@ describe("agent documents (#42 S2)", () => {
 });
 
 describe("copyable instruction", () => {
-  it("guide 1.5 §1.1 has the named-project rule, the never-list clause and the empty-conversation rule; §4 tells the person about a blocked host", () => {
+  it("guide 1.6 §1.1 has the named-project rule, the never-list clause and the empty-conversation rule; §4 tells the person about a blocked host", () => {
     const guide = generated[AGENT_DOC_PATHS.guide]!;
-    expect(guide).toContain("Guide version: 1.5");
+    expect(guide).toContain("Guide version: 1.6");
     expect(guide).toContain("saved memories from a project the person names");
     expect(guide).toMatch(/never list, open or search other projects/);
     expect(guide).toMatch(/ask the person for its path/);
@@ -87,6 +87,22 @@ describe("copyable instruction", () => {
     expect(guide).toMatch(/Do not invent content/);
     expect(guide).toMatch(/host is unreachable from where you run/);
     expect(guide).toMatch(/Do not route through another domain/);
+  });
+
+  it("AC-D10 guide leg: hooks install appears only in the do-not-install pointer, and no instruction variant carries it (#110 slice D)", () => {
+    const guide = generated[AGENT_DOC_PATHS.guide]!;
+    const lines = guide.split("\n").filter((l) => l.includes("hooks install"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/in their own terminal/);
+    expect(lines[0]).toMatch(/nothing is sent until they run `explorer-capture --drafts` and confirm/);
+    expect(lines[0]).toMatch(/Do not install or edit hooks for them/);
+    const variants = [
+      captureInstruction({ origin: "https://explorer.example", variant: "inline" }),
+      captureInstruction({ origin: "https://explorer.example", variant: "url" }),
+      captureInstruction({ origin: "https://explorer.example", variant: "url", scope: "a project" }),
+      captureInstruction({ origin: "https://explorer.example", variant: "connect", harness: "claude-code" }),
+    ];
+    for (const v of variants) expect(v).not.toMatch(/hooks install|settings\.local\.json/);
   });
 
   it("section 8 covers the persistent connection with the server's own limits, for Claude Code only (#110 slice C)", () => {
