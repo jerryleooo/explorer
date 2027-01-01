@@ -17,7 +17,7 @@ import type {
 } from "../domain/types";
 import { EDGE_TYPES, NODE_TYPES } from "../domain/types";
 import { resolveAnchor, sanitizeClaimAttribution, sourceLines } from "../import/extraction";
-import { normalizeClaimText } from "../import/extractionToPatch";
+import { groupRoots, normalizeClaimText } from "../import/extractionToPatch";
 import { lexicalMergeCandidates } from "../import/similarity";
 import { claimKey, sameClaim } from "./equivalence";
 import { isIdentified, passageVoice } from "./voice";
@@ -101,6 +101,13 @@ export interface NormalizeContext {
   domain: string;
   newId: () => string;
   carry?: CarryDrafts;
+  /**
+   * Draft edge IDs still under review. Structural refinements rebuild every claim but know no links into the map, so the
+   * draft's own links from accepted nodes are kept; a link the user already rejected is not among them.
+   */
+  keepMapLinks?: ReadonlySet<string>;
+  /** Files added with a node selected: what they say hangs under that accepted node. */
+  attachTo?: { nodeId: string; edgeType: EdgeType; sourceIds: ReadonlySet<string> };
 }
 
 export interface NormalizedPatch {
@@ -434,6 +441,36 @@ export function patchFromOutput(output: ProducerOutput, ctx: NormalizeContext): 
     const dependsOn = [draftOpByNodeId.get(sourceId), draftOpByNodeId.get(targetId)].filter((x): x is string => !!x);
     operations.push({ opId: ctx.newId(), kind: "add_edge", edge: { id: edgeId, sourceId, targetId, type: raw.type, generationType: raw.generationType }, dependsOn });
   });
+
+  const linkToMap = (sourceId: string, targetId: string, type: EdgeType, generationType: GenerationType) => {
+    const key = edgeKey({ sourceId, targetId, type });
+    if (sourceId === targetId || plannedEdges.has(key)) return;
+    plannedEdges.add(key);
+    const carried = carriedEdgeByKey.get(key);
+    if (carried) retainedEdgeIds.add(carried.id);
+    const dependsOn = [draftOpByNodeId.get(targetId)].filter((x): x is string => !!x);
+    operations.push({ opId: ctx.newId(), kind: "add_edge", edge: { id: carried?.id ?? ctx.newId(), sourceId, targetId, type, generationType }, dependsOn });
+  };
+  if (ctx.keepMapLinks) {
+    const proposed = new Set(keyToNodeId.values());
+    for (const e of carriedEdgeByKey.values()) {
+      if (ctx.keepMapLinks.has(e.id) && base.liveNodeIds.has(e.sourceId) && proposed.has(e.targetId)) linkToMap(e.sourceId, e.targetId, e.type, e.provenance.generationType);
+    }
+  }
+  if (ctx.attachTo) {
+    const { nodeId: parentId, edgeType, sourceIds } = ctx.attachTo;
+    const added = new Map(output.nodes.filter((n) => sourceIds.has(n.sourceId) && keyToNodeId.has(n.key)).map((n) => [n.key, n]));
+    const edges = output.edges.filter((e) => added.has(e.source) && added.has(e.target));
+    // A group the producer already linked to the node (in either direction) is placed; a second link would only repeat it.
+    const placed = new Set(output.edges.flatMap((e) => (e.source === parentId ? [e.target] : e.target === parentId ? [e.source] : [])));
+    for (const key of placed) for (const e of edges) {
+      if (e.source === key) placed.add(e.target);
+      if (e.target === key) placed.add(e.source);
+    }
+    for (const key of groupRoots([...added.keys()], edges)) {
+      if (!placed.has(key)) linkToMap(parentId, keyToNodeId.get(key)!, edgeType, added.get(key)!.generationType);
+    }
+  }
 
   // Advisory merge candidates, only for the claims that survive as new drafts (I6).
   const byKey = new Map<string, ExtractedMerge>((output.mergeCandidates ?? []).map((m) => [m.key, m]));

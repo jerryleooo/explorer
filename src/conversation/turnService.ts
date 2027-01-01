@@ -12,6 +12,7 @@ import { languageOf } from "./aiAnswerer";
 import { retrievalAnswerOutput, selectDraftSnapshot, buildEvidenceSet, draftContextText, validateAnswer, type DraftCandidate, type DraftEvidenceItem } from "./answerValidation";
 import { emptyTurnContext, readTurnContext } from "./context";
 import { ConversationError, ProducerError } from "./errors";
+import { nextLayerEdgeType } from "../import/exploreNext";
 import { patchFromOutput, type ProducerOutput, type TurnSourceFacts } from "./patchFromOutput";
 import { NotFoundError, UnprocessableError } from "../domain/repository";
 import type { TurnSource } from "./repository";
@@ -416,13 +417,32 @@ export class TurnService {
 
     let carry: { nodes: Map<string, import("../domain/types").ExplorationNode>; edges: Map<string, import("../domain/types").ExplorationEdge> } | undefined;
     let domain = focusDomain || output.domain.trim();
+    const openLinks = new Set<string>();
     if (snapshot) {
       const drafts = await this.repo.draftRows(snapshot.proposalId);
       carry = { nodes: drafts.nodes, edges: drafts.edges };
       const p1 = await this.repo.getProposal(snapshot.proposalId).catch(() => null);
       domain = focusDomain || p1?.proposal.domain || domain;
+      for (const o of p1?.operations ?? []) {
+        if (o.op.kind === "add_edge" && (o.status === "pending" || o.status === "conflict")) openLinks.add(o.op.edgeId);
+      }
     }
-    const normalized = patchFromOutput(output, { base, sources: facts, domain, newId: () => crypto.randomUUID(), ...(carry ? { carry } : {}) });
+    // Only files of this turn: what a refinement carries over keeps the place its draft gave it.
+    const carriedIds = new Set(Object.values(snapshot?.sourceMap ?? {}));
+    const files = new Set(sources.filter((s) => s.messageKind === "attachment" && !carriedIds.has(s.id)).map((s) => s.id));
+    const focusId = turn.focus.nodeIds?.length === 1 ? turn.focus.nodeIds[0]! : null;
+    const parent = focusId && files.size && base.liveNodeIds.has(focusId) ? base.graph.nodes.find((n) => n.id === focusId) : undefined;
+    const normalized = patchFromOutput(output, {
+      base,
+      sources: facts,
+      domain,
+      newId: () => crypto.randomUUID(),
+      ...(carry ? { carry, ...(turn.mode === "structural" ? { keepMapLinks: openLinks } : {}) } : {}),
+      ...(parent ? { attachTo: { nodeId: parent.id, edgeType: nextLayerEdgeType(parent), sourceIds: files } } : {}),
+    });
+    if (focusId && files.size && !parent) {
+      normalized.notes.push({ code: "ATTACH_TARGET_UNAVAILABLE", nodeId: focusId, message: "The selected node is not in your accepted map any more, so the files were not placed under it." });
+    }
 
     const refinement = snapshot
       ? {

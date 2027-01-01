@@ -50,6 +50,28 @@ function sameClaim(existing: ExplorationNode, incoming: { type: string; title: s
   );
 }
 
+/** The keys nothing else points at. A group whose links form a cycle has none, so its first key stands in. */
+export function groupRoots(keys: readonly string[], edges: ReadonlyArray<{ source: string; target: string }>): string[] {
+  const hasIncoming = new Set(edges.map((e) => e.target));
+  const roots = keys.filter((k) => !hasIncoming.has(k));
+  const reached = new Set<string>();
+  const reach = (from: string) => {
+    const queue = [from];
+    for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
+      if (reached.has(key)) continue;
+      reached.add(key);
+      for (const e of edges) if (e.source === key) queue.push(e.target);
+    }
+  };
+  roots.forEach(reach);
+  for (const key of keys) {
+    if (reached.has(key)) continue;
+    roots.push(key);
+    reach(key);
+  }
+  return roots;
+}
+
 export interface ExtractionToPatchOptions {
   sourceId: string;
   sourceContentHash: string;
@@ -60,7 +82,7 @@ export interface ExtractionToPatchOptions {
   existingAnchorsByNodeId: ReadonlyMap<string, readonly NodeSourceAnchor[]>;
   /** Advisory merge candidates keyed by extracted node key. */
   mergeCandidates: ReadonlyArray<Omit<MergeCandidate, "proposedNodeId"> & { key: string }>;
-  /** Optional parent node to attach root extracted nodes under (explore-next). */
+  /** Optional parent node to attach root extracted nodes under (explore-next, or a document added to a node). */
   attachTo?: { nodeId: string; edgeType: EdgeType };
   newId: () => string;
 }
@@ -221,8 +243,7 @@ export function extractionToPatch(
   }
 
   if (opts.attachTo) {
-    const hasIncoming = new Set(extraction.edges.map((e) => e.targetKey));
-    const rootKeys = extraction.nodes.map((n) => n.key).filter((k) => !hasIncoming.has(k));
+    const rootKeys = groupRoots(extraction.nodes.map((n) => n.key), extraction.edges.map((e) => ({ source: e.sourceKey, target: e.targetKey })));
     for (const key of rootKeys) {
       const targetId = keyToNodeId.get(key);
       if (!targetId || targetId === opts.attachTo.nodeId) continue;
