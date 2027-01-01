@@ -408,14 +408,15 @@ export class ConnectionService {
 
   // ------------------------------------------------------------------ human side: connected tools
 
-  /** Live connections, and ended ones for 30 days. */
+  /** Live connections, and ended ones for 30 days. Live ones come first, so the cap never hides one that can still upload. */
   async list(workspaceId: string): Promise<ConnectionSummary[]> {
     await purgeConnectData(this.db, this.now());
     const cutoff = this.iso(-CONNECT.endedVisibleDays * DAY);
     const rows = await this.db.all<ConnectionRow & { uploads: number }>(
       `SELECT c.*, (SELECT COUNT(*) FROM capture_receipts r WHERE r.workspace_id = c.workspace_id AND r.grant_key = c.id AND r.received_at > ?) AS uploads
-         FROM capture_connections c WHERE c.workspace_id = ? AND COALESCE(c.revoked_at, c.expires_at) > ? ORDER BY c.created_at DESC, c.id LIMIT 100`,
-      [this.iso(-DAY), workspaceId, cutoff],
+         FROM capture_connections c WHERE c.workspace_id = ? AND COALESCE(c.revoked_at, c.expires_at) > ?
+        ORDER BY (c.revoked_at IS NULL AND c.expires_at > ?) DESC, c.created_at DESC, c.id LIMIT 100`,
+      [this.iso(-DAY), workspaceId, cutoff, this.iso()],
     );
     return rows.map((r) => this.summary(r, r.uploads));
   }

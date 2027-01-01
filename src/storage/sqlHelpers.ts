@@ -286,11 +286,16 @@ export function chunkArray<T>(items: readonly T[], size = D1_IN_CHUNK_SIZE): T[]
   return out;
 }
 
-export function isUniqueConstraintError(err: unknown): boolean {
+export const isUniqueConstraintError = (err: unknown): boolean => messageMatches(err, /UNIQUE constraint failed|SQLITE_CONSTRAINT_UNIQUE/i);
+
+/** `column` as `table.column`. SQLite and D1 both name it in the message. */
+export const isNotNullConstraintError = (err: unknown, column: string): boolean => messageMatches(err, new RegExp(`NOT NULL constraint failed: ${column.replace(".", "\\.")}\\b`, "i"));
+
+function messageMatches(err: unknown, pattern: RegExp): boolean {
   let current: unknown = err;
   for (let depth = 0; depth < 4 && current != null; depth++) {
     const message = current instanceof Error ? current.message : typeof current === "string" ? current : null;
-    if (message && /UNIQUE constraint failed|SQLITE_CONSTRAINT_UNIQUE/i.test(message)) return true;
+    if (message && pattern.test(message)) return true;
     current = current instanceof Error ? current.cause : null;
   }
   return false;

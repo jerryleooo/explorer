@@ -203,6 +203,29 @@ describe("AC-C2 bad requests", () => {
     expect(decodeClientId(ok.clientId)).toEqual(ok);
   });
 
+  it.each([
+    ["right-to-left override", "\u202E"],
+    ["isolate", "\u2066"],
+    ["zero-width space", "\u200B"],
+    ["line separator", "\u2028"],
+    ["lone surrogate", "\uD800"],
+  ])("a name or label cannot hide or reorder the text around it: %s", async (_name, hidden) => {
+    const h = harness();
+    const name = `Claude${hidden} Code`;
+    expect((await h.call("POST", "/capture-api/v1/oauth/register", { client_name: name, redirect_uris: [REDIRECT] })).body.error).toBe("invalid_client_metadata");
+    const params = await h.authorizeParams(await h.register());
+    expect((await h.call("POST", "/api/capture/connect/approve", { ...params, label: name }, HUMAN)).body.code).toBe("SCHEMA_INVALID");
+    // A hand-made id does not get round the rule (a lone surrogate cannot survive UTF-8, so it is not one).
+    if (hidden !== "\uD800") expect((await h.call("POST", "/api/capture/connect/preview", { ...params, client_id: enc({ name, redirectUris: [REDIRECT] }) })).body.code).toBe("INVALID_CLIENT");
+    expect((await h.call("POST", "/capture-api/v1/device", { client: { name } })).status).toBe(422);
+  });
+
+  it("names in other scripts still work, joiners included", async () => {
+    for (const client_name of ["我的电脑 · Claude", "حاسوب", "می\u200Cخواهم", "क्\u200Dष", "Büro"]) {
+      expect(decodeClientId(registerClient({ client_name, redirect_uris: [REDIRECT] }).clientId)?.name).toBe(client_name);
+    }
+  });
+
   it.each<[string, () => Record<string, unknown>]>([
     ["malformed client_id", () => ({ client_id: "ecl_!!!" })],
     ["not JSON", () => ({ client_id: "ecl_" + Buffer.from("nope").toString("base64url") })],
@@ -657,6 +680,23 @@ describe("AC-C7 (C1 part) the two capture credentials stay apart", () => {
     // Revoking through OAuth never touches a grant without a connection.
     expect((await h.form("/capture-api/v1/oauth/revoke", { token: device })).status).toBe(200);
     expect(h.count("SELECT count(*) n FROM agent_tool_grants WHERE revoked_at IS NOT NULL")).toBe(0);
+  });
+});
+
+describe("Connected tools list (§8.2)", () => {
+  it("never drops a live connection behind more than a page of newer ended ones", async () => {
+    const h = harness();
+    const live = await h.connect();
+    h.advance(1_000);
+    const insert = h.shim.sqlite.prepare(
+      `INSERT INTO capture_connections (id, workspace_id, principal_id, client_id, client_name, label, created_at, last_refreshed_at, expires_at, revoked_at, revoke_reason)
+       SELECT ?, workspace_id, principal_id, client_id, client_name, label, ?, ?, expires_at, ?, 'owner' FROM capture_connections WHERE id = ?`,
+    );
+    const at = h.now().toISOString();
+    for (let i = 0; i < 120; i++) insert.run(`con_ended_${i}`, at, at, at, live.id);
+    const { connections } = (await h.call("GET", "/api/capture/connections")).body;
+    expect(connections).toHaveLength(100);
+    expect(connections[0]).toMatchObject({ id: live.id, state: "active" });
   });
 });
 

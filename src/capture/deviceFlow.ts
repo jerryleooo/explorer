@@ -43,7 +43,11 @@ interface DeviceRow {
   expires_at: string;
 }
 
-export const printable = /^[\x20-\x7E -￿]*$/u;
+/**
+ * Text shown on an approval page beside facts the person must be able to trust. No controls, direction overrides, invisible
+ * characters, line separators or lone surrogates: any of them could hide or reorder that text. Joiners (U+200C, U+200D) stay.
+ */
+export const printable = /^(?:[\x20-\x7E\u200C\u200D]|(?![\p{Cf}\p{Zl}\p{Zp}\p{Cs}])[\xA0-\uFFFF])*$/u;
 const KINDS = new Set(["cli", "ide", "chat", "service", "other"]);
 
 export class DeviceFlowService {

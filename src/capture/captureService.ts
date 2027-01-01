@@ -3,7 +3,7 @@ import type { AdmissionPlan, ConversationTurn, ValidationNote } from "../convers
 import { guessSourceKind } from "../domain/guessSourceKind";
 import { SQL_NOW, type SqlDatabase, type SqlStatement, type SqlValue } from "../storage/sql";
 import type { SqlGraphRepository } from "../storage/sqlGraphRepository";
-import { isUniqueConstraintError } from "../storage/sqlHelpers";
+import { isNotNullConstraintError, isUniqueConstraintError } from "../storage/sqlHelpers";
 import { purgeConnectData } from "./connect/purge";
 import { CaptureError } from "./errors";
 import type { AdmitResult, CaptureStatus, CaptureView } from "./types";
@@ -36,8 +36,11 @@ export interface AdmitInput {
 }
 
 export interface WriteLimit {
-  /** Throws if the receipt may not be stored. Runs before writing, and again to name the reason when a write was refused. */
-  check(): Promise<void>;
+  /**
+   * Throws if the receipt may not be stored. Runs before writing, and again after a failed write to name the reason.
+   * `writeRefused` says that `condition` stopped that write: it then always throws, even if the reason has passed since.
+   */
+  check(writeRefused?: boolean): Promise<void>;
   /**
    * The same rule as SQL, evaluated by the statement that inserts the receipt: false aborts that whole write. A guarded
    * receipt is stamped `received_at` by the database in that statement, so the rule and the stamp share one instant.
@@ -164,7 +167,7 @@ export class CaptureService {
       if (raced) return this.replayOf(raced, validated);
       const winner = await this.liveCaptureByDigest(validated.digest);
       if (winner) return this.addReceipt(winner.id, input.grantKey, validated, true, limit);
-      await limit?.check();
+      await limit?.check(isNotNullConstraintError(err, "capture_receipts.received_at"));
       throw err;
     }
   }
@@ -207,7 +210,7 @@ export class CaptureService {
     } catch (err) {
       const raced = await this.receiptByKey(grantKey, validated.submitted.clientCaptureId);
       if (raced && (limit || isUniqueConstraintError(err))) return this.replayOf(raced, validated);
-      await limit?.check();
+      await limit?.check(isNotNullConstraintError(err, "capture_receipts.received_at"));
       throw err;
     }
     return this.result(receiptId, captureId, duplicate, false);

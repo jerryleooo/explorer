@@ -7,7 +7,7 @@ import { CaptureService, type WriteLimit } from "../src/capture/captureService";
 import { CONNECT_UPLOADS } from "../src/capture/connect/types";
 import { CaptureError } from "../src/capture/errors";
 import type { AdmitResult } from "../src/capture/types";
-import type { SqlDatabase } from "../src/storage/sql";
+import { SQL_NOW, type SqlDatabase } from "../src/storage/sql";
 import { SqlGraphRepository } from "../src/storage/sqlGraphRepository";
 
 /**
@@ -28,19 +28,22 @@ export async function recentCount(db: SqlDatabase, now: () => Date, grant: ToolG
   return row?.n ?? 0;
 }
 
-/** New receipts per connection in a rolling hour and day (§6.4), with the wait to report when one is full. */
-async function assertConnectionRate(db: SqlDatabase, now: () => Date, workspaceId: string, connectionId: string): Promise<void> {
-  const at = now().getTime();
+const windowStart = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)`;
+const secondsAgo = (windowMs: number) => `-${windowMs / 1000} seconds`;
+const rateLimited = (waitSeconds: number) => new CaptureError("This connection has reached its upload limit. Try again later.", 429, "RATE_LIMITED", undefined, true, waitSeconds);
+
+/** New receipts per connection in a rolling hour and day (§6.4), with the wait to report when one is full. On the database's clock, like the write. */
+async function assertConnectionRate(db: SqlDatabase, workspaceId: string, connectionId: string): Promise<void> {
   let wait = 0;
   for (const { windowMs, max } of CONNECT_UPLOADS) {
     // The receipt that has to leave the window before another fits is the max-th newest one.
-    const row = await db.first<{ received_at: string }>(
-      `SELECT received_at FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > ? ORDER BY received_at DESC, id DESC LIMIT 1 OFFSET ?`,
-      [workspaceId, connectionId, new Date(at - windowMs).toISOString(), max - 1],
+    const row = await db.first<{ received_at: string; at: string }>(
+      `SELECT received_at, ${SQL_NOW} AS at FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > ${windowStart} ORDER BY received_at DESC, id DESC LIMIT 1 OFFSET ?`,
+      [workspaceId, connectionId, secondsAgo(windowMs), max - 1],
     );
-    if (row) wait = Math.max(wait, Math.ceil((Date.parse(row.received_at) + windowMs - at) / 1000), 1);
+    if (row) wait = Math.max(wait, Math.ceil((Date.parse(row.received_at) + windowMs - Date.parse(row.at)) / 1000), 1);
   }
-  if (wait) throw new CaptureError("This connection has reached its upload limit. Try again later.", 429, "RATE_LIMITED", undefined, true, wait);
+  if (wait) throw rateLimited(wait);
 }
 
 /**
@@ -48,12 +51,12 @@ async function assertConnectionRate(db: SqlDatabase, now: () => Date, workspaceI
  * counts are read by the insert itself, so a write that lands late, after another request took over, cannot exceed them.
  */
 function connectionLimit(ctx: UploadContext, connectionId: string, callId: string, refused: (code: "RATE_LIMITED" | "CALL_TIMEOUT") => void): WriteLimit {
-  const { db, store, grant, now } = ctx;
+  const { db, store, grant } = ctx;
   // The condition reads the database's clock, so a write that lands late is judged by when it lands.
   return {
-    async check() {
+    async check(writeRefused = false) {
       try {
-        await assertConnectionRate(db, now, grant.workspaceId, connectionId);
+        await assertConnectionRate(db, grant.workspaceId, connectionId);
       } catch (err) {
         refused("RATE_LIMITED");
         throw err;
@@ -62,15 +65,20 @@ function connectionLimit(ctx: UploadContext, connectionId: string, callId: strin
         refused("CALL_TIMEOUT");
         throw new ToolError("CALL_TIMEOUT", "The upload took too long and nothing was stored. Try again.", { retryAfterSeconds: 1 });
       }
+      // A lease never comes back, so a refusal that can no longer be seen was a full window that has since moved on.
+      if (writeRefused) {
+        refused("RATE_LIMITED");
+        throw rateLimited(1);
+      }
     },
     condition() {
       const held = store.slotHeld(callId);
       const room = CONNECT_UPLOADS.map(
-        () => `(SELECT COUNT(*) FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)) < ?`,
+        () => `(SELECT COUNT(*) FROM capture_receipts WHERE workspace_id = ? AND grant_key = ? AND received_at > ${windowStart}) < ?`,
       );
       return {
         sql: [held.sql, ...room].join(" AND "),
-        params: [...held.params, ...CONNECT_UPLOADS.flatMap(({ windowMs, max }) => [grant.workspaceId, connectionId, `-${windowMs / 1000} seconds`, max])],
+        params: [...held.params, ...CONNECT_UPLOADS.flatMap(({ windowMs, max }) => [grant.workspaceId, connectionId, secondsAgo(windowMs), max])],
       };
     },
   };
