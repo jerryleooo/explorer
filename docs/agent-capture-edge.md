@@ -56,7 +56,14 @@ Simplest Access expression: one Bypass policy whose path rules are `/agents.md`,
 
 ## 4. Rollback (any step, no data loss)
 
-1. **Instant:** unset `CAPTURE_API_ENABLED` (or set `false`) on the Worker (to stop only persistent connections, unset `CAPTURE_CONNECT_ENABLED`; they survive and work again if it is switched back on, so revoke any that should not). Every `/capture-api/v1/*` route and the approval routes answer 503 immediately; outstanding tokens become useless. The owner's grant list and revoke (`/api/capture/grants*`, behind Access) keep working with the switch off.
+1. **Instant:** change a switch on the Worker. The owner's lists and revoke (behind Access) keep working whichever switch is off.
+
+   | Unset (or `false`) | Stops | Still works |
+   | --- | --- | --- |
+   | `CAPTURE_CONNECT_ENABLED` | Persistent connections only. Both `/.well-known/…` documents answer 404; `/capture-api/v1/oauth/*`, `/capture-api/v1/mcp` and `/api/capture/connect/*` answer 503 | One-shot uploads and their approval; **Connected tools** list and revoke (`/api/capture/connections*`); grant list and revoke (`/api/capture/grants*`) |
+   | `CAPTURE_API_ENABLED` | Everything above **and** one-shot capture: every `/capture-api/v1/*` route and the device approval routes answer 503. Outstanding tokens are useless while it is off | Both lists and both revokes, as above |
+
+   Connections survive either switch and work again when it is switched back on, so revoke under Connected tools any that should not.
 2. **Edge:** delete the Bypass policy. Its paths return to "Jerry only".
 3. **Credentials:** every capture grant can be revoked from the Capture intent (owner), or in bulk with `UPDATE agent_tool_grants SET revoked_at = <now> WHERE run_issuer = 'capture' AND revoked_at IS NULL`. That SQL does not end a persistent connection, which can refresh into a new grant: revoke those under Connected tools, or first run `UPDATE capture_connections SET revoked_at = <now>, revoke_reason = 'owner' WHERE revoked_at IS NULL`.
 4. **Data:** pending proposals created by captures are ordinary drafts; discard them from Changes. Migration `0011` is additive; leaving it in place is harmless. Documentation-only revert: `DROP TABLE capture_receipts; DROP TABLE captures; DROP TABLE capture_device_requests; ALTER TABLE conversation_turns DROP COLUMN capture_id;` (this also drops capture history; run only if abandoning the feature).

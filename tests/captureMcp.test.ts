@@ -38,12 +38,14 @@ async function harness({ databaseClock = "test", start = Date.parse("2026-12-11T
   const shim = new D1Shim();
   const env = { DB: shim.asD1Database() } as unknown as Env;
   let t = start;
+  /** How far the database's clock is behind the Worker's. */
+  const clock = { lagMs: 0 };
   const now = () => new Date(t);
   if (databaseClock === "test") {
     shim.sqlite.function("strftime", { varargs: true }, (format, time, modifier) => {
       const offset = modifier === undefined ? 0 : /^(-?\d+) seconds$/.exec(String(modifier))?.[1];
       if (format !== "%Y-%m-%dT%H:%M:%fZ" || time !== "now" || offset === undefined) throw new Error("unexpected strftime call");
-      return new Date(t + Number(offset) * 1000).toISOString();
+      return new Date(t - clock.lagMs + Number(offset) * 1000).toISOString();
     });
   }
   const advance = (ms: number) => void (t += ms);
@@ -111,7 +113,7 @@ async function harness({ databaseClock = "test", start = Date.parse("2026-12-11T
   let rpcId = 0;
   const rpc = (token: string | null, method: string, params?: unknown, headers: Record<string, string> = {}) =>
     call("POST", RESOURCE_PATH, { jsonrpc: "2.0", id: ++rpcId, method, ...(params !== undefined ? { params } : {}) }, { accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers });
-  return { shim, env, app, url, requests, request, call, rpc, count, connect, sdk, upload, advance, switches, authorizer };
+  return { shim, env, app, url, requests, request, call, rpc, count, connect, sdk, upload, advance, clock, switches, authorizer };
 }
 
 describe("AC-C6 upload through the real MCP SDK client", () => {
@@ -365,7 +367,7 @@ describe("AC-C8 replay, rejections and limits", () => {
     const first = await h.sdk(c.access);
     await c.refresh();
     const second = await h.sdk(c.access);
-    return { h, first, second };
+    return { h, c, first, second };
   }
 
   const receipts = "SELECT count(*) n FROM capture_receipts";
@@ -446,6 +448,38 @@ describe("AC-C8 replay, rejections and limits", () => {
     expect(h.count(debited)).toBe(1);
     expect(h.count(running)).toBe(0);
     expect((await h.upload(second, value)).isError).toBe(false);
+  });
+
+  it.each(["new", "duplicate"])("a %s write the database refuses for the limit is RATE_LIMITED and free, though the Worker's clock sees room", async (path) => {
+    const { h, c } = await twoTokens(10);
+    h.clock.lagMs = 1_000;
+    h.advance(HOUR + 500);
+    await c.refresh();
+    const res = await h.upload(await h.sdk(c.access), path === "new" ? memory(100) : duplicate());
+    expect(res).toMatchObject({ isError: true, body: { code: "RATE_LIMITED", retryAfterSeconds: 1 } });
+    expect(h.count(receipts)).toBe(10);
+    expect(h.count(debited)).toBe(10);
+    expect(h.count("SELECT count(*) n FROM agent_tool_audit WHERE status = 'INTERNAL_ERROR'")).toBe(0);
+  });
+
+  it.each(["new", "duplicate"])("a refused %s write whose window frees before the reason is read is still RATE_LIMITED and free", async (path) => {
+    const { h, first } = await twoTokens(9);
+    const exec = h.shim.sqlite.exec.bind(h.shim.sqlite);
+    h.shim.beforeBatch = (statements) => {
+      if (!statements.some((s) => /INSERT INTO capture_receipts/.test(s.sql))) return;
+      h.shim.beforeBatch = undefined;
+      // Another receipt takes the last place just before the write, and has left the window again right after it.
+      exec(`INSERT INTO capture_receipts (id, capture_id, workspace_id, grant_key, client_capture_id, request_hash, client, transfer, limitations, received_at)
+            SELECT 'racer', capture_id, workspace_id, grant_key, 'racer', request_hash, client, transfer, limitations, received_at FROM capture_receipts LIMIT 1`);
+      h.shim.sqlite.exec = (sql: string) => {
+        exec(sql);
+        if (sql === "ROLLBACK") exec("DELETE FROM capture_receipts WHERE id = 'racer'");
+      };
+    };
+    expect(await h.upload(first, path === "new" ? memory(100) : duplicate())).toMatchObject({ isError: true, body: { code: "RATE_LIMITED", retryAfterSeconds: 1 } });
+    expect(h.count(debited)).toBe(9);
+    expect(h.count(running)).toBe(0);
+    expect((await h.upload(first, memory(101))).isError).toBe(false);
   });
 
   it("uses the database's own clock for the lease and the receipt time", async () => {
