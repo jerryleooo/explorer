@@ -62,7 +62,7 @@ describe("AgentaabGraphExtractor", () => {
     const { calls, fetchImpl } = fakeRuntime(
       { body: { id: "inv_1", answer: "```json\n" + JSON.stringify(OUTPUT) + "\n```", metadata: { model: "m-1" } } },
       undefined,
-      { input_schema: z.toJSONSchema(ExtractionInputSchema) },
+      { parameters: { input_schema: z.toJSONSchema(ExtractionInputSchema) } },
     );
     const extraction = await new AgentaabGraphExtractor(CONFIG, fetchImpl).extract(INPUT);
 
@@ -143,7 +143,7 @@ describe("AgentaabGraphExtractor", () => {
       mergeCandidates: [],
     };
     const { fetchImpl } = fakeRuntime({ body: { data: { outputs: unknownClaimOutput } } }, undefined, {
-      input_schema: z.toJSONSchema(ExtractionInputSchema),
+      parameters: { input_schema: z.toJSONSchema(ExtractionInputSchema) },
     });
     const extraction = await new AgentaabGraphExtractor(CONFIG, fetchImpl).extract(INPUT);
 

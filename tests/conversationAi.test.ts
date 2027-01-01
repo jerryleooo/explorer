@@ -26,12 +26,12 @@ function fakeRuntime(answer: (inputs: Record<string, string>) => unknown, extra:
   const properties = Object.fromEntries(Object.keys(PatchInputSchema.shape).map((k) => [k, {}]));
   const fetchImpl = (async (url: URL, init?: RequestInit) => {
     if (String(url).endsWith("/runtime-config")) {
-      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-patch/completion-messages" }, input_schema: { properties }, release_id: extra.discoveryRelease ?? release });
+      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-patch/completion-messages" }, parameters: { input_schema: { properties } }, capability_release: { id: extra.discoveryRelease ?? release } });
     }
     const body = JSON.parse(String(init!.body)) as { inputs: Record<string, string> };
     sent.push(body.inputs);
     if (extra.status) return Response.json({ code: "x" }, { status: extra.status });
-    return Response.json({ id: "run_1", answer: JSON.stringify(answer(body.inputs)), metadata: { model: "m-1", ...(extra.unreported ? {} : { release_id: release }) } });
+    return Response.json({ id: "run_1", answer: JSON.stringify(answer(body.inputs)), metadata: { model: "m-1" } }, extra.unreported ? {} : { headers: { "x-promptaas-capability-release-id": release } });
   }) as typeof fetch;
   return { sent, fetchImpl };
 }
@@ -621,7 +621,7 @@ describe.each(DRIVERS)("[%s] AI organize turns through the agentaab patch produc
         const res = await inner.fetchImpl(url, init);
         const body = (await res.json()) as Record<string, unknown>;
         if (String(url).endsWith("/runtime-config")) return Response.json(where === "discovery" ? { ...body, schema_version: "2" } : { ...body, schema_version: "1" });
-        return Response.json({ ...body, metadata: { ...(body.metadata as object), ...(where === "completion" ? { schema_version: "2" } : {}) } });
+        return Response.json({ ...body, metadata: { ...(body.metadata as object), ...(where === "completion" ? { schema_version: "2" } : {}) } }, { headers: res.headers });
       }) as typeof fetch;
       return { fetchImpl, inner };
     };

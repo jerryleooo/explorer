@@ -304,7 +304,7 @@ describe("A2: canonical mixed sample — Agentaab updated & strict legacy contra
         return Response.json({
           type: "prompt",
           interaction_mode: "completion",
-          input_schema: z.toJSONSchema(ExtractionInputSchema),
+          parameters: { input_schema: z.toJSONSchema(ExtractionInputSchema) },
           runtime: { completion_endpoint: "/api/app/exploration-graph/completion-messages" },
         });
       }
@@ -514,7 +514,7 @@ describe("A2: canonical mixed sample — Agentaab updated & strict legacy contra
         return Response.json({
           type: "prompt",
           interaction_mode: "completion",
-          input_schema: z.toJSONSchema(ExtractionInputSchema),
+          parameters: { input_schema: z.toJSONSchema(ExtractionInputSchema) },
           runtime: { completion_endpoint: "/api/app/exploration-graph/completion-messages" },
         });
       }

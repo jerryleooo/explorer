@@ -30,6 +30,8 @@ it.each(["propose-graph-patch", "answer-from-graph", "extract-exploration-graph"
     expect(def.version).toBe(2);
     expect(def.context_policy.engine).toBe("v1");
     expect(def.structured_result_policy.schema_digest).toBe("sha256:" + createHash("sha256").update(canonicalJson(def.output_schema)).digest("hex"));
+    // agentaab refuses a policy that allows a no-op without `no_op_path`, and one that has the path without allowing it.
+    expect(def.structured_result_policy.no_op_path).toBe(def.structured_result_policy.no_op_allowed ? "/patch/operations" : undefined);
   },
 );
 
@@ -70,9 +72,9 @@ describe.each(DRIVERS)("[%s] bound v2 organize", (_driver, factory) => {
       const fetchImpl: typeof fetch = async (url, init) => {
         if (String(url).endsWith("/runtime-config")) {
           return Response.json({
-            release_id: config.release, schema_version: 2,
+            capability_release: { id: config.release }, schema_version: 2,
             runtime: { completion_endpoint: endpoint.pathname },
-            input_schema: { properties: PatchInputSchema.shape },
+            parameters: { input_schema: { properties: PatchInputSchema.shape } },
           });
         }
         const headers = new Headers(init?.headers);
@@ -105,8 +107,8 @@ describe.each(DRIVERS)("[%s] bound v2 organize", (_driver, factory) => {
           expect(result.status).toBe("valid");
           validatedArtifact = true;
         }
-        return Response.json({ metadata: { release_id: config.release, schema_version: 2 },
-          structured_result: { state: "validated", artifact } });
+        return Response.json({ metadata: { schema_version: 2 },
+          structured_result: { state: "validated", artifact } }, { headers: { "x-promptaas-capability-release-id": config.release } });
       };
       const service = new TurnService(repo, {
         ai: new AgentaabPatchProducer(repo, config, fetchImpl),

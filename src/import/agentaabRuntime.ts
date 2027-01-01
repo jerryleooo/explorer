@@ -34,6 +34,9 @@ export class AgentaabError extends Error {
   }
 }
 
+/** The gateway attests the release that served an invocation in this response header; it is not in the body. */
+const RELEASE_HEADER = "x-promptaas-capability-release-id";
+
 const STATUS_MESSAGES: Record<number, string> = {
   401: "The agentaab runtime token is invalid or expired.",
   402: "agentaab quota or credits are exhausted for this business.",
@@ -191,14 +194,14 @@ export class AgentaabRuntimeClient {
 
   /** Reads the business's runtime-config and returns its completion endpoint, refusing anything but a completion capability. */
   async discover(capabilityName: string): Promise<PublishedRuntime> {
-    const published = await this.request<{
+    const { payload: published } = await this.request<{
       type?: string;
       interaction_mode?: string;
-      release?: unknown;
-      release_id?: unknown;
       schema_version?: unknown;
-      input_schema?: { properties?: Record<string, unknown> };
-      runtime?: { completion_endpoint?: unknown; input_schema?: { properties?: Record<string, unknown> }; release?: unknown; release_id?: unknown; schema_version?: unknown };
+      /** The active Capability Release. */
+      capability_release?: { id?: unknown };
+      parameters?: { input_schema?: { properties?: Record<string, unknown> } };
+      runtime?: { completion_endpoint?: unknown; schema_version?: unknown };
     }>(new URL("runtime-config", this.root));
     if (published.type === "workflow" || published.interaction_mode === "chat") {
       throw new AgentaabError(`Publish ${capabilityName} as a completion Single Agent.`, 422, "completion_required");
@@ -206,12 +209,11 @@ export class AgentaabRuntimeClient {
     if (typeof published.runtime?.completion_endpoint !== "string") {
       throw new AgentaabError("The agentaab business has no published completion endpoint.", 502, "runtime_contract_missing");
     }
-    const props = published.input_schema?.properties ?? published.runtime?.input_schema?.properties;
-    const release = [published.release_id, published.release, published.runtime?.release_id, published.runtime?.release].find((x) => typeof x === "string");
+    const props = published.parameters?.input_schema?.properties;
     return {
       endpoint: this.businessUrl(published.runtime.completion_endpoint),
       inputProperties: props && typeof props === "object" ? new Set(Object.keys(props)) : null,
-      release: typeof release === "string" ? release : null,
+      release: releaseText(published.capability_release?.id),
       schemaVersion: versionText(published.schema_version ?? published.runtime?.schema_version),
     };
   }
@@ -228,7 +230,7 @@ export class AgentaabRuntimeClient {
     if (onBehalfOf && !this.config.runtimeToken.startsWith("sk_app_")) {
       throw new AgentaabError("Delegated identity requires an sk_app_ token.", 422, "invalid_configuration");
     }
-    const payload = await this.request<Record<string, unknown>>(this.businessUrl(endpoint.href), {
+    const { payload, headers } = await this.request<Record<string, unknown>>(this.businessUrl(endpoint.href), {
       inputs,
       response_mode: "blocking",
       ...(this.config.runtimeToken.startsWith("pk_app_") ? { user: this.config.guestId } : {}),
@@ -238,14 +240,13 @@ export class AgentaabRuntimeClient {
       ...(onBehalfOf ? { "X-Promptaas-On-Behalf-Of": onBehalfOf } : {}),
       ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
     });
-    const metadata = (payload.metadata ?? {}) as { model?: unknown; release?: unknown; release_id?: unknown; schema_version?: unknown };
-    const release = [metadata.release_id, metadata.release].find((x) => typeof x === "string");
+    const metadata = (payload.metadata ?? {}) as { model?: unknown; schema_version?: unknown };
     return {
       payload,
       output: structuredOutput(payload, options.requireStructuredResult ?? this.config.requireStructuredResult),
       model: typeof metadata.model === "string" ? metadata.model : null,
       traceId: typeof payload.id === "string" ? payload.id : null,
-      release: typeof release === "string" ? release : null,
+      release: releaseText(headers.get(RELEASE_HEADER)),
       schemaVersion: versionText(metadata.schema_version),
     };
   }
@@ -259,7 +260,7 @@ export class AgentaabRuntimeClient {
     return url;
   }
 
-  private async request<T>(url: URL, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  private async request<T>(url: URL, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<{ payload: T; headers: Headers }> {
     let response: Response;
     const timeout = AbortSignal.timeout(this.timeoutMs);
     try {
@@ -284,9 +285,11 @@ export class AgentaabRuntimeClient {
       throw new AgentaabError(STATUS_MESSAGES[response.status] ?? `agentaab could not complete the request (${response.status}).`, response.status, code);
     }
     if (!payload || typeof payload !== "object") throw new AgentaabError("agentaab returned an invalid response.", 502, "invalid_runtime_response");
-    return payload;
+    return { payload, headers: response.headers };
   }
 }
+
+const releaseText = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
 const versionText = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
 

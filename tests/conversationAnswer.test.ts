@@ -861,11 +861,11 @@ function fakeRuntime(answer: unknown, extra: { release?: string; status?: number
   const properties = Object.fromEntries(Object.keys(AnswerInputSchema.shape).map((k) => [k, {}]));
   const fetchImpl = (async (url: URL, init?: RequestInit) => {
     if (String(url).endsWith("/runtime-config")) {
-      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-answer/completion-messages" }, input_schema: { properties }, release_id: extra.discoveryRelease ?? release, ...(extra.schemaVersion ? { schema_version: extra.schemaVersion } : {}) });
+      return Response.json({ type: "prompt", interaction_mode: "completion", runtime: { completion_endpoint: "/api/app/graph-answer/completion-messages" }, parameters: { input_schema: { properties } }, capability_release: { id: extra.discoveryRelease ?? release }, ...(extra.schemaVersion ? { schema_version: extra.schemaVersion } : {}) });
     }
     sent.push((JSON.parse(String(init!.body)) as { inputs: Record<string, string> }).inputs);
     if (extra.status) return Response.json({ code: "x" }, { status: extra.status });
-    return Response.json({ id: "run_1", answer: JSON.stringify(answer), metadata: { model: "m-1", ...(extra.unreported ? {} : { release_id: release }) } });
+    return Response.json({ id: "run_1", answer: JSON.stringify(answer), metadata: { model: "m-1" } }, extra.unreported ? {} : { headers: { "x-promptaas-capability-release-id": release } });
   }) as typeof fetch;
   return { sent, fetchImpl };
 }

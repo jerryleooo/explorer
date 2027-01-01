@@ -418,7 +418,7 @@ AI calls go only through agentaab (no provider SDK or key in Explorer). The exis
 - the tool grant ID, plus the tool call IDs and tool names the runtime reports;
 - the #20 retrieval trace ID.
 
-If the runtime reports a different release or schema version than the pinned one, the turn fails with `CAPABILITY_RELEASE_MISMATCH`.
+If the runtime reports a different release or schema version than the pinned one, the turn fails with `CAPABILITY_RELEASE_MISMATCH`. The runtime reports its release as `capability_release.id` in `runtime-config` and in the `x-promptaas-capability-release-id` response header of a completion.
 
 **Authorization is owned by #21 / agentaab #1473.** For the tool path, #9 asks #21 for a short-lived, run-scoped grant bound to the workspace, the authenticated principal, the allowed tool IDs, the pinned revision, the run and an expiry. That grant is passed to agentaab through the runtime's delegation mechanism, never in the prompt or the capability input. The model cannot widen it. Tools serve accepted content at the pinned revision only, with no draft access. #9 does not implement the tool protocol, the grant format or MCP.
 
