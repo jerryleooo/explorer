@@ -642,6 +642,7 @@
     "schema_dialect": "agentaab.json-schema-subset.v1",
     "required_model_capability": "structured_outputs",
     "no_op_allowed": true,
+    "no_op_path": "/patch/operations",
     "repair": {
       "max_attempts": 0,
       "max_total_tokens": 32000,
