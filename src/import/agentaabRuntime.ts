@@ -266,7 +266,8 @@ export class AgentaabRuntimeClient {
     try {
       response = await this.fetchImpl(url, {
         method: body === undefined ? "GET" : "POST",
-        redirect: "error",
+        // Workers reject `redirect: "error"` before sending anything, so redirects are refused below instead.
+        redirect: "manual",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: {
           authorization: `Bearer ${this.config.runtimeToken}`,
@@ -278,6 +279,10 @@ export class AgentaabRuntimeClient {
       });
     } catch {
       throw new AgentaabError("Could not reach agentaab. A timed-out request may still have run; check agentaab Operations before retrying.", 503, "runtime_unavailable");
+    }
+    // Never followed: the token must not reach another address.
+    if (response.status >= 300 && response.status < 400) {
+      throw new AgentaabError("agentaab answered with a redirect, which is not followed.", 502, "unexpected_redirect");
     }
     const payload = (await response.json().catch(() => null)) as (T & { code?: unknown }) | null;
     if (!response.ok) {

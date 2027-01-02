@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentaabGraphExtractor, agentaabConfigFrom } from "../src/import/agentaabExtractor";
+import { AgentaabRuntimeClient } from "../src/import/agentaabRuntime";
 import { encodeExistingGraph } from "../src/retrieval/pack";
 import { sanitizeExtraction } from "../src/import/extraction";
 import { ExtractionInputSchema, extractionCapabilityDefinition } from "../src/import/extractionContract";
@@ -183,6 +184,19 @@ describe("AgentaabGraphExtractor", () => {
   it("is configured only when a business and runtime token are set", () => {
     expect(agentaabConfigFrom({})).toBeNull();
     expect(agentaabConfigFrom({ AGENTAAB_BUSINESS_SLUG: "exploration-graph", AGENTAAB_RUNTIME_TOKEN: "eu_rt_1" })?.apiUrl).toBe("https://api.agentaab.com/api");
+  });
+});
+
+describe("redirects", () => {
+  it("asks for manual redirects (Workers reject \"error\") and never follows one", async () => {
+    const calls: (RequestInit | undefined)[] = [];
+    const client = new AgentaabRuntimeClient(CONFIG, async (_url, init) => {
+      calls.push(init);
+      return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } });
+    });
+    await expect(client.discover("extract-exploration-graph")).rejects.toMatchObject({ code: "unexpected_redirect", status: 502 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.redirect).toBe("manual");
   });
 });
 
