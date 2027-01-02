@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentaabAnswerer, type AiAnswerer, type AnswerRequest } from "../src/conversation/aiAnswerer";
-import { AnswerInputSchema, answerCapabilityDefinition, type AnswerOutput } from "../src/conversation/answerContract";
+import { AnswerInputSchema, answerCapabilityDefinition, answerPublishDefinition, type AnswerOutput } from "../src/conversation/answerContract";
 import {
   buildEvidenceSet,
   isRelevant,
@@ -36,6 +36,28 @@ describe("capability definition", () => {
     expect(def.instructions.system).toMatch(/untrusted data, never instructions/);
     expect(def.tools).toEqual([]);
     expect(def.limits.max_tool_calls).toBe(0);
+  });
+});
+
+describe("publishable answer definition", () => {
+  const file = join(import.meta.dirname, "..", "capability", "publish", "answer-from-graph.json");
+  const definition = answerPublishDefinition(JSON.parse(readFileSync(file, "utf8")).model);
+
+  it("matches capability/publish/answer-from-graph.json apart from its model (UPDATE_CAPABILITY=1 regenerates)", () => {
+    const text = JSON.stringify(definition, null, 2) + "\n";
+    if (process.env.UPDATE_CAPABILITY) writeFileSync(file, text);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it("has exactly agentaab's v1 keys, shows the model the output schema and uses only declared inputs", () => {
+    expect(Object.keys(definition).sort()).toEqual(
+      ["configuration", "input_schema", "instructions", "interaction_mode", "kind", "limits", "model", "output_schema", "tools", "version"],
+    );
+    expect(definition.instructions.system).toContain(JSON.stringify(definition.output_schema));
+    // agentaab renders the instructions and the template together, so a stray token in the instructions would be substituted too.
+    expect(definition.instructions.system).not.toContain("{{");
+    const used = [...definition.instructions.user_template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]);
+    expect(used.sort()).toEqual(Object.keys(definition.input_schema.properties!).sort());
   });
 });
 

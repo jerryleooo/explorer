@@ -104,3 +104,27 @@ export function answerCapabilityDefinition() {
     limits: ANSWER_LIMITS,
   };
 }
+
+/**
+ * The definition to publish today (docs/connect-answer.md): agentaab's `SingleAgentDefinitionV1`, whose keys are exact, so it
+ * carries a model and no policy fields. The runtime does not show a completion model the `output_schema`, so the instructions
+ * carry it; Explorer validates the answer itself. The model block is chosen in the published file and passed through.
+ */
+export function answerPublishDefinition<M>(model: M) {
+  const outputSchema = z.toJSONSchema(AnswerOutputSchema);
+  return {
+    kind: "single_agent",
+    version: 1,
+    interaction_mode: "completion",
+    instructions: {
+      system: `${ANSWER_INSTRUCTIONS}\n\nThe output schema (JSON Schema). Return the bare JSON object, with no Markdown fence and no text around it:\n${JSON.stringify(outputSchema)}`,
+      user_template: ANSWER_USER_TEMPLATE,
+    },
+    model,
+    tools: [],
+    input_schema: z.toJSONSchema(AnswerInputSchema),
+    output_schema: outputSchema,
+    limits: ANSWER_LIMITS,
+    configuration: {},
+  };
+}
