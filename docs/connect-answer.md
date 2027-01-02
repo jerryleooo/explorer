@@ -1,9 +1,9 @@
 # Connect AI answers to agentaab
 
-How to publish `answer-from-graph` and make one real call from a local Explorer. Answers only; extraction has its own guide,
+How to publish `answer-from-graph` and make one real call from a local Explorer. Answers only. Extraction is a separate agentaab business (`explorer-extraction`) and is not covered here,
 and organize (`propose-graph-patch`) cannot be published yet.
 
-Status (2027-01-01): prepared and rehearsed against a local fake gateway. **Nothing is published and no real call was made.**
+Status: prepared and rehearsed against a local fake gateway, with the redirect handling of #141 in place (the smoke script's `--ask` passes end to end). **Nothing is published and no real call was made** when this was written; check agentaab for the current state.
 
 `capability/publish/answer-from-graph.json` is the file to publish. agentaab's validator accepts it. It does not accept
 `capability/answer-from-graph.json`, which is the target for structured result policies. Both are generated from
@@ -15,7 +15,7 @@ Status (2027-01-01): prepared and rehearsed against a local fake gateway. **Noth
 - **Model credential.** agentaab allows its own model keys business by business (`RUNTIME_PROVIDER_SECRET_SCOPES`). `explorer-answer`
   must be listed for `LITELLM_API_KEY`, as jerryleooo/agentaab#1569 does for `explorer-extraction`. Merging such a change deploys the
   production gateway. Until then step 2 reports `credential_forbidden`.
-- **Model.** The published file uses the same model block as extraction (`auto`). Which model that selects is not known before a run.
+- **Model.** The published file sets the model to `auto` (the value extraction's business uses, which is configured in agentaab, not in this repository). Which model that selects is not known before a run.
 
 ## Steps
 
